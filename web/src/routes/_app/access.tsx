@@ -1,0 +1,429 @@
+// Access: LAN only, own domain through Loge's Caddy (after DNS and port checks), an existing reverse proxy, or the host's
+// Tailscale (offered only when Loge finds one).
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { createFileRoute } from "@tanstack/react-router";
+import { useState } from "react";
+import { api, type ConfigPatch, call, errText, frontQuery } from "../../lib/api.ts";
+import { HOST_PLACEHOLDER, isLocal, shownHost } from "../../lib/host.ts";
+import { Checks, Choice, Field, Notice, Pairs, Spinner, Text } from "../../ui/form.tsx";
+import { PageHead, Saved, usePage } from "../../ui/page.tsx";
+import { Term } from "../../ui/term.tsx";
+
+export const Route = createFileRoute("/_app/access")({ component: AccessPage });
+
+type Access = NonNullable<ConfigPatch["access"]>;
+type Hosts = { jellyfin: string; seerr: string; panel: string; player?: string };
+type Mode = "lan" | "domain" | "proxy" | "tailscale";
+// the player's port is optional (docs/player.md D5): unset, it is 7443, and Jellyfin keeps 443
+type TsPorts = { jellyfin: number; seerr: number; panel: number; audiobooks: number; player?: number };
+const PLAYER_TS_PORT = 7443;
+const TS_PORTS: TsPorts = { jellyfin: 443, seerr: 8443, panel: 9443, audiobooks: 10443 };
+const STAGING = "https://acme-staging-v02.api.letsencrypt.org/directory";
+
+function AccessPage() {
+  const page = usePage("/access");
+  const init = page.cfg.config.access;
+  // the first run starts at home: nothing reachable from outside until the user picks a way
+  const [mode, setMode] = useState<Mode>(page.wizard && !page.chose("access") ? "lan" : (init?.mode ?? "lan"));
+  const [tsPorts, setTsPorts] = useState<TsPorts>(init?.tailscale?.ports ?? TS_PORTS);
+  const [tsAllowed, setTsAllowed] = useState(init?.mode === "tailscale");
+  // What Loge would change in Tailscale Serve, checked with the ports as they were when "Check again" was pressed.
+  const ts = useQuery({
+    queryKey: ["tailscale"],
+    queryFn: () =>
+      call(api.access.tailscale.$post({ json: { tailscale: { socket: init?.tailscale?.socket, ports: tsPorts } } })),
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  });
+  const tsFound = !!ts.data?.found || init?.mode === "tailscale";
+  const [domain, setDomain] = useState(init?.domain ?? "");
+  const [email, setEmail] = useState(init?.email ?? "");
+  const [hosts, setHosts] = useState<Hosts>(init?.hosts ?? { jellyfin: "watch", seerr: "requests", panel: "loge" });
+  const initCa = init?.acme?.ca;
+  const [caKind, setCaKind] = useState<"le" | "staging" | "custom">(
+    !initCa ? "le" : initCa === STAGING ? "staging" : "custom",
+  );
+  const [caUrl, setCaUrl] = useState(initCa && initCa !== STAGING ? initCa : "");
+  const [root, setRoot] = useState("");
+  const [err, setErr] = useState("");
+  // LAN addresses that count as away from home for Jellyfin (a tailnet subnet router, a VPN gateway)
+  const [remote, setRemote] = useState((init?.remote ?? []).join(", "));
+  // open when there is something in it; after that the user decides (it must not close while they type)
+  const [advanced, setAdvanced] = useState((init?.remote ?? []).length > 0);
+  const remoteList = remote
+    .split(/[\s,;]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+  const requests = page.cfg.config.plugins?.includes("requests") ?? true;
+  const player = page.cfg.config.plugins?.includes("player") ?? false;
+  // What stands at this host's front door already, and the host's address on the LAN: on the server itself the
+  // browser's "127.0.0.1" is no address a TV could use.
+  const front = useQuery(frontQuery);
+  const local = isLocal(location.hostname);
+  const host = shownHost(location.hostname, front.data?.lan) ?? HOST_PLACEHOLDER;
+  const taken = front.data?.taken ?? [];
+  const proxy = front.data?.proxy ?? null;
+
+  // Kept in every mode once used: the next Apply then takes Loge's entries out of Tailscale Serve again.
+  const tailscale =
+    mode === "tailscale" || init?.tailscale
+      ? { socket: ts.data?.socket ?? init?.tailscale?.socket, ports: tsPorts }
+      : undefined;
+  const access = (): Access => {
+    if (mode !== "domain") return { mode, remote: remoteList, hosts, ...(tailscale ? { tailscale } : {}) };
+    const ca = caKind === "le" ? undefined : caKind === "staging" ? STAGING : caUrl;
+    return {
+      mode,
+      remote: remoteList,
+      domain: domain.trim().toLowerCase(),
+      ...(email ? { email: email.trim() } : {}),
+      hosts,
+      ...(ca ? { acme: { ca } } : {}),
+      ...(tailscale ? { tailscale } : {}),
+    };
+  };
+  const secrets = caKind === "custom" ? (root ? { acmeRoot: root } : undefined) : { acmeRoot: "" };
+  const check = useMutation({
+    mutationFn: () => call(api.access.check.$post({ json: { access: access(), secrets } })),
+  });
+
+  const save = async () => {
+    setErr("");
+    const res = check.data;
+    const bad = res && [...res.dns, ...res.ports].some((l) => !l.ok);
+    if (mode === "tailscale" && !tsAllowed) {
+      setErr("Tick the box to let Loge add its entries to Tailscale Serve, or pick another way.");
+      return;
+    }
+    if (mode === "domain" && (!res || bad)) {
+      const why = !res ? "The DNS and port check has not run." : "The DNS or port check failed.";
+      if (!confirm(`${why} Caddy may not get certificates. Save anyway?`)) return;
+    }
+    try {
+      await call(api.config.$put({ json: { access: access(), secrets, step: page.next } }));
+      await page.onSaved();
+    } catch (e) {
+      setErr(errText(e));
+    }
+  };
+
+  const names = [
+    { what: "Jellyfin", key: "jellyfin" as const, port: 8096 },
+    ...(requests ? [{ what: "Requests (Seerr)", key: "seerr" as const, port: 5055 }] : []),
+    ...(player ? [{ what: "Loge player", key: "player" as const, port: 8090 }] : []),
+    { what: "This panel", key: "panel" as const, port: 8080 },
+  ];
+  const targets = (
+    <Pairs rows={names.map((n) => ({ key: n.key, name: n.what, value: <code>{`http://${host}:${n.port}`}</code> }))} />
+  );
+
+  return (
+    <>
+      <PageHead title="Access">How you reach Jellyfin and this panel, at home and on the way.</PageHead>
+      <Saved show={page.saved} />
+      <section className="card">
+        <Choice
+          name="mode"
+          value={mode}
+          onChange={(m) => {
+            setMode(m);
+            check.reset();
+          }}
+          options={[
+            {
+              value: "lan",
+              label: (
+                <>
+                  Only at home (LAN)
+                  <Term id="lan" />
+                </>
+              ),
+              hint: "Recommended to start. Devices at home only, http://this-host:port, no certificates.",
+            },
+            {
+              value: "domain",
+              label: "Own domain",
+              hint: (
+                <>
+                  Loge runs Caddy with automatic HTTPS
+                  <Term id="certificates" />. Ports 80 and 443 must be free on this host (a NAS's own web page or
+                  another reverse proxy often has them) and forwarded by your router.
+                </>
+              ),
+            },
+            {
+              value: "proxy",
+              label: (
+                <>
+                  I already have a reverse proxy
+                  <Term id="reverseProxy" />
+                </>
+              ),
+              hint: "Traefik, Caddy, Nginx Proxy Manager, your NAS's own, …",
+            },
+            ...(tsFound
+              ? [
+                  {
+                    value: "tailscale" as const,
+                    label: (
+                      <>
+                        Tailscale
+                        <Term id="tailscale" />
+                      </>
+                    ),
+                    hint: ts.data?.ok
+                      ? `HTTPS on ${ts.data.name}, for the devices in your tailnet`
+                      : "found on this host, but not ready yet (see below)",
+                  },
+                ]
+              : []),
+          ]}
+        />
+        {ts.isPending ? (
+          <p className="muted">
+            <Spinner /> Looking for Tailscale on this host…
+          </p>
+        ) : null}
+        {ts.error ? <Notice kind="error">Tailscale: {errText(ts.error)}</Notice> : null}
+        {ts.data?.found && !ts.data.ok ? (
+          <Notice kind="warn">
+            Tailscale: {ts.data.reason}{" "}
+            <button type="button" onClick={() => ts.refetch()} disabled={ts.isFetching}>
+              Check again
+            </button>
+          </Notice>
+        ) : null}
+        {proxy && (mode === "lan" || mode === "domain") ? (
+          <Notice kind="info">
+            <span id="proxy-found">
+              {proxy.title} already runs on this host (container {proxy.container}). To reach Loge from outside, let it
+              do that: pick "I already have a reverse proxy" and Loge shows what to point it at.
+            </span>{" "}
+            <button
+              type="button"
+              id="use-proxy"
+              onClick={() => {
+                setMode("proxy");
+                check.reset();
+              }}
+            >
+              Use my reverse proxy
+            </button>
+          </Notice>
+        ) : null}
+        {mode === "domain" && taken.length ? (
+          <Notice kind="warn">
+            <span id="ports-taken">
+              {taken.length === 1 ? `Port ${taken[0]?.port} is` : "Ports 80 and 443 are"} already taken on this host, by{" "}
+              {[...new Set(taken.map((t) => `the container ${t.container}`))].join(" and ")}. Loge's Caddy needs both
+              and could not start. Free them first, or pick "I already have a reverse proxy".
+            </span>
+          </Notice>
+        ) : null}
+        {local && (mode === "lan" || mode === "proxy") && front.isSuccess && !front.data.lan ? (
+          <p className="muted" id="host-unknown">
+            You opened this panel on the server itself, and Loge could not find the server's address on your network.
+            Other devices need that address (it looks like 192.168.1.20; your router lists it) in place of "
+            {HOST_PLACEHOLDER}".
+          </p>
+        ) : null}
+        {mode === "lan" ? (
+          <>
+            {targets}
+            <p className="muted" id="lan-away">
+              Away from home (family elsewhere, phones on mobile data) nothing is reachable. For that pick Own domain,
+              or install Tailscale
+              <Term id="tailscale" /> on this host and reload this page. You can change this any time under Settings.
+            </p>
+          </>
+        ) : null}
+        {mode === "proxy" ? (
+          <>
+            <p>Point your proxy at these targets on this host. The download apps stay LAN-only on purpose.</p>
+            {targets}
+            <p>Example (Caddy; nginx and Traefik look alike):</p>
+            <pre className="cmd">
+              {names.map((n) => `${hosts[n.key]}.example.com {\n  reverse_proxy ${host}:${n.port}\n}`).join("\n")}
+            </pre>
+          </>
+        ) : null}
+        {mode === "tailscale" && ts.data?.ok ? (
+          <>
+            <p>
+              Tailscale on this host serves these addresses with HTTPS. Only devices signed in to your tailnet reach
+              them; nothing is published to the internet (no Funnel). The download apps stay LAN-only.
+            </p>
+            <Pairs rows={ts.data.entries.map((e) => ({ key: e.key, name: e.title, value: <code>{e.url}</code> }))} />
+            {ts.data.conflicts.map((c) => (
+              <Notice key={c} kind="error">
+                {c}
+              </Notice>
+            ))}
+            <details className="advanced" open={ts.data.conflicts.length > 0}>
+              <summary>Ports on the tailnet name</summary>
+              <div className="grid2">
+                {(["jellyfin", "seerr", "audiobooks", "panel", ...(player ? (["player"] as const) : [])] as const).map(
+                  (k) => (
+                    <Field
+                      key={k}
+                      label={
+                        {
+                          jellyfin: "Jellyfin",
+                          seerr: "Requests",
+                          audiobooks: "Audiobooks",
+                          panel: "Panel",
+                          player: "Player",
+                        }[k]
+                      }
+                    >
+                      <Text
+                        type="number"
+                        className="short"
+                        value={tsPorts[k] ?? PLAYER_TS_PORT}
+                        onChange={(v) => setTsPorts({ ...tsPorts, [k]: Number(v) })}
+                      />
+                    </Field>
+                  ),
+                )}
+              </div>
+              <div className="actions">
+                <button type="button" onClick={() => ts.refetch()} disabled={ts.isFetching}>
+                  {ts.isFetching ? <Spinner /> : null} Check again
+                </button>
+              </div>
+            </details>
+            <label className="check">
+              <input
+                type="checkbox"
+                id="ts-allow"
+                checked={tsAllowed}
+                onChange={(e) => setTsAllowed(e.target.checked)}
+              />
+              <span>
+                Let Loge add these entries to Tailscale Serve on this host (Apply does it). Your own Serve entries stay;
+                switching to another way later removes Loge's again. Tailscale's certificates are public: the name{" "}
+                <code>{ts.data.name}</code> shows up in certificate logs.
+              </span>
+            </label>
+          </>
+        ) : null}
+        {mode === "domain" ? (
+          <>
+            <div className="grid2">
+              <Field label="Domain" hint="Loge uses one name per service below it.">
+                <Text id="domain" value={domain} onChange={setDomain} placeholder="example.com" />
+              </Field>
+              <Field label="E-mail for certificate notices (optional)">
+                <Text id="email" type="email" value={email} onChange={setEmail} />
+              </Field>
+            </div>
+            <p>Create these DNS records (A/AAAA to your public IP) and forward ports 80 and 443 to this host:</p>
+            <Pairs
+              rows={names.map((n) => ({
+                key: n.key,
+                name: n.what,
+                value: (
+                  <span className="hostname">
+                    <Text
+                      className="short"
+                      label={`Host name for ${n.what}`}
+                      value={hosts[n.key] ?? "play"}
+                      onChange={(v) => setHosts({ ...hosts, [n.key]: v })}
+                    />
+                    <code>.{domain || "example.com"}</code>
+                  </span>
+                ),
+              }))}
+            />
+            <details className="advanced" open={caKind !== "le"}>
+              <summary>Certificate authority</summary>
+              <Choice
+                name="ca"
+                value={caKind}
+                onChange={setCaKind}
+                options={[
+                  { value: "le", label: "Let's Encrypt" },
+                  { value: "staging", label: "Let's Encrypt staging", hint: "for testing; browsers will warn" },
+                  { value: "custom", label: "Other ACME server", hint: "a private CA or a test server" },
+                ]}
+              />
+              {caKind === "custom" ? (
+                <>
+                  <Field label="ACME directory URL">
+                    <Text id="acmeca" value={caUrl} onChange={setCaUrl} />
+                  </Field>
+                  <Field
+                    label="Its root certificate (PEM, optional)"
+                    hint={page.cfg.secrets.acmeRoot ? "Saved. Paste a new one to replace it." : undefined}
+                  >
+                    <textarea id="acmeroot" rows={4} value={root} onChange={(e) => setRoot(e.target.value)} />
+                  </Field>
+                </>
+              ) : null}
+            </details>
+            <div className="actions">
+              <button type="button" id="check" onClick={() => check.mutate()} disabled={check.isPending || !domain}>
+                {check.isPending ? (
+                  <>
+                    <Spinner /> Checking…
+                  </>
+                ) : (
+                  "Check DNS and ports"
+                )}
+              </button>
+            </div>
+            {check.error ? <Notice kind="error">{errText(check.error)}</Notice> : null}
+            {check.data ? (
+              <>
+                <div className="grid2">
+                  <div>
+                    <h3>DNS (public)</h3>
+                    <Checks lines={check.data.dns.map((l) => ({ ok: l.ok, text: `${l.host}: ${l.detail}` }))} />
+                  </div>
+                  <div>
+                    <h3>Ports 80 / 443</h3>
+                    <Checks lines={check.data.ports.map((l) => ({ ok: l.ok, text: `${l.host}: ${l.detail}` }))} />
+                  </div>
+                </div>
+                {check.data.ports.some((l) => !l.ok) && check.data.dns.every((l) => l.ok) ? (
+                  <Notice kind="warn">
+                    Some routers cannot reach their own public address from inside (no NAT loopback). If the forwarding
+                    is set up, try from outside (a phone without Wi-Fi) and save anyway.
+                  </Notice>
+                ) : null}
+              </>
+            ) : null}
+          </>
+        ) : null}
+        {mode === "proxy" ? null : (
+          <details
+            id="remote-sources"
+            className="advanced"
+            open={advanced}
+            onToggle={(e) => setAdvanced(e.currentTarget.open)}
+          >
+            <summary>Advanced: who counts as away from home</summary>
+            <p>
+              Jellyfin plays in full quality at home and adapts to the line for visitors from outside ("Auto" in its
+              apps). Devices that come in through Tailscale Serve count as outside by themselves. If a router or VPN
+              gateway on your LAN hands remote devices on under its own address (a Tailscale subnet router does), list
+              that address here, and everything arriving from it counts as outside too.
+            </p>
+            <Field
+              label="LAN addresses that count as remote"
+              hint="Addresses or networks, separated by commas. Empty: none."
+            >
+              <Text id="remote" value={remote} onChange={setRemote} placeholder="192.168.20.10" />
+            </Field>
+          </details>
+        )}
+      </section>
+      {err ? <Notice kind="error">{err}</Notice> : null}
+      <div className="actions">
+        <button type="button" id="save" className="primary" onClick={save}>
+          {page.saveLabel}
+        </button>
+      </div>
+    </>
+  );
+}

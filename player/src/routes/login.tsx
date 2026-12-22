@@ -1,0 +1,47 @@
+import { createFileRoute, redirect, useRouter } from "@tanstack/react-router";
+import type { Me } from "../../../src/player/contracts.ts";
+import { desktop } from "../../../web/src/lib/edition.ts";
+import { DesktopSignIn } from "../features/auth/desktop-sign-in.tsx";
+import { LoginPage } from "../features/auth/login-page.tsx";
+import { consumeSignedOut, meQueryKey, meQueryOptions, safeRedirect } from "../features/auth/session.ts";
+import { useT } from "../i18n/index.ts";
+import { useDocumentTitle } from "../lib/use-document-title.ts";
+
+interface LoginSearch {
+  redirect?: string;
+}
+
+export const Route = createFileRoute("/login")({
+  validateSearch: (search: Record<string, unknown>): LoginSearch => {
+    const target = safeRedirect(search.redirect);
+    return target ? { redirect: target } : {};
+  },
+  beforeLoad: async ({ context, search }) => {
+    if (consumeSignedOut()) return;
+    let signedIn = false;
+    try {
+      await context.queryClient.fetchQuery(meQueryOptions);
+      signedIn = true;
+    } catch {
+      // Not signed in (or no connection): show the form.
+    }
+    if (signedIn) throw redirect({ href: search.redirect ?? "/", replace: true });
+  },
+  component: LoginRoute,
+});
+
+function LoginRoute() {
+  const { t } = useT();
+  useDocumentTitle(t("login.submit"));
+  const router = useRouter();
+  const { redirect: target } = Route.useSearch();
+  const { queryClient } = Route.useRouteContext();
+
+  const onSuccess = (me: Me) => {
+    queryClient.setQueryData(meQueryKey, me);
+    void router.navigate({ href: target ?? "/", replace: true });
+  };
+
+  if (desktop) return <DesktopSignIn back={target} />;
+  return <LoginPage onSuccess={onSuccess} />;
+}

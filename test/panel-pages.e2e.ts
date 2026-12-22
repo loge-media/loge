@@ -1,0 +1,948 @@
+// The built panel after setup, on a phone and a desktop, with synthetic API answers: layout and the page-level
+// behaviour the wizard suite does not reach.
+import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { serve } from "@hono/node-server";
+import { type Browser, chromium, type Page } from "playwright";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { createApp } from "../src/panel/server.ts";
+
+const at = "2026-01-02T03:04:05Z";
+const service = (id: string, more = {}) => ({
+  id,
+  plugin: "downloads",
+  wanted: true,
+  state: "running",
+  status: "Up 3 days",
+  image: `registry.example/fixture/${id}:1.0`,
+  port: 8096,
+  healthy: true,
+  link: { service: id, title: id },
+  tailnet: null,
+  open: null,
+  adopted: false,
+  ...more,
+});
+const last = (failed = 0) => ({
+  id: "run-0",
+  kind: "apply",
+  at,
+  seconds: 1,
+  changed: 0,
+  failed,
+  results: [{ service: "radarr", step: "health", status: failed ? "failed" : "ok", detail: "x".repeat(120) }],
+});
+const answers = (): Record<string, unknown> => ({
+  "GET /api/state": { admin: true, user: "admin", version: "1.0.0", setupDone: true },
+  "GET /api/config": {
+    config: { mode: "download", content: ["movies"], plugins: ["core", "downloads"], sources: {}, adopt: {} },
+    setupDone: true,
+    secrets: {},
+    touched: [
+      "storage",
+      "access",
+      "hardware",
+      "content",
+      "mode",
+      "plugins",
+      "presets",
+      "sources",
+      "timezone",
+      "locale",
+      "adopt",
+    ],
+    rev: 1,
+  },
+  "PUT /api/config": { valid: true },
+  "GET /api/services": [
+    service("radarr"),
+    ...["a", "b", "c", "d", "e"].map((x) => service(`fixture-${x}`)),
+    service("prowlarr", { state: "exited", status: "Exited (1) 4 minutes ago" }),
+  ],
+  "GET /api/services/radarr/logs": { logs: `line ${"long/".repeat(80)}` },
+  "GET /api/jobs": [
+    {
+      id: "refresh",
+      title: "Refresh catalogs",
+      plugin: "core",
+      everyMinutes: 720,
+      last: { status: "failed", at, detail: `http://fixture.example/${"path/".repeat(20)} answered 503` },
+    },
+  ],
+  "GET /api/apps-login": { user: "admin", password: "fixture" },
+  "GET /api/run": { running: null, id: null, last: last(1) },
+  "GET /api/hardware": { gpus: [], nvidia: {}, options: ["vaapi"], notes: [] },
+  "GET /api/browse": { path: "/srv/media", exists: true, dirs: ["Movies"] },
+  "POST /api/access/tailscale": { found: false, ok: false, entries: [], conflicts: [] },
+  "GET /api/profiles": {
+    list: [],
+    home: true,
+    pinMin: 4,
+    passwordMin: 8,
+    newTitles: true,
+    ownSeerr: false,
+    player: true,
+  },
+  "GET /api/access/front": { taken: [], proxy: null, lan: null },
+  "GET /api/adopt": { found: [], configured: {}, suggested: {}, add: [], changes: [], problems: [] },
+  "POST /api/adopt/check": { found: [], configured: {}, suggested: {}, add: [], changes: [], problems: [] },
+  "GET /api/catalog/indexers": [],
+  "GET /api/update": {
+    current: "1.0.0",
+    image: "registry.example/fixture/loge:1.0.0",
+    inContainer: true,
+    check: { at },
+    plan: null,
+    history: [{ at, kind: "update", from: "0.9.0", to: "1.0.0", status: "failed", detail: "x".repeat(120) }],
+    rollback: { version: "0.9.0", since: at },
+    running: null,
+    swapping: false,
+    checking: false,
+  },
+});
+
+const dir = mkdtempSync(join(tmpdir(), "loge-pages-"));
+let browser: Browser;
+let server: ReturnType<typeof serve>;
+let url = "";
+beforeAll(async () => {
+  const { app } = await createApp(dir);
+  server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("missing test server port");
+  url = `http://127.0.0.1:${address.port}`;
+  browser = await chromium.launch();
+});
+afterAll(async () => {
+  await browser?.close();
+  server?.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+async function open(width: number, api = answers()) {
+  const page = await browser.newPage({ viewport: { width, height: 800 } });
+  page.setDefaultTimeout(8000);
+  const seen: string[] = [];
+  await page.route("**/api/**", (route) => {
+    const key = `${route.request().method()} ${new URL(route.request().url()).pathname}`;
+    seen.push(key);
+    return key in api
+      ? route.fulfill({ json: api[key] })
+      : route.fulfill({ status: 404, json: { error: `no fixture for ${key}` } });
+  });
+  return { page, api, seen };
+}
+const overflow = (page: Page) =>
+  page.evaluate<number>("document.documentElement.scrollWidth - document.documentElement.clientWidth");
+
+const PAGES = "services sources start storage access hardware language profiles adopt apply test updates".split(" ");
+
+it.concurrent.each([320, 390, 1280])(
+  "shows every page with one heading and no sideways scrolling at %i px",
+  async (width) => {
+    const { page } = await open(width);
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    // the CSP allows no inline styles and no data: URLs; a violation only shows up here
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    for (const path of PAGES) {
+      await page.goto(`${url}/${path}`);
+      await page.locator("h1").waitFor();
+      await page.waitForLoadState("networkidle");
+      expect(await page.locator("h1").count(), path).toBe(1);
+      expect(await overflow(page), path).toBe(0);
+      if (path !== "services" && path !== "updates" && path !== "sources") {
+        // the settings tab of this page is on screen, also when the tabs are wider than the phone
+        const tab = await page.locator(".tabs a.on").boundingBox();
+        expect(tab && tab.x >= 0 && tab.x + tab.width <= width, path).toBe(true);
+      }
+    }
+    expect(errors).toEqual([]);
+    await page.close();
+  },
+);
+
+it("opens a service's log under its own row and keeps the navigation on screen", async () => {
+  const { page } = await open(390);
+  await page.goto(`${url}/services`);
+  await page.locator("#svc-radarr .logs-btn").click();
+  await page.locator("#svc-radarr + .logs #logtext").waitFor();
+  expect(await overflow(page)).toBe(0);
+  await page.getByText("Exited (1) 4 minutes ago").waitFor();
+  await page.evaluate("scrollTo(0, 600)");
+  const nav = await page.locator("#main-nav").boundingBox();
+  expect(nav && nav.y >= 0 && nav.y < 20).toBe(true);
+  await page.locator("#svc-radarr .logs-btn").click();
+  expect(await page.locator(".logs").count()).toBe(0);
+  await page.close();
+});
+
+it("centres the folder picker, and leads from a saved page to Apply", async () => {
+  const { page } = await open(1280);
+  await page.goto(`${url}/storage`);
+  await page.locator("#browse").click();
+  const box = await page.locator("dialog.picker").boundingBox();
+  if (!box) throw new Error("no folder picker");
+  expect(Math.abs(box.x + box.width / 2 - 640)).toBeLessThan(12);
+  expect(box.y).toBeGreaterThan(40);
+  await page.goto(`${url}/start`);
+  await page.locator("#save").click();
+  await page.locator("#to-apply").click();
+  await page.waitForURL("**/apply");
+  await page.close();
+});
+
+it("asks before a rollback", async () => {
+  const { page, seen } = await open(1280);
+  await page.goto(`${url}/updates`);
+  let asked = "";
+  page.once("dialog", (d) => {
+    asked = d.message();
+    void d.dismiss();
+  });
+  await page.locator("#rollback").click();
+  expect(asked).toMatch(/0\.9\.0/);
+  expect(seen).not.toContain("POST /api/update/rollback");
+  await page.close();
+});
+
+it("downloads a backup with the password, and says what is missing or wrong", async () => {
+  const { page } = await open(390);
+  let right = false;
+  await page.route("**/api/backup", (route) =>
+    right
+      ? route.fulfill({
+          contentType: "application/gzip",
+          headers: {
+            "content-disposition": 'attachment; filename="loge-fixture.json.gz"',
+            "x-loge-backup-notes": encodeURIComponent(JSON.stringify({ outside: ["/srv/fixture.key"], skipped: [] })),
+          },
+          body: "fixture",
+        })
+      : route.fulfill({ status: 403, json: { error: "wrong password" } }),
+  );
+  await page.goto(`${url}/updates`);
+  await page.getByLabel("Your Loge password").fill("fixture");
+  await page.locator("#backup-download").click();
+  await page.getByText("wrong password").waitFor();
+  right = true;
+  const file = page.waitForEvent("download");
+  await page.locator("#backup-download").click();
+  expect((await file).suggestedFilename()).toBe("loge-fixture.json.gz");
+  await page.getByText(/\/srv\/fixture\.key is outside/).waitFor();
+  expect(await page.locator("#backup-password").inputValue()).toBe("");
+  expect(await overflow(page)).toBeLessThanOrEqual(0);
+  await page.close();
+});
+
+it("finds a run again after its connection dropped", async () => {
+  const { page, api, seen } = await open(1280);
+  api["GET /api/run"] = { running: "apply", id: "run-1", last: null };
+  // the stream ends without the final "done"
+  await page.route("**/api/run/events", (route) => {
+    seen.push("stream");
+    return route.fulfill({ contentType: "text/event-stream", body: "event: log\ndata: working\n\n" });
+  });
+  await page.goto(`${url}/apply`);
+  await page.getByText(/Reconnecting/).waitFor();
+  expect(await page.locator("#run").count()).toBe(0);
+  // still running: it follows the stream again
+  await expect.poll(() => seen.filter((x) => x === "stream").length, { timeout: 8000 }).toBeGreaterThan(1);
+  api["GET /api/run"] = { running: null, id: null, last: { ...last(), id: "run-1" } };
+  await page.getByText("All green").waitFor();
+  expect(await page.locator("#run").textContent()).toBe("Run again");
+  await page.close();
+});
+
+/** A run page whose event stream always breaks off, attached to a running `kind` with `before` as the last result. */
+async function dropped(path: string, kind: string, before: unknown, setupDone = true) {
+  const opened = await open(390);
+  const { page, api } = opened;
+  const config = api["GET /api/config"] as Record<string, unknown>;
+  api["GET /api/config"] = { ...config, setupDone, step: "/test" };
+  api["GET /api/run"] = { running: kind, id: "run-1", last: before };
+  await page.route("**/api/run/events", (route) =>
+    route.fulfill({ contentType: "text/event-stream", body: "event: log\ndata: working\n\n" }),
+  );
+  await page.goto(`${url}${path}`);
+  await page.getByText(/Reconnecting/).waitFor();
+  return opened;
+}
+
+it("does not take another run's success for the final test", async () => {
+  const { page, api } = await dropped("/test", "test", null, false);
+  // the test was cut off, and another tab's Apply ended well in the meantime
+  api["GET /api/run"] = { running: null, id: null, last: { ...last(), id: "run-2" } };
+  await page.getByText(/did not finish/).waitFor();
+  expect(await page.locator("#next").count()).toBe(0);
+  expect(await page.getByText("All green").count()).toBe(0);
+  await page.close();
+});
+
+it("does not follow another run to its end as the final test", async () => {
+  const { page, api } = await dropped("/test", "test", null, false);
+  const done = { ...last(), id: "run-2" };
+  await page.unroute("**/api/run/events");
+  await page.route("**/api/run/events", (route) =>
+    route.fulfill({ contentType: "text/event-stream", body: `event: done\ndata: ${JSON.stringify(done)}\n\n` }),
+  );
+  api["GET /api/run"] = { running: "apply", id: "run-1", last: null };
+  await page.getByText(/did not finish/).waitFor();
+  expect(await page.locator("#next").count()).toBe(0);
+  await page.close();
+});
+
+it("does not show the previous result for a run that a restart cut off", async () => {
+  const { page, api } = await dropped("/apply", "apply", last());
+  api["GET /api/run"] = { running: null, id: null, last: last() };
+  await page.getByText(/did not finish/).waitFor();
+  expect(await page.getByText("All green").count()).toBe(0);
+  expect(await page.locator("#run").count()).toBe(1);
+  await page.close();
+});
+
+it("does not take another Apply's success for this one", async () => {
+  const { page, api } = await dropped("/apply", "apply", last());
+  api["GET /api/run"] = { running: null, id: null, last: { ...last(), id: "run-2" } };
+  await page.getByText(/did not finish/).waitFor();
+  expect(await page.getByText("All green").count()).toBe(0);
+  await page.close();
+});
+
+it("offers neither a start nor Finish before it knows the last run, and no Finish while one runs", async () => {
+  const { page, api } = await open(1280);
+  const config = api["GET /api/config"] as Record<string, unknown>;
+  api["GET /api/config"] = { ...config, setupDone: false, step: "/test" };
+  api["POST /api/test"] = { started: true, id: "run-1" };
+  let answer = () => {};
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  let asked = 0;
+  await page.route("**/api/run", async (route) => {
+    asked += 1;
+    await answered;
+    await route.fulfill({ json: { running: null, id: null, last: { ...last(), kind: "test" } } });
+  });
+  // a stream that stays open: the run is still going
+  await page.route("**/api/run/events", () => {});
+  await page.goto(`${url}/test`);
+  await expect.poll(() => asked).toBeGreaterThan(0);
+  expect(await page.locator("#run, #next").count()).toBe(0);
+  answer();
+  await page.locator("#next").waitFor();
+  await page.locator("#run").click();
+  await page.getByText("Working…").waitFor();
+  expect(await page.locator("#next").count()).toBe(0);
+  await page.close();
+});
+
+it("goes to the sign-in when the session ended during a run", async () => {
+  const { page, api } = await dropped("/apply", "apply", null);
+  api["GET /api/state"] = { admin: true, user: null, version: "1.0.0" };
+  await page.route("**/api/run", (route) => route.fulfill({ status: 401, json: { error: "login required" } }));
+  await page.waitForURL("**/login");
+  await expect.poll(() => page.title()).toBe("Sign in · Loge");
+  await page.close();
+});
+
+it("names passed and failed checks, and shows the settings tab once the final test passes", async () => {
+  const { page, api } = await dropped("/test", "test", null, false);
+  const config = api["GET /api/config"] as Record<string, unknown>;
+  api["GET /api/config"] = { ...config, setupDone: true };
+  const checks = [
+    { name: "one", ok: true, detail: "fine" },
+    { name: "two", ok: false, detail: "broken" },
+  ];
+  api["GET /api/run"] = { running: null, id: null, last: { ...last(), id: "run-1", kind: "test", checks } };
+  const items = page.locator("#group-checks li");
+  await items.first().waitFor();
+  expect(await items.allTextContents()).toEqual(["Passed: one: fine", "Failed: two: broken"]);
+  const tab = page.locator(".tabs a.on");
+  await tab.waitFor();
+  const box = await tab.boundingBox();
+  expect(box && box.x >= 0 && box.x + box.width <= 390).toBe(true);
+  await page.close();
+});
+
+it("explains a word by click, touch and keyboard, inside the screen, without ticking the option it is in", async () => {
+  const { page } = await open(320);
+  const errors: string[] = [];
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  await page.goto(`${url}/access`);
+  const proxy = page.locator('input[name="mode"][value="proxy"]');
+  const btn = page.getByRole("button", { name: "What is “Reverse proxy”?" });
+  const pop = page.locator(".term-pop");
+  await btn.click();
+  await pop.waitFor();
+  expect(await btn.getAttribute("aria-expanded")).toBe("true");
+  expect(await pop.textContent()).toMatch(/^Reverse proxy.*Traefik/);
+  expect(await proxy.isChecked()).toBe(false);
+  const box = await pop.boundingBox();
+  expect(box && box.x >= 0 && box.x + box.width <= 320).toBe(true);
+  expect(await overflow(page)).toBe(0);
+  // the note is read out
+  expect(await page.getByRole("status").filter({ hasText: "Reverse proxy:" }).count()).toBe(1);
+  // Escape closes it and leaves the focus on its button
+  await page.keyboard.press("Escape");
+  await pop.waitFor({ state: "detached" });
+  expect(await page.evaluate<string>("document.activeElement?.getAttribute('aria-label') ?? ''")).toBe(
+    "What is “Reverse proxy”?",
+  );
+  // Enter opens it again, pressing elsewhere closes it
+  await page.keyboard.press("Enter");
+  await pop.waitFor();
+  await page.locator("h1").click();
+  await pop.waitFor({ state: "detached" });
+  // a finger: tap opens, a second tap closes
+  await btn.dispatchEvent("click");
+  await pop.waitFor();
+  await btn.dispatchEvent("click");
+  await pop.waitFor({ state: "detached" });
+  expect(await proxy.isChecked()).toBe(false);
+  expect(errors).toEqual([]);
+  await page.close();
+});
+
+it("opens a word's note when the mouse rests on it, and closes it when the mouse leaves", async () => {
+  const { page } = await open(1280);
+  await page.goto(`${url}/access`);
+  await page.getByRole("button", { name: "What is “Home network (LAN)”?" }).hover();
+  await page.locator(".term-pop").waitFor();
+  await page.locator("h1").hover();
+  await page.locator(".term-pop").waitFor({ state: "detached" });
+  await page.close();
+});
+
+it("says so when the scan for existing containers fails, and goes on once a scan finds nothing", async () => {
+  const { page, api } = await open(390);
+  const config = api["GET /api/config"] as { config: Record<string, unknown> };
+  api["GET /api/config"] = { ...config, setupDone: false, step: "/adopt" };
+  let failing = true;
+  await page.route("**/api/adopt", (route) =>
+    failing
+      ? route.fulfill({ status: 500, json: { error: "connect EACCES /var/run/docker.sock" } })
+      : route.fulfill({ json: api["GET /api/adopt"] }),
+  );
+  await page.goto(`${url}/adopt`);
+  await page.locator("#scan-failed").waitFor();
+  expect(await page.locator("#scan-failed").textContent()).toMatch(/could not look.*EACCES/);
+  // a failed scan is no empty one: the step stays, and nothing moves on by itself
+  expect(await page.locator('ol[aria-label="Setup steps"] li').allTextContents()).toContain("Existing stack");
+  await page.locator("#without-scan").waitFor();
+  expect(page.url()).toMatch(/\/adopt$/);
+  failing = false;
+  await page.locator("#look-again").click();
+  await page.waitForURL("**/install");
+  expect(await page.locator('ol[aria-label="Setup steps"] li').allTextContents()).not.toContain("Existing stack");
+  await page.close();
+});
+
+it("starts one run for a double click, and follows a run another tab started", async () => {
+  const { page, api, seen } = await open(1280);
+  api["POST /api/apply"] = { started: true, id: "run-9" };
+  // a stream that stays open: the run goes on
+  await page.route("**/api/run/events", () => {});
+  await page.goto(`${url}/apply`);
+  await page.locator("#run").dblclick();
+  await page.getByText("Working…").waitFor();
+  expect(seen.filter((x) => x === "POST /api/apply").length).toBe(1);
+  await page.close();
+
+  const other = await open(1280);
+  other.api["GET /api/run"] = { running: null, id: null, last: null };
+  await other.page.route("**/api/run/events", () => {});
+  await other.page.route("**/api/apply", (route) =>
+    route.fulfill({ status: 409, json: { error: "a apply run is in progress" } }),
+  );
+  await other.page.goto(`${url}/apply`);
+  await other.page.locator("#run").waitFor();
+  other.api["GET /api/run"] = { running: "apply", id: "run-8", last: null };
+  await other.page.locator("#run").click();
+  await other.page.getByText("Working…").waitFor();
+  expect(await other.page.getByText(/in progress/).count()).toBe(0);
+  await other.page.close();
+});
+
+it("applies the sources on their own page in the wizard, on a phone, with every way on screen", async () => {
+  const { page, api, seen } = await open(320);
+  const config = api["GET /api/config"] as { config: Record<string, unknown> };
+  api["GET /api/config"] = { ...config, setupDone: false, step: "/apply" };
+  api["POST /api/apply/auto"] = { started: false, running: null, id: "run-0", last: last(1) };
+  await page.goto(`${url}/apply`);
+  await page.waitForURL("**/sources");
+  await page.locator("#run-failed").waitFor();
+  expect(await overflow(page)).toBe(0);
+  for (const id of ["#back", "#run"]) {
+    const box = await page.locator(id).boundingBox();
+    expect(box && box.x >= 0 && box.x + box.width <= 320, id).toBe(true);
+  }
+  expect(await page.locator("#run").textContent()).toBe("Try again");
+  // the result for these settings: no second run
+  expect(seen.filter((x) => x === "POST /api/apply").length).toBe(0);
+  await page.locator("#back").click();
+  await page.locator("#save").waitFor();
+  await page.close();
+});
+
+it("says that torrents upload, wherever Loge would download without a debrid account", async () => {
+  const { page } = await open(320);
+  await page.goto(`${url}/sources`);
+  await page.locator('input[name="hasdebrid"][value="no"]').check();
+  await page
+    .locator("#torrentupload")
+    .getByText(/others can see your IP address/)
+    .waitFor();
+  expect(await overflow(page)).toBe(0);
+  await page.locator('input[name="hasdebrid"][value="new"]').check();
+  expect(await page.locator("#torrentupload").count()).toBe(0);
+  await page.close();
+});
+
+it("leads to a debrid account step by step, on a phone too", async () => {
+  const { page, api, seen } = await open(320);
+  const config = api["GET /api/config"] as { config: Record<string, unknown> };
+  api["GET /api/config"] = {
+    ...config,
+    config: { mode: "streaming", content: ["movies"], plugins: ["core", "streaming"], sources: {}, adopt: {} },
+    setupDone: false,
+    step: "/sources",
+  };
+  api["GET /api/catalog/addons"] = {
+    addons: [
+      { id: "fixture", name: "Fixture stream", description: "", services: ["one"], types: ["debrid"], options: [] },
+    ],
+    debrid: [
+      {
+        id: "one",
+        name: "Service one",
+        signUpUrl: "https://one.example/",
+        keyUrl: "https://one.example/key",
+        tested: true,
+      },
+      { id: "two", name: "Service two", signUpUrl: null, keyUrl: null, tested: false },
+    ],
+  };
+  api["POST /api/sources/debrid"] = { ok: true, detail: "Accepted" };
+  await page.goto(`${url}/sources`);
+  // what it costs is said before anything links to a sign-up
+  await page.getByText(/costs a few euros a month/).waitFor();
+  expect(await page.locator("#save").isDisabled()).toBe(true);
+  await page.locator('input[name="hasdebrid"][value="new"]').check();
+  await page.locator("#debrid").selectOption("one");
+  await page.getByText(/free plan is not enough/).waitFor();
+  expect(await overflow(page)).toBe(0);
+  // a service without known pages: the steps stay, without buttons that lead nowhere
+  await page.locator("#debrid").selectOption("two");
+  expect(await page.locator("#debridsteps > li").count()).toBe(4);
+  expect(await page.locator("#debridsteps a").count()).toBe(0);
+  await page.locator("#debrid").selectOption("one");
+  await page.locator("#debridkey").fill("fixture-key");
+  // a key never goes to another service than the one it was typed for
+  await page.locator("#debrid").selectOption("two");
+  expect(await page.locator("#debridkey").inputValue()).toBe("");
+  await page.locator("#debrid").selectOption("one");
+  await page.locator("#debridkey").fill("fixture-key");
+  // but it and the service survive a change of mind about the first answer
+  await page.locator('input[name="hasdebrid"][value="yes"]').check();
+  expect(await page.locator("#debridkey").inputValue()).toBe("fixture-key");
+  await page.locator('input[name="hasdebrid"][value="new"]').check();
+  await page.locator("#save").click();
+  await page.locator("#keyverdict").getByText("Accepted").waitFor();
+  expect(seen.filter((x) => x === "PUT /api/config").length).toBe(0);
+  await page.locator("#save").click();
+  await expect.poll(() => seen.filter((x) => x === "PUT /api/config").length).toBe(1);
+  await page.close();
+});
+
+const found = (name: string) => ({
+  name,
+  kind: "jellyfin",
+  title: "Jellyfin",
+  image: "jellyfin/jellyfin:10",
+  state: "running",
+  networks: ["bridge"],
+  ports: [],
+  mounts: [],
+  adoptable: true,
+  key: { ok: true, detail: "readable" },
+  route: { onLoge: false, canConnect: true, hostPort: 8096, port: 8096 },
+});
+
+it("does not open a later step when Existing stack drops out of the steps", async () => {
+  const { page, api } = await open(1280);
+  const config = api["GET /api/config"] as { config: Record<string, unknown> };
+  api["GET /api/config"] = { ...config, setupDone: false, step: "/install" };
+  let answer = () => {};
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/api/adopt", async (route) => {
+    await answered;
+    await route.fulfill({ json: api["GET /api/adopt"] });
+  });
+  await page.goto(`${url}/install`);
+  await page.locator('ol[aria-label="Setup steps"] li', { hasText: "Existing stack" }).waitFor();
+  answer();
+  await page.locator('ol[aria-label="Setup steps"] li', { hasText: "Existing stack" }).waitFor({ state: "detached" });
+  // Install is where the user is; Sources is still ahead
+  expect(await page.locator('ol[aria-label="Setup steps"] li', { hasText: "Sources" }).locator("a").count()).toBe(0);
+  expect(await page.locator('ol[aria-label="Setup steps"] li', { hasText: "Language" }).locator("a").count()).toBe(1);
+  await page.close();
+});
+
+it("keeps Loge's own services when the user chose them over containers it found", async () => {
+  const { page, api } = await open(1280);
+  const config = api["GET /api/config"] as { config: Record<string, unknown> };
+  api["GET /api/config"] = { ...config, setupDone: false, step: "/adopt" };
+  const report = {
+    found: [found("my-jellyfin")],
+    configured: {},
+    suggested: { jellyfin: { container: "my-jellyfin", connect: true } },
+    add: [],
+    changes: [],
+    problems: [],
+  };
+  api["GET /api/adopt"] = report;
+  api["POST /api/adopt/check"] = report;
+  await page.goto(`${url}/adopt`);
+  // "adopt" is among the sections the user saved: an empty choice is a choice
+  expect(await page.locator("#adopt-jellyfin").inputValue()).toBe("");
+  const untouched = api["GET /api/config"] as { touched: string[] };
+  api["GET /api/config"] = { ...untouched, touched: untouched.touched.filter((x) => x !== "adopt") };
+  await page.reload();
+  await expect.poll(() => page.locator("#adopt-jellyfin").inputValue()).toBe("my-jellyfin");
+  await page.close();
+});
+
+it("goes to Install first when stream only switches to downloads in the wizard", async () => {
+  const { page, api } = await open(390);
+  const config = api["GET /api/config"] as { config: Record<string, unknown> };
+  api["GET /api/config"] = {
+    ...config,
+    config: { mode: "streaming", content: ["movies"], plugins: ["core", "streaming"], sources: {}, adopt: {} },
+    setupDone: false,
+    step: "/sources",
+  };
+  api["GET /api/catalog/addons"] = { addons: [], debrid: [{ id: "fixture", name: "Fixture provider" }] };
+  await page.goto(`${url}/sources`);
+  page.once("dialog", (d) => void d.accept());
+  await page.locator("#downloadsonly").click();
+  await page.waitForURL("**/install");
+  await page.close();
+});
+
+it("tells how to watch on a TV, with the server's LAN address instead of the browser's 127.0.0.1", async () => {
+  const { page, api } = await open(390);
+  const config = api["GET /api/config"] as { config: Record<string, unknown> };
+  api["GET /api/config"] = {
+    ...config,
+    config: { ...config.config, storage: { media: "/srv/media", downloads: "/srv/media/downloads" } },
+  };
+  api["GET /api/services"] = [service("jellyfin", { plugin: "core" })];
+  api["GET /api/access/front"] = { taken: [], proxy: null, lan: "192.168.1.20" };
+  await page.goto(`${url}/services`);
+  await page.locator("#watch-on-tv").waitFor();
+  expect(await page.locator("#tv-address").textContent()).toBe("http://192.168.1.20:8096");
+  expect(await page.locator("#watch-on-tv").textContent()).toMatch(/Jellyfin app.*app store/s);
+  expect(await page.locator("#watch-on-tv").textContent()).toMatch(/Sign in as admin/);
+  // the login for apps is an administrator's: said where it is shown
+  expect(await page.locator("#apps-login-admin").textContent()).toMatch(/administrator/);
+  expect(await overflow(page)).toBe(0);
+
+  // the address is not known: never 127.0.0.1, and a sentence on where to find it
+  api["GET /api/access/front"] = { taken: [], proxy: null, lan: null };
+  await page.reload();
+  await page.locator("#tv-address-unknown").waitFor();
+  expect(await page.locator("#tv-address").textContent()).not.toMatch(/127\.0\.0\.1|localhost/);
+
+  // with the user's own Jellyfin: their own login, not Loge's
+  api["GET /api/config"] = {
+    ...config,
+    config: {
+      ...config.config,
+      storage: { media: "/srv/media", downloads: "/srv/media/downloads" },
+      adopt: { jellyfin: { container: "mine", connect: true } },
+    },
+  };
+  // (a container of Loge's own that is still around is not the one to point at)
+  api["GET /api/services"] = [
+    service("jellyfin", { plugin: "core", wanted: false, state: "exited" }),
+    service("jellyfin", { plugin: "adopted", adopted: true, port: 18096 }),
+  ];
+  await page.reload();
+  await page.locator("#watch-on-tv").waitFor();
+  expect(await page.locator("#watch-on-tv").textContent()).toMatch(/a user of your own Jellyfin/);
+  expect(await page.locator("#tv-address").textContent()).toMatch(/:18096$/);
+  // Loge found no port their Jellyfin is published on: no made-up 8096
+  api["GET /api/services"] = [service("jellyfin", { plugin: "adopted", adopted: true, port: null })];
+  await page.reload();
+  await page.locator("#tv-address-own").waitFor();
+  expect(await page.locator("#watch-on-tv").textContent()).not.toMatch(/8096/);
+  expect(await page.locator("#tv-address-unknown").count()).toBe(0);
+
+  // audiobooks only: nothing for a TV
+  api["GET /api/config"] = {
+    ...config,
+    config: { ...config.config, content: [], storage: { media: "/srv/media", downloads: "/srv/media/downloads" } },
+  };
+  await page.reload();
+  await page.locator("#apps-login-admin").waitFor();
+  expect(await page.locator("#watch-on-tv").count()).toBe(0);
+  await page.close();
+});
+
+it("shows how to watch once the final test passed, and not before", async () => {
+  const { page, api } = await open(1280);
+  const config = api["GET /api/config"] as { config: Record<string, unknown> };
+  api["GET /api/config"] = {
+    ...config,
+    config: { ...config.config, storage: { media: "/srv/media", downloads: "/srv/media/downloads" } },
+  };
+  api["GET /api/services"] = [service("jellyfin", { plugin: "core" })];
+  api["GET /api/run"] = { running: null, id: null, last: { ...last(1), kind: "test" } };
+  await page.goto(`${url}/test`);
+  await page.locator("#run").waitFor();
+  expect(await page.locator("#watch-on-tv").count()).toBe(0);
+  api["GET /api/run"] = { running: null, id: null, last: { ...last(), kind: "test" } };
+  await page.reload();
+  await page.locator("#watch-on-tv").waitFor();
+  await page.close();
+});
+
+it("lets the wizard finish when only streaming fails, and not when anything else does", async () => {
+  const { page, api, seen } = await open(390);
+  const config = api["GET /api/config"] as Record<string, unknown>;
+  api["GET /api/config"] = { ...config, setupDone: false, step: "/test" };
+  api["POST /api/finish"] = { ok: true };
+  const stream = { name: "probe title plays", ok: false, detail: "Fixture Film: no streams", optional: true };
+  const result = (failed: number, checks: unknown[]) => ({
+    running: null,
+    id: null,
+    last: { ...last(), kind: "test", failed, checks },
+  });
+  // a required check failed as well
+  api["GET /api/run"] = result(2, [stream, { name: "services healthy", ok: false, detail: "8 services" }]);
+  await page.goto(`${url}/test`);
+  await page.locator("#run").waitFor();
+  expect(await page.locator("#without, #next").count()).toBe(0);
+  // a step of the run failed as well: the checks alone do not show it
+  api["GET /api/run"] = result(2, [stream]);
+  await page.reload();
+  await page.locator("#run").waitFor();
+  expect(await page.locator("#without, #next").count()).toBe(0);
+
+  api["GET /api/run"] = result(1, [{ name: "services healthy", ok: true, detail: "9 services" }, stream]);
+  await page.reload();
+  await page.locator("#without-note").waitFor();
+  expect(await page.locator("#next").count()).toBe(0);
+  expect(await overflow(page)).toBeLessThanOrEqual(0);
+  await page.locator("#without").click();
+  await page.waitForURL("**/services");
+  expect(seen).toContain("POST /api/finish");
+  await page.close();
+});
+
+it("does not take the country from another language of the browser", async () => {
+  const { page, api } = await open(390);
+  const config = api["GET /api/config"] as Record<string, unknown>;
+  api["GET /api/config"] = { ...config, setupDone: false, step: "/language", touched: [] };
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "language", { get: () => "de" });
+    Object.defineProperty(navigator, "languages", { get: () => ["de", "en-US"] });
+  });
+  await page.goto(`${url}/language`);
+  await expect.poll(() => page.getByLabel(/country/i).inputValue()).toBe("DE");
+  await page.close();
+});
+
+it("goes on without hardware transcoding when the detection fails", async () => {
+  const { page, api } = await open(390);
+  const config = api["GET /api/config"] as Record<string, unknown>;
+  api["GET /api/config"] = { ...config, setupDone: false, step: "/hardware" };
+  await page.route("**/api/hardware", (route) => route.fulfill({ status: 500, json: { error: "fixture failure" } }));
+  let saved: { hardware?: unknown } = {};
+  await page.route("**/api/config", (route) => {
+    if (route.request().method() !== "PUT") return route.fallback();
+    saved = route.request().postDataJSON();
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.goto(`${url}/hardware`);
+  await page.locator("#hw-failed").waitFor({ timeout: 20_000 });
+  await page.locator("#save").click();
+  await expect.poll(() => saved.hardware).toEqual({ transcode: "none" });
+  await page.close();
+});
+
+it("names a run's steps in words", async () => {
+  const { page, api } = await open(1280);
+  api["GET /api/run"] = {
+    running: null,
+    id: null,
+    last: {
+      ...last(1),
+      results: [
+        { service: "radarr", step: "health", status: "failed", detail: "timeout waiting for radarr health (refused)" },
+        { service: "jellyfin", step: "container", status: "done", detail: "created" },
+      ],
+    },
+  };
+  await page.goto(`${url}/apply`);
+  const rows = page.locator(".steps-done tr");
+  // the groups without a failure are folded: their rows are on the page, not on screen
+  await rows.first().waitFor({ state: "attached" });
+  const text = (await rows.allTextContents()).join("\n");
+  expect(text).toMatch(/radarr\s*starts and answers\s*failed\s*did not answer in time \(refused\)/);
+  expect(text).toMatch(/jellyfin\s*container\s*changed\s*created/);
+  expect(text).not.toMatch(/health/);
+  await page.close();
+});
+
+it("points to a reverse proxy that already runs here, and says when ports 80 and 443 are taken", async () => {
+  const { page, api } = await open(390);
+  api["GET /api/access/front"] = {
+    taken: [
+      { port: 80, container: "edge" },
+      { port: 443, container: "edge" },
+    ],
+    proxy: { container: "edge", title: "Traefik" },
+    lan: "192.168.1.20",
+  };
+  await page.goto(`${url}/access`);
+  await page.locator("#proxy-found").waitFor();
+  expect(await page.locator("#proxy-found").textContent()).toMatch(/Traefik already runs on this host/);
+  // at home: the address a TV can use, not the browser's own
+  expect(await page.locator(".pairs").first().textContent()).toMatch(/http:\/\/192\.168\.1\.20:8096/);
+  expect(await page.locator("#ports-taken").count()).toBe(0);
+  await page.locator('input[name="mode"][value="domain"]').check();
+  expect(await page.locator("#ports-taken").textContent()).toMatch(
+    /Ports 80 and 443 are already taken on this host, by the container edge/,
+  );
+  expect(await overflow(page)).toBe(0);
+  await page.locator("#use-proxy").click();
+  expect(await page.locator('input[name="mode"][value="proxy"]').isChecked()).toBe(true);
+  expect(await page.locator("#proxy-found").count()).toBe(0);
+  expect(await page.locator("pre.cmd").textContent()).toMatch(/reverse_proxy 192\.168\.1\.20:8096/);
+  await page.close();
+});
+
+it("says when a folder with files belongs to someone else, and offers to run as its owner", async () => {
+  const { page, api } = await open(390);
+  const note = "/srv/media/Movies already has files and belongs to 1026:100. Loge leaves its owner as it is.";
+  api["POST /api/storage/test"] = {
+    ok: true,
+    lines: [{ ok: true, text: "folders /srv/media/Movies" }],
+    hardlinks: true,
+    warning: null,
+    owner: { text: note, uidgid: "1026:100" },
+  };
+  await page.goto(`${url}/storage`);
+  await page.locator("#save").click();
+  await page.locator("#foreign-owner").waitFor();
+  expect(await page.locator("#foreign-owner").textContent()).toBe(note);
+  expect(await overflow(page)).toBe(0);
+  await page.locator("#use-owner").click();
+  expect(await page.locator("#uid").inputValue()).toBe("1026");
+  expect(await page.locator("#gid").inputValue()).toBe("100");
+  // other values than the tested ones: test again before going on, and the offer is taken
+  expect(await page.locator("#save").textContent()).toBe("Test");
+  expect(await page.locator("#use-owner").count()).toBe(0);
+
+  // an owner Loge would not run as (root, several, unreadable): the note, without the offer
+  api["POST /api/storage/test"] = { ...(api["POST /api/storage/test"] as object), owner: { text: note, uidgid: null } };
+  await page.locator("#uid").fill("1000", { force: true });
+  await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith("/api/storage/test")),
+    page.locator("#save").click(),
+  ]);
+  await page.getByRole("button", { name: "Testing…" }).waitFor({ state: "detached" });
+  await page.locator("#foreign-owner").waitFor();
+  expect(await page.locator("#use-owner").count()).toBe(0);
+  // another folder: what the test said about the old one is gone
+  await page.locator("#media").fill("/srv/other");
+  expect(await page.locator("#foreign-owner").count()).toBe(0);
+  await page.close();
+});
+
+it("shows a pasted Jellyfin key as saved, and a port one of Loge's services needs as taken", async () => {
+  const { page, api, seen } = await open(1280);
+  const clash =
+    "Port 5055 on this host is taken by the container wiki. Loge's own Seerr needs that port, so Install would stop there.";
+  const report = {
+    found: [{ ...found("my-jellyfin"), key: { ok: false, detail: "saved in Loge (you pasted it)", saved: true } }],
+    configured: { jellyfin: { container: "my-jellyfin", connect: true } },
+    suggested: {},
+    adopt: { jellyfin: { container: "my-jellyfin", connect: true } },
+    add: [],
+    changes: [],
+    problems: [clash],
+    clashes: [{ port: 5055, container: "wiki", service: "seerr" }],
+  };
+  api["GET /api/adopt"] = report;
+  api["POST /api/adopt/check"] = report;
+  await page.goto(`${url}/adopt`);
+  await page.locator("#jellyfin-key-saved").waitFor();
+  expect(await page.locator("#jellyfin-key-saved").textContent()).toMatch(/^Saved\./);
+  await page.getByText(clash).waitFor();
+
+  // "Look again" asks about the choice on screen too, not only about what is saved
+  const before = seen.filter((k) => k === "POST /api/adopt/check").length;
+  await page.getByRole("button", { name: "Look again" }).first().click();
+  await expect.poll(() => seen.filter((k) => k === "POST /api/adopt/check").length).toBeGreaterThan(before);
+  // a key typed and saved leaves the field: it is stored
+  await page.locator("#jellyfin-key").fill("fixture-key");
+  await page.locator("#save").click();
+  await expect.poll(() => page.locator("#jellyfin-key").inputValue()).toBe("");
+  await page.close();
+});
+
+it("keeps the household's profiles: adds people, sets a PIN and signs a TV in", async () => {
+  const api = answers();
+  const config = api["GET /api/config"] as { config: Record<string, unknown> };
+  config.config.profiles = [{ id: "miamiamia", name: "Mia", newTitles: "ask" }];
+  const status = api["GET /api/profiles"] as { list: unknown[] };
+  status.list = [{ id: "miamiamia", state: "ready", lock: "open" }];
+  api["POST /api/profiles/miamiamia/password"] = { lock: "pin", told: true };
+  api["POST /api/profiles/miamiamia/tv"] = { ok: true };
+  const { page } = await open(390, api);
+  const sent: Record<string, unknown> = {};
+  page.on("request", (r) => {
+    if (r.method() !== "GET") sent[new URL(r.url()).pathname] = r.postDataJSON();
+  });
+  await page.goto(`${url}/profiles`);
+  const mia = page.locator('[data-profile="Mia"]');
+  await mia.getByText("No PIN", { exact: true }).waitFor();
+
+  await mia.getByRole("button", { name: "Set PIN" }).click();
+  await mia.getByLabel("PIN or password for Mia").fill("4711");
+  status.list = [{ id: "miamiamia", state: "ready", lock: "pin" }];
+  await mia.getByRole("button", { name: "Set", exact: true }).click();
+  await mia.getByText("PIN, at home only").waitFor();
+  expect(sent["/api/profiles/miamiamia/password"]).toEqual({ password: "4711" });
+
+  await mia.getByRole("button", { name: "Connect a TV or phone" }).click();
+  await mia.getByLabel("Code for Mia").fill("123 456");
+  await mia.getByRole("button", { name: "Connect", exact: true }).click();
+  await mia.getByText("The app signs in as Mia").waitFor();
+  expect(sent["/api/profiles/miamiamia/tv"]).toEqual({ code: "123456" });
+  expect(await overflow(page)).toBe(0);
+
+  // one name added with the button, one only typed: both are saved
+  await page.locator("#new-person").fill("Tom");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByLabel("New titles: Tom").selectOption("auto");
+  await page.locator("#new-person").fill("Ann");
+  await page.locator("#save").click();
+  await page.locator("#to-apply").waitFor();
+  expect(sent["/api/config"]).toMatchObject({
+    profiles: [
+      { id: "miamiamia", name: "Mia", newTitles: "ask" },
+      { id: expect.stringMatching(/^[a-z0-9]{12}$/), name: "Tom", newTitles: "auto" },
+      { id: expect.stringMatching(/^[a-z0-9]{12}$/), name: "Ann", newTitles: "ask" },
+    ],
+  });
+  await page.close();
+});

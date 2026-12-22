@@ -1,0 +1,424 @@
+# The player
+
+Loge ships its own app for films, series and requests. Household members open one address, sign in with their
+Jellyfin user name and password, browse, play and request. The same `loge player` process and pages run on a server
+install and in Loge Desktop. Code comments cite the decisions below as D1 to D12 and the sections by number.
+
+Section 0 records what was decided after a spike against Jellyfin 12.2.0 and Caddy 2.11.9 (the versions in
+`versions.json`), in throwaway local containers with synthetic films. Where section 2 and section 0 differ,
+section 0 holds.
+
+## 0. Decisions
+
+### 0.1 Goal, widened
+
+One Loge player for the server install **and** Loge Desktop: the same `loge player` process and the same SPA. It keeps
+a slim media API of its own (`/api/*`, small mapped objects, no Jellyfin JSON in the browser) and Jellyfin stays the
+media server behind it. Jellyfin's own apps, TV apps and every access mode keep working as before.
+
+### 0.2 Spike results (local, synthetic media)
+
+| # | Question | Observed | Consequence |
+|---|---|---|---|
+| 2 | Direct play with `Range`, HLS and VTT below `/jf/` | Caddy `handle_path` and a Node pass-through both work: `206` ranges, `HEAD`, master → variant → segment by following the playlists' relative URIs, VTT. | Holds. |
+| 2b | Does `handle_path /jf/*` limit what passes? | No: `/jf/Users/Me`, `/jf/System/Info` and any POST pass. Caddy's `path` wildcards do not match the `hls1/…` and `Subtitles/…` shapes; only a `(?i)` `path_regexp` does. | 2.3 changes, see 0.3 D2. |
+| 3 | Images, static stream, `Stream.vtt` without a token | `200`/`206` without a token, also with a logged-out token. Item JSON and `/Users/Me` are `401`. | Holds, but those paths check nothing: anyone reaching them with an item id can stream. The player must gate them. |
+| 3b | HLS without a token | `401`. `TranscodingUrl`, the master and every variant line carry the **user's own access token** as `ApiKey=`. | 2.3/2.4 change: the browser would see the token. See D2. |
+| 3c | Token parameter | Jellyfin 12.2 accepts `?ApiKey=` and the `Authorization: MediaBrowser Token=…` header; `?api_key=` and `X-Emby-Token` are **refused**. | Code that uses `api_key` must change. |
+| 3d | `AudioStreamIndex` in PlaybackInfo | Ignored unless `MediaSourceId` is sent too. | The play route always sends both. |
+| 5 | Quick Connect with `Client="Loge"` and an own device id | Enabled by default. The **API key can authorise** a code for any user id; the resulting token works for `/Users/Me` and PlaybackInfo. The same secret can be redeemed again and returns the same token. | Holds. The panel throws the secret away after one use. |
+| 6 | `MediaSources[].Path` for a non-admin user | The full server path is in `Items`, `Items/{id}` and PlaybackInfo. | The mapping keeps only named fields (as before); a test checks that no answer has a path. |
+| g | Sign-in and logout | `AuthenticateByName` with `Client="Loge"` → `200`; `POST /Sessions/Logout` → `204`, then `/Users/Me` with that token `401`. | Holds. |
+| h | Jellyfin's lockout | Users made through the API and the wizard admin have `LoginAttemptsBeforeLockout: -1`: no lockout at all (16 wrong passwords, still enabled). With 3 set, the 4th try disables the account. | The player's own limits are the only brute-force protection on a Loge-made Jellyfin, and on an adopted one with a lockout they must stop before Jellyfin disables the account. |
+
+Not answered locally (needs a test install with a debrid key, or real devices): 1 (stream names under Loge's AIOStreams
+formatter), 4 (Seerr 3.5.0 user lookup and import), 7 (plain-HTTP behaviour in Firefox and Safari). They stay
+"(to check)".
+
+### 0.3 Decisions (D1–D12)
+
+- **D1 One server, two editions.** `src/player/` reads its settings from its own file plus `PUT /internal/config`; the
+  edition only changes values: the listener, trusted proxies, allowed host names and whether cookies are `Secure`.
+  The server never imports Docker, the engine or the panel.
+- **D2 Media only through the player's own pass-through.** Caddy proxies the whole player site to `player:8090`; it no
+  longer sends `/jf/*` straight to Jellyfin. The player answers `/jf/*` itself: `GET`/`HEAD` only, a strict
+  case-insensitive allowlist (images, `stream.<video ext>`, `master.m3u8`/`main.m3u8`, `hls1/<n>/<n>.<ts|mp4|m4s>`,
+  `Subtitles/<n>/[<n>/]Stream.vtt`), item ids must be 32 hex characters (or the dashed GUID), encoded slashes, dots and
+  backslashes are refused, and the upstream path is **rebuilt from the match**, never forwarded as received. A signed-in
+  session is required; the player adds `Authorization: MediaBrowser Token=…` on the way to Jellyfin, removes `ApiKey`
+  from every URL it hands out and from HLS playlists it passes back, never forwards the browser's `Cookie`, forwards
+  `Range` and the conditional headers, and adds `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox`
+  and `Referrer-Policy: no-referrer` to every `/jf/` answer. So the Jellyfin token never reaches the browser (2.4 said
+  it would inside HLS addresses) and Jellyfin's token-free paths are not open to anyone on the player's address.
+  Cost: video bytes pass through Node. A Caddy `forward_auth` short cut can come later without changing the SPA.
+- **D3 Two listeners.** Public on 8090 (browsers), internal on 8091 (`/internal/*`, the controller only). 8091 is never
+  published and Caddy never routes it, so "existing proxy" mode, where the container publishes 8090 itself, does not
+  expose `/internal/*`. The token is compared in constant time. On the desktop both listen on loopback.
+- **D4 "Open" from the panel without `/.loge/` on the player's origin.** The review found that a `signin` gate would
+  send a player sign-in through the *arr branch (`appLogin`, the services' admin password), and that any script on the
+  player's origin could use the admin's panel cookie, which the browser sends to every port of a LAN host. Instead:
+  the panel (admin signed in) makes a Jellyfin session by Quick Connect with `Client="Loge"` and a fresh device id for
+  the Jellyfin user that has the Loge user's name, posts it to the player's `POST /internal/handoff`, and gets a
+  one-time code (60 s, single use). The browser goes to `<player>/auth/handoff#code=…` (fragment: not in logs or
+  `Referer`); the page posts the code to `POST /api/auth/handoff`, the player checks the token with `/Users/Me` and
+  sets its cookie. The player never reads the panel's cookie, and the panel never accepts the player's. `FRONT` gets
+  no player entry; the player has its own branch in `/api/open/player`.
+- **D5 Jellyfin keeps tailnet port 443.** Moving the player to 443 (and Jellyfin to 8920) would break "existing
+  clients keep working": `saveConfig` already wrote `jellyfin: 443` into every tailnet install, a new `player: 443`
+  default would make those files invalid, and TV apps have Jellyfin's address typed in. So `access.tailscale.ports.player`
+  is optional with default **7443**; nothing moves. Swapping the two on a fresh install can come later as an explicit
+  choice on the Access page. Caddy's loopback listener for Serve is `TAILNET_PORTS.player = 48090`.
+- **D6 Cookies.** `__Host-loge-player` on HTTPS, `loge-player` on plain HTTP; only the name that fits the scheme is read.
+  `Secure` follows `X-Forwarded-Proto` from a trusted proxy, or `cookies.secure: always`. Caddy strips both names (and
+  the panel's `better-auth.*`, as today) on the way to every other service, but only while the player is on, so the
+  Caddyfile of an install without the player stays byte for byte the same. The player's tailnet listener sends
+  `X-Forwarded-Proto: https` (Serve terminates TLS). In access mode "existing proxy" `player.trustedProxies` (IPs,
+  CIDR ranges or names) and `player.cookies: always` in `loge.yaml` tell the player about the user's own proxy. The
+  device id is the one sealed in the session.
+- **D7 CSRF.** Writes need `Content-Type: application/json` and either `Sec-Fetch-Site: same-origin`, or no
+  `Sec-Fetch-Site` and an `Origin` equal to `<proto>://<Host>`. `Origin: null` and a missing `Origin` are refused.
+  `allowedHosts` (optional; the desktop sets its own address at the start, 0.3a) answers 421 for any other `Host`.
+- **D8 Client address and limits.** `X-Forwarded-For` counts only from a trusted proxy (`caddy`, re-resolved every
+  minute; the last good addresses are kept when a lookup fails; nobody when it never resolved). Limits: 4 failures
+  per address and user name in 15 minutes; 4 per user name in 15 minutes and 10 per hour from addresses that never
+  signed in as that user; a failure waits a second. After that the player answers 429 without asking Jellyfin, so an
+  adopted Jellyfin with a lockout of 5 or more is not triggered by guesses from outside. An address that signed in as
+  that user in the last 30 days (kept in memory) is exempt from the per-name limits, so a stranger cannot lock a
+  household member out of their own devices; it keeps its own 4 per 15 minutes. The player sends Jellyfin
+  `X-Forwarded-For` with the address it worked out, so remote users still count as remote.
+- **D9 Language.** The server answers with codes and data; the SPA owns every sentence in an English and a German
+  catalogue with the same keys, picked by the browser, then `locale.language`. Audio and subtitles follow
+  `presets.language.prefer`; a device may override the first choice (an "Original / German" switch,
+  generalised to any listed language). "Original" means the default audio track's language of a local file; for a
+  stream without track data it falls back to the next listed language. The guess "German-made film" goes.
+- **D10 Desktop.** (built 2026-12-22, see 0.3a) The desktop runs `loge player` as a supervised child (its
+  `serviceSpecs`, port 28090, internal 28091) and sends the same settings with `trustedProxies: []` and `seerr: null`.
+  Changed from the first plan: both listen on `127.0.0.1` and not on `localhost`. Everything on the desktop is limited
+  and tested to that one address, the windows only let it in, and `localhost` may be `::1` first. The cookies do not need
+  another host name to stay apart: they have different names, the player's one per install. As a client of a home server the desktop window opens the
+  server's player address; a local player talking to a remote Jellyfin is not planned (it would lose requests, which need
+  the Seerr key on the server).
+- **D11 Requests.** As in 2.7, plus: `X-API-User` is always set by the server from the mapped Seerr user and never
+  taken from the client; deleting a request checks ownership and state first. What happens to a household member
+  without a Seerr user is the setting `player.newRequesters` (`import`, the default; `auto`; `admin`), in `loge.yaml`
+  for now; its control in the panel comes later.
+- **D12 Container.** `ContainerSpec` gains `readOnly`, `capDrop` and `tmpfs` (in the spec hash only when set). The
+  player container overrides the image's panel health check. Loge's own image id is looked up once before planning
+  (`LOGE_PLAYER_IMAGE` outside a container); without one the player service is skipped with a line in the run.
+
+### 0.3a How Loge Desktop attaches the player
+
+Built on 2026-12-22; how it looks from the outside is in [desktop.md](desktop.md#the-player).
+
+- `serviceSpecs` in `src/desktop/services.ts` starts `app/src/main.ts player` with the bundled Node and
+  `LOGE_PLAYER_HOST=127.0.0.1`, `LOGE_PLAYER_PORT`, `LOGE_PLAYER_INTERNAL_PORT`, `LOGE_PLAYER_DATA=<data>/player`,
+  `LOGE_PLAYER_TOKEN` (a secret from the store) and `LOGE_PLAYER_PANEL`, the panel's address. The build copies
+  `player/dist` next to `web/dist`. Health: `GET /api/health/live`.
+- `LOGE_PLAYER_PANEL` is the switch for the desktop edition. The player then answers only to its own `Host`, whatever its
+  settings say, and writes `data-edition` and `data-panel` into `index.html`. The settings' `allowedHosts` stays empty: a
+  moved port would otherwise make the player refuse the health check until the next Apply, which waits for that check.
+- The wiring step `connect` sends the settings to `ctx.native.playerInternal` with `settingsFor()` as on a server;
+  `jellyfin.url` is the bundled Jellyfin on 127.0.0.1. An unchanged hash sends nothing, so a second Apply reports no change.
+- Signing in: `NativeHost.watch` makes a session by Quick Connect (`playerCode` in `src/panel/sso.ts`, shared with the
+  server's `/api/open/player`) and hands it to `/internal/handoff` (D4); the browser gets
+  `http://127.0.0.1:28090/auth/handoff#code=…`. A session the browser still has is used again.
+- "Home server" in the desktop window (open: not built) opens the server's player address (LAN, tailnet or own domain);
+  `GET /api/health` carries `apiVersion` for a later compatibility check.
+
+### 0.4 Phase cut
+
+The first release: everything in 0.3 except the desktop wiring (added on 2026-12-22), with unit and browser tests against fakes (no Docker, no
+real Jellyfin in CI beyond `scripts/smoke.sh`). Then on a test install and real devices: spike questions 1, 4, 7; HLS through
+the pass-through with a real library; Tailscale Serve; own domain; existing proxy; an update from 0.2.x (no other
+container recreated, Jellyfin keeps tailnet 443); Safari/iOS native HLS and Android; then `defaultOn: true`.
+Music, the TV app and remote control (B2.4) attach through `Plugin.app().nav` and stay out of this branch.
+
+
+## 2. Design
+
+### 2.1 Where it runs: its own container, from Loge's own image
+
+The player is a second process, `loge player`, in a container `loge-player` started from the image the controller
+itself runs. It has no Docker socket and no `/data` of the controller.
+
+Why not inside the controller process: the controller holds the Docker socket, which is root on the host. The panel is
+for one admin. The player is for every household member, perhaps reachable from the internet, and parses what browsers
+send. A mistake there should cost a Jellyfin session, not the host.
+
+Why not a separate image: one release, one build, one version. The controller already starts helpers from its own
+image (updates, Tailscale). The rule "only images from `versions.json`" gets one addition: "or Loge's own image".
+
+Consequences:
+
+- The container's image is the controller's image **id**, so every Loge update recreates the player on the new
+  release (the id is part of the spec hash), and a rollback puts it back.
+- It runs as uid 1000 with a read-only root file system and all capabilities dropped. `ContainerSpec` needs two new
+  fields for that (`readOnly`, `capDrop`); they enter the spec hash only when set, so existing containers keep theirs.
+- Outside a container (development) there is no own image: `LOGE_PLAYER_IMAGE` names one, otherwise the plugin's
+  service is skipped with a line in the run.
+
+### 2.2 Address per access mode
+
+| Mode | Address | How |
+|---|---|---|
+| LAN | `http://<host>:8090` | Caddy listens on 8090; the container publishes no port (as for Jellyfin since UX4) |
+| Own domain | `https://play.<domain>`, and the LAN address | new key `access.hosts.player`, default `play` |
+| Tailscale | `https://<machine>.<tailnet>.ts.net:7443` | new key `access.tailscale.ports.player`; the Serve entry points at Caddy's 8090 |
+| Existing proxy | `http://<host>:8090`, the user's proxy in front | no Caddy, so the container publishes 8090 itself |
+
+8090 is free among the ports Loge uses today (3000, 5055, 6500, 6767, 7878, 8080, 8081, 8096, 8989, 9696, 13378).
+
+### 2.3 One origin: media through `/jf/`
+
+Using Jellyfin's public address in the browser would need a second origin. Loge would have to work that address out for four
+access modes, an adopted Jellyfin and whatever name the browser happened to use. Instead the player's own origin
+serves the few Jellyfin paths a browser needs, below `/jf/`:
+
+- `/Items/{id}/Images/…`, `/Videos/{id}/stream.<ext>`, the HLS playlists and segments below `/videos/{id}/`, and
+  `/Videos/{id}/{source}/Subtitles/{n}/Stream.vtt`. GET and HEAD only, matched case-insensitively; anything else is 404.
+- With Caddy in front, Caddy sends `/jf/*` straight to Jellyfin (prefix stripped), so video bytes do not pass through
+  Node. The list of paths lives in one module that both the Caddyfile generator and the player import.
+- In access mode "existing proxy" there is no Caddy; the player passes the same paths through itself (streaming,
+  `Range` forwarded).
+
+The server builds every media address (it already does), so the prefix is one constant. The CSP becomes
+`default-src 'self'` with `img-src 'self' data: blob:` and `media-src 'self' blob:`, the same in every access mode. The
+service worker must leave `/jf/` and `/api/` alone.
+
+Assumed (to check): HLS playlists from Jellyfin use relative addresses, so they work below a prefix; images, the
+static stream and `Stream.vtt` answer without a token on a Jellyfin that Loge set up.
+
+### 2.4 Sign-in
+
+Who may sign in: any enabled Jellyfin user, with the Jellyfin user name and password. The player has no accounts.
+
+**The form**: `POST /api/auth/login`, Jellyfin's `AuthenticateByName` with
+`Client="Loge"`, then the sealed cookie. Changes:
+
+- Cookies are `loge-player.session` and `loge-player.device`: httpOnly, SameSite=Lax, host-only, no `__Host-` prefix.
+  `Secure` is set when the request arrived as HTTPS as far as the player can tell (`X-Forwarded-Proto` from Caddy).
+- The CSRF check has no configured origin. A write needs `Content-Type: application/json` and either
+  `Sec-Fetch-Site: same-origin` or an `Origin` whose host and port equal the `Host` header. Browsers send no
+  `Sec-Fetch-*` to plain-HTTP LAN addresses, so the second rule is the usual one there. It also holds behind Tailscale
+  Serve, which keeps `Host`.
+- The client address for the rate limits comes from `X-Forwarded-For` only when the peer is Loge's Caddy. The panel
+  asks Docker for Caddy's addresses; the player has no socket, so it resolves the name `caddy` on the loge network. In
+  access mode "existing proxy" the socket address counts.
+
+**"Open" in the panel** signs the admin in without typing, in the way UX4 does for Seerr:
+
+1. `FRONT` gets `player: "signin"`. `/api/open/player` sends the browser to `/.loge/signin?code=…` on the player's
+   origin; Caddy hands `/.loge/*` to the panel.
+2. The panel starts Quick Connect at Jellyfin with `Client="Loge"` and the player's device id, authorises it with its
+   API key for the Jellyfin user that has the Loge user's name, and gets a token. No password is used.
+3. The panel posts token, user and device to the player's `POST /internal/session`. The player answers with its
+   `Set-Cookie` lines, which the panel passes to the browser. The page then opens `/`.
+
+The other direction does not exist: a player session is a Jellyfin user's session and opens neither the panel nor the
+*arr apps. `/api/sso/verify` keeps accepting the panel's session only. For an administrator the player's user menu
+has a plain link "Loge settings" to the panel, which asks for its own login.
+
+Caddy removes the `loge-player.*` cookies on the way to the other services, as it does with the panel's. On one host
+name a browser sends cookies to every port, so services that are not behind Caddy (download client, AIOStreams,
+Audiobookshelf) still receive the player's cookie. It is sealed, so they cannot read the Jellyfin token in it; a
+compromised one could replay it against the player as that user.
+
+Known gap carried over from UX4: on the tailnet address the `/.loge/signin` page does not work yet (Caddy does not
+trust Tailscale's `X-Forwarded-Proto`). The player's own form works there.
+
+### 2.5 How the player gets URLs and keys
+
+Not through the environment. Loge learns Jellyfin's and Seerr's API keys only during wiring, after the containers are
+planned; keys in the environment would change the spec hash on the second run and recreate the container. An adopted
+Jellyfin's address is also only known at run time.
+
+- The environment holds what is known before the first start and never changes: `TZ`, the port, and
+  `LOGE_PLAYER_TOKEN` (a random secret from `/data/secrets/player.token`).
+- A wiring step **"player: connect"** (needs the player and Jellyfin healthy) sends the settings to
+  `PUT /internal/config` with that token:
+
+  ```json
+  {
+    "version": 1,
+    "release": "0.3.0",
+    "session": { "secret": "…" },
+    "jellyfin": { "url": "http://jellyfin:8096" },
+    "seerr": { "url": "http://seerr:5055", "apiKey": "…" },
+    "trustedProxies": ["caddy"],
+    "features": ["films", "series", "streaming", "requests", "keep"],
+    "nav": [],
+    "language": { "audio": ["original", "en", "de"], "metadata": "de", "country": "CH" }
+  }
+  ```
+
+  `seerr` is `null` without the Requests plugin. The Jellyfin URL is what `ctx.url("jellyfin")` gives, so an adopted
+  Jellyfin works the same way. The session secret is `/data/secrets/player.session`, so sessions survive an export and
+  import.
+- The player writes the settings to its own small volume (`loge-player-data`, file mode 0600) and reads them at start,
+  so it works after a reboot without waiting for the controller. Until the first settings arrive it answers every page
+  with "Loge is still setting this up".
+- The step asks `GET /internal/config` for a hash of what the player has and reports "ok" when nothing differs, so a
+  second run changes nothing.
+- `/internal/*` needs the token; Caddy answers 404 for that path from outside.
+
+The player gets no Jellyfin API key in B2.3: films and series use the signed-in user's token. It does hold Seerr's API
+key, which is full control over Seerr; see 2.7.
+
+### 2.6 The plugin manifest
+
+```ts
+// src/plugins/meta.ts
+player: {
+  kind: "optional",
+  title: "Player",
+  summary: "Loge's own app for films, series and requests, in any browser",
+  defaultOn: true,                       // false until part 3 is done
+  content: ["movies", "series", "anime"],
+},
+
+// src/plugins/player.ts
+export const player: Plugin = {
+  id: "player",
+  ...META.player,
+  services: (c, s) => [{
+    id: "player", plugin: "player", port: 8090, hostPort: 8090, health: "/api/health/live", ownVolumes: "1000:1000",
+    spec: {
+      image: ownImage(),                 // the controller's image id
+      cmd: ["player"], user: "1000:1000", readOnly: true, capDrop: ["ALL"],
+      env: { TZ: c.timezone, LOGE_PLAYER_TOKEN: s.get("player.token", () => hex(32)) },
+      mounts: [`${vol("player", "data")}:/data`],
+    },
+  }],
+  steps: [{ service: "player", step: "connect", needs: ["player", "jellyfin"], run: wire.connect }],
+  links: [{ service: "player", title: "Loge player" }],
+  hosts: [{ service: "player", key: "player", target: "player:8090" }],
+  app: () => ({ features: ["films", "series"] }),   // by content
+};
+```
+
+New in the `Plugin` interface, for this part and for B2.4:
+
+```ts
+/** What a plugin adds to the player; the controller collects it into the settings it sends (2.5). */
+app?: (c: Config) => { features?: string[]; nav?: { id: string; order: number }[] };
+```
+
+- `requests` adds the feature `requests` (only with downloads, see 2.7), `streaming` adds `streaming`, `favourites` adds
+  `keep`. The SPA shows a page, a button or a sentence only when its feature is on.
+- `nav` is for B2.4: a plugin names a tab id and its place. The page behind an id is compiled into the SPA; there is
+  still no code loaded from outside (B2.1's rule).
+- The player goes after `requests` in `PLUGINS`, so its step runs when Seerr's key exists.
+- `access.hosts.player`, `access.tailscale.ports.player`, `FRONT.player` and a `TITLES` entry for the tailnet are the
+  other places that name it. The Services page and `loge doctor` need nothing special.
+
+### 2.7 Requests (new code)
+
+The player's server talks to Seerr with the API key and the header `X-API-User: <Seerr user id>`, so Seerr applies
+that user's own permissions and quota. Seerr is never called from the browser.
+
+- **Which Seerr user:** the one linked to the signed-in Jellyfin user id. The research found that an empty
+  `X-API-User` acts as the owner, a missing user is 403 and a non-numeric one 500. So the player looks the user up
+  first and sends nothing when there is none: it fails closed.
+- **No Seerr user yet** (a household member who never opened Seerr): see D11.
+- **Routes:** `GET /api/requests/search?q=`, `POST /api/requests` (`{ mediaType, tmdbId, seasons? }`),
+  `GET /api/requests/mine`, `DELETE /api/requests/:id` (own, still pending), `GET /api/requests/image/*` (Seerr's image
+  proxy, passed through for poster paths only, so the CSP stays at `'self'`).
+- **In the app:** search gets a third section, "Not in your library", with titles Seerr finds and Jellyfin does not
+  have as files; each has "Request" (series: all seasons, or a season list). A page "Requests" lists the user's own
+  with their state: waiting for approval, approved, downloading, available (with a link to the title), failed.
+- **Only with downloads:** in mode "Streaming only" Seerr has no Radarr or Sonarr and a request would go nowhere, so
+  the feature is off there.
+- **Approvals** stay in Seerr (the admin gets a link); the player has no approval screen in B2.3.
+
+Considered and left out: a Seerr session per user instead of the API key. It would keep the key out of the player, but
+Seerr's sessions last 30 days and the player's 180, and renewing one without a password needs the panel each time.
+
+### 2.7a Suggestions on the start page
+
+`GET /api/suggestions` (`src/player/suggestions.ts`), a question of its own beside `/api/home`: the page does not wait
+for it and shows no error when it fails. An answer waits 2.5 s for what is not there yet and says `pending`; the page
+then asks again.
+
+- **Rows:** up to three "Because you watched …" (the user's last films, played or past half, and series), "Still
+  unwatched" from the library, popular films and series. "Continue watching" and "Next up" stay above them. Nothing
+  seen, begun or shown elsewhere on the page, and nothing twice; that is checked at every question, so a title is gone
+  right after it was watched.
+- **Where they come from:** nothing new. With `streaming`: the TMDB lists of the add-on AIOStreams has for its search
+  (`src/player/catalogue.ts`; the address comes with the settings, `catalog`), and the other films of a director and the
+  two leading actors, which Gelato lists for `PersonIds`, and the parts of a film's series with its spin-offs, from the
+  links of the add-on's single title and a search for the series' name. With `requests`: Seerr's trending titles and TMDB's recommendations. From the library:
+  Jellyfin's "similar".
+- **What comes first:** the film series, then recommendations (only with Seerr), then director and actors, then popular
+  titles of the same genres. Of those last ones no person is in more than two before others had their turn, so one big
+  series does not fill the row. Actors' films and Jellyfin's "similar" need genres in common.
+- **What goes out:** the name of a list, a genre or a TMDB id. The history is read from Jellyfin as the user, stays in
+  the process's memory and is written nowhere. Posters are fetched by the player (`/api/suggestions/image/…`).
+- **Kept:** the lists for 12 hours, for everyone alike, also in `<data>/catalogue.json` (shown when the catalogue does
+  not answer); what a watched title leads to for 12 hours per user, in memory. AIOStreams refuses an address after 30
+  lists or 15 titles in five seconds, and on the desktop Gelato shares that address, so lists go four at a time, at
+  most 20 in five seconds, and single titles 0.8 s apart.
+- **Not out yet:** Gelato hides films without a release at home. TMDB's lists are full of them and only have the
+  premiere, so films count from 90 days after it, series from 30. A title that still has no item in Jellyfin says so
+  when opened and is left out for that user for a day. A title someone asked for goes from the rows at once.
+- **Opening one:** `/title/<kind>/<tmdb id>` asks `GET /api/suggestions/open/…`, which searches Jellyfin for the name and
+  takes the hit with that id. Neither the suggestions nor this search put anything into Jellyfin; the detail page does,
+  as after a search: the title stays hidden from the lists and goes after five days unless it was played.
+- **Who sees what:** with `streaming` everyone gets the catalogue, for they may play it. Without it, titles outside the
+  library carry "Request", and a profile with `newTitles: none` sees the library only. So does an account with an age
+  limit or blocked tags in Jellyfin: the catalogue has no ratings to hold against them.
+
+### 2.7b A title's page without waiting
+
+Measured on a real installation: the search for a suggested title takes 1.4 to 4.4 s, reading it for the first time 1.2 to
+2.7 s (Gelato adds it and asks the add-ons for streams), the first look into a stream 3 to 4 s. Each takes some 0.05 s
+the second time. So:
+
+- **The page opens at once** with what its card showed (name, year, picture). The answer is kept in the browser for 30
+  minutes, shown when the title is opened again and brought up to date behind that.
+- **Pointing at a link** already asks: for a library title its details, for a suggested one only the search, once
+  the mouse rests on it, one at a time.
+  Catalogue hits on the search page are left alone, since reading them puts them into Jellyfin.
+- **`POST /api/items/<id>/warm`** has Jellyfin look into the version "Play" would start (for a series, the next
+  episode's), once someone has stayed on the page for two seconds. Nothing is played or left open, but the debrid
+  service is asked for the file as it would be for playing. Streams only, two at a time, each once in ten minutes; "Play" waits
+  up to four seconds for one that is running.
+- **"More like this"** is `GET /api/suggestions/similar/<id>`, a question of its own: the same candidates as "Because you
+  watched", from the library and outside it, kept for 12 hours per user, with the same rules on who sees what.
+
+### 2.8 Language and text
+
+- **Audio and subtitles** follow `presets.language.prefer`, sent with the settings: the first listed language a version
+  has wins; "original" means the title's own language as Jellyfin reports it. Subtitles: none when the chosen audio is
+  one of the listed languages, otherwise the first listed language that has a text track. The "German-made film" guess
+  goes.
+- **Words** move out of the server. It answers with codes and data (`origin: "local"`, `height: 1080`); the SPA owns
+  every sentence, in one catalogue file with English text. English and German ship (D9).
+- **Dates and numbers** use the browser's locale.
+- **About** explains from the features that are on ("Streams are found through your add-ons and played through your
+  debrid account"), and names no service the user did not set up.
+
+### 2.9 Repo layout, build and tests
+
+- `src/player/`: the server (`server.ts`, `settings.ts`, `session/`, `jellyfin.ts`, `jellyfin-map.ts`, `seerr.ts`,
+  `routes/`, `contracts/`, `device-profile.ts`, `media-paths.ts`). Plain TypeScript that Node can strip: no parameter
+  properties, no enums.
+- `player/`: the SPA, a second Vite root next to `web/` (`player/src`, `player/vite.config.ts`, `player/dist`). It
+  imports the contracts and the device profile from `src/player/` by path, as the panel imports `src/plugins/meta.ts`.
+- `src/main.ts` gets the command `player`. The Dockerfile builds `player/dist` in the `web` stage and copies it.
+- New packages, all bundled into the SPA (devDependencies): `@base-ui/react`, `lucide-react`, `zustand`, `hls.js`,
+  `tailwind-merge`, `vite-plugin-pwa`, `workbox-window`, the two Geist font packages.
+- CSS prefix `dm-` becomes `lg-`. Tokens stay "Kino".
+- Tests: the unit tests come along where their code does (sealing, cookies, rate limits, client IP, mapping, version
+  choice, language, stall diagnosis, API client), rewritten for fakes in Loge's style instead of MSW, with invented
+  titles. `scripts/smoke.sh` gets a player section in each part. Browser checks run in headless Chromium,
+  as for the panel.
+
+### 2.10 What a household member can and cannot reach
+
+- With a player session: their own Jellyfin view (through the player's routes and `/jf/`), their own Seerr requests.
+- Not: the panel, the *arr apps, other users' data, Seerr's settings, any API key.
+- The Jellyfin token is inside HLS addresses while a film plays, and every user knows their own password anyway, so a
+  user can always talk to Jellyfin directly on its own port. The player adds no access they did not have.
+- To record for the security page (B2.5): what Jellyfin gives a non-admin user in `MediaSources[].Path` for a stream
+  item (a debrid link, or an AIOStreams address with its credentials). The player never passes it on, but Jellyfin
+  itself might. The spike checked it (0.2, row 6).

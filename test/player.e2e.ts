@@ -1,0 +1,810 @@
+// The Loge player in a real browser: the built SPA (player/dist) served by the real player server on loopback, with
+// the fake Jellyfin and Seerr from test/fakes behind its injected `fetch`. Invented users and titles only; settings and
+// hand-offs come in through the internal app, as the controller sends them.
+import { once } from "node:events";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { serve } from "@hono/node-server";
+import { type Browser, type BrowserContext, type BrowserContextOptions, chromium, type Page } from "playwright";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Feature, PlayerSettings } from "../src/player/contracts.ts";
+import { createPlayer, DEFAULT_DIST } from "../src/player/server.ts";
+import { CATALOG_URL, fakeCatalogue } from "./fakes/catalogue.ts";
+import { fakeJellyfin, hex, IDS, TOKEN, testSettings, USERS } from "./fakes/jellyfin.ts";
+import { fakeSeerr } from "./fakes/seerr.ts";
+
+const ALL: Feature[] = ["films", "series", "streaming", "requests", "keep"];
+
+/** A second version of the invented film (a stream), so the detail page has a version menu. */
+const EXTRA_SOURCE = {
+  Id: hex(0x3a1),
+  Name: "Invented Film 720p stream",
+  Protocol: "Http",
+  IsRemote: true,
+  Container: "mkv",
+  MediaStreams: [
+    { Type: "Video", Index: 0, Codec: "h264", Width: 1280, Height: 720 },
+    { Type: "Audio", Index: 1, Codec: "aac", Language: "eng", Channels: 2, IsDefault: true },
+  ],
+};
+
+const jf = fakeJellyfin();
+const seerr = fakeSeerr();
+const catalogue = fakeCatalogue();
+const dataDir = mkdtempSync(join(tmpdir(), "loge-player-e2e-"));
+const logLines: string[] = [];
+
+/** A few seconds of real WebM (recorded in the browser in `beforeAll`), so the invented film actually plays. */
+let clip: Uint8Array<ArrayBuffer> | null = null;
+/** When set, Jellyfin remembers the position of the last stop report as the film's resume point, as the real one does. */
+const resume = { track: false, ticks: null as number | null };
+
+function clipResponse(data: Uint8Array<ArrayBuffer>, range: string | null): Response {
+  const total = data.length;
+  const m = range ? /bytes=(\d+)-(\d*)/.exec(range) : null;
+  const headers = { "Content-Type": "video/webm", "Accept-Ranges": "bytes" };
+  if (!m) return new Response(data, { headers });
+  const start = Number(m[1]);
+  const end = m[2] ? Math.min(Number(m[2]), total - 1) : total - 1;
+  return new Response(data.slice(start, end + 1), {
+    status: 206,
+    headers: { ...headers, "Content-Range": `bytes ${start}-${end}/${total}` },
+  });
+}
+
+const upstreamFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  const req = new Request(input, init);
+  const url = new URL(req.url);
+  if (url.host === "jellyfin.test") {
+    if (clip && req.method === "GET" && url.pathname.toLowerCase() === `/videos/${IDS.film}/stream.mkv`) {
+      return clipResponse(clip, req.headers.get("range"));
+    }
+    if (resume.track && req.method === "POST" && url.pathname === "/Sessions/Playing/Stopped") {
+      resume.ticks = ((await req.clone().json()) as { PositionTicks: number }).PositionTicks;
+    }
+    const res = await jf.app.fetch(req);
+    if (req.method === "GET" && url.pathname === `/Items/${IDS.film}` && res.ok) {
+      const item = (await res.json()) as { MediaSources: unknown[]; UserData: Record<string, unknown> };
+      const userData =
+        resume.ticks === null
+          ? item.UserData
+          : { ...item.UserData, PlaybackPositionTicks: resume.ticks, PlayedPercentage: 10 };
+      return Response.json({ ...item, UserData: userData, MediaSources: [...item.MediaSources, EXTRA_SOURCE] });
+    }
+    return res;
+  }
+  if (url.host === "aiostreams.test") return catalogue.app.fetch(req);
+  if (url.host === "seerr.test") return seerr.app.fetch(req);
+  if (url.host === "image.tmdb.org") return new Response("PNGDATA", { headers: { "Content-Type": "image/png" } });
+  throw new TypeError("fetch failed");
+}) as typeof fetch;
+
+function startPlayer(dir: string) {
+  return createPlayer({
+    dataDir: dir,
+    token: TOKEN,
+    dist: DEFAULT_DIST,
+    fetch: upstreamFetch,
+    failureDelayMs: 0,
+    logSink: (line) => logLines.push(line),
+  });
+}
+
+async function listen(app: { fetch: (req: Request) => Response | Promise<Response> }) {
+  const srv = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });
+  await once(srv, "listening");
+  const address = srv.address();
+  if (!address || typeof address === "string") throw new Error("no port");
+  return { srv, base: `http://127.0.0.1:${address.port}` };
+}
+
+const player = startPlayer(dataDir);
+
+const internalOf =
+  (p: ReturnType<typeof createPlayer>) =>
+  (path: string, init: RequestInit = {}) =>
+    p.internal.request(`http://127.0.0.1:8091${path}`, {
+      ...init,
+      headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json", ...init.headers },
+    });
+const internal = internalOf(player);
+
+async function configure(over: Partial<PlayerSettings> = {}, send = internal) {
+  const res = await send("/internal/config", { method: "PUT", body: JSON.stringify(testSettings(over)) });
+  expect(res.status).toBe(200);
+}
+
+let server: ReturnType<typeof serve>;
+let browser: Browser;
+let base = "";
+const contexts: BrowserContext[] = [];
+
+beforeAll(async () => {
+  if (!existsSync(join(DEFAULT_DIST, "index.html"))) {
+    throw new Error("player/dist is missing: run `pnpm build:player` (or `pnpm test:e2e`) first");
+  }
+  ({ srv: server, base } = await listen(player.app));
+  browser = await chromium.launch();
+  clip = await recordClip(browser);
+});
+
+/** Four seconds of a colour-cycling 64×48 VP8 picture, recorded with MediaRecorder from a canvas. */
+async function recordClip(b: Browser): Promise<Uint8Array<ArrayBuffer>> {
+  const page = await b.newPage();
+  try {
+    // A string: the tests' TypeScript has no DOM types.
+    const b64 = (await page.evaluate(`(async () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 64;
+      canvas.height = 48;
+      const g = canvas.getContext("2d");
+      const recorder = new MediaRecorder(canvas.captureStream(25), { mimeType: "video/webm;codecs=vp8" });
+      const chunks = [];
+      recorder.ondataavailable = (e) => chunks.push(e.data);
+      let frame = 0;
+      const timer = setInterval(() => {
+        g.fillStyle = "hsl(" + ((frame++ * 15) % 360) + " 80% 50%)";
+        g.fillRect(0, 0, 64, 48);
+      }, 40);
+      const stopped = new Promise((resolve) => { recorder.onstop = resolve; });
+      recorder.start();
+      await new Promise((resolve) => setTimeout(resolve, 4000));
+      recorder.stop();
+      await stopped;
+      clearInterval(timer);
+      const bytes = new Uint8Array(await new Blob(chunks).arrayBuffer());
+      let bin = "";
+      for (const x of bytes) bin += String.fromCharCode(x);
+      return btoa(bin);
+    })()`)) as string;
+    return new Uint8Array(Buffer.from(b64, "base64"));
+  } finally {
+    await page.close();
+  }
+}
+
+afterAll(async () => {
+  await browser?.close();
+  server?.close();
+  rmSync(dataDir, { recursive: true, force: true });
+});
+
+/** A fresh browser profile (no cookie, no stored language) that records every request URL. */
+async function open(options: BrowserContextOptions = {}): Promise<{ page: Page; urls: string[] }> {
+  const context = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 800 }, ...options });
+  contexts.push(context);
+  const page = await context.newPage();
+  const urls: string[] = [];
+  page.on("request", (r) => urls.push(r.url()));
+  return { page, urls };
+}
+
+async function closeAll() {
+  await Promise.all(contexts.splice(0).map((c) => c.close()));
+}
+
+async function signIn(page: Page, user: keyof typeof USERS = "ada", password: string = USERS[user].password) {
+  await page.goto(`${base}/login`);
+  await page.locator('input[name="username"]').fill(USERS[user].name);
+  await page.locator('input[name="password"]').fill(password);
+  await page.locator('button[type="submit"]').click();
+}
+
+async function signedIn(user: keyof typeof USERS = "ada", options: BrowserContextOptions = {}) {
+  const opened = await open(options);
+  await signIn(opened.page, user);
+  await opened.page.waitForURL(`${base}/`);
+  return opened;
+}
+
+const mainNav = (page: Page) => page.locator("header nav");
+
+async function until(check: () => boolean, what: string, ms = 5_000) {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
+describe("the Loge player in a browser", () => {
+  afterAll(closeAll);
+
+  it("shows the setting-up screen until the controller sends settings, then the sign-in page", async () => {
+    const { page } = await open();
+    await page.goto(`${base}/`);
+    await page.getByRole("heading", { name: "Loge is still setting this up" }).waitFor();
+
+    await configure({ features: ALL });
+    await page.reload();
+    await page.getByRole("button", { name: "Sign in" }).waitFor();
+    expect(page.url()).toContain("/login");
+    await closeAll();
+  });
+
+  // `_app`'s guard already failed on `/api/auth/me` (not configured) while the root showed the setup screen; the root
+  // runs the guards again when the settings arrive.
+  it("opens the sign-in page by itself once settings arrive while the setup screen is open", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "loge-player-e2e-fresh-"));
+    const fresh = startPlayer(dir);
+    const { srv, base: freshBase } = await listen(fresh.app);
+    try {
+      const { page } = await open();
+      await page.goto(`${freshBase}/`);
+      await page.getByRole("heading", { name: "Loge is still setting this up" }).waitFor();
+      await configure({ features: ALL }, internalOf(fresh));
+      // The screen polls every 10 s; "Check again" asks at once.
+      await page.getByRole("button", { name: "Check again" }).click();
+      await page.getByRole("button", { name: "Sign in" }).waitFor({ timeout: 3_000 });
+    } finally {
+      await closeAll();
+      srv.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("opens a profile with one click, asks for a PIN where there is one, and switches back", async () => {
+    const one = { requests: false, keep: false };
+    await configure({
+      profiles: [
+        { userId: USERS.ada.id, name: "ada", lock: "pin", ...one },
+        // the tile thinks this one is open; Jellyfin knows better (a password set there)
+        { userId: USERS.ben.id, name: "ben", lock: "open", requests: true, keep: true },
+      ],
+    });
+    try {
+      const { page } = await open();
+      await page.goto(`${base}/`);
+      await page.getByRole("heading", { name: "Who's watching?" }).waitFor();
+      await page.getByRole("button", { name: "ben", exact: true }).click();
+      await page.getByLabel("PIN or password").waitFor();
+      expect(await page.getByRole("alert").count()).toBe(0); // nobody typed anything wrong
+      await page.getByRole("button", { name: "Other profile" }).click();
+
+      await page.getByRole("button", { name: "ada, with PIN" }).click();
+      await page.getByLabel("PIN or password").fill("0000");
+      await page.getByRole("button", { name: "Open", exact: true }).click();
+      await expect.poll(() => page.getByRole("alert").textContent()).toContain("That PIN isn't right.");
+      await page.getByLabel("PIN or password").fill(USERS.ada.password);
+      await page.keyboard.press("Enter");
+      await page.getByRole("heading", { name: "Continue watching" }).waitFor();
+      // this profile only watches: no requests anywhere
+      expect(await mainNav(page).getByRole("link", { name: "Requests" }).count()).toBe(0);
+      await page.goto(`${base}/requests`);
+      expect(await page.getByRole("heading", { name: "Requests", level: 1 }).count()).toBe(0);
+
+      await page.goto(`${base}/`);
+      await page.getByRole("button", { name: "Account of ada" }).click();
+      await page.getByRole("menuitem", { name: "Switch profile" }).click();
+      await page.getByRole("heading", { name: "Who's watching?" }).waitFor();
+      await page.getByRole("button", { name: "Sign in with another account" }).click();
+      await page.locator('input[name="username"]').waitFor();
+    } finally {
+      await closeAll();
+      await configure();
+    }
+  });
+
+  it("signs in: a wrong password says so, the right one lands on Start with posters from same-origin /jf/", async () => {
+    const { page, urls } = await open();
+    await signIn(page, "ada", "not-the-password");
+    await expect.poll(() => page.getByRole("alert").textContent()).toContain("Wrong user name or password.");
+    expect(page.url()).toContain("/login");
+
+    await page.locator('input[name="password"]').fill(USERS.ada.password);
+    await page.locator('button[type="submit"]').click();
+    await page.waitForURL(`${base}/`);
+    await page.getByRole("heading", { name: "Continue watching" }).waitFor();
+    await page.getByRole("heading", { name: "Next up" }).waitFor();
+    await page.getByRole("heading", { name: "New films" }).waitFor();
+    await expect
+      .poll(() => urls.filter((u) => u.startsWith(`${base}/jf/Items/`) && u.includes("/Images/")).length)
+      .toBeGreaterThan(0);
+
+    // Every image and API address stays on the player's origin and never carries a Jellyfin token.
+    expect(urls.filter((u) => !u.startsWith(base) && !u.startsWith("data:"))).toEqual([]);
+    expect(urls.filter((u) => /api_?key/i.test(u))).toEqual([]);
+    await closeAll();
+  });
+
+  it("browses films (with a sort change), a film's versions and heart, and a series' seasons and episodes", async () => {
+    const { page } = await signedIn();
+    await mainNav(page).getByRole("link", { name: "Films" }).click();
+    await page.getByRole("heading", { name: "Films", level: 1 }).waitFor();
+    await page
+      .getByRole("link", { name: /Invented Film/ })
+      .first()
+      .waitFor();
+    const sortedByName = () =>
+      jf.calls.filter((c) => c.path === "/Items" && c.query.get("SortBy") === "SortName").length;
+    const before = sortedByName();
+    await page.getByRole("button", { name: "A–Z" }).click();
+    await expect.poll(() => page.getByRole("button", { name: "A–Z" }).getAttribute("aria-pressed")).toBe("true");
+    await expect.poll(sortedByName).toBeGreaterThan(before);
+
+    await page
+      .getByRole("link", { name: /Invented Film/ })
+      .first()
+      .click();
+    await page.getByRole("heading", { name: "Invented Film", level: 1 }).waitFor();
+    await page.getByRole("button", { name: "Version: 2 versions" }).click();
+    const versions = page.getByRole("menuitemradio");
+    await expect.poll(() => versions.count()).toBe(2);
+    expect(await versions.allTextContents()).toEqual([
+      expect.stringContaining("Library · 1080p"),
+      expect.stringContaining("Stream · 720p"),
+    ]);
+    // Each version names its audio and subtitle languages, in the app's language.
+    expect((await versions.allTextContents())[0]).toContain("Audio: German, English · Subtitles: English, French");
+    expect((await versions.allTextContents())[1]).toContain("Audio: English");
+    await page.keyboard.press("Escape");
+    await page.getByText("Audio: German, English · Subtitles: English, French").first().waitFor();
+
+    // With the feature `keep` the heart is "Keep"; it marks the film a favourite in Jellyfin and back.
+    const heart = page.getByRole("button", { name: "Keep", exact: true });
+    expect(await heart.getAttribute("aria-pressed")).toBe("false");
+    await heart.click();
+    await page.getByRole("button", { name: "Kept", exact: true }).waitFor();
+    expect(jf.state.favorite.has(IDS.film)).toBe(true);
+    await page.getByRole("button", { name: "Kept", exact: true }).click();
+    await heart.waitFor();
+    expect(jf.state.favorite.has(IDS.film)).toBe(false);
+
+    await mainNav(page).getByRole("link", { name: "Series" }).click();
+    await page.getByRole("heading", { name: "Series", level: 1 }).waitFor();
+    // Gelato's entry and the local copy of the same series show up once.
+    await expect.poll(() => page.getByRole("link", { name: /Invented Series/ }).count()).toBe(1);
+    await page.getByRole("link", { name: /Invented Series/ }).click();
+    await page.getByRole("heading", { name: "Invented Series", level: 1 }).waitFor();
+    await page.getByRole("button", { name: "Season 1" }).waitFor();
+    await page.getByRole("region", { name: "Episodes" }).getByText("Pilot").first().waitFor();
+    await closeAll();
+  });
+
+  // Without the feature `keep` the heart is a plain Jellyfin favourite (docs/player.md), never "Keep".
+  it("marks a favourite with the heart when the feature keep is off", async () => {
+    await configure({ features: ["films", "series", "streaming", "requests"] });
+    try {
+      const { page } = await signedIn();
+      await page.goto(`${base}/item/${IDS.film}`);
+      await page.getByRole("heading", { name: "Invented Film", level: 1 }).waitFor();
+      expect(await page.getByRole("button", { name: /^Keep|^Kept/ }).count()).toBe(0);
+      await page.getByRole("button", { name: "Favourite", exact: true }).click();
+      await expect.poll(() => jf.state.favorite.has(IDS.film), { timeout: 3_000 }).toBe(true);
+      await expect
+        .poll(() => page.getByRole("button", { name: "Favourite", exact: true }).getAttribute("aria-pressed"))
+        .toBe("true");
+    } finally {
+      jf.state.favorite.clear();
+      await closeAll();
+      await configure({ features: ALL });
+    }
+  });
+
+  it("search finds a library title, and the stream catalogue only with the feature streaming", async () => {
+    const search = async (page: Page) => {
+      await page.goto(`${base}/search`);
+      await page.getByRole("searchbox").fill("Invented");
+      await page.getByRole("region", { name: "In your library" }).getByText("Invented Film").first().waitFor();
+    };
+    const withStreaming = await signedIn();
+    await search(withStreaming.page);
+    await withStreaming.page
+      .getByRole("region", { name: "Available as a stream" })
+      .getByRole("link", { name: "Streamed Film" })
+      .waitFor();
+    await closeAll();
+
+    await configure({ features: ["films", "series", "keep"] });
+    const without = await signedIn();
+    await search(without.page);
+    expect(await without.page.getByRole("heading", { name: "Available as a stream" }).count()).toBe(0);
+    await closeAll();
+    await configure({ features: ALL });
+  });
+
+  it("plays through /api/items/:id/play with a device profile, a /jf/ address, and reports stop on leaving", async () => {
+    const { page } = await signedIn();
+    await page.goto(`${base}/item/${IDS.film}`);
+    await page.getByRole("heading", { name: "Invented Film", level: 1 }).waitFor();
+    const playRequest = page.waitForRequest(
+      (r) => r.method() === "POST" && r.url().endsWith(`/api/items/${IDS.film}/play`),
+    );
+    await page.getByRole("link", { name: /^(Play|Resume)/ }).click();
+    const body = (await playRequest).postDataJSON() as Record<string, unknown>;
+    expect(body.mediaSourceId).toBe(IDS.source);
+    expect(body.profile).toEqual(expect.objectContaining({ DirectPlayProfiles: expect.any(Array) }));
+    expect(typeof body.maxBitrate).toBe("number");
+    // The player server passes the profile on to Jellyfin, a moment after the browser has sent it.
+    await expect
+      .poll(() => jf.state.playbackBodies.at(-1))
+      .toEqual(expect.objectContaining({ MediaSourceId: IDS.source }));
+
+    const video = page.locator("video");
+    await expect.poll(() => video.getAttribute("src")).toMatch(new RegExp(`^/jf/Videos/${IDS.film}/stream\\.mkv\\?`));
+    expect(await video.getAttribute("src")).not.toMatch(/api_?key/i);
+    await page.getByRole("button", { name: "Back" }).first().waitFor();
+
+    const stops = () => jf.calls.filter((c) => c.path === "/Sessions/Playing/Stopped").length;
+    const before = stops();
+    // A full navigation away fires `pagehide`: the last report goes out with keepalive.
+    await page.goto(`${base}/films`);
+    await until(() => stops() > before, "the stop report");
+    const stop = jf.calls.filter((c) => c.path === "/Sessions/Playing/Stopped").at(-1);
+    expect(JSON.parse(stop?.body ?? "{}")).toEqual(
+      expect.objectContaining({ ItemId: IDS.film, MediaSourceId: IDS.source, PlaySessionId: "c".repeat(32) }),
+    );
+    await closeAll();
+  });
+
+  /** Jellyfin calls to a path since the mark `from`. */
+  const callsTo = (path: string, from = 0) => jf.calls.slice(from).filter((c) => c.path === path);
+  const bodyOf = (call: { body: string } | undefined) => JSON.parse(call?.body ?? "{}") as Record<string, unknown>;
+  const playbackSince = (from: number) => jf.state.playbackBodies.slice(from) as Record<string, unknown>[];
+
+  /** From the film's page into the player, until the clip really plays (Jellyfin got the start report). */
+  async function playFilm(page: Page) {
+    await page.goto(`${base}/item/${IDS.film}`);
+    await page.getByRole("heading", { name: "Invented Film", level: 1 }).waitFor();
+    const mark = jf.calls.length;
+    await page.getByRole("link", { name: /^(Play|Resume)/ }).click();
+    await until(() => callsTo("/Sessions/Playing", mark).length > 0, "the start report");
+  }
+
+  const playedSeconds = async (page: Page) =>
+    (await page.evaluate("document.querySelector('video')?.currentTime ?? 0")) as number;
+
+  it("switches a text subtitle without a new stream, and an image subtitle at the current position", async () => {
+    const { page } = await signedIn();
+    await playFilm(page);
+    await expect.poll(() => playedSeconds(page), { timeout: 5_000 }).toBeGreaterThan(1);
+    const mark = jf.calls.length;
+    const plays = jf.state.playbackBodies.length;
+
+    await page.getByRole("button", { name: "Audio and subtitles" }).click();
+    await page.getByRole("menuitem", { name: /^English · SUBRIP/i }).click();
+    await expect
+      .poll(
+        async () =>
+          (await page.evaluate(
+            "Array.from(document.querySelector('video').textTracks).map((t) => t.id + ':' + t.mode)",
+          )) as string[],
+      )
+      .toContain("sub-3:showing");
+    await page.waitForTimeout(300);
+    // Nothing went to the server: no new play request, no stop, the transcode (if any) lives on.
+    expect(playbackSince(plays)).toEqual([]);
+    expect(callsTo("/Sessions/Playing/Stopped", mark)).toEqual([]);
+    expect(callsTo("/Videos/ActiveEncodings", mark)).toEqual([]);
+    expect(await playedSeconds(page)).toBeGreaterThan(1);
+
+    // An image track is burned in by the server: a new stream, from where it was.
+    await page.getByRole("button", { name: "Audio and subtitles" }).click();
+    await page.getByRole("menuitem", { name: /^French/ }).click();
+    await until(() => playbackSince(plays).length > 0, "the new play request");
+    const asked = playbackSince(plays)[0];
+    expect(asked?.SubtitleStreamIndex).toBe(4);
+    expect(asked?.MediaSourceId).toBe(IDS.source);
+    expect(Number(asked?.StartTimeTicks)).toBeGreaterThan(10_000_000);
+    await until(() => callsTo("/Sessions/Playing/Stopped", mark).length === 1, "the old stream's stop");
+    await closeAll();
+  });
+
+  it("reports stop at the played position when the player is left inside the app (Back, Stop, browser Back)", async () => {
+    const { page } = await signedIn();
+    const leaveBy = [
+      () => page.getByRole("button", { name: "Back" }).first().click(),
+      () => page.getByRole("button", { name: "Stop" }).click(),
+      () => page.goBack(),
+    ];
+    for (const leave of leaveBy) {
+      await playFilm(page);
+      await expect.poll(() => playedSeconds(page), { timeout: 5_000 }).toBeGreaterThan(1);
+      const mark = jf.calls.length;
+      await leave();
+      await page.waitForURL(`${base}/item/${IDS.film}`);
+      await until(() => callsTo("/Sessions/Playing/Stopped", mark).length > 0, "the stop report");
+      await until(() => callsTo("/Videos/ActiveEncodings", mark).length > 0, "the transcode clean-up");
+      const stop = bodyOf(callsTo("/Sessions/Playing/Stopped", mark)[0]);
+      expect(stop).toEqual(expect.objectContaining({ ItemId: IDS.film, PlaySessionId: "c".repeat(32) }));
+      expect(Number(stop.PositionTicks)).toBeGreaterThan(10_000_000);
+      expect(callsTo("/Sessions/Playing/Stopped", mark)).toHaveLength(1);
+    }
+    await closeAll();
+  });
+
+  it("Back from a player opened directly goes to the title's page instead of leaving the app", async () => {
+    const { page } = await signedIn();
+    const direct = await page.context().newPage();
+    await direct.goto(`${base}/watch/${IDS.film}`);
+    await direct.getByRole("button", { name: "Back" }).first().click();
+    await direct.waitForURL(`${base}/item/${IDS.film}`);
+    await direct.getByRole("heading", { name: "Invented Film", level: 1 }).waitFor();
+    await closeAll();
+  });
+
+  it("reopening right after closing resumes where the stop report left off", async () => {
+    resume.track = true;
+    try {
+      const { page } = await signedIn();
+      await playFilm(page);
+      await expect.poll(() => playedSeconds(page), { timeout: 5_000 }).toBeGreaterThan(1.5);
+      await page.getByRole("button", { name: "Back" }).first().click();
+      await page.waitForURL(`${base}/item/${IDS.film}`);
+      await until(() => resume.ticks !== null, "the stop report");
+      const stoppedAt = resume.ticks ?? 0;
+      expect(stoppedAt).toBeGreaterThan(15_000_000);
+
+      const plays = jf.state.playbackBodies.length;
+      await page.getByRole("link", { name: /^Resume/ }).click();
+      await until(() => playbackSince(plays).length > 0, "the play request");
+      expect(playbackSince(plays)[0]?.StartTimeTicks).toBe(stoppedAt);
+    } finally {
+      resume.track = false;
+      resume.ticks = null;
+      await closeAll();
+    }
+  });
+
+  it("an explicit switch to a version that can't play says so and keeps the current one", async () => {
+    const { page } = await signedIn();
+    await playFilm(page);
+    const mark = jf.calls.length;
+    const plays = jf.state.playbackBodies.length;
+    await page.getByRole("button", { name: "Version", exact: true }).click();
+    await page.getByRole("menuitem", { name: /^Stream · 720p/ }).click();
+    await page.getByText("This version can't be played right now.").waitFor();
+    await page.waitForTimeout(300);
+    // Exactly the version asked for, no silent move to another one, and the current stream was not stopped.
+    expect(playbackSince(plays).map((b) => b.MediaSourceId)).toEqual([EXTRA_SOURCE.Id]);
+    expect(callsTo("/Sessions/Playing/Stopped", mark)).toEqual([]);
+    expect(await page.locator("video").getAttribute("src")).toMatch(
+      new RegExp(`^/jf/Videos/${IDS.film}/stream\\.mkv\\?`),
+    );
+    expect(await page.getByRole("alert").count()).toBe(0);
+    await closeAll();
+  });
+
+  it("asks only for its settings, the session and the profiles before sign-in, and a lost session leads back to it", async () => {
+    const { page, urls } = await open();
+    await page.goto(`${base}/`);
+    await page.getByRole("button", { name: "Sign in" }).waitFor();
+    const before = new Set(urls.filter((u) => u.startsWith(`${base}/api/`)).map((u) => new URL(u).pathname));
+    expect([...before].sort()).toEqual(["/api/auth/me", "/api/config", "/api/profiles"]);
+
+    await page.locator('input[name="username"]').fill(USERS.ada.name);
+    await page.locator('input[name="password"]').fill(USERS.ada.password);
+    await page.locator('button[type="submit"]').click();
+    await page.waitForURL(`${base}/`);
+    await page.getByRole("heading", { name: "Continue watching" }).waitFor();
+    // The session ends behind the app's back: the next page's call answers 401.
+    await page.context().clearCookies();
+    await mainNav(page).getByRole("link", { name: "Films" }).click();
+    await page.getByRole("button", { name: "Sign in" }).waitFor();
+    expect(new URL(page.url()).searchParams.get("redirect")).toBe("/films");
+    await closeAll();
+  });
+
+  it("a hand-off code from the controller signs in once, and leaves no code in the address", async () => {
+    const auth = await jf.fetch("http://jellyfin.test/Users/AuthenticateByName", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ Username: USERS.ada.name, Pw: USERS.ada.password }),
+    });
+    const { AccessToken } = (await auth.json()) as { AccessToken: string };
+    const issued = await internal("/internal/handoff", {
+      method: "POST",
+      body: JSON.stringify({ token: AccessToken, userId: USERS.ada.id, deviceId: "e2e-handoff-device" }),
+    });
+    expect(issued.status).toBe(200);
+    const { code } = (await issued.json()) as { code: string };
+
+    const first = await open();
+    await first.page.goto(`${base}/auth/handoff#code=${code}`);
+    await first.page.waitForURL(`${base}/`);
+    await first.page.getByRole("heading", { name: "Continue watching" }).waitFor();
+    expect(first.page.url()).toBe(`${base}/`);
+    expect(first.urls.some((u) => u.includes(code))).toBe(false);
+
+    const again = await open();
+    await again.page.goto(`${base}/auth/handoff#code=${code}`);
+    await again.page.getByRole("heading", { name: "This sign-in link has expired or was already used." }).waitFor();
+    expect(again.page.url()).toBe(`${base}/auth/handoff`);
+    await closeAll();
+  });
+
+  it("follows a German browser, and keeps a switch to English from the user menu across a reload", async () => {
+    const { page } = await open({ locale: "de-DE" });
+    await page.goto(`${base}/login`);
+    await page.getByRole("button", { name: "Anmelden" }).waitFor();
+    await page.getByLabel("Benutzername").fill(USERS.ada.name);
+    await page.locator('input[name="password"]').fill(USERS.ada.password);
+    await page.getByRole("button", { name: "Anmelden" }).click();
+    await page.waitForURL(`${base}/`);
+    await page.getByRole("heading", { name: "Weiterschauen" }).waitFor();
+    await mainNav(page).getByRole("link", { name: "Filme" }).waitFor();
+
+    await page.getByRole("button", { name: "Konto von ada" }).click();
+    await page.getByRole("menuitemradio", { name: "English" }).click();
+    await mainNav(page).getByRole("link", { name: "Films" }).waitFor();
+    await page.keyboard.press("Escape");
+    await page.reload();
+    await page.getByRole("heading", { name: "Continue watching" }).waitFor();
+    await mainNav(page).getByRole("link", { name: "Films" }).waitFor();
+    expect(await page.evaluate("localStorage.getItem('loge-player-ui-language')")).toBe("en");
+    await closeAll();
+  });
+
+  it("shows Requests only with the feature requests, listing the user's own requests from Seerr", async () => {
+    await configure({ features: ["films", "series", "streaming", "keep"] });
+    const without = await signedIn("ben");
+    await mainNav(without.page).getByRole("link", { name: "Films" }).waitFor();
+    expect(await without.page.getByRole("link", { name: "Requests" }).count()).toBe(0);
+    await closeAll();
+
+    await configure({ features: ALL });
+    const withRequests = await signedIn("ben");
+    await mainNav(withRequests.page).getByRole("link", { name: "Requests" }).click();
+    await withRequests.page.getByRole("heading", { name: "Requests", level: 1 }).waitFor();
+    await withRequests.page.getByRole("listitem").filter({ hasText: "Invented Request" }).waitFor();
+    await withRequests.page.getByText("Waiting for approval").waitFor();
+    expect(seerr.calls.some((c) => c.path === "/api/v1/request" && c.apiUser === "1")).toBe(true);
+    await closeAll();
+  });
+
+  it("fills an empty start page with popular titles, opens one, and suggests from what was watched", async () => {
+    const remote = (id: number, tmdb: number, Name: string, over = {}) => ({
+      ...{ Id: hex(id), Name, Type: "Movie", LocationType: "Remote", CommunityRating: 8, Genres: ["Drama"] },
+      ...{ ImageTags: { Primary: "tagremote1" }, ProviderIds: { Tmdb: String(tmdb) }, ...over },
+    });
+    jf.state.empty = true;
+    jf.state.catalogue = [
+      remote(0x701, 3001, "Popular Film 1", { People: [{ Id: hex(0x702), Name: "Dir", Type: "Director" }] }),
+      remote(0x703, 7003, "By The Same Director"),
+    ];
+    await configure({ features: ["films", "series", "streaming"], seerr: null, catalog: CATALOG_URL });
+    try {
+      const { page, urls } = await signedIn();
+      const row = (name: string) => page.getByRole("region", { name });
+      await row("Popular films").getByRole("link").first().waitFor();
+      expect(await row("Popular films").getByRole("link").count()).toBe(12);
+      expect(await row("Popular series").getByRole("link").count()).toBe(6);
+      expect(await page.getByRole("heading", { name: "Nothing here yet" }).count()).toBe(0);
+      await expect.poll(() => urls.some((u) => u.startsWith(`${base}/api/suggestions/image/`))).toBe(true);
+      expect(urls.filter((u) => !u.startsWith(base) && !u.startsWith("data:"))).toEqual([]);
+
+      await row("Popular films").getByRole("link", { name: "Popular Film 1", exact: false }).first().click();
+      await page.getByRole("heading", { name: "Popular Film 1", level: 1 }).waitFor();
+      expect(page.url()).toBe(`${base}/item/${hex(0x701)}`);
+      // More like it from the whole catalogue, not only from the library.
+      await row("More like this").getByRole("link", { name: "By The Same Director" }).waitFor();
+      await page.getByRole("button", { name: "Back" }).click();
+      await row("Popular films").waitFor();
+
+      // Who stays on a stream's page has it looked into before "Play".
+      const warmed = page.waitForRequest((r) => r.url().endsWith(`/api/items/${IDS.streamFilm}/warm`));
+      await page.goto(`${base}/item/${IDS.streamFilm}`);
+      expect((await warmed).postDataJSON()).toEqual({ mediaSourceId: IDS.streamSource });
+      await page.goto(`${base}/`);
+
+      // While Jellyfin looks for a title, its page already says which one it is.
+      let answer: () => void = () => undefined;
+      const held = new Promise<void>((r) => {
+        answer = r;
+      });
+      await page.route("**/api/suggestions/open/film/3003", async (route) => {
+        await held;
+        await route.continue();
+      });
+      // Pointing at it searches already; the click then waits for the same answer.
+      const third = row("Popular films").getByRole("link", { name: "Popular Film 3" });
+      const ahead = page.waitForRequest("**/api/suggestions/open/film/3003");
+      await third.hover();
+      await ahead;
+      await third.click();
+      await page.getByRole("heading", { name: "Popular Film 3", level: 1 }).waitFor();
+      await page.getByRole("button", { name: "Back" }).click();
+      answer();
+      await row("Popular films").waitFor();
+
+      // Opened directly there is no page before: Back leads to the start page.
+      const direct = await page.context().newPage();
+      await direct.goto(`${base}/item/${hex(0x701)}`);
+      await direct.getByRole("button", { name: "Back" }).click();
+      await direct.waitForURL(`${base}/`);
+      await direct.close();
+
+      // Jellyfin has no item for this one: said in a sentence, and it is not suggested again.
+      await row("Popular films").getByRole("link", { name: "Popular Film 2" }).click();
+      await page.getByText("This title can't be played yet.").waitFor();
+
+      jf.state.watched.set("ada", [hex(0x701)]);
+      await page.goto(`${base}/`);
+      const because = row("Because you watched Popular Film 1");
+      // by its address: the catalogue has been asked for its name by now
+      await because.locator('a[href="/title/film/7003"]').waitFor();
+      expect(await page.getByRole("link", { name: /^Popular Film [12]\b(?!\d)/ }).count()).toBe(0);
+    } finally {
+      jf.state.watched.clear();
+      jf.state.catalogue = [];
+      jf.state.empty = false;
+      await closeAll();
+      await configure({ features: ALL });
+    }
+  });
+
+  it("never waits for suggestions, and says nothing when they fail", async () => {
+    await configure({ features: ["films", "series", "streaming"], seerr: null, catalog: CATALOG_URL });
+    try {
+      const { page } = await open();
+      let answer: () => void = () => undefined;
+      const held = new Promise<void>((r) => {
+        answer = r;
+      });
+      await page.route("**/api/suggestions", async (route) => {
+        await held;
+        await route.fulfill({ status: 503, contentType: "application/json", body: '{"error":"unavailable"}' });
+      });
+      await signIn(page);
+      await page.getByRole("heading", { name: "New films" }).waitFor();
+      answer();
+      await page.waitForTimeout(300);
+      expect(await page.getByRole("heading", { name: "Popular films" }).count()).toBe(0);
+      expect(await page.getByText("isn't available").count()).toBe(0);
+      expect(await page.getByRole("alert").count()).toBe(0);
+
+      // With nothing in the library either, the page says what to do.
+      jf.state.empty = true;
+      await page.reload();
+      await page.getByRole("heading", { name: "Nothing here yet" }).waitFor();
+    } finally {
+      jf.state.empty = false;
+      await closeAll();
+      await configure({ features: ALL });
+    }
+  });
+
+  it("offers to ask for a popular title where it can't be played", async () => {
+    await configure({ features: ["films", "series", "requests"] });
+    try {
+      const { page } = await signedIn("ben");
+      const film = page.getByRole("region", { name: "Popular films" }).getByRole("listitem").first();
+      await film.getByRole("button", { name: "Request" }).click();
+      await film.getByText("Requested").waitFor();
+      expect(
+        seerr.calls.some((c) => c.method === "POST" && c.path === "/api/v1/request" && c.body.includes("6001")),
+      ).toBe(true);
+    } finally {
+      await closeAll();
+      await configure({ features: ALL });
+    }
+  });
+
+  it("puts the navigation into a bottom tab bar on a 390 px phone", async () => {
+    const { page } = await signedIn("ada", { viewport: { width: 390, height: 844 }, hasTouch: true });
+    const tabs = page.locator("nav.lg-tabbar");
+    await tabs.getByRole("link", { name: "Films" }).waitFor();
+    expect(await tabs.isVisible()).toBe(true);
+    expect(await mainNav(page).isVisible()).toBe(false);
+    const box = await tabs.boundingBox();
+    expect(box && box.y + box.height).toBeGreaterThan(844 - 120);
+    await closeAll();
+  });
+
+  it("sends security headers with the page and keeps /internal off the public listener", async () => {
+    const page = await fetch(`${base}/`);
+    expect(page.headers.get("content-type")).toMatch(/^text\/html/);
+    expect(page.headers.get("content-security-policy")).toContain("default-src 'self'");
+    expect(page.headers.get("x-frame-options")).toBe("DENY");
+    expect(page.headers.get("x-content-type-options")).toBe("nosniff");
+    await page.body?.cancel();
+
+    for (const init of [{}, { headers: { Authorization: `Bearer ${TOKEN}` } }]) {
+      const res = await fetch(`${base}/internal/config`, init);
+      expect(res.status).toBe(404);
+      await res.body?.cancel();
+    }
+    expect(logLines.join("\n")).not.toContain(TOKEN);
+  });
+});

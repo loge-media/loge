@@ -1,0 +1,407 @@
+// Starting an engine run and following it over SSE; the result table.
+import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { ApiError, api, apiToken, call, errText, type RunSummary, TOKEN_HEADER } from "../lib/api.ts";
+import { detailText, statusText, stepText } from "../lib/runText.ts";
+import { Checks, Notice, Spinner } from "./form.tsx";
+import { PageHead } from "./page.tsx";
+
+type Row = RunSummary["results"][number];
+type RunState = { running: string | null; id: string | null; last: RunSummary | null };
+
+/** The run's steps in four groups a person can read at a glance; each opens to its rows. */
+const GROUPS: { id: string; title: string; has: (r: Row) => boolean; sum: (rows: Row[]) => string }[] = [
+  {
+    id: "storage",
+    title: "Storage",
+    has: (r) => r.service === "storage",
+    sum: (rows) => (rows.some((r) => r.status === "failed") ? "cannot write" : "folders ready, write test passed"),
+  },
+  {
+    id: "containers",
+    title: "Containers",
+    has: (r) => r.step === "container",
+    sum: (rows) => {
+      const n = (re: RegExp) => rows.filter((r) => re.test(r.detail ?? "")).length;
+      const parts = [
+        [n(/^created/), "created"],
+        [n(/^recreated/), "updated"],
+        [n(/^stopped/), "stopped"],
+        [n(/^started/), "started"],
+        [rows.filter((r) => r.status === "ok" && r.detail !== "started").length, "unchanged"],
+        [rows.filter((r) => r.status === "failed").length, "failed"],
+      ] as const;
+      return parts
+        .filter(([k]) => k)
+        .map(([k, w]) => `${k} ${w}`)
+        .join(", ");
+    },
+  },
+  {
+    id: "services",
+    title: "Services",
+    has: (r) => r.step === "health",
+    sum: (rows) => {
+      const bad = rows.filter((r) => r.status === "failed").length;
+      return bad ? `${bad} of ${rows.length} not responding` : `${rows.length} running`;
+    },
+  },
+  {
+    id: "setup",
+    title: "Setup",
+    has: () => true,
+    sum: (rows) => {
+      const bad = rows.filter((r) => r.status === "failed").length;
+      const changed = rows.filter((r) => r.status === "done").length;
+      return `${rows.length} steps${changed ? `, ${changed} changed` : ""}${bad ? `, ${bad} failed` : ""}`;
+    },
+  },
+];
+
+function Group(p: { title: string; summary: string; failed: boolean; children: ReactNode; id: string }) {
+  return (
+    <details className={`group ${p.failed ? "bad" : "good"}`} open={p.failed} id={`group-${p.id}`}>
+      <summary>
+        <span className={`dot ${p.failed ? "bad" : "ok"}`} />
+        <b>{p.title}</b>
+        <span className="muted">{p.summary}</span>
+      </summary>
+      {p.children}
+    </details>
+  );
+}
+
+function Rows(p: { rows: Row[] }) {
+  return (
+    <table className="steps-done">
+      <tbody>
+        {p.rows.map((r) => (
+          <tr key={`${r.service}/${r.step}`} className={r.status}>
+            <td>{r.service}</td>
+            <td>{stepText(r.step)}</td>
+            <td>
+              <span className={`badge ${r.status}`}>{statusText(r.status)}</span>
+            </td>
+            <td className="detail">{detailText(r)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+export function Results({ summary: s }: { summary: RunSummary }) {
+  const left = [...s.results];
+  const groups = GROUPS.map((g) => {
+    const rows = left.filter(g.has);
+    for (const r of rows) left.splice(left.indexOf(r), 1);
+    return { g, rows };
+  }).filter((x) => x.rows.length);
+  return (
+    <div className="results">
+      <p className={s.failed ? "bad" : "good"}>
+        {s.failed ? `${s.failed} failed` : "All green"} · {Math.round(s.seconds)} s
+      </p>
+      {s.results
+        .filter((r) => r.status !== "failed" && r.detail?.startsWith("warning: "))
+        .map((r) => (
+          <Notice key={`${r.service}/${r.step}`} kind="warn">
+            {r.detail?.slice("warning: ".length)}
+          </Notice>
+        ))}
+      {groups.map(({ g, rows }) => (
+        <Group
+          key={g.id}
+          id={g.id}
+          title={g.title}
+          summary={g.sum(rows)}
+          failed={rows.some((r) => r.status === "failed")}
+        >
+          <Rows rows={rows} />
+        </Group>
+      ))}
+      {s.checks?.length ? (
+        <Group
+          id="checks"
+          title="Checks"
+          summary={`${s.checks.filter((x) => x.ok).length} of ${s.checks.length} passed`}
+          failed={s.checks.some((x) => !x.ok)}
+        >
+          <Checks lines={s.checks.map((x) => ({ ok: x.ok, text: `${x.name}${x.detail ? `: ${x.detail}` : ""}` }))} />
+        </Group>
+      ) : null}
+    </div>
+  );
+}
+
+/** Read a server-sent event stream with fetch; resolves when the server ends it. */
+async function followEvents(
+  url: string,
+  signal: AbortSignal,
+  on: (event: string, data: string) => void,
+): Promise<void> {
+  const res = await fetch(url, {
+    signal,
+    credentials: "same-origin",
+    headers: { Accept: "text/event-stream", [TOKEN_HEADER]: apiToken.get() },
+  });
+  if (!res.ok || !res.body) throw new Error(`${res.status}`);
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    buf += value.replaceAll("\r\n", "\n");
+    for (let end = buf.indexOf("\n\n"); end >= 0; end = buf.indexOf("\n\n")) {
+      const block = buf.slice(0, end);
+      buf = buf.slice(end + 2);
+      let event = "message";
+      const data: string[] = [];
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event:")) event = line.slice(6).trim();
+        else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+      }
+      on(event, data.join("\n"));
+    }
+  }
+}
+
+export function RunLog(p: { onDone: (s: RunSummary | null) => void }) {
+  const [lines, setLines] = useState<string[]>([]);
+  const box = useRef<HTMLPreElement>(null);
+  const done = useRef(p.onDone);
+  done.current = p.onDone;
+  useEffect(() => {
+    // not EventSource: it cannot send the API token header
+    const stop = new AbortController();
+    let finished = false;
+    const finish = (s: RunSummary | null) => {
+      if (finished) return;
+      finished = true;
+      stop.abort();
+      done.current(s);
+    };
+    followEvents("/api/run/events", stop.signal, (event, data) => {
+      if (event === "log") setLines((l) => [...l, data]);
+      else if (event === "done") finish(data && data !== "null" ? (JSON.parse(data) as RunSummary) : null);
+    }).then(
+      () => finish(null),
+      () => stop.signal.aborted || finish(null),
+    );
+    return () => {
+      finished = true;
+      stop.abort();
+    };
+  }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll down whenever new text arrives
+  useEffect(() => {
+    if (box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [lines]);
+  return (
+    <details open className="runlog">
+      <summary>
+        <Spinner /> Working…
+      </summary>
+      <pre ref={box}>{lines.join("\n")}</pre>
+    </details>
+  );
+}
+
+/** Start (or re-attach to) a run and show its log and results. */
+export function RunPanel(p: {
+  kind: "apply" | "test";
+  label: string;
+  intro: string;
+  /**
+   * Apply by itself when the saved settings are not applied yet. The server decides (POST /apply/auto), so a reload, a
+   * second tab or another device follows the run that goes, or shows the result for these settings, and starts nothing.
+   */
+  autostart?: boolean;
+  next?: { label: string; go: () => void };
+  /** a way on when nothing but optional checks failed (the final test: streaming that does not play yet) */
+  without?: { label: string; note: string; go: () => void };
+  /** a way back while no run goes (Sources: change what was picked) */
+  back?: { label: string; go: () => void };
+  /** part of another page: a card with a heading of its own instead of the page's */
+  embedded?: boolean;
+  /** shown under the card once the run passed (the final test: how to watch now) */
+  passed?: ReactNode;
+}) {
+  const qc = useQueryClient();
+  const [phase, setPhase] = useState<"loading" | "idle" | "running" | "lost" | "done">("loading");
+  const [summary, setSummary] = useState<RunSummary | null>(null);
+  const [err, setErr] = useState("");
+  /** a start is on its way: a second press must not start another run */
+  const [starting, setStarting] = useState(false);
+
+  const nav = useNavigate();
+  /** The run on screen. The server gives each run an id, so no other run's result can pass for this one's. */
+  const run = useRef<{ kind: string; id: string | null }>({ kind: p.kind, id: null });
+
+  /** The run is over. Only its own result counts: the final test's "Finish" depends on it. */
+  const settle = (s: RunSummary | null) => {
+    void qc.invalidateQueries();
+    if (s && s.kind === p.kind && s.id === run.current.id) {
+      setErr("");
+      setSummary(s);
+      setPhase("done");
+      return;
+    }
+    setPhase("idle");
+    if (run.current.kind === p.kind)
+      setErr("There is no result for this run: it did not finish, or another run came after it. Run it again.");
+  };
+
+  const attach = (kind: string, id: string | null) => {
+    run.current = { kind, id };
+    setPhase("running");
+  };
+  const start = async () => {
+    if (starting) return;
+    setStarting(true);
+    setErr("");
+    setSummary(null);
+    try {
+      const { id } = await call(p.kind === "apply" ? api.apply.$post() : api.test.$post());
+      attach(p.kind, id);
+    } catch (e) {
+      // another tab or device started one meanwhile: follow that one instead of showing an error
+      const r = e instanceof ApiError && e.status === 409 ? await call(api.run.$get()).catch(() => null) : null;
+      if (r?.running) attach(r.running, r.id);
+      else {
+        setPhase("idle");
+        setErr(errText(e));
+      }
+    } finally {
+      setStarting(false);
+    }
+  };
+  const auto = async () => {
+    try {
+      const a = await call(api.apply.auto.$post());
+      if (a.running) attach(a.running, a.id);
+      else if (a.last) {
+        run.current = { kind: "apply", id: a.last.id ?? null };
+        setSummary(a.last);
+        setPhase("done");
+      } else setPhase("idle");
+    } catch (e) {
+      setPhase("idle");
+      setErr(errText(e));
+    }
+  };
+  // The log's connection ended before the run did (a sleeping phone, Loge restarting): ask until the panel answers, then
+  // follow the run again or show how it ended.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per lost connection
+  useEffect(() => {
+    if (phase !== "lost") return;
+    let timer: ReturnType<typeof setTimeout>;
+    let gone = false;
+    const ask = async () => {
+      let r: RunState;
+      try {
+        r = await call(api.run.$get());
+      } catch (e) {
+        if (gone) return;
+        if (e instanceof ApiError && e.status === 401) {
+          // the session ended meanwhile; the run goes on, and this page finds it again after signing in
+          qc.clear();
+          await nav({ to: "/login" });
+        } else timer = setTimeout(ask, 2000);
+        return;
+      }
+      if (gone) return;
+      if (r.running && r.id === run.current.id) setPhase("running");
+      else settle(r.last);
+    };
+    timer = setTimeout(ask, 1000);
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+    };
+  }, [phase]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once on mount
+  useEffect(() => {
+    let gone = false;
+    call(api.run.$get()).then(
+      (r) => {
+        if (gone) return;
+        if (r.running) attach(r.running, r.id);
+        else if (p.autostart) void auto();
+        else if (r.last && r.last.kind === p.kind) {
+          setSummary(r.last);
+          setPhase("done");
+        } else setPhase("idle");
+      },
+      (e) => {
+        if (gone) return;
+        setPhase("idle");
+        setErr(errText(e));
+      },
+    );
+    return () => {
+      gone = true;
+    };
+  }, []);
+  const ok = phase === "done" && !!summary && summary.failed === 0;
+  const failed = phase === "done" && !!summary && summary.failed > 0;
+  const bad = summary?.checks?.filter((x) => !x.ok) ?? [];
+  // `failed` counts the steps too: every single failure has to be an optional check
+  const onlyOptional = failed && bad.length === summary.failed && bad.every((x) => x.optional);
+
+  return (
+    <>
+      {p.embedded ? null : <PageHead title={p.label} />}
+      <section className="card" id={p.embedded ? "run-card" : undefined}>
+        {p.embedded ? <h2>{p.label}</h2> : null}
+        <p>{p.intro}</p>
+        {phase === "running" ? <RunLog onDone={(s) => (s ? settle(s) : setPhase("lost"))} /> : null}
+        {phase === "lost" ? (
+          <p>
+            <Spinner /> The connection was interrupted. Reconnecting…
+          </p>
+        ) : null}
+        {failed && p.kind === "apply" ? (
+          <Notice kind="warn">
+            <p id="run-failed">
+              Something did not work: the red rows below say what. Run it again first; a service that was still starting
+              often answers the second time. If it fails again, open Services and read that service's log.
+            </p>
+          </Notice>
+        ) : null}
+        {onlyOptional && p.without ? (
+          <Notice kind="warn">
+            <p id="without-note">{p.without.note}</p>
+          </Notice>
+        ) : null}
+        {phase === "done" && summary ? <Results summary={summary} /> : null}
+        {err ? <Notice kind="error">{err}</Notice> : null}
+        <div className="actions">
+          {(phase === "idle" || phase === "done") && p.back ? (
+            <button type="button" id="back" onClick={p.back.go}>
+              {p.back.label}
+            </button>
+          ) : null}
+          {phase === "idle" || phase === "done" ? (
+            <button type="button" id="run" className={ok ? "" : "primary"} onClick={start} disabled={starting}>
+              {starting ? <Spinner /> : null}
+              {phase === "done" ? (failed ? "Try again" : "Run again") : p.embedded ? "Apply now" : p.label}
+            </button>
+          ) : null}
+          {onlyOptional && p.without ? (
+            <button type="button" id="without" onClick={p.without.go} disabled={starting}>
+              {p.without.label}
+            </button>
+          ) : null}
+          {ok && p.next ? (
+            <button type="button" id="next" className="primary" onClick={p.next.go}>
+              {p.next.label}
+            </button>
+          ) : null}
+        </div>
+      </section>
+      {ok ? p.passed : null}
+    </>
+  );
+}

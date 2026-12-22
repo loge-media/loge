@@ -1,0 +1,496 @@
+// The player's API: what its server answers and its SPA sends (docs/player.md §0.3, §2). Shared by both, so it imports
+// nothing but zod. The server answers with codes and data; every sentence the user reads lives in the SPA's catalogue.
+// Media addresses are relative to the player's origin (`/jf/…`) and never carry a Jellyfin token.
+import { z } from "zod";
+
+/** Bumped when a change would break an older SPA talking to a newer server (or the desktop to a home server). */
+export const API_VERSION = 1;
+
+/** Prefix on the player's origin for the few Jellyfin paths a browser loads (images, streams, playlists, subtitles). */
+export const MEDIA_PREFIX = "/jf";
+
+// ------------------------------------------------------------------ errors
+
+export const ERROR_STATUS = {
+  "bad-request": 400,
+  "invalid-credentials": 401,
+  unauthorized: 401,
+  forbidden: 403,
+  "not-found": 404,
+  "payload-too-large": 413,
+  "unsupported-media-type": 415,
+  /** PlaybackInfo answered without a playable source (a dead stream version) */
+  "version-unavailable": 422,
+  /** a request for something Seerr already has, or that the user may not ask for */
+  "request-refused": 422,
+  "rate-limited": 429,
+  internal: 500,
+  "upstream-error": 502,
+  /** an upstream is down, a feature is off, or the player has no settings yet */
+  unavailable: 503,
+  "upstream-timeout": 504,
+} as const satisfies Record<string, number>;
+export type ErrorCode = keyof typeof ERROR_STATUS;
+export const ERROR_CODES = Object.keys(ERROR_STATUS) as [ErrorCode, ...ErrorCode[]];
+export const ErrorCodeSchema = z.enum(ERROR_CODES);
+
+/** The one error body of every `/api` route. `detail` is for logs and developers, never shown as the message. */
+export const ApiErrorSchema = z.object({
+  error: ErrorCodeSchema,
+  detail: z.string().optional(),
+  /** seconds, with 429 and some 503 answers; mirrors `Retry-After` */
+  retryAfter: z.number().int().positive().optional(),
+  /** which upstream failed, for the stall hint and the About dialog */
+  upstream: z.enum(["jellyfin", "seerr"]).optional(),
+});
+export type ApiError = z.infer<typeof ApiErrorSchema>;
+
+export const OkSchema = z.object({ ok: z.literal(true) });
+export type Ok = z.infer<typeof OkSchema>;
+
+// ------------------------------------------------------------------ settings (controller → player, /internal)
+
+export const FEATURES = ["films", "series", "streaming", "requests", "keep"] as const;
+export const FeatureSchema = z.enum(FEATURES);
+export type Feature = z.infer<typeof FeatureSchema>;
+
+/** A language in `presets.language.prefer`: a two-letter code or "original" (the title's own language). */
+export const LanguagePrefSchema = z.string().regex(/^(original|[a-z]{2})$/);
+
+export const UI_LANGUAGES = ["en", "de"] as const;
+export const UiLanguageSchema = z.enum(UI_LANGUAGES);
+export type UiLanguage = z.infer<typeof UiLanguageSchema>;
+
+/** What happens when a household member without a Seerr user asks for a title (D11). */
+export const NewRequestersSchema = z.enum(["import", "auto", "admin"]);
+export type NewRequesters = z.infer<typeof NewRequestersSchema>;
+
+/** `PUT /internal/config`: everything the player needs, sent by the controller's wiring step (or the desktop). */
+export const PlayerSettingsSchema = z.object({
+  version: z.literal(1),
+  /** the Loge release, shown in About */
+  release: z.string().min(1).max(64),
+  session: z.object({ secret: z.string().min(32).max(256) }),
+  jellyfin: z.object({ url: z.url() }),
+  seerr: z.object({ url: z.url(), apiKey: z.string().min(1).max(256) }).nullable(),
+  /** with streaming: AIOStreams' manifest, whose TMDB lists fill the suggestions. The address holds its password. */
+  catalog: z.url().nullable().default(null),
+  /** peers whose `X-Forwarded-For`/`-Proto` count: host names (resolved) or IP addresses; empty = nobody */
+  trustedProxies: z.array(z.string().min(1).max(253)).max(16),
+  /** `host[:port]` values the player answers for; empty = any. Loge Desktop sets its own at the start instead. */
+  allowedHosts: z.array(z.string().min(1).max(260)).max(32),
+  cookies: z.object({ secure: z.enum(["auto", "always"]) }),
+  features: z.array(FeatureSchema),
+  /** B2.4: tabs a plugin adds; ids of pages compiled into the SPA */
+  nav: z.array(z.object({ id: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/), order: z.number().int() })).max(16),
+  language: z.object({
+    audio: z.array(LanguagePrefSchema).min(1).max(8),
+    ui: UiLanguageSchema,
+    country: z.string().regex(/^[A-Z]{2}$/),
+  }),
+  requests: z.object({ newRequesters: NewRequestersSchema }),
+  /** the household's profiles (src/wire/household.ts), shown as tiles to browsers at home */
+  profiles: z
+    .array(
+      z.object({
+        userId: z.string().regex(/^[0-9a-f]{32}$/),
+        name: z.string().min(1).max(64),
+        lock: z.enum(["open", "pin", "password"]),
+        /** may ask for titles / titles they mark are downloaded */
+        requests: z.boolean(),
+        keep: z.boolean(),
+      }),
+    )
+    .max(20)
+    .default([]),
+  /** private addresses that are not at home all the same (access.remote: a tailnet subnet router) */
+  awayAddresses: z.array(z.string().max(64)).max(64).default([]),
+  /** link for administrators in the user menu ("Loge settings"); null when there is none to give */
+  panelUrl: z.url().nullable(),
+});
+export type PlayerSettings = z.infer<typeof PlayerSettingsSchema>;
+
+/** `GET /internal/config`: only a hash, so the wiring step can tell "nothing changed". */
+export const SettingsHashSchema = z.object({ hash: z.string().nullable() });
+
+/** `POST /internal/handoff`: a Jellyfin session the panel made by Quick Connect (D4). Answer: a one-time code. */
+export const HandoffRequestSchema = z.object({
+  token: z.string().min(16).max(256),
+  userId: z.string().regex(/^[0-9a-f]{32}$/),
+  deviceId: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/),
+});
+export const HandoffCodeSchema = z.object({ code: z.string().min(32).max(128) });
+
+// ------------------------------------------------------------------ public bits and health
+
+/** `GET /api/config`, no session needed: what the shell needs before and after sign-in. No secrets. */
+export const PublicConfigSchema = z.object({
+  apiVersion: z.number().int(),
+  /** false until the controller has sent settings: the SPA shows "Loge is still setting this up" */
+  configured: z.boolean(),
+  release: z.string().nullable(),
+  features: z.array(FeatureSchema),
+  nav: z.array(z.object({ id: z.string(), order: z.number().int() })),
+  language: z.object({ audio: z.array(z.string()), ui: UiLanguageSchema, country: z.string() }),
+});
+export type PublicConfig = z.infer<typeof PublicConfigSchema>;
+
+export const HealthSchema = z.object({
+  ok: z.boolean(),
+  configured: z.boolean(),
+  jellyfin: z.boolean(),
+  /** null without requests */
+  seerr: z.boolean().nullable(),
+  release: z.string().nullable(),
+  apiVersion: z.number().int(),
+});
+export type Health = z.infer<typeof HealthSchema>;
+
+// ------------------------------------------------------------------ sign-in
+
+/** `GET /api/profiles`, no session needed: the tiles; empty for a visitor from outside. */
+export const ProfilesSchema = z.object({
+  profiles: z.array(z.object({ name: z.string(), ask: z.boolean() })),
+});
+export type Profiles = z.infer<typeof ProfilesSchema>;
+
+/** `POST /api/auth/login`. Jellyfin allows empty passwords. */
+export const LoginRequestSchema = z.object({
+  username: z.string().trim().min(1).max(128),
+  password: z.string().max(1024),
+});
+export type LoginRequest = z.infer<typeof LoginRequestSchema>;
+
+/** `POST /api/auth/handoff`: the code from the URL fragment after "Open" in the panel. */
+export const HandoffLoginSchema = z.object({ code: z.string().min(32).max(128) });
+
+/** `GET /api/auth/me`, also the answer to a sign-in. Never carries a token. */
+export const MeSchema = z.object({
+  userId: z.string().min(1),
+  name: z.string().min(1),
+  /** a Jellyfin administrator: sees the "Loge settings" link (the panel still asks for its own login) */
+  isAdmin: z.boolean(),
+  panelUrl: z.string().nullable(),
+  /** what this profile may add (true for accounts that are not a profile): asking for titles, and downloads by "Keep" */
+  requests: z.boolean(),
+  keep: z.boolean(),
+  /** there are profiles to pick from on this device: signing out leads to them */
+  profiles: z.boolean(),
+});
+export type Me = z.infer<typeof MeSchema>;
+
+export const LogoutRequestSchema = z.object({});
+
+// ------------------------------------------------------------------ browse
+
+export const ItemKindSchema = z.enum(["Movie", "Series", "Episode"]);
+export type ItemKind = z.infer<typeof ItemKindSchema>;
+
+/** Image addresses are relative (`/jf/Items/<id>/Images/<Type>?tag=…`); the SPA adds `maxWidth`/`quality`. */
+export const MediaCardSchema = z.object({
+  id: z.string(),
+  kind: ItemKindSchema,
+  name: z.string(),
+  year: z.number().int().nullable(),
+  seriesId: z.string().nullable(),
+  seriesName: z.string().nullable(),
+  /** episodes: season and episode number, the SPA writes "S1 · E2" in its own words */
+  season: z.number().int().nullable(),
+  episode: z.number().int().nullable(),
+  poster: z.string().nullable(),
+  backdrop: z.string().nullable(),
+  thumb: z.string().nullable(),
+  logo: z.string().nullable(),
+  /** 0–1 resume position, null when not started */
+  progress: z.number().min(0).max(1).nullable(),
+  played: z.boolean(),
+  favorite: z.boolean(),
+  runtimeMin: z.number().int().nullable(),
+  rating: z.number().nullable(),
+  officialRating: z.string().nullable(),
+  genres: z.array(z.string()),
+  /** a catalogue item (Gelato) without a file on disk */
+  streamOnly: z.boolean(),
+  /** only filled where a row shows it (hero, episodes, detail) */
+  overview: z.string().nullable(),
+});
+export type MediaCard = z.infer<typeof MediaCardSchema>;
+
+export const HomeSchema = z.object({
+  hero: MediaCardSchema.nullable(),
+  resume: z.array(MediaCardSchema),
+  /** started or watched lately but without a resume point */
+  recent: z.array(MediaCardSchema),
+  nextUp: z.array(MediaCardSchema),
+  latestFilms: z.array(MediaCardSchema),
+  latestSeries: z.array(MediaCardSchema),
+});
+export type Home = z.infer<typeof HomeSchema>;
+
+/** A poster on the start page that is not (only) an item of the library. */
+export const SuggestionSchema = z.object({
+  kind: z.enum(["Movie", "Series"]),
+  /** the library's item; null for a title of the catalogue, which `/api/suggestions/open` turns into one */
+  id: z.string().nullable(),
+  tmdbId: z.number().int().nullable(),
+  name: z.string(),
+  year: z.number().int().nullable(),
+  poster: z.string().nullable(),
+  /** can only be asked for here, not played */
+  request: z.boolean(),
+});
+export type Suggestion = z.infer<typeof SuggestionSchema>;
+
+/** `GET /api/suggestions`: what else the start page shows. Nothing in it is on `/api/home` too, or here twice. */
+export const SuggestionsSchema = z.object({
+  /** "Because you watched …" */
+  because: z.array(z.object({ name: z.string(), items: z.array(SuggestionSchema) })),
+  films: z.array(SuggestionSchema),
+  series: z.array(SuggestionSchema),
+  /** still in the library to watch */
+  library: z.array(SuggestionSchema),
+  /** more is on its way: ask again in a moment */
+  pending: z.boolean(),
+});
+export type Suggestions = z.infer<typeof SuggestionsSchema>;
+
+/** `GET /api/suggestions/similar/<item>`: "More like this" on a title's page, from the library and outside it. */
+export const SimilarSchema = z.object({ items: z.array(SuggestionSchema), pending: z.boolean() });
+export type Similar = z.infer<typeof SimilarSchema>;
+
+export const OpenedSchema = z.object({ id: z.string() });
+
+export const LibraryKindSchema = z.enum(["films", "series"]);
+export type LibraryKind = z.infer<typeof LibraryKindSchema>;
+export const LibrarySortSchema = z.enum(["added", "name", "year", "rating"]);
+export type LibrarySort = z.infer<typeof LibrarySortSchema>;
+export const LIBRARY_PAGE_SIZE = 60;
+
+export const LibraryPageSchema = z.object({
+  items: z.array(MediaCardSchema),
+  total: z.number().int(),
+  start: z.number().int(),
+});
+export type LibraryPage = z.infer<typeof LibraryPageSchema>;
+
+export const TrackSchema = z.object({
+  index: z.number().int(),
+  /** the track's own title from the file, if any; the SPA builds its label from language, codec and channels */
+  title: z.string().nullable(),
+  /** two-letter lower case ("en"), null when unknown */
+  language: z.string().nullable(),
+  codec: z.string().nullable(),
+  channels: z.number().int().nullable(),
+  isDefault: z.boolean(),
+  isForced: z.boolean(),
+  /** subtitles: text tracks are sent as WebVTT; image tracks (PGS) need a burn-in */
+  isText: z.boolean(),
+});
+export type Track = z.infer<typeof TrackSchema>;
+
+export const VersionSchema = z.object({
+  id: z.string(),
+  origin: z.enum(["local", "stream"]),
+  /** the stream's name as the add-on wrote it (trimmed), or the file's version name; data, not a sentence */
+  name: z.string().nullable(),
+  height: z.number().int().nullable(),
+  /** "DV", "HDR10+", "HDR10", "HDR", or null for SDR/unknown */
+  hdr: z.string().nullable(),
+  videoCodec: z.string().nullable(),
+  sizeGb: z.number().nullable(),
+  audio: z.array(TrackSchema),
+  subtitles: z.array(TrackSchema),
+  /** audio languages, two-letter: from the tracks, or read from the stream name when the tracks are not known yet */
+  languages: z.array(z.string()),
+});
+export type Version = z.infer<typeof VersionSchema>;
+
+export const PersonSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** "Director", "Writer", or the character name of an actor */
+  role: z.string().nullable(),
+  kind: z.enum(["actor", "director", "writer", "other"]),
+  image: z.string().nullable(),
+});
+export type Person = z.infer<typeof PersonSchema>;
+
+export const SeasonSchema = z.object({ id: z.string(), name: z.string(), index: z.number().int().nullable() });
+export type Season = z.infer<typeof SeasonSchema>;
+
+export const EpisodeSchema = MediaCardSchema;
+export type Episode = MediaCard;
+
+export const ItemDetailSchema = MediaCardSchema.extend({
+  tagline: z.string().nullable(),
+  people: z.array(PersonSchema),
+  versions: z.array(VersionSchema),
+  seasons: z.array(SeasonSchema),
+  resumeTicks: z.number().int().nullable(),
+  /** series: the episode "Play" starts (next up, else the first) */
+  playTarget: MediaCardSchema.nullable(),
+  /** the default audio track's language of a local file, for "original" in the preferences; null when unknown */
+  originalLanguage: z.string().nullable(),
+  /** with the feature `requests`: Seerr's TMDB id, so the detail page can offer "request the rest" (series) */
+  tmdbId: z.number().int().nullable(),
+});
+export type ItemDetail = z.infer<typeof ItemDetailSchema>;
+
+export const EpisodesSchema = z.object({ episodes: z.array(EpisodeSchema) });
+
+/** `GET /api/search?q=`: the library first, then (feature `streaming`) the catalogue Gelato adds. */
+export const SearchSchema = z.object({
+  library: z.array(MediaCardSchema),
+  catalog: z.array(MediaCardSchema),
+});
+export type SearchResult = z.infer<typeof SearchSchema>;
+
+export const FavoriteRequestSchema = z.object({ on: z.boolean() });
+
+// ------------------------------------------------------------------ play
+
+export const PlayMethodSchema = z.enum(["DirectPlay", "DirectStream", "Transcode"]);
+export type PlayMethod = z.infer<typeof PlayMethodSchema>;
+
+export const PlayRequestSchema = z.object({
+  mediaSourceId: z.string().min(1).max(64),
+  audioIndex: z.number().int().min(-1).max(999).optional(),
+  /** -1 = none; always sent (otherwise Jellyfin applies a remembered image track and burns it in) */
+  subtitleIndex: z.number().int().min(-1).max(999),
+  startTicks: z.number().int().min(0).optional(),
+  /** Jellyfin DeviceProfile built by src/player/device-profile.ts; passed through */
+  profile: z.record(z.string(), z.unknown()),
+  maxBitrate: z.number().int().positive().max(200_000_000),
+});
+export type PlayRequest = z.infer<typeof PlayRequestSchema>;
+
+export const SubtitleOutSchema = TrackSchema.extend({
+  /** relative `/jf/…/Stream.vtt` for text tracks, null for image tracks */
+  url: z.string().nullable(),
+});
+
+export const PlayResponseSchema = z.object({
+  playSessionId: z.string(),
+  mediaSourceId: z.string(),
+  method: PlayMethodSchema,
+  /** relative `/jf/…` address, never with a token */
+  url: z.string(),
+  hls: z.boolean(),
+  videoTranscode: z.boolean(),
+  audio: z.array(TrackSchema),
+  subtitles: z.array(SubtitleOutSchema),
+  audioIndex: z.number().int().nullable(),
+  subtitleIndex: z.number().int(),
+  runtimeTicks: z.number().int().nullable(),
+  /** bits per second the client has to receive, for the buffering hint */
+  bitrate: z.number().nullable(),
+  /** source frame rate, to turn the encoder's frame rate into "× real time" */
+  fps: z.number().nullable(),
+  /** the source is a stream from the internet, not a file on the server */
+  remote: z.boolean(),
+});
+export type PlayResponse = z.infer<typeof PlayResponseSchema>;
+
+/** What Jellyfin's encoder does for one playback; `transcode: null` when nothing is encoded for it. */
+export const PlayHealthSchema = z.object({
+  transcode: z
+    .object({
+      speed: z.number().nullable(),
+      videoDirect: z.boolean(),
+      hardware: z.boolean(),
+    })
+    .nullable(),
+});
+export type PlayHealth = z.infer<typeof PlayHealthSchema>;
+
+/** `POST /api/items/<id>/warm`: this version will probably be played next. */
+export const WarmRequestSchema = z.object({ mediaSourceId: z.string().min(1).max(64) });
+
+export const ProgressRequestSchema = z.object({
+  event: z.enum(["start", "progress", "stop"]),
+  mediaSourceId: z.string().min(1).max(64),
+  playSessionId: z.string().min(1).max(64),
+  positionTicks: z.number().int().min(0),
+  isPaused: z.boolean(),
+  method: PlayMethodSchema,
+  audioIndex: z.number().int().nullable(),
+  subtitleIndex: z.number().int(),
+});
+export type ProgressRequest = z.infer<typeof ProgressRequestSchema>;
+
+// ------------------------------------------------------------------ requests (feature `requests`, Seerr)
+
+export const RequestStateSchema = z.enum([
+  "pending",
+  "approved",
+  "declined",
+  "waiting",
+  "processing",
+  "available",
+  "failed",
+]);
+export type RequestState = z.infer<typeof RequestStateSchema>;
+
+/** A title Seerr knows. `poster` is relative (`/api/requests/image/w342/<file>`). */
+export const CatalogTitleSchema = z.object({
+  mediaType: z.enum(["movie", "tv"]),
+  tmdbId: z.number().int(),
+  title: z.string(),
+  year: z.number().int().nullable(),
+  overview: z.string().nullable(),
+  poster: z.string().nullable(),
+  /** what Seerr says about it: not there, requested (by anyone), partly or fully available */
+  availability: z.enum(["unknown", "pending", "processing", "partial", "available"]),
+  /** the Jellyfin item when it is in the library, so the SPA can link to it */
+  libraryId: z.string().nullable(),
+});
+export type CatalogTitle = z.infer<typeof CatalogTitleSchema>;
+
+export const RequestSearchSchema = z.object({ results: z.array(CatalogTitleSchema) });
+
+export const SeasonPickSchema = z.union([z.literal("all"), z.array(z.number().int().min(0).max(200)).min(1).max(200)]);
+
+export const CreateRequestSchema = z.object({
+  mediaType: z.enum(["movie", "tv"]),
+  tmdbId: z.number().int().positive(),
+  seasons: SeasonPickSchema.optional(),
+});
+export type CreateRequest = z.infer<typeof CreateRequestSchema>;
+
+export const MyRequestSchema = z.object({
+  id: z.number().int(),
+  state: RequestStateSchema,
+  title: CatalogTitleSchema,
+  seasons: z.array(z.number().int()).nullable(),
+  createdAt: z.string(),
+  /** only pending requests can be withdrawn */
+  canCancel: z.boolean(),
+});
+export type MyRequest = z.infer<typeof MyRequestSchema>;
+
+export const MyRequestsSchema = z.object({ requests: z.array(MyRequestSchema) });
+
+/** Answer to `POST /api/requests`. */
+export const CreatedRequestSchema = z.object({ request: MyRequestSchema });
+
+/** `GET /api/requests/tv/:tmdbId`: the seasons Seerr knows, for the season picker. */
+export const TvSeasonsSchema = z.object({
+  seasons: z.array(
+    z.object({
+      number: z.number().int(),
+      episodes: z.number().int(),
+      availability: CatalogTitleSchema.shape.availability,
+    }),
+  ),
+});
+
+// ------------------------------------------------------------------ client log
+
+export const ClientLogEntrySchema = z.object({
+  level: z.enum(["error", "warn", "info"]),
+  message: z.string().max(2000),
+  /** route or component, no query strings */
+  where: z.string().max(200).optional(),
+  at: z.string().max(40).optional(),
+});
+export const ClientLogSchema = z.object({ entries: z.array(ClientLogEntrySchema).min(1).max(20) });

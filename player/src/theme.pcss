@@ -1,0 +1,89 @@
+/*
+ * Tailwind's theme for the player: its oklch palette and type scale go; every colour, font, size and radius
+ * utility maps onto the `--lg-*` tokens in styles.css. Translucency comes from the token surfaces or rgba(), not
+ * from Tailwind's `/opacity` modifiers. (A file of its own: the repository's CSS linter does not read `@theme`.)
+ */
+@theme {
+  --color-*: initial;
+  --font-*: initial;
+  --text-*: initial;
+  --radius-*: initial;
+}
+
+@theme inline {
+  --color-white: #ffffff;
+  --color-black: #000000;
+  --color-bg: var(--lg-bg);
+  --color-bg-deep: var(--lg-bg-deep);
+  --color-bg-raised: var(--lg-bg-raised);
+  --color-on-light: var(--lg-on-light);
+  --color-surface-1: var(--lg-surface-1);
+  --color-surface-2: var(--lg-surface-2);
+  --color-surface-3: var(--lg-surface-3);
+  --color-surface-4: var(--lg-surface-4);
+  --color-surface-5: var(--lg-surface-5);
+  --color-surface-active: var(--lg-surface-active);
+  --color-surface-solid: var(--lg-surface-solid);
+  --color-surface-scrim: var(--lg-surface-scrim);
+  --color-ink: var(--lg-ink);
+  --color-ink-2: var(--lg-ink-2);
+  --color-ink-3: var(--lg-ink-3);
+  --color-line-faint: var(--lg-line-faint);
+  --color-line-soft: var(--lg-line-soft);
+  --color-line: var(--lg-line);
+  --color-line-strong: var(--lg-line-strong);
+  --color-line-bold: var(--lg-line-bold);
+  --color-track: var(--lg-track);
+  --color-accent: var(--lg-accent);
+  --color-keep: var(--lg-keep);
+  --color-keep-soft: var(--lg-keep-soft);
+  --color-star: var(--lg-star);
+  --color-ok: var(--lg-ok);
+  --color-warn: var(--lg-warn);
+  --color-danger: var(--lg-danger);
+  --color-glass: var(--lg-glass-bg);
+  --color-panel: var(--lg-panel-bg);
+
+  --font-sans: var(--lg-font-sans);
+  --font-mono: var(--lg-font-mono);
+
+  --font-weight-strong: var(--lg-weight-strong);
+  --font-weight-semibold: var(--lg-weight-semibold);
+  --font-weight-bold: var(--lg-weight-bold);
+  --font-weight-heavy: var(--lg-weight-heavy);
+  --font-weight-black: var(--lg-weight-display);
+
+  --tracking-tighter: var(--lg-tracking-display);
+  --tracking-tight: var(--lg-tracking-tight);
+  --tracking-snug: var(--lg-tracking-snug);
+  --tracking-mono: var(--lg-tracking-mono);
+  --tracking-eyebrow: var(--lg-tracking-eyebrow);
+
+  --text-2xs: var(--lg-text-2xs);
+  --text-xs: var(--lg-text-xs);
+  --text-sm: var(--lg-text-sm);
+  --text-md: var(--lg-text-md);
+  --text-base: var(--lg-text-base);
+  --text-lg: var(--lg-text-lg);
+  --text-xl: var(--lg-text-xl);
+  --text-2xl: var(--lg-text-2xl);
+  --text-3xl: var(--lg-text-3xl);
+  --text-4xl: var(--lg-text-4xl);
+  --text-display: var(--lg-text-display);
+
+  --radius-xs: var(--lg-radius-xs);
+  --radius-sm: var(--lg-radius-sm);
+  --radius-md: var(--lg-radius-md);
+  --radius-lg: var(--lg-radius-lg);
+  --radius-xl: var(--lg-radius-xl);
+  --radius-2xl: var(--lg-radius-2xl);
+  --radius-3xl: var(--lg-radius-3xl);
+  --radius-pill: var(--lg-radius-pill);
+
+  --shadow-card: var(--lg-shadow-card);
+  --shadow-poster: var(--lg-shadow-poster);
+  --shadow-pop: var(--lg-shadow-pop);
+  --shadow-glass: var(--lg-glass-shadow);
+
+  --ease-kino: var(--lg-ease-out);
+}

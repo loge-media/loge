@@ -1,0 +1,456 @@
+// Jellyfin: startup wizard, API key, libraries, Gelato plugin.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { endpoints, jellyfinPath } from "../adopt.ts";
+import { NETWORK, versions } from "../catalog.ts";
+import { downloadsAdopted, storageLayout } from "../config.ts";
+import { type Ctx, done, type Outcome, ok } from "../ctx.ts";
+import { http, json, sleep, until } from "../http.ts";
+import { arrApps } from "../plugins/meta.ts";
+import { cmpVersion } from "../version.ts";
+import { arrClient } from "./arr.ts";
+import { apiKey, jfHeaders, ready } from "./jellyfin-users.ts";
+
+export * from "./jellyfin-users.ts";
+
+/**
+ * Loge pins plugin versions per release, so Jellyfin's own "Update Plugins" task gets no triggers. Left on, it updates a
+ * plugin right after install and Jellyfin ends up with two copies that both fail to load.
+ */
+export async function pluginUpdatesOff(ctx: Ctx): Promise<Outcome> {
+  const J = ctx.url("jellyfin");
+  const h = jfHeaders(await apiKey(ctx));
+  const tasks = await json<{ Id: string; Key: string; Triggers: unknown[] }[]>(`${J}/ScheduledTasks`, { headers: h });
+  const t = tasks.find((x) => x.Key === "PluginUpdates");
+  if (!t) return ok("no plugin update task");
+  if (!t.Triggers.length) return ok("off");
+  await json(`${J}/ScheduledTasks/${t.Id}/Triggers`, { headers: h, body: [] });
+  return done("automatic plugin updates off");
+}
+
+/** Restart the Jellyfin Loge runs itself: its container, or its process in Loge Desktop. */
+async function restartOwn(ctx: Ctx): Promise<void> {
+  if (ctx.native) return ctx.native.restart("jellyfin");
+  const id = ctx.container("jellyfin");
+  if (!id) throw new Error("jellyfin container unknown");
+  await ctx.docker.restart(id);
+}
+
+/** Private IPv4 networks: what Jellyfin takes for "at home" by default, written out so exceptions can follow. */
+const HOME_NETWORKS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"];
+
+/**
+ * What Jellyfin's network settings must say behind Loge's Caddy:
+ * - `KnownProxies`: the loge network, where Caddy lives. Jellyfin then takes the visitor's address from Caddy's
+ *   X-Forwarded-For instead of seeing Caddy itself (always "at home") as every client.
+ * - `LocalNetworkSubnets`: the private IPv4 networks, minus the addresses the user listed as remote (`!address`, e.g. a
+ *   tailnet subnet router's LAN address). Everything else is remote: tailnet addresses (100.64.0.0/10 and Tailscale's
+ *   IPv6 range) among them, which Serve reports for its visitors.
+ * - remote access stays allowed, or exactly those visitors would be locked out.
+ */
+export function networkSettings(subnets: string[], remote: string[]): Record<string, unknown> {
+  return {
+    KnownProxies: [...subnets].sort(),
+    LocalNetworkSubnets: [...HOME_NETWORKS, ...[...new Set(remote)].sort().map((r) => `!${r}`)],
+    EnableRemoteAccess: true,
+  };
+}
+
+/**
+ * Loge's own Jellyfin behind Loge's Caddy sees the real client address, so tailnet visitors (and the addresses listed
+ * under access.remote) count as away from home: the apps' "Auto" quality measures the line, and a remote bitrate limit
+ * applies. Jellyfin reads its known proxies at start (and is not relied on to re-read its local networks while it
+ * runs), so a change of either restarts it once.
+ */
+export async function clientAddresses(ctx: Ctx): Promise<Outcome> {
+  const J = ctx.url("jellyfin");
+  const h = jfHeaders(await apiKey(ctx));
+  const net = await ctx.docker.call<{ IPAM?: { Config?: { Subnet?: string }[] | null } }>(
+    "GET",
+    `/networks/${NETWORK}`,
+  );
+  const subnets = (net.IPAM?.Config ?? []).map((x) => x.Subnet).filter((x): x is string => !!x);
+  if (!subnets.length) throw new Error(`the Docker network ${NETWORK} has no subnet`);
+  const want = networkSettings(subnets, ctx.config.access.remote);
+  const cur = await json<Record<string, unknown>>(`${J}/System/Configuration/network`, { headers: h });
+  const same = (k: string) =>
+    JSON.stringify(Array.isArray(cur[k]) ? [...(cur[k] as string[])].sort() : cur[k]) ===
+    JSON.stringify(Array.isArray(want[k]) ? [...(want[k] as string[])].sort() : want[k]);
+  const diff = Object.keys(want).filter((k) => !same(k));
+  const n = ctx.config.access.remote.length;
+  const what = `the real client address from Caddy; ${n ? `${n} listed address${n === 1 ? "" : "es"} and ` : ""}tailnet visitors count as away from home`;
+  if (!diff.length) return ok(what);
+  await json(`${J}/System/Configuration/network`, { headers: h, body: { ...cur, ...want } });
+  if (!diff.includes("KnownProxies") && !diff.includes("LocalNetworkSubnets")) return done(what);
+  await restartOwn(ctx);
+  await sleep(3000);
+  await until(
+    "jellyfin back",
+    async () => (await http(`${J}/health`, { timeoutMs: 5000 })).text === "Healthy",
+    180_000,
+  );
+  await ready(ctx);
+  return done(`${what} (restarted Jellyfin once)`);
+}
+
+interface VirtualFolder {
+  Name: string;
+  Locations: string[];
+  CollectionType?: string;
+  ItemId: string;
+  LibraryOptions?: Record<string, unknown>;
+}
+
+export async function virtualFolders(ctx: Ctx): Promise<VirtualFolder[]> {
+  const key = await apiKey(ctx);
+  return json<VirtualFolder[]>(`${ctx.url("jellyfin")}/Library/VirtualFolders`, { headers: jfHeaders(key) });
+}
+
+export async function addLibrary(
+  ctx: Ctx,
+  name: string,
+  type: "movies" | "tvshows",
+  path: string,
+  options: Record<string, unknown> = {},
+) {
+  const key = await apiKey(ctx);
+  const q = new URLSearchParams({ name, collectionType: type, paths: path, refreshLibrary: "false" });
+  await json(`${ctx.url("jellyfin")}/Library/VirtualFolders?${q}`, {
+    headers: jfHeaders(key),
+    body: { LibraryOptions: { EnableRealtimeMonitor: true, PathInfos: [{ Path: path }], ...options } },
+  });
+}
+
+export async function libraries(ctx: Ctx): Promise<Outcome> {
+  const st = storageLayout(ctx.config);
+  const apps = arrApps(ctx.config.content);
+  // An adopted Jellyfin keeps its own libraries; with Loge's own downloads it gets one per kind on Loge's folders, at the
+  // path where it mounts them. With the user's own Sonarr/Radarr the local libraries are all theirs.
+  // Loge Desktop only streams: no folders of its own.
+  const adopted = !!ctx.config.adopt?.jellyfin;
+  const none = adopted && (downloadsAdopted(ctx.config) || !ctx.config.plugins.includes("downloads"));
+  const local = none || ctx.native ? [] : apps;
+  const at = (p: string) => {
+    const m = jellyfinPath(ctx, p);
+    if (!m)
+      throw new Error(
+        `your Jellyfin (${endpoints(ctx.store).jellyfin?.name ?? "adopted"}) does not see ${p} (Loge's media folder ${ctx.config.storage.media}): mount it there, or use a media folder it sees`,
+      );
+    return m;
+  };
+  const suffix = adopted ? " (Loge)" : "";
+  const want = [
+    ...(local.includes("radarr") ? [{ name: `Movies${suffix}`, type: "movies" as const, path: at(st.movies) }] : []),
+    ...(local.includes("sonarr") ? [{ name: `Shows${suffix}`, type: "tvshows" as const, path: at(st.tv) }] : []),
+  ];
+  const have = await virtualFolders(ctx);
+  const added: string[] = [];
+  for (const w of want) {
+    if (have.some((f) => f.Locations.includes(w.path))) continue;
+    await addLibrary(ctx, w.name, w.type, w.path);
+    added.push(w.name);
+  }
+  // Stream libraries are Gelato's virtual folders (no files of the user's): when streaming or that kind of content is
+  // off, they would only show titles that cannot play.
+  const streams = ctx.config.plugins.includes("streaming");
+  const { movies, series } = gelatoFolders(ctx);
+  const keep = [
+    ...(streams && apps.includes("radarr") ? [movies] : []),
+    ...(streams && apps.includes("sonarr") ? [series] : []),
+  ];
+  for (const f of have) {
+    const gelato = f.Locations.some((l) => l === movies || l === series);
+    if (!gelato || f.Locations.some((l) => keep.includes(l))) continue;
+    await removeLibrary(ctx, f.Name);
+    added.push(`removed ${f.Name}`);
+  }
+  return added.length
+    ? done(added.join(", "))
+    : ok(want.map((w) => w.name).join(", ") || (adopted ? "your own libraries" : "none needed"));
+}
+
+interface Plugin {
+  Name: string;
+  Id: string;
+  Version: string;
+  Status: string;
+}
+
+/** The active (or newest) entry of a plugin; Jellyfin lists superseded versions next to the new one. */
+export async function plugin(ctx: Ctx, name: string): Promise<Plugin | undefined> {
+  const key = await apiKey(ctx);
+  const list = (await json<Plugin[]>(`${ctx.url("jellyfin")}/Plugins`, { headers: jfHeaders(key) })).filter(
+    (p) => p.Name === name,
+  );
+  return list.find((p) => p.Status === "Active") ?? list.sort((a, b) => cmpVersion(b.Version, a.Version))[0];
+}
+
+/**
+ * Install a plugin from its repository, restart Jellyfin once, and wait until the plugin reports Active.
+ * The pinned version is a minimum: Jellyfin's own plugin updates (compatible ABI only) are kept, never downgraded.
+ */
+export async function installPlugin(ctx: Ctx, id: keyof typeof versions.jellyfinPlugins): Promise<Outcome> {
+  const p = versions.jellyfinPlugins[id];
+  if (!p) throw new Error(`unknown plugin ${id}`);
+  const J = ctx.url("jellyfin");
+  const key = await apiKey(ctx);
+  const h = jfHeaders(key);
+  const cur = await plugin(ctx, p.name);
+  if (cur?.Status === "Active" && cmpVersion(cur.Version, p.version) >= 0) return ok(`${p.name} ${cur.Version} active`);
+
+  if (!cur || cmpVersion(cur.Version, p.version) < 0) {
+    const repos = await json<{ Name: string; Url: string; Enabled: boolean }[]>(`${J}/Repositories`, { headers: h });
+    if (!repos.some((r) => r.Url === p.repository)) {
+      await json(`${J}/Repositories`, {
+        headers: h,
+        body: [...repos, { Name: p.name, Url: p.repository, Enabled: true }],
+      });
+    }
+    const q = new URLSearchParams({ version: p.version, repositoryUrl: p.repository });
+    await json(`${J}/Packages/Installed/${encodeURIComponent(p.name)}?${q}`, { method: "POST", headers: h });
+    await until(
+      `${p.name} downloaded`,
+      async () => {
+        const x = await plugin(ctx, p.name);
+        return x && cmpVersion(x.Version, p.version) >= 0 ? x : undefined;
+      },
+      180_000,
+    );
+  }
+  // Jellyfin loads new plugins only on start ("Restart" = installed, waiting for one). An adopted Jellyfin restarts
+  // itself through its API (as Dashboard → Restart does); Loge never restarts a container it did not create.
+  if (ctx.config.adopt?.jellyfin) await json(`${J}/System/Restart`, { method: "POST", headers: h });
+  else await restartOwn(ctx);
+  await sleep(3000);
+  await until(
+    "jellyfin back",
+    async () => (await http(`${J}/health`, { timeoutMs: 5000 })).text === "Healthy",
+    180_000,
+  );
+  const after = await until(
+    `${p.name} active`,
+    async () => {
+      const x = await plugin(ctx, p.name);
+      return x?.Status === "Active" ? x : undefined;
+    },
+    60_000,
+  );
+  return done(`${p.name} ${after.Version} active (restarted Jellyfin)`);
+}
+
+/** The folders of the two stream libraries, as Jellyfin sees them. */
+function gelatoFolders(ctx: Pick<Ctx, "native">): { movies: string; series: string } {
+  const base = ctx.native?.dataDir("jellyfin") ?? "/config";
+  return { movies: join(base, "gelato", "movies"), series: join(base, "gelato", "series") };
+}
+
+/**
+ * Jellyfin's scan passes over an empty folder. Gelato puts this file into its folders for that, but only when it first
+ * looks for them; the same name and text, so that it takes the file for its own and removes it when it wants to.
+ */
+const SEED = {
+  name: "stub.txt",
+  text: "This is a seed file created by Gelato so that library scans are triggered. Do not remove.",
+};
+
+function seed(folders: string[]): void {
+  for (const d of folders) writeFileSync(join(d, SEED.name), SEED.text);
+}
+
+/**
+ * Scan the libraries and wait for the end, at most half a minute: empty ones take a second. False when it was not through by
+ * then; nothing breaks without.
+ */
+async function scan(ctx: Ctx): Promise<boolean> {
+  const J = ctx.url("jellyfin");
+  const req = { headers: jfHeaders(await apiKey(ctx)), timeoutMs: 10_000 };
+  interface Task {
+    Key: string;
+    LastExecutionResult?: { EndTimeUtc?: string; Status?: string };
+  }
+  const last = async () =>
+    (await json<Task[]>(`${J}/ScheduledTasks`, req)).find((t) => t.Key === "RefreshLibrary")?.LastExecutionResult;
+  const end = Date.now() + 30_000;
+  const before = (await last())?.EndTimeUtc;
+  await json(`${J}/Library/Refresh`, { ...req, method: "POST" });
+  while (Date.now() < end) {
+    const now = await last().catch(() => undefined);
+    if (now?.EndTimeUtc && now.EndTimeUtc !== before) {
+      if (now.Status && now.Status !== "Completed") throw new Error(`the library scan ended as "${now.Status}"`);
+      return true;
+    }
+    await sleep(500);
+  }
+  ctx.log("jellyfin: the library scan is still running; the search finds films once it is through");
+  return false;
+}
+
+async function removeLibrary(ctx: Ctx, name: string): Promise<void> {
+  const q = new URLSearchParams({ name, refreshLibrary: "false" });
+  const r = await http(`${ctx.url("jellyfin")}/Library/VirtualFolders?${q}`, {
+    method: "DELETE",
+    headers: jfHeaders(await apiKey(ctx)),
+  });
+  if (r.status < 200 || r.status >= 300) throw new Error(`removing library ${name}: HTTP ${r.status}`);
+}
+
+/** Set from before a stream library is added until the scan for it is through: an Apply that failed between goes on there. */
+const SCAN_DUE = "jellyfin.gelatoScan";
+/** The names of the stream libraries. */
+const MOVIES = "Movies (Stream)";
+const SHOWS = "Shows (Stream)";
+
+/** Add the two stream libraries, point Gelato at the AIOStreams manifest and set neutral playback defaults. */
+export async function gelato(ctx: Ctx, manifest: string | undefined): Promise<Outcome> {
+  if (!manifest) throw new Error("no AIOStreams user yet");
+  if (ctx.config.adopt?.jellyfin && !endpoints(ctx.store).jellyfin?.onNetwork)
+    throw new Error(
+      "Gelato in your Jellyfin asks AIOStreams by name on the loge network: allow Loge to connect your Jellyfin to it (Existing stack)",
+    );
+  const J = ctx.url("jellyfin");
+  const h = jfHeaders(await apiKey(ctx));
+  const p = await plugin(ctx, "Gelato");
+  if (p?.Status !== "Active") throw new Error("Gelato is not active");
+  const changes: string[] = [];
+  const added: string[] = [];
+  const { movies, series } = gelatoFolders(ctx);
+
+  if (ctx.native) {
+    for (const d of [movies, series]) mkdirSync(d, { recursive: true });
+  } else {
+    const id = ctx.container("jellyfin");
+    if (!id) throw new Error("jellyfin container unknown");
+    // in an adopted Jellyfin as the user it runs as (linuxserver: PUID), so it can write there
+    const user = ctx.config.adopt?.jellyfin ? endpoints(ctx.store).jellyfin?.user : undefined;
+    const mk = await ctx.docker.exec(id, ["mkdir", "-p", movies, series], user);
+    if (mk.code !== 0) throw new Error(`mkdir gelato folders: ${mk.output}`);
+  }
+
+  let have = await virtualFolders(ctx);
+  // Loge Desktop's data folder was moved (another user name, another computer): its libraries still point to the old one
+  // Only what Loge itself has made, by its name and its single folder.
+  if (ctx.native)
+    for (const [name, path] of [
+      [MOVIES, movies],
+      [SHOWS, series],
+    ] as const) {
+      const f = have.find((x) => x.Name === name);
+      const [at = "", ...more] = f?.Locations ?? [];
+      if (!f || more.length || at === path || !at.endsWith(path === movies ? "/gelato/movies" : "/gelato/series"))
+        continue;
+      await removeLibrary(ctx, f.Name);
+      have = have.filter((x) => x !== f);
+    }
+  const gelatoFirst = (type: string) => ({
+    TypeOptions: [
+      { Type: type, MetadataFetchers: ["Gelato", "TheMovieDb"], ImageFetchers: ["Gelato", "TheMovieDb"] },
+      ...(type === "Series"
+        ? ["Season", "Episode"].map((t) => ({
+            Type: t,
+            MetadataFetchers: ["Gelato", "TheMovieDb"],
+            ImageFetchers: ["Gelato", "TheMovieDb"],
+          }))
+        : []),
+    ],
+  });
+  const apps = arrApps(ctx.config.content);
+  for (const [name, type, path, item] of [
+    [MOVIES, "movies", movies, "Movie"],
+    [SHOWS, "tvshows", series, "Series"],
+  ] as const) {
+    if (!apps.includes(item === "Movie" ? "radarr" : "sonarr")) continue;
+    if (have.some((f) => f.Locations.includes(path))) continue;
+    if (ctx.native) ctx.store.set(SCAN_DUE, true);
+    await addLibrary(ctx, name, type, path, gelatoFirst(item));
+    added.push(name);
+  }
+  // A new library's folder is known to Jellyfin only after a scan, and Gelato, once configured, remembers for 10 seconds
+  // that it is missing. A search in that time finds nothing, and Jellyfin's web app keeps showing the empty result. So
+  // first the scan, then the configuration. Only on Loge Desktop, which has no other libraries: Jellyfin scans all of them,
+  // which on a server with films takes far longer than an Apply may wait.
+  if (ctx.native && ctx.store.get(SCAN_DUE)) {
+    seed([movies, series]);
+    // not through: the next Apply looks again
+    if (await scan(ctx)) ctx.store.set(SCAN_DUE, undefined);
+  }
+  changes.push(...added);
+
+  const cur = await json<Record<string, unknown>>(`${J}/Plugins/${p.Id}/Configuration`, { headers: h });
+  const want: Record<string, unknown> = {
+    Url: manifest,
+    MoviePath: movies,
+    SeriesPath: series,
+    PlaybackFailover: true,
+    FilterUnreleased: true,
+    HideUnplayedSearchTitles: true,
+    RemuxDbContribute: false,
+  };
+  if (Object.entries(want).some(([k, v]) => cur[k] !== v)) {
+    await json(`${J}/Plugins/${p.Id}/Configuration`, { headers: h, body: { ...cur, ...want } });
+    changes.push("config");
+  }
+  return changes.length ? done(changes.join(", ")) : ok("manifest + stream libraries");
+}
+
+/** Hardware transcoding as chosen in setup (the device itself is passed in by the container spec). */
+export async function transcoding(ctx: Ctx): Promise<Outcome> {
+  const hw = ctx.config.hardware.transcode;
+  const J = ctx.url("jellyfin");
+  const h = jfHeaders(await apiKey(ctx));
+  const cur = await json<Record<string, unknown>>(`${J}/System/Configuration/encoding`, { headers: h });
+  const want: Record<string, unknown> =
+    hw === "none"
+      ? { HardwareAccelerationType: "none" }
+      : {
+          HardwareAccelerationType: hw,
+          ...(hw === "nvenc" ? {} : { VaapiDevice: "/dev/dri/renderD128" }),
+          EnableHardwareEncoding: true,
+          HardwareDecodingCodecs: ["h264", "hevc", "mpeg2video", "vc1", "vp8", "vp9", "av1"],
+          EnableDecodingColorDepth10Hevc: true,
+          EnableDecodingColorDepth10Vp9: true,
+        };
+  const same = Object.entries(want).every(([k, v]) => JSON.stringify(cur[k]) === JSON.stringify(v));
+  if (same) return ok(hw === "none" ? "software (CPU)" : hw);
+  await json(`${J}/System/Configuration/encoding`, { headers: h, body: { ...cur, ...want } });
+  return done(hw === "none" ? "software (CPU)" : hw);
+}
+
+/**
+ * Jellyfin neither watches an empty library folder nor finds it when Sonarr or Radarr report an import into it, so the
+ * very first film or series would only appear after the 12-hourly scan. When the *arr app has files and the library has
+ * none, scan that library once; from then on the import reports work.
+ */
+export async function firstImports(ctx: Ctx): Promise<Outcome> {
+  const J = ctx.url("jellyfin");
+  const h = jfHeaders(await apiKey(ctx));
+  const st = storageLayout(ctx.config);
+  const folders = await virtualFolders(ctx);
+  const scanned: string[] = [];
+  const apps = arrApps(ctx.config.content);
+  for (const [app, path, type] of [
+    ["radarr", st.movies, "Movie"],
+    ["sonarr", st.tv, "Series"],
+  ] as const) {
+    if (!apps.includes(app)) continue;
+    const at = jellyfinPath(ctx, path);
+    const lib = at ? folders.find((f) => f.Locations.includes(at)) : undefined;
+    if (!lib) continue;
+    const n = await json<{ TotalRecordCount: number }>(
+      `${J}/Items?ParentId=${lib.ItemId}&Recursive=true&IncludeItemTypes=${type}&Limit=0`,
+      { headers: h },
+    );
+    if (n.TotalRecordCount > 0) continue;
+    const c = arrClient(ctx, app);
+    const has =
+      app === "radarr"
+        ? (await c.get<{ hasFile?: boolean }[]>("/movie")).some((m) => m.hasFile)
+        : (await c.get<{ statistics?: { episodeFileCount?: number } }[]>("/series")).some(
+            (s) => (s.statistics?.episodeFileCount ?? 0) > 0,
+          );
+    if (has) scanned.push(lib.Name);
+  }
+  if (!scanned.length) return ok("libraries up to date");
+  // A refresh of the one library item does not pick up new files there; the full library scan does.
+  await json(`${J}/Library/Refresh`, { method: "POST", headers: h });
+  return done(`library scan for the first import into ${scanned.join(", ")}`);
+}

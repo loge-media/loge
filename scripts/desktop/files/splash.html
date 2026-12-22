@@ -1,0 +1,66 @@
+<!doctype html>
+<!-- What Loge's own window shows while Loge starts, or when it is not running (files/macos, files/windows). The window
+     replaces the placeholder with {"state": "starting" | "failed" | "stopped", "detail": "…"}. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Loge</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { height: 100%; margin: 0; }
+  body { background: #0a0b0f; color: #e8e9ee; font: 15px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif;
+    display: grid; place-items: center; user-select: none; -webkit-user-select: none; cursor: default; }
+  main { width: min(30rem, 86vw); text-align: center; }
+  svg { width: 56px; height: 56px; }
+  h1 { font-size: 1.35rem; font-weight: 600; margin: 1.1rem 0 .3rem; letter-spacing: -.01em; }
+  p { color: #9a9cab; margin: 0; }
+  pre { text-align: left; white-space: pre-wrap; word-break: break-word; background: #14161d; border: 1px solid #262936;
+    border-radius: 10px; padding: .8rem 1rem; margin: 1.2rem 0 0; color: #c9cad3; font: 12.5px/1.45 ui-monospace, Consolas, monospace;
+    max-height: 40vh; overflow: auto; user-select: text; -webkit-user-select: text; cursor: text; }
+  button { margin-top: 1.4rem; background: #6fb6ff; color: #0a0b0f; border: 0; border-radius: 999px; padding: .6rem 1.4rem;
+    font: 600 14px/1 inherit; cursor: pointer; }
+  button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+  .spin { width: 22px; height: 22px; margin: 1.4rem auto 0; border-radius: 50%; border: 2px solid #262936;
+    border-top-color: #6fb6ff; animation: r 0.9s linear infinite; }
+  @keyframes r { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
+  pre[hidden], button[hidden], .spin[hidden] { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <svg viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke-width="5.5"><path d="M16 7.5a8.5 8.5 0 0 1 8.5 8.5" stroke="#ffc371"/><path d="M24.5 16a8.5 8.5 0 0 1-8.5 8.5" stroke="#6fb6ff"/><path d="M16 24.5a8.5 8.5 0 0 1-8.5-8.5" stroke="#8ee05e"/><path d="M7.5 16a8.5 8.5 0 0 1 8.5-8.5" stroke="#ff5f6d"/></g></svg>
+  <h1 id="title">Starting Loge</h1>
+  <p id="lead">The first start takes a moment.</p>
+  <div class="spin" id="spin" role="status" aria-label="Starting"></div>
+  <pre id="detail" hidden></pre>
+  <button type="button" id="again" hidden>Start Loge again</button>
+</main>
+<script>
+  const s = /*STATE*/ null;
+  const text = {
+    starting: ["Starting Loge", "The first start takes a moment."],
+    failed: ["Loge did not start", "This is what it said. Its logs are in the logs folder of Loge's data folder."],
+    stopped: ["Loge has stopped", "It ended while this window was open."],
+  }[s.state];
+  document.getElementById("title").textContent = text[0];
+  document.getElementById("lead").textContent = text[1];
+  document.getElementById("spin").hidden = s.state !== "starting";
+  const d = document.getElementById("detail");
+  d.textContent = s.detail || "";
+  d.hidden = !s.detail;
+  const again = document.getElementById("again");
+  again.hidden = s.state === "starting";
+  again.onclick = () => {
+    const w = window.chrome?.webview ?? window.webkit?.messageHandlers?.loge;
+    w?.postMessage("start");
+  };
+  if (!again.hidden) again.focus();
+  // there is no bar here: on the Mac the page itself moves the window
+  addEventListener("mousedown", (e) => {
+    if (e.button === 0 && !e.target.closest("button, pre")) window.webkit?.messageHandlers?.loge?.postMessage("drag");
+  });
+</script>
+</body>
+</html>

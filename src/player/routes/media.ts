@@ -1,0 +1,500 @@
+// Films and series through Jellyfin with the signed-in user's own token: browse, detail, search, play, progress and
+// favourites. Answers are the small objects of contracts.ts; every id is checked before it goes into a Jellyfin path.
+import { type Context, Hono } from "hono";
+import { z } from "zod";
+import { asUser, CARD_FIELDS, has, jellyfinFail, kinds } from "../as-user.ts";
+import {
+  FavoriteRequestSchema,
+  type Home,
+  type ItemDetail,
+  LIBRARY_PAGE_SIZE,
+  type LibraryPage,
+  LibrarySortSchema,
+  MEDIA_PREFIX,
+  type Ok,
+  type PlayHealth,
+  PlayRequestSchema,
+  type PlayResponse,
+  ProgressRequestSchema,
+  type SearchResult,
+  WarmRequestSchema,
+} from "../contracts.ts";
+import { homeLists } from "../home.ts";
+import { fail, type Query, readJson } from "../http.ts";
+import { plainId } from "../jellyfin.ts";
+import {
+  type Dto,
+  DtoSchema,
+  dedupeByProvider,
+  isKind,
+  originalLanguage,
+  PlaybackInfoSchema,
+  parseItems,
+  QueryResultSchema,
+  sourceFps,
+  streamBitrate,
+  tmdbIdOf,
+  toCard,
+  toPeople,
+  toVersions,
+  tracks,
+  transcodeReasons,
+  videoTranscodeLikely,
+} from "../jellyfin-map.ts";
+import { matchMedia, mediaUrl } from "../media-paths.ts";
+import type { AppEnv, Services } from "../services.ts";
+
+/** A Jellyfin item id as the player hands them out. */
+export const ITEM_ID = /^[0-9a-f]{32}$/;
+/** Media source and play session ids: Jellyfin's are hex (with or without dashes); nothing else goes into a URL. */
+const SOURCE_ID = /^[0-9a-f]{32}$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const PLAY_SESSION_ID = /^[0-9a-f]{1,64}$/i;
+
+const IMAGES = "Primary,Backdrop,Logo,Thumb";
+const DETAIL_FIELDS = "Overview,Genres,People,Taglines,MediaSources,ProviderIds,RecursiveItemCount";
+
+const SORTS: Record<z.infer<typeof LibrarySortSchema>, { SortBy: string; SortOrder: string }> = {
+  added: { SortBy: "DateCreated,SortName", SortOrder: "Descending" },
+  name: { SortBy: "SortName", SortOrder: "Ascending" },
+  year: { SortBy: "ProductionYear,SortName", SortOrder: "Descending" },
+  rating: { SortBy: "CommunityRating,SortName", SortOrder: "Descending" },
+};
+
+/** How long a stream counts as looked into, and how many are at a time: each one asks the debrid service. */
+const WARM_MS = 10 * 60_000;
+const WARM_AT_ONCE = 2;
+const WARM_PATIENCE_MS = 4_000;
+
+/** Video extensions the pass-through accepts for `stream.<ext>` (media-paths.ts), from Jellyfin's container list. */
+const CONTAINER_EXT: Record<string, string> = {
+  mp4: "mp4",
+  m4v: "m4v",
+  mov: "mov",
+  mkv: "mkv",
+  matroska: "mkv",
+  webm: "webm",
+  ts: "ts",
+  mpegts: "ts",
+  m2ts: "m2ts",
+  avi: "avi",
+};
+
+/** An address the play route hands out must be one the pass-through will serve. */
+function matchMediaUrl(url: string): boolean {
+  const q = url.indexOf("?");
+  return matchMedia(q < 0 ? url : url.slice(0, q), q < 0 ? "" : url.slice(q + 1)) !== undefined;
+}
+
+export function streamExt(container: string | null | undefined): string | null {
+  const parts = (container ?? "")
+    .toLowerCase()
+    .split(",")
+    .map((p) => p.trim());
+  if (parts.includes("mp4")) return "mp4";
+  for (const p of parts) if (CONTAINER_EXT[p]) return CONTAINER_EXT[p] ?? null;
+  return null;
+}
+
+/**
+ * `GET /Sessions`, only the fields play-health reads. Jellyfin 12.2's `PlayState` has `MediaSourceId` and `PlayMethod`
+ * but no `PlaySessionId` (seen on a real 12.2), so a session is known by its device and the item it plays.
+ */
+const SessionsSchema = z.array(
+  z.object({
+    DeviceId: z.string().nullish(),
+    NowPlayingItem: z.object({ Id: z.string().nullish() }).nullish(),
+    PlayState: z.object({ PlaySessionId: z.string().nullish(), MediaSourceId: z.string().nullish() }).nullish(),
+    TranscodingInfo: z
+      .object({
+        Framerate: z.number().nullish(),
+        IsVideoDirect: z.boolean().nullish(),
+        HardwareAccelerationType: z.string().nullish(),
+      })
+      .nullish(),
+  }),
+);
+
+export function mediaRoutes(s: Services): Hono<AppEnv> {
+  const routes = new Hono<AppEnv>();
+
+  const jf = (c: Context<AppEnv>) => asUser(s, c);
+  const upstream = (c: Context<AppEnv>, err: unknown, what: string) => jellyfinFail(s, c, err, what);
+
+  const idParam = (c: Context<AppEnv>): string | null => {
+    const id = (c.req.param("id") ?? "").toLowerCase();
+    return ITEM_ID.test(id) ? id : null;
+  };
+
+  const list = (c: Context<AppEnv>, path: string, query: Query, timeoutMs?: number): Promise<Dto[]> =>
+    jf(c).list(path, query, timeoutMs);
+
+  const none = Promise.resolve([] as Dto[]);
+
+  /** `user:item:version` → a stream being opened ahead of "Play", or opened a while ago */
+  const warm = new Map<string, { at: number; running: boolean; done: Promise<void> }>();
+  const warmKey = (c: Context<AppEnv>, id: string, source: string) =>
+    `${c.get("session").userId}:${id}:${plainId(source)}`;
+
+  routes.get("/home", async (c) => {
+    try {
+      const { resume, nextUp, latestFilms, latestSeries, played } = await homeLists(s, c);
+      const resumeCards = resume.map((d) => toCard(d, true));
+      const filmCards = latestFilms.map((d) => toCard(d, true));
+      const body: Home = {
+        hero: [...resumeCards, ...filmCards].find((x) => x.backdrop) ?? null,
+        resume: resumeCards,
+        recent: played
+          .filter((d, i, all) => {
+            if (!d.UserData?.LastPlayedDate) return false;
+            if (resume.some((r) => r.Id === d.Id || (d.SeriesId && r.SeriesId === d.SeriesId))) return false;
+            // One entry per series: its most recently played episode.
+            return !d.SeriesId || all.findIndex((x) => x.SeriesId === d.SeriesId) === i;
+          })
+          .slice(0, 12)
+          .map((d) => toCard(d)),
+        nextUp: nextUp.map((d) => toCard(d, true)),
+        latestFilms: filmCards,
+        latestSeries: dedupeByProvider(latestSeries).map((d) => toCard(d, true)),
+      };
+      return c.json(body);
+    } catch (err) {
+      return upstream(c, err, "home");
+    }
+  });
+
+  routes.get("/library/:kind", async (c) => {
+    const kind = c.req.param("kind");
+    if ((kind !== "films" && kind !== "series") || !has(c, kind)) return fail(c, "not-found");
+    const sort = LibrarySortSchema.catch("added").parse(c.req.query("sort"));
+    const start = Math.min(1_000_000, Math.max(0, Number.parseInt(c.req.query("start") ?? "0", 10) || 0));
+    try {
+      const raw = await jf(c).get("/Items", {
+        IncludeItemTypes: kind === "films" ? "Movie" : "Series",
+        Recursive: true,
+        ...SORTS[sort],
+        StartIndex: start,
+        Limit: LIBRARY_PAGE_SIZE,
+        Fields: CARD_FIELDS,
+        EnableImageTypes: IMAGES,
+        ImageTypeLimit: 1,
+        EnableTotalRecordCount: true,
+      });
+      const page = QueryResultSchema.parse(raw);
+      const items = kind === "series" ? dedupeByProvider(page.Items) : page.Items;
+      const body: LibraryPage = {
+        items: items.map((d) => toCard(d)),
+        total: page.TotalRecordCount ?? items.length,
+        start,
+      };
+      return c.json(body);
+    } catch (err) {
+      return upstream(c, err, "library");
+    }
+  });
+
+  routes.get("/items/:id", async (c) => {
+    const id = idParam(c);
+    if (!id) return fail(c, "not-found");
+    const api = jf(c);
+    try {
+      const d = DtoSchema.parse(await api.get(`/Items/${id}`, { Fields: DETAIL_FIELDS }, 20_000));
+      if (!isKind(d.Type)) return fail(c, "not-found");
+      const isSeries = d.Type === "Series";
+      // a title of the catalogue got a lasting id with this answer
+      const own = plainId(d.Id);
+      const [seasons, target] = await Promise.all([
+        isSeries ? api.get(`/Shows/${own}/Seasons`).then((r) => parseItems(r)) : none,
+        isSeries ? seriesTarget(api, own) : Promise.resolve(null),
+      ]);
+      const card = toCard(d, true);
+      const body: ItemDetail = {
+        ...card,
+        tagline: d.Taglines?.[0] ?? null,
+        people: toPeople(d),
+        versions: isSeries ? [] : toVersions(d),
+        seasons: seasons.map((x) => ({
+          id: x.Id.replace(/-/g, "").toLowerCase(),
+          name: x.Name ?? "",
+          index: x.IndexNumber ?? null,
+        })),
+        resumeTicks: d.UserData?.PlaybackPositionTicks || null,
+        playTarget: isSeries ? (target ? toCard(target, true) : null) : null,
+        originalLanguage: originalLanguage(d),
+        tmdbId: has(c, "requests") ? tmdbIdOf(d) : null,
+      };
+      return c.json(body);
+    } catch (err) {
+      return upstream(c, err, "detail");
+    }
+  });
+
+  routes.get("/series/:id/episodes", async (c) => {
+    const id = idParam(c);
+    const season = (c.req.query("season") ?? "").toLowerCase();
+    if (!id || !ITEM_ID.test(season)) return fail(c, "not-found");
+    try {
+      const raw = await jf(c).get(`/Shows/${id}/Episodes`, {
+        SeasonId: season,
+        Fields: "Overview",
+        EnableImageTypes: IMAGES,
+        ImageTypeLimit: 1,
+      });
+      return c.json({ episodes: parseItems(raw).map((d) => toCard(d, true)) });
+    } catch (err) {
+      return upstream(c, err, "episodes");
+    }
+  });
+
+  routes.get("/search", async (c) => {
+    const q = (c.req.query("q") ?? "").trim().slice(0, 80);
+    const types = kinds(c, ["Movie", "Series"]);
+    if (q.length < 2 || !types) return c.json({ library: [], catalog: [] } satisfies SearchResult);
+    const common = { IncludeItemTypes: types, Recursive: true, Limit: 24, Fields: CARD_FIELDS };
+    try {
+      if (!has(c, "streaming")) {
+        const library = await list(c, "/Items", { ...common, SearchTerm: q });
+        return c.json({ library: dedupeByProvider(library).map((d) => toCard(d)), catalog: [] } satisfies SearchResult);
+      }
+      // With Gelato, `local:` keeps its catalogue out (the library only); the plain term adds the catalogue, which
+      // asks the add-ons first and takes several seconds.
+      const [library, all] = await Promise.all([
+        list(c, "/Items", { ...common, SearchTerm: `local:${q}` }),
+        list(c, "/Items", { ...common, SearchTerm: q }, 20_000).catch(() => [] as Dto[]),
+      ]);
+      const known = new Set(library.map((d) => d.Id));
+      const body: SearchResult = {
+        library: dedupeByProvider(library).map((d) => toCard(d)),
+        catalog: dedupeByProvider(all.filter((d) => !known.has(d.Id) && isKind(d.Type))).map((d) => toCard(d)),
+      };
+      return c.json(body);
+    } catch (err) {
+      return upstream(c, err, "search");
+    }
+  });
+
+  // Jellyfin looks into a stream the first time it is asked to play it, which takes several seconds; afterwards it knows
+  // it. The title's page asks for that while its user is still reading. No playback begins and no stream stays open.
+  routes.post("/items/:id/warm", async (c) => {
+    const id = idParam(c);
+    if (!id) return fail(c, "not-found");
+    const parsed = await readJson(c, WarmRequestSchema);
+    if (!parsed.ok) return parsed.res;
+    const ok = () => c.json({ ok: true } satisfies Ok);
+    if (!has(c, "streaming")) return ok();
+    const { mediaSourceId } = parsed.data;
+    const now = s.now();
+    for (const [k, w] of warm) if (!w.running && now - w.at > WARM_MS) warm.delete(k);
+    const key = warmKey(c, id, mediaSourceId);
+    if (warm.has(key) || [...warm.values()].filter((w) => w.running).length >= WARM_AT_ONCE) return ok();
+    const api = jf(c);
+    const entry = { at: now, running: true, done: Promise.resolve() };
+    warm.set(key, entry);
+    entry.done = api
+      .post(`/Items/${id}/PlaybackInfo`, {
+        UserId: api.userId,
+        MediaSourceId: mediaSourceId,
+        DeviceProfile: { DirectPlayProfiles: [{ Type: "Video" }], TranscodingProfiles: [] },
+        EnableDirectPlay: true,
+        AutoOpenLiveStream: false,
+      })
+      .then(
+        () => {
+          entry.running = false;
+        },
+        (err) => {
+          warm.delete(key);
+          s.logger.warn("jellyfin.failed", { upstream: "jellyfin", reason: (err as Error).name, detail: "warm" });
+        },
+      );
+    return ok();
+  });
+
+  routes.post("/items/:id/play", async (c) => {
+    const id = idParam(c);
+    if (!id) return fail(c, "not-found");
+    const parsed = await readJson(c, PlayRequestSchema);
+    if (!parsed.ok) return parsed.res;
+    const r = parsed.data;
+    const api = jf(c);
+    const session = c.get("session");
+    try {
+      // Being opened already: its end is nearer than that of a second look at the same stream.
+      // One that hangs is not waited for.
+      const running = warm.get(warmKey(c, id, r.mediaSourceId));
+      if (running?.running) {
+        await Promise.race([running.done, new Promise<void>((done) => setTimeout(done, WARM_PATIENCE_MS).unref())]);
+      }
+      // MediaSourceId always goes with the stream indexes: without it Jellyfin ignores AudioStreamIndex (spike 3d).
+      const raw = await api.post(`/Items/${id}/PlaybackInfo`, {
+        UserId: api.userId,
+        DeviceProfile: r.profile,
+        MaxStreamingBitrate: r.maxBitrate,
+        StartTimeTicks: r.startTicks ?? 0,
+        MediaSourceId: r.mediaSourceId,
+        AudioStreamIndex: r.audioIndex,
+        SubtitleStreamIndex: r.subtitleIndex,
+        EnableDirectPlay: true,
+        EnableDirectStream: true,
+        EnableTranscoding: true,
+        AllowVideoStreamCopy: true,
+        AllowAudioStreamCopy: true,
+        AutoOpenLiveStream: true,
+      });
+      const info = PlaybackInfoSchema.parse(raw);
+      // The version asked for and no other: Jellyfin answers an id it does not know with whatever source it has, and
+      // playing that instead would show a version the user did not pick.
+      const wanted = plainId(r.mediaSourceId);
+      const src = info.MediaSources.find((m) => plainId(m.Id) === wanted);
+      const hasVideo = src?.MediaStreams?.some((m) => m.Type === "Video");
+      // Dead or placeholder stream rows come back without an error.
+      if (!src || !info.PlaySessionId || !hasVideo || src.Container === "hls" || info.ErrorCode) {
+        return fail(c, "version-unavailable");
+      }
+      const sourceId = src.Id.toLowerCase();
+      if (!SOURCE_ID.test(sourceId) || !PLAY_SESSION_ID.test(info.PlaySessionId)) return fail(c, "version-unavailable");
+
+      let url: string;
+      let method: PlayResponse["method"];
+      let hls = false;
+      let videoTranscode = false;
+      const ext = streamExt(src.Container);
+      if (src.SupportsDirectPlay && ext) {
+        const qs = new URLSearchParams({
+          static: "true",
+          mediaSourceId: sourceId,
+          playSessionId: info.PlaySessionId,
+          deviceId: session.deviceId,
+        });
+        url = `${MEDIA_PREFIX}/Videos/${id}/stream.${ext}?${qs}`;
+        method = "DirectPlay";
+      } else if (src.TranscodingUrl?.startsWith("/") && matchMediaUrl(mediaUrl(src.TranscodingUrl))) {
+        url = mediaUrl(src.TranscodingUrl);
+        hls = src.TranscodingSubProtocol === "hls";
+        videoTranscode = videoTranscodeLikely(src);
+        method = videoTranscode ? "Transcode" : "DirectStream";
+      } else {
+        return fail(c, "version-unavailable");
+      }
+      const body: PlayResponse = {
+        playSessionId: info.PlaySessionId,
+        mediaSourceId: src.Id,
+        method,
+        url,
+        hls,
+        videoTranscode,
+        audio: tracks(src.MediaStreams, "Audio"),
+        // Text tracks as WebVTT through the pass-through; Jellyfin's own DeliveryUrl would carry the token.
+        subtitles: tracks(src.MediaStreams, "Subtitle").map((t) => ({
+          ...t,
+          url: t.isText ? `${MEDIA_PREFIX}/Videos/${id}/${sourceId}/Subtitles/${t.index}/Stream.vtt` : null,
+        })),
+        audioIndex: r.audioIndex ?? src.DefaultAudioStreamIndex ?? null,
+        subtitleIndex: r.subtitleIndex,
+        runtimeTicks: src.RunTimeTicks ?? null,
+        bitrate: streamBitrate(src, videoTranscode),
+        fps: sourceFps(src),
+        remote: src.Protocol === "Http" || src.IsRemote === true,
+      };
+      s.logger.info("play.start", { user: session.name, playMethod: method, transcodeReasons: transcodeReasons(src) });
+      return c.json(body);
+    } catch (err) {
+      return upstream(c, err, "playbackinfo");
+    }
+  });
+
+  // How fast Jellyfin's encoder runs for this playback, for the buffering hint ("your connection, the server or the
+  // source?"). The client compares it with what it receives itself.
+  routes.get("/items/:id/play-health", async (c) => {
+    const id = idParam(c);
+    if (!id) return fail(c, "not-found");
+    const ps = c.req.query("ps") ?? "";
+    const fps = Number(c.req.query("fps") ?? "");
+    if (!PLAY_SESSION_ID.test(ps)) return fail(c, "bad-request", { detail: "ps" });
+    const session = c.get("session");
+    try {
+      const raw = await jf(c).get("/Sessions", { deviceId: session.deviceId, userId: undefined }, 5_000);
+      // Only this player's device (the filter above, checked again in case Jellyfin ignores it), then the play session
+      // where Jellyfin names one, else the item this device is playing.
+      const ours = SessionsSchema.parse(raw).filter((x) => !x.DeviceId || x.DeviceId === session.deviceId);
+      const mine =
+        ours.find((x) => x.PlayState?.PlaySessionId === ps) ??
+        ours.find((x) => plainId(x.NowPlayingItem?.Id ?? "") === id);
+      const t = mine?.TranscodingInfo;
+      if (!t) return c.json({ transcode: null } satisfies PlayHealth);
+      const speed = t.Framerate && fps > 1 && fps < 300 ? Math.round((t.Framerate / fps) * 100) / 100 : null;
+      return c.json({
+        transcode: {
+          speed,
+          videoDirect: t.IsVideoDirect === true,
+          hardware: Boolean(t.HardwareAccelerationType && t.HardwareAccelerationType.toLowerCase() !== "none"),
+        },
+      } satisfies PlayHealth);
+    } catch (err) {
+      return upstream(c, err, "sessions");
+    }
+  });
+
+  routes.post("/items/:id/progress", async (c) => {
+    const id = idParam(c);
+    if (!id) return fail(c, "not-found");
+    const parsed = await readJson(c, ProgressRequestSchema);
+    if (!parsed.ok) return parsed.res;
+    const p = parsed.data;
+    const api = jf(c);
+    const report = {
+      ItemId: id,
+      MediaSourceId: p.mediaSourceId,
+      PlaySessionId: p.playSessionId,
+      PositionTicks: p.positionTicks,
+      IsPaused: p.isPaused,
+      PlayMethod: p.method,
+      AudioStreamIndex: p.audioIndex ?? undefined,
+      SubtitleStreamIndex: p.subtitleIndex,
+      CanSeek: true,
+    };
+    const path =
+      p.event === "start"
+        ? "/Sessions/Playing"
+        : p.event === "stop"
+          ? "/Sessions/Playing/Stopped"
+          : "/Sessions/Playing/Progress";
+    try {
+      await api.post(path, report);
+      if (p.event === "stop") {
+        // Never leave a transcode running on the server after the player closed.
+        await api
+          .del("/Videos/ActiveEncodings", { deviceId: c.get("session").deviceId, playSessionId: p.playSessionId })
+          .catch(() => null);
+      }
+      return c.json({ ok: true } satisfies Ok);
+    } catch (err) {
+      return upstream(c, err, "progress");
+    }
+  });
+
+  // A Jellyfin favourite. With the feature `keep` the controller's favourites job also downloads it; without, it is a
+  // plain favourite, which still works.
+  routes.post("/items/:id/favorite", async (c) => {
+    const id = idParam(c);
+    if (!id) return fail(c, "not-found");
+    const parsed = await readJson(c, FavoriteRequestSchema);
+    if (!parsed.ok) return parsed.res;
+    const api = jf(c);
+    try {
+      if (parsed.data.on) await api.post(`/UserFavoriteItems/${id}`);
+      else await api.del(`/UserFavoriteItems/${id}`, { userId: api.userId });
+      return c.json({ ok: true } satisfies Ok);
+    } catch (err) {
+      return upstream(c, err, "favorite");
+    }
+  });
+
+  return routes;
+}
+
+/** "Play" on a series: the next-up episode, else the first one. */
+async function seriesTarget(api: { get: (path: string, query?: Query) => Promise<unknown> }, seriesId: string) {
+  const next = parseItems(await api.get("/Shows/NextUp", { SeriesId: seriesId, Limit: 1, Fields: "Overview" }))[0];
+  if (next) return next;
+  return parseItems(await api.get(`/Shows/${seriesId}/Episodes`, { Limit: 1, Fields: "Overview" }))[0] ?? null;
+}

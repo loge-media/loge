@@ -1,0 +1,164 @@
+// loge serve (default): setup panel + controller. loge apply: one reconcile run of loge.yaml (B0 behaviour), exit code
+// (3: another run holds the lock).
+// loge doctor: read-only checks to paste into an issue (src/doctor.ts); --json prints them as a list.
+// loge job <id>: run one plugin job now. loge swap: the update helper (started by the panel, see src/update.ts).
+// loge export / loge import FILE: the settings in /data as one backup file and back (src/backup.ts).
+// loge password: a new password for the panel's admin when the old one is forgotten (printed once; all sessions end).
+// loge help / --help, loge version / --version: usage and version (src/cli.ts), without Docker or /data.
+// loge adopt: read-only report of the containers on this host Loge could adopt instead of creating its own (src/adopt.ts).
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { versions } from "./catalog.ts";
+import { type CliValues, HELP, parseCli, USAGE } from "./cli.ts";
+import { loadConfig } from "./config.ts";
+import { Docker } from "./docker.ts";
+import { runDoctor } from "./doctor.ts";
+import { run } from "./engine.ts";
+import { runJob } from "./jobs.ts";
+import { LockedError, lockHolder } from "./lock.ts";
+import { recordCliRun } from "./panel/runner.ts";
+import { jobs } from "./plugins/index.ts";
+import { report } from "./report.ts";
+import { Store } from "./secrets.ts";
+import { swap } from "./update.ts";
+
+// set by main() once the command line parsed; help, version and a usage error return before
+let values: CliValues;
+let positionals: string[] = [];
+
+async function apply(): Promise<number> {
+  const t0 = Date.now();
+  const dataDir = values.data;
+  const configPath = values.config ?? join(dataDir, "loge.yaml");
+  if (!existsSync(configPath)) {
+    console.error(`no config at ${configPath} (see docs/example/loge.yaml, or start the panel: loge serve)`);
+    return 2;
+  }
+  const log = (m: string) => console.log(`[${((Date.now() - t0) / 1000).toFixed(0).padStart(4)}s] ${m}`);
+  let r: Awaited<ReturnType<typeof run>>;
+  try {
+    r = await run(dataDir, loadConfig(configPath), log, values["skip-wire"], { owner: "cli apply" });
+  } catch (e) {
+    if (!(e instanceof LockedError)) throw e;
+    console.error(e.message);
+    return 3;
+  }
+  try {
+    recordCliRun(new Store(dataDir), r);
+  } catch (e) {
+    console.error(`could not record this run in state.json: ${(e as Error).message}`);
+  }
+  return report(r.results, r.seconds) ? 1 : 0;
+}
+
+/** Run one plugin job now (e.g. `loge job favourites`), whatever its schedule. */
+async function job(id: string | undefined): Promise<number> {
+  const dataDir = values.data;
+  const config = loadConfig(join(dataDir, "loge.yaml"));
+  const j = jobs(config).find((x) => x.id === id);
+  if (!j) {
+    console.error(
+      `no active job "${id ?? ""}" (active: ${
+        jobs(config)
+          .map((x) => x.id)
+          .join(", ") || "none"
+      })`,
+    );
+    return 2;
+  }
+  const holder = lockHolder(dataDir);
+  if (holder) {
+    console.error(new LockedError(holder).message);
+    return 3;
+  }
+  const s = await runJob(dataDir, new Store(dataDir), j, (m) => console.log(m));
+  console.log(`${j.id}: ${s.status}${s.detail ? ` (${s.detail})` : ""}`);
+  return s.status === "failed" ? 1 : 0;
+}
+
+/** What Loge would adopt on this host, with loge.yaml's adoption or a suggested one. Changes nothing. */
+async function adopt(): Promise<number> {
+  const { adoptReport, formatReport } = await import("./adopt.ts");
+  const { services } = await import("./plugins/index.ts");
+  const dataDir = values.data;
+  const path = values.config ?? join(dataDir, "loge.yaml");
+  const config = existsSync(path) ? loadConfig(path) : undefined;
+  const r = await adoptReport(new Docker(), config, new Store(dataDir, { readOnly: true }), services);
+  console.log(values.json ? JSON.stringify(r, null, 2) : formatReport(r));
+  return 0;
+}
+
+async function main(): Promise<number> {
+  const cli = parseCli(process.argv.slice(2));
+  if (cli.kind === "help") {
+    process.stdout.write(HELP);
+    return 0;
+  }
+  if (cli.kind === "version") {
+    console.log(versions.loge);
+    return 0;
+  }
+  if (cli.kind === "usage") {
+    console.error(`${cli.error}\n${USAGE}`);
+    return 2;
+  }
+  ({ values, positionals } = cli);
+  const cmd = cli.cmd;
+  if (cmd === "apply") return apply();
+  if (cmd === "doctor") return runDoctor(values.data, { configPath: values.config, json: values.json });
+  if (cmd === "job") return job(positionals[1]);
+  if (cmd === "adopt") return adopt();
+  if (cmd === "swap") return swap(new Docker(), values.data);
+  if (cmd === "export" || cmd === "import") {
+    const backup = await import("./backup.ts"); // loaded on demand: node:sqlite
+    return cmd === "export"
+      ? backup.exportCommand(values.data, values.out)
+      : backup.importCommand(values.data, positionals[1], values.force);
+  }
+  if (cmd === "password") {
+    const { createAuth } = await import("./panel/auth.ts");
+    const dataDir = values.data;
+    if (!existsSync(join(dataDir, "panel.db"))) {
+      console.error(`no panel accounts in ${dataDir} (is this Loge's data volume?)`);
+      return 2;
+    }
+    const done = await (await createAuth(dataDir, new Store(dataDir))).resetPassword();
+    if (!done) {
+      console.error("the panel has no admin yet: open it and use the setup token from `docker logs loge`");
+      return 2;
+    }
+    console.log(
+      `New password for the Loge panel, user ${done.user}:\n\n  ${done.password}\n\nEvery browser is signed out. Sign in and change it under Services → Logins. The login for apps did not change.`,
+    );
+    return 0;
+  }
+  if (cmd === "player") {
+    // B2.3: Loge's player in its own container (or under Loge Desktop); its settings come from the controller
+    const { runPlayer } = await import("./player/server.ts");
+    const p = await runPlayer();
+    for (const sig of ["SIGTERM", "SIGINT"] as const)
+      process.on(sig, () => {
+        void p.close().finally(() => process.exit(0));
+      });
+    return -1; // keeps running
+  }
+  if (cmd === "serve") {
+    // As PID 1 in its container Node ignores SIGTERM; without this `docker stop` waits for its timeout and kills.
+    for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => process.exit(0));
+    const { serve } = await import("./panel/server.ts");
+    await serve(values.data);
+    return -1; // keeps running
+  }
+  console.error(`unknown command "${cmd}"\n${USAGE}`);
+  return 2;
+}
+
+main().then(
+  (code) => {
+    if (code >= 0) process.exit(code);
+  },
+  (e) => {
+    console.error(e instanceof Error ? e.message : e);
+    process.exit(1);
+  },
+);

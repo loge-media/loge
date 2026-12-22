@@ -1,0 +1,38 @@
+# syntax=docker/dockerfile:1
+# Loge controller + panel. Node runs the server's TypeScript directly (type stripping); the UI is built here with Vite
+# and served as static files.
+FROM node:24-bookworm-slim AS base
+RUN corepack enable && corepack prepare pnpm@11.24.0 --activate
+WORKDIR /app
+COPY package.json pnpm-lock.yaml ./
+
+FROM base AS web
+RUN pnpm install --frozen-lockfile
+COPY tsconfig.json tsconfig.web.json tsconfig.player.json ./
+COPY web ./web
+COPY player ./player
+COPY src ./src
+RUN pnpm build:web && pnpm build:player
+
+FROM base AS deps
+RUN pnpm install --prod --frozen-lockfile
+
+FROM node:24-bookworm-slim
+# smbclient lists a NAS's SMB shares for the storage dialog (share listing is DCE/RPC over SMB; no small JS library does
+# it). NFS exports are asked for in TypeScript, mounts are done by Docker, so nothing else is needed.
+RUN apt-get update && apt-get install -y --no-install-recommends smbclient && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+ENV NODE_ENV=production LOGE_DATA=/data
+COPY --from=deps /app/node_modules ./node_modules
+COPY package.json versions.json ./
+COPY src ./src
+COPY --from=web /app/web/dist ./web/dist
+COPY --from=web /app/player/dist ./player/dist
+VOLUME /data
+EXPOSE 8080
+# GET /api/health of the panel; passes for the one-shot commands (apply, doctor, export, swap, …), see src/healthcheck.ts
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD ["node", "--disable-warning=ExperimentalWarning", "/app/src/healthcheck.ts"]
+# node:sqlite (panel accounts) still prints an experimental warning on Node 24
+ENTRYPOINT ["node", "--disable-warning=ExperimentalWarning", "/app/src/main.ts"]
+CMD ["serve"]

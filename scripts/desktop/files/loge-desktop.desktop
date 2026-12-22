@@ -1,0 +1,22 @@
+[Desktop Entry]
+Type=Application
+Name=Loge
+Comment=Stream films and series on this computer
+Comment[de]=Filme und Serien auf diesem Computer streamen
+Exec=loge-desktop start
+Icon=loge-desktop
+Terminal=false
+Categories=AudioVideo;Video;Player;
+Keywords=films;movies;series;streaming;jellyfin;
+StartupNotify=true
+Actions=restart;stop;
+
+[Desktop Action restart]
+Name=Restart Loge
+Name[de]=Loge neu starten
+Exec=loge-desktop restart
+
+[Desktop Action stop]
+Name=Quit Loge
+Name[de]=Loge beenden
+Exec=loge-desktop stop

@@ -1,0 +1,197 @@
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Ctx } from "../src/ctx.ts";
+import { apiKeyStep, gelato, ready, wizard } from "../src/wire/jellyfin.ts";
+
+const ctx = { url: () => "http://jellyfin:8096" } as unknown as Ctx;
+const page = () => new Response("<!DOCTYPE html><html>starting</html>", { status: 503 });
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("Jellyfin while it starts", () => {
+  it("waits until the API stops answering 503, whatever /health says", async () => {
+    const answers = [page(), page(), new Response("{}", { status: 200 })];
+    const fetch = vi.fn(async (_url: string) => answers.shift() ?? new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+    await ready(ctx, 1000, 1);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(fetch.mock.calls[0]?.[0]).toBe("http://jellyfin:8096/Startup/Configuration");
+  });
+
+  it("gives up with a message that says what it waited for", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => page()),
+    );
+    await expect(ready(ctx, 20, 1)).rejects.toThrow(/Jellyfin API \(the server is still starting\)/);
+  });
+
+  it("takes a finished wizard (the API answers 401 there) as ready and does not run it again", async () => {
+    const fetch = vi.fn(async (url: string | URL | Request) =>
+      String(url).endsWith("/Startup/Configuration")
+        ? new Response("", { status: 401 })
+        : new Response(JSON.stringify({ StartupWizardCompleted: true }), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    expect((await wizard(ctx)).detail).toBe("wizard already completed");
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Jellyfin API key", () => {
+  it("says so when the stored key was unknown to this Jellyfin and had to be replaced", async () => {
+    const kept = new Map([["jellyfin.apikey", "old"]]);
+    const c = {
+      url: () => "http://jellyfin:8096",
+      config: { admin: { user: "admin" } },
+      secrets: {
+        has: (n: string) => kept.has(n),
+        get: (n: string) => kept.get(n),
+        set: (n: string, v: string) => kept.set(n, v),
+        servicePassword: () => "pw",
+        legacyPassword: () => undefined,
+      },
+    } as unknown as Ctx;
+    const jellyfin = async (url: string | URL | Request, init?: RequestInit) => {
+      const path = new URL(String(url)).pathname;
+      const auth = String(((init?.headers ?? {}) as Record<string, string>).Authorization);
+      if (path === "/System/Info") return new Response("{}", { status: auth.includes('Token="new"') ? 200 : 401 });
+      if (path === "/Users/AuthenticateByName") return new Response(JSON.stringify({ AccessToken: "session" }));
+      return new Response(JSON.stringify({ Items: [{ AppName: "loge", AccessToken: "new" }] }));
+    };
+    vi.stubGlobal("fetch", vi.fn(jellyfin));
+    expect(await apiKeyStep(c)).toMatchObject({ status: "done", detail: expect.stringMatching(/^replaced/) });
+    expect(kept.get("jellyfin.apikey")).toBe("new");
+    expect(await apiKeyStep(c)).toMatchObject({ status: "ok", detail: "valid" });
+  });
+});
+
+describe("Gelato's libraries", () => {
+  /** A Jellyfin that knows a library's folder only after a scan that found something in it. */
+  const setup = (adopted = false) => {
+    const dir = mkdtempSync(join(tmpdir(), "loge-gelato-"));
+    const calls: string[] = [];
+    const folders: { Name: string; Locations: string[] }[] = [];
+    let config: Record<string, unknown> = {};
+    let scans = 0;
+    const fail = { scan: false, status: "Completed" };
+    const state: Record<string, unknown> = {};
+    const jellyfin = async (url: string | URL | Request, init?: RequestInit) => {
+      const u = new URL(String(url));
+      const method = init?.method ?? (init?.body ? "POST" : "GET");
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      const answer = (x: unknown) => new Response(JSON.stringify(x));
+      if (method === "POST") calls.push(u.pathname);
+      if (u.pathname === "/Plugins") return answer([{ Name: "Gelato", Id: "g", Version: "1", Status: "Active" }]);
+      if (u.pathname === "/Library/VirtualFolders") {
+        if (method === "GET") return answer(folders);
+        if (method === "DELETE") {
+          calls.push(`remove ${u.searchParams.get("name")}`);
+          folders.splice(
+            folders.findIndex((f) => f.Name === u.searchParams.get("name")),
+            1,
+          );
+          return new Response(null, { status: 204 });
+        }
+        folders.push({ Name: u.searchParams.get("name") ?? "", Locations: [u.searchParams.get("paths") ?? ""] });
+        return new Response(null, { status: 204 });
+      }
+      if (u.pathname === "/Library/Refresh") {
+        if (fail.scan) return new Response(null, { status: 500 });
+        scans++;
+        return new Response(null, { status: 204 });
+      }
+      if (u.pathname === "/ScheduledTasks")
+        return answer([
+          { Key: "RefreshLibrary", LastExecutionResult: { EndTimeUtc: `scan ${scans}`, Status: fail.status } },
+        ]);
+      if (u.pathname === "/Plugins/g/Configuration") {
+        if (method === "GET") return answer(config);
+        config = body;
+        return new Response(null, { status: 204 });
+      }
+      return new Response("{}", { status: 200 });
+    };
+    vi.stubGlobal("fetch", vi.fn(jellyfin));
+    const exec = vi.fn(async (_id: string, _cmd: string[], _user?: string) => ({ code: 0, output: "" }));
+    const c = {
+      url: () => "http://jellyfin:8096",
+      config: { content: ["movies", "series"], ...(adopted ? { adopt: { jellyfin: { container: "x" } } } : {}) },
+      store: {
+        get: (k: string) => (k === "jellyfin.gelatoScan" ? state[k] : { jellyfin: { onNetwork: true } }),
+        set: (k: string, v: unknown) => {
+          state[k] = v;
+        },
+      },
+      secrets: { has: () => true, get: () => "key" },
+      container: () => "box",
+      docker: { exec },
+      log: () => {},
+    } as unknown as Ctx;
+    const native = { ...c, native: { dataDir: () => dir, restart: async () => {} } } as unknown as Ctx;
+    return { c, native, dir, calls, exec, folders, fail };
+  };
+  const SCAN = "/Library/Refresh";
+  const CONFIG = "/Plugins/g/Configuration";
+
+  it("scans its new folders before Gelato is configured, so that the first search finds something", async () => {
+    const { native, dir, calls } = setup();
+    expect(await gelato(native, "http://aio/manifest.json")).toMatchObject({ status: "done" });
+    expect(calls).toEqual(["/Library/VirtualFolders", "/Library/VirtualFolders", SCAN, CONFIG]);
+    // an empty folder is passed over by the scan
+    expect(readFileSync(join(dir, "gelato", "movies", "stub.txt"), "utf8")).toMatch(/seed file created by Gelato/);
+    calls.length = 0;
+    expect(await gelato(native, "http://aio/manifest.json")).toMatchObject({ status: "ok" });
+    expect(calls).toEqual([]);
+  });
+
+  it("never scans on a server, neither Loge's own Jellyfin nor an adopted one", async () => {
+    const own = setup();
+    await gelato(own.c, "http://aio/manifest.json");
+    expect(own.calls).toEqual(["/Library/VirtualFolders", "/Library/VirtualFolders", CONFIG]);
+    expect(own.exec.mock.calls.map((x) => x[1][0])).toEqual(["mkdir"]);
+    const theirs = setup(true);
+    await gelato(theirs.c, "http://aio/manifest.json");
+    expect(theirs.calls).toEqual(["/Library/VirtualFolders", "/Library/VirtualFolders", CONFIG]);
+    expect(theirs.exec.mock.calls.map((x) => x[1][0])).toEqual(["mkdir"]);
+  });
+
+  it("scans on the next Apply when the scan failed after the folders were added", async () => {
+    const { native, calls, fail } = setup();
+    fail.scan = true;
+    await expect(gelato(native, "http://aio/manifest.json")).rejects.toThrow();
+    fail.scan = false;
+    calls.length = 0;
+    await gelato(native, "http://aio/manifest.json");
+    expect(calls).toEqual([SCAN, CONFIG]);
+  });
+
+  it("scans again on the next Apply when the scan was accepted and then failed", async () => {
+    const { native, calls, fail } = setup();
+    fail.status = "Failed";
+    await expect(gelato(native, "http://aio/manifest.json")).rejects.toThrow(/ended as "Failed"/);
+    fail.status = "Completed";
+    calls.length = 0;
+    await gelato(native, "http://aio/manifest.json");
+    expect(calls).toEqual([SCAN, CONFIG]);
+  });
+
+  it("follows Loge Desktop's data folder when that was moved", async () => {
+    const { native, dir, calls, folders } = setup();
+    folders.push({ Name: "Movies (Stream)", Locations: ["/old/place/gelato/movies"] });
+    // the user's own, however much they look alike
+    folders.push({ Name: "Mine", Locations: ["/elsewhere/gelato/movies"] });
+    folders.push({ Name: "Shows (Stream)", Locations: ["/a/gelato/series", "/tv"] });
+    folders.push({ Name: "Own films", Locations: ["/films"] });
+    await gelato(native, "http://aio/manifest.json");
+    expect(calls.filter((x) => x.startsWith("remove"))).toEqual(["remove Movies (Stream)"]);
+    const at = folders.flatMap((f) => f.Locations);
+    expect(at).toContain(join(dir, "gelato", "movies"));
+    expect(at).toContain("/films");
+    expect(at).not.toContain("/old/place/gelato/movies");
+  });
+});

@@ -1,0 +1,196 @@
+# Releases
+
+State: 2026-12-22. A release of Loge is the server image and Loge Desktop for Linux, macOS and Windows, built from one
+commit by `.github/workflows/release.yml`. Every package in it was built in that run and passed its smoke test; what
+is missing is named in the release with its reason. The workflow never publishes: for a tag it makes a **draft**,
+and a person reads it and presses "Publish".
+
+**Run on GitHub so far: macOS only.** A dry run on 2026-12-22 built the `.dmg` on macos-15 in under nine minutes, and the app from
+it passed `desktop:smoke` there (75 checks). The Linux and Windows jobs have never run on GitHub's runners, nor has a tag.
+
+## What a release contains
+
+| File | Made by | Tested by | Signature |
+|---|---|---|---|
+| `loge-desktop_<v>_linux-x64.deb` | `pnpm desktop:build` on ubuntu-24.04 | `desktop:smoke` against the unpacked `.deb` | none (no repository) |
+| `Loge-<v>-macos-arm64.dmg` | `pnpm desktop:build --target macos-arm64` on macos-15 (Apple Silicon) | `desktop:smoke` against the app copied out of the image | ad hoc, not notarised |
+| `Loge-Setup-<v>-windows-x64.exe` | `Loge.exe` and `loge-helper.exe` compiled on windows-2022, the rest on ubuntu-24.04 | installed silently on windows-2022, `desktop:smoke` against the installed folder | none |
+| `loge-<v>-source.tar.gz` | `git archive` of the tagged commit | | |
+| `ghcr.io/loge-media/loge:<v>` (not a file) | `ci.yml`, called by the release | `scripts/smoke.sh`, `scripts/smoke-nas.sh` | none (BuildKit provenance attached) |
+| `SHA256SUMS` | `release.ts assemble` | every file above and the two below | |
+| `loge-release.json` | `release.ts assemble` | `release.ts verify` | |
+| `RELEASE_NOTES.md` | `release.ts assemble` | | |
+
+GitHub's build provenance (Sigstore) is attested for every file of the draft, `gh attestation verify <file> --repo
+loge-media/loge`, but only while the repository is public: attestations of a private one need GitHub Enterprise Cloud.
+The step is skipped otherwise, and the notes and `"attested"` in the manifest say whether there is one.
+
+**The repository is private today.** Its release files can then only be downloaded by someone signed in with access to
+it: a website cannot link them. Before a public release, either make the repository public, or host the files elsewhere
+and set the repository variable `LOGE_RELEASE_BASE_URL` (for example `https://downloads.example/loge`). The manifest
+then links `<base>/download/v<v>/<file>` and `<base>/latest/download/loge-release.json`; copying the files there in that
+layout is not part of the workflow.
+
+The file names carry Loge's version and the platform and nothing a link would have to escape. The packages themselves
+keep their revision: the `.deb` is version `<v>+desktop1`, as are the app and the installer (`scripts/desktop/names.ts`
+has both names; `build.ts` writes the one, the release renames to the other).
+
+## How it runs
+
+```
+version ─┬─ ci (check → smoke → image; pushes :<v> only for a tag)
+         ├─ linux-x64 (build → smoke → describe)
+         ├─ macos-arm64 (build → smoke → describe)
+         └─ windows-programs (csc on Windows) → windows-x64 (build on Linux) → windows-smoke (install → smoke → describe)
+                                  ↓ all of them, whatever their result
+                               assemble (only what arrived; SHA256SUMS, manifest, notes; verify) → artifact release-<v>
+                                  ↓ tag, ci passed, assemble passed
+                               draft (attestations, gh release create --draft)
+```
+
+- **Tag `vX.Y.Z`** (`versions.json` must say `X.Y.Z`, `version` fails otherwise): everything, image pushed, draft made.
+  A version with a suffix (`1.0.0-beta.1`) is a pre-release: the draft is marked so, and Loge's own update check, which
+  takes `X.Y.Z` tags only, does not offer it. Running the workflow again for the same tag updates the draft, and refuses
+  once the release is published.
+- **By hand** (Actions → release → Run workflow): a dry run, on whatever branch or tag is chosen. Only a pushed tag
+  publishes (`version` and the draft job both check the event). Nothing is pushed or released; the release folder is the
+  run's artifact `release-<v>`, its notes are in the run's summary. Inputs: which desktop packages (an unknown name
+  fails), Gelato in or out, and `require-signed`.
+- `describe` puts each package under its release name and writes `meta.json`: checksum, signature, whether the smoke
+  test ran, where it was built. `assemble` hashes everything again and refuses a package whose checksum changed since,
+  whose signature is not what its job said, that is of another version or name, or whose job succeeded without it.
+- A platform whose job failed is left out and named in "Not in this release". The core (`ci`) must pass for a draft.
+
+`ci.yml` no longer runs for tags itself: the release calls it (`workflow_call`, input `publish`), so that the image of a
+tag is pushed only by the run that also builds the desktop packages. Master and pull requests are as before.
+
+## Signatures and what is missing
+
+Nothing is signed by a certificate today. The pipeline says so instead of failing: `signing.status` in the manifest
+(`signed`, `ad-hoc`, `unsigned`, read from the file where this is possible: Authenticode on Windows, dpkg-sig on the
+`.deb`, `codesign -dv` on the Mac), and a section "Signatures" in the notes with what a user will see.
+
+| Platform | Today | What a user sees | What signing needs |
+|---|---|---|---|
+| Windows | unsigned | SmartScreen: "Windows protected your PC" → "More info → Run anyway" | a code signing identity (Azure Trusted Signing or an EV certificate); `signtool` or `osslsigncode` on the installer and `Loge.exe`, before `describe` |
+| macOS | ad hoc | Gatekeeper blocks it; System Settings → Privacy & Security → "Open Anyway" | Developer ID (99 USD a year); every Mach-O signed again with the hardened runtime (Node and .NET need the JIT entitlement); notarisation and stapling of the `.dmg` |
+| Linux | unsigned | nothing; there is no repository, so no automatic updates | an apt repository with a signed `Release` file |
+| Docker | unsigned | nothing | cosign (keyless with GitHub's OIDC) |
+
+Run with `require-signed` to make a release fail while a desktop package is not signed with a certificate (ad hoc does
+not count). Today that always fails; it is meant for the first release after signing exists. The image is not part of
+the check: it is pulled by digest.
+
+Platform limits stand in the manifest per package (`requires`) and as `unavailable` entries: Linux ARM64, Intel Macs,
+Windows on ARM and an ARM64 server image do not exist yet (`scripts/release/manifest.ts`, `NOT_BUILT`). Further limits
+of each platform: [docs/desktop.md](desktop.md#open).
+
+### Before a release is published
+
+The draft lists these under "Open before this is published" (`BLOCKERS` in `scripts/release/manifest.ts`), from
+[docs/desktop.md](desktop.md#licences):
+
+1. **Source offer** for the GPL and AGPL programs: Loge's own source is attached; the upstream sources of the pinned
+   versions are linked in each package's `licenses/README.md`, not attached.
+2. A collected notice for Jellyfin's NuGet dependencies.
+
+Gelato inside Jellyfin is no longer on the list: it may ship under GPL-3.0 with its source, see
+[docs/desktop.md](desktop.md#licences). Release builds still leave it out unless the workflow is run with
+`gelato: bundled`; setup then installs it from its own repository. `gelato` in each package's entry says which.
+
+## The download manifest (for the website)
+
+`loge-release.json`, schema 1, in every release:
+
+- Of one release, never changing: `https://github.com/loge-media/loge/releases/download/v<v>/loge-release.json`.
+- Of the newest published, non-pre-release one: `https://github.com/loge-media/loge/releases/latest/download/loge-release.json`.
+  GitHub's "latest" skips drafts and pre-releases; for a beta the website names the tag.
+
+```json
+{
+  "schema": 1, "name": "Loge", "version": "0.2.2", "tag": "v0.2.2", "channel": "stable", "dryRun": false,
+  "commit": "…", "created": "2026-12-21T…Z",
+  "links": { "release": "…/tag/v0.2.2", "manifest": "…", "latestManifest": "…", "checksums": "…/SHA256SUMS", "notes": "…" },
+  "packages": [
+    { "id": "desktop-linux-x64", "edition": "desktop", "target": "linux-x64", "os": "linux", "arch": "x64", "format": "deb",
+      "label": "Linux (x86-64), .deb", "file": "loge-desktop_0.2.2_linux-x64.deb",
+      "url": "https://github.com/loge-media/loge/releases/download/v0.2.2/loge-desktop_0.2.2_linux-x64.deb",
+      "size": 262000000, "sha256": "…", "packageVersion": "0.2.2+desktop1", "requires": "…", "install": "…",
+      "signing": { "status": "unsigned", "detail": "…" }, "smoke": "passed", "builtOn": "GitHub Actions ubuntu-24.04",
+      "gelato": "left out" },
+    { "id": "server-docker", "edition": "server", "format": "oci-image", "image": "ghcr.io/loge-media/loge:0.2.2",
+      "digest": "sha256:…", "pull": "ghcr.io/loge-media/loge@sha256:…", "platforms": ["linux/amd64"], "signing": { … } },
+    { "id": "source", "edition": "source", "format": "tar.gz", "file": "loge-0.2.2-source.tar.gz", "url": "…", "size": 0, "sha256": "…" }
+  ],
+  "unavailable": [ { "id": "desktop-macos-arm64", "label": "macOS (Apple Silicon), .dmg", "reason": "…" } ],
+  "blockers": [ "…" ]
+}
+```
+
+What the website does with it:
+
+- Shows a download only for an entry of `packages`; `url` does not change once published (the tag's own path). Never
+  builds a link itself from a version.
+- Ignores a manifest with `"dryRun": true`: its links do not exist.
+- Shows the `sha256` next to the button and `signing.status` with the platform's warning when it is not `signed`.
+- Names `unavailable` with its `label` and `reason` instead of a button ("not available for Intel Macs yet").
+- Reads the manifest when it is built (GitHub's download links do not answer a browser's cross-origin request).
+
+## A dry run on this computer
+
+```sh
+pnpm release:dry                                   # source, manifest, checksums, notes; everything else listed as missing
+pnpm release:dry --build-linux --smoke --docker    # also: the .deb (without Gelato), its smoke test, the image (not pushed)
+pnpm release:dry --deb FILE --dmg FILE --setup FILE  # packages built elsewhere, smoke "not run"
+pnpm release:verify dist/release-dry/v<v>          # check a release folder again
+```
+
+The result is `dist/release-dry/v<v>/`, with `"dryRun": true` and the GitHub links it would have. For packages built
+elsewhere two things are stated, not read: the `.dmg`'s signature (ad hoc, as `build.ts` makes it; this computer
+cannot look inside a disk image) and, for the `.dmg` and the installer, whether Gelato is in it (`--prebuilt-gelato
+bundled|left-out`, default `bundled` as `build.ts` builds). The `.deb` is looked into. `--out` and `assemble --out`
+replace only a folder they made themselves. `--cache DIR` for
+`desktop:build`; for a release, an empty one. `--build-linux` needs what `pnpm desktop:build` needs (docs/desktop.md).
+macOS and Windows cannot be built here without a Mac and a Windows: `desktop:build --mac`/`--windows` makes them, and
+`--dmg`/`--setup` takes them in.
+
+The workflows themselves: [actionlint](https://github.com/rhysd/actionlint) with shellcheck on the PATH,
+`actionlint .github/workflows/*.yml`. `test/release.test.ts` checks that every desktop target is built, smoke-tested,
+described and handed to `assemble`, that only the draft job releases, and that `ci.yml` pushes a tag's image only when
+called with `publish`.
+
+## Desktop changes before they are integrated
+
+Loge Desktop is developed on its own branch (`desktop-prototype`), often with uncommitted work. The release depends on
+it at a few points; check them when the branches meet, before a tag:
+
+1. **Commit first.** Uncommitted changes are not in a release: `git archive`, the builds and the checksums are of the
+   commit. Merge or rebase the desktop branch with this one in a branch of its own, never in the other's worktree.
+2. **Where both change the same files.** This side changed `scripts/desktop/build.ts` (package names through
+   `scripts/desktop/names.ts`; `--windows-programs DIR`, which stages the window's files in
+   `<out>/windows-programs.staged` and does not cache them; the csc commands moved to `scripts/desktop/files/windows/compile.ps1`)
+   and `.github/workflows/ci.yml`. A desktop change to the compiler call goes into `compile.ps1` now, not into `build.ts`;
+   one to a package's name into `names.ts`. A new file in `files/windows/` is compiled or copied as before.
+3. **Names and versions.** `pnpm test` (`test/release.test.ts`, `test/desktop.test.ts`): `build.ts` has no name of its
+   own, components equal `versions.json`. A new target needs an entry in `names.ts`, `PLATFORMS` in `manifest.ts`, and a
+   job in `release.yml`; the test fails until all three exist.
+4. **What the platform jobs assume:** the `.deb` runs unpacked from `opt/loge-desktop`; the `.dmg` lies in
+   `~/Library/Caches/loge-desktop-build` on the Mac that built it and holds `Loge.app`; the installer takes `/S` and
+   installs to `%LOCALAPPDATA%\Programs\Loge`; `smoke.ts` takes the folder or app as its argument. A change to any of
+   these (for example the installer stopping when a Loge still runs) is a change to `release.yml` too.
+5. **Then, on the merged branch:** `pnpm typecheck && pnpm lint && pnpm test`, `pnpm desktop:build --no-package` and
+   `pnpm desktop:smoke` (Linux), the same on a Mac or Windows when their files changed (AGENTS.md), `pnpm release:dry
+   --build-linux --smoke`, `actionlint`, and a dry run of the workflow on GitHub (Run workflow on the branch) before the first tag.
+
+## Open
+
+- The Linux and Windows jobs have not run on GitHub. Most likely to need work: Windows' `Ctrl+Break` handling of the smoke
+  test inside a runner's console, and the duration of the Windows installer (LZMA, some 9 minutes).
+- The repository is private: no public download links and no attestations until it is public or
+  `LOGE_RELEASE_BASE_URL` points at a public copy.
+- A draft is made even when every desktop job failed, as long as the checks and the image passed: it then holds the
+  source and names the image. Its notes say what is missing.
+- No signing, see above. No apt repository, so no updates for the desktop packages; Loge's update check is for the
+  server image only.
+- The server image is linux/amd64 only.
+- `package.json`'s `version` (0.1.0) is not used; `versions.json` is the version.

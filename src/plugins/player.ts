@@ -1,0 +1,63 @@
+// The player (B2.3, docs/player.md §0.3 and §2): Loge's own app for films, series and requests. A second process,
+// `loge player`, in its own container from Loge's own image: no Docker socket, no /data of the controller, read-only,
+// every capability dropped. Caddy serves it on 8090 (and play.<domain>, and the tailnet); in mode "existing proxy" the
+// container publishes 8090 itself. Its internal listener (8091, the settings and the panel's hand-off) is never
+// published on a server and never routed by Caddy.
+import { existsSync } from "node:fs";
+import { vol } from "../catalog.ts";
+import { ownImage } from "../own-image.ts";
+import { hex } from "../secrets.ts";
+import * as wire from "../wire/player.ts";
+import { META } from "./meta.ts";
+import type { Plugin } from "./types.ts";
+
+export const PLAYER_PORT = 8090;
+export const PLAYER_INTERNAL_PORT = 8091;
+/** uid:gid the player runs as (the image's `node` user); its volume belongs to it */
+const IDS = "1000:1000";
+
+const HEALTH = `fetch("http://127.0.0.1:${PLAYER_PORT}/api/health/live").then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))`;
+
+export const player: Plugin = {
+  id: "player",
+  ...META.player,
+  services: (c, s) => {
+    const image = ownImage();
+    // no image (development without LOGE_PLAYER_IMAGE): no container; the run says so (src/engine.ts)
+    if (!image) return [];
+    return [
+      {
+        id: "player",
+        plugin: "player",
+        port: PLAYER_PORT,
+        hostPort: PLAYER_PORT,
+        health: "/api/health/live",
+        ownVolumes: IDS,
+        // A controller outside a container (development) reaches the internal listener on the host's loopback only.
+        ...(existsSync("/.dockerenv")
+          ? {}
+          : { ports: { [`127.0.0.1:${PLAYER_INTERNAL_PORT}`]: `${PLAYER_INTERNAL_PORT}/tcp` } }),
+        spec: {
+          image,
+          cmd: ["player"],
+          user: IDS,
+          readOnly: true,
+          capDrop: ["ALL"],
+          tmpfs: { "/tmp": "rw,noexec,nosuid,size=16m" },
+          healthcheck: { test: ["CMD", "node", "-e", HEALTH], intervalSeconds: 30, timeoutSeconds: 5, retries: 3 },
+          env: {
+            TZ: c.timezone,
+            LOGE_PLAYER_DATA: "/data",
+            LOGE_PLAYER_TOKEN: s.get(wire.TOKEN, () => hex(32)),
+          },
+          mounts: [`${vol("player", "data")}:/data`],
+        },
+      },
+    ];
+  },
+  steps: [
+    { id: "playerConnect", service: "player", step: "connect", needs: ["player", "jellyfin"], run: wire.connect },
+  ],
+  links: [{ service: "player", title: "Loge player", hint: "films and series for everyone in your household" }],
+  hosts: [{ service: "player", key: "player", target: `player:${PLAYER_PORT}` }],
+};

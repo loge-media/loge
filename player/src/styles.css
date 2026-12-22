@@ -1,0 +1,1225 @@
+@import "tailwindcss";
+@import "@fontsource-variable/geist/wght.css";
+@import "@fontsource-variable/geist-mono/wght.css";
+/* Tailwind's theme: in a file of its own, as the repository's CSS linter does not read `@theme`. */
+@import "./theme.pcss";
+
+/*
+ * The player's look: "Kino", shared with Loge's panel. The first block is the panel's token block, copied as it is:
+ * keep in step with web/src/styles.css. The player's own `--lg-*` tokens below take their colours, fonts and radii
+ * from it, so a change there is one copy here. Tailwind's default palette is dropped; every colour, font, size and
+ * radius utility maps onto the tokens.
+ */
+:root {
+  color-scheme: dark;
+  --bg: #0a0b0f;
+  --bg-deep: #07080b;
+  --card: rgba(255, 255, 255, 0.035);
+  --surface-2: rgba(255, 255, 255, 0.06);
+  --surface-3: rgba(255, 255, 255, 0.1);
+  --popover: #12141a;
+  --glass: rgba(20, 22, 28, 0.6);
+  --bar: rgba(10, 11, 15, 0.72);
+  --blur: blur(18px) saturate(1.4);
+  --backdrop: rgba(4, 5, 8, 0.62);
+  --solid: rgba(255, 255, 255, 0.94);
+  --on-solid: #0a0b0f;
+  --text: #f5f6f8;
+  --text-2: rgba(245, 246, 248, 0.76);
+  --muted: rgba(245, 246, 248, 0.54);
+  --line: rgba(255, 255, 255, 0.1);
+  --line-soft: rgba(255, 255, 255, 0.06);
+  --accent: #6fb6ff;
+  --accent-rgb: 111, 182, 255;
+  --accent-text: #0a0b0f;
+  --ok: #8ee05e;
+  --warn: #ffc371;
+  --bad: #ff5f6d;
+  --ok-bg: rgba(142, 224, 94, 0.1);
+  --warn-bg: rgba(255, 195, 113, 0.1);
+  --bad-bg: rgba(255, 95, 109, 0.1);
+  --info-bg: rgba(var(--accent-rgb), 0.1);
+  --code: rgba(255, 255, 255, 0.07);
+  --glow:
+    radial-gradient(900px 380px at 78% -10%, rgba(var(--accent-rgb), 0.16), transparent 62%),
+    radial-gradient(600px 300px at 0% 0%, rgba(255, 95, 109, 0.07), transparent 60%);
+  --mark: conic-gradient(from 210deg, #ff5f6d, #ffc371, #6fb6ff, #8ee05e, #ff5f6d);
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --radius-field: 10px;
+  --radius-card: 18px;
+  --radius-pill: 999px;
+}
+
+/*
+ * The player's own tokens. Colours are hex or rgb()/rgba(), so a later TV build (an older browser engine) can use the
+ * same sheet; accents also come as an "r, g, b" triple for translucent variants: rgba(var(--lg-accent-rgb), 0.2).
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* --- colour: canvas and surfaces --- */
+  --lg-bg: var(--bg);
+  --lg-bg-deep: var(--bg-deep);
+  --lg-bg-raised: #08090c;
+  --lg-on-light: var(--on-solid);
+
+  --lg-surface-1: rgba(255, 255, 255, 0.035);
+  --lg-surface-2: rgba(255, 255, 255, 0.04);
+  --lg-surface-3: rgba(255, 255, 255, 0.07);
+  --lg-surface-4: rgba(255, 255, 255, 0.08);
+  --lg-surface-5: rgba(255, 255, 255, 0.1);
+  --lg-surface-active: rgba(255, 255, 255, 0.14);
+  --lg-surface-solid: var(--solid);
+  --lg-surface-scrim: rgba(0, 0, 0, 0.58);
+
+  /* --- colour: text --- */
+  --lg-ink: var(--text);
+  --lg-ink-2: var(--text-2);
+  --lg-ink-3: var(--muted);
+  --lg-white: #ffffff;
+
+  /* --- colour: lines --- */
+  --lg-line-faint: var(--line-soft);
+  --lg-line-soft: rgba(255, 255, 255, 0.08);
+  --lg-line: var(--line);
+  --lg-line-strong: rgba(255, 255, 255, 0.13);
+  --lg-line-bold: rgba(255, 255, 255, 0.24);
+  --lg-track: rgba(255, 255, 255, 0.2);
+
+  /* --- colour: accents --- */
+  --lg-accent: var(--accent);
+  --lg-accent-rgb: var(--accent-rgb);
+
+  /* Keep (heart), rating star */
+  --lg-keep: #ff5f6d;
+  --lg-keep-rgb: 255, 95, 109;
+  --lg-keep-soft: #ffb3ba;
+  --lg-star: #ffd166;
+
+  /* Status */
+  --lg-ok: var(--ok);
+  --lg-warn: var(--warn);
+  --lg-danger: var(--bad);
+
+  /* The mark: the panel's colour sweep */
+  --lg-mark: var(--mark);
+
+  /* --- glass (pill nav, panels) --- */
+  --lg-glass-bg: rgba(20, 22, 28, 0.44);
+  --lg-glass-border: rgba(255, 255, 255, 0.13);
+  --lg-glass-blur: 22px;
+  --lg-glass-saturate: 170%;
+  --lg-glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 12px 32px rgba(0, 0, 0, 0.28);
+  --lg-panel-bg: rgba(14, 18, 20, 0.5);
+  --lg-tabbar-bg: rgba(14, 16, 21, 0.62);
+  /* Menus and dialogs: glass that stays readable over busy artwork */
+  --lg-popover-bg: rgba(16, 18, 24, 0.84);
+  --lg-backdrop: var(--backdrop);
+  --lg-backdrop-blur: 6px;
+
+  /* --- form fields (login, search) --- */
+  --lg-field-bg: rgba(255, 255, 255, 0.06);
+  --lg-field-bg-focus: rgba(255, 255, 255, 0.085);
+  --lg-field-autofill: #16181e;
+  --lg-field-h: 50px;
+
+  /* Avatar fallback: initial on a dusk gradient */
+  --lg-avatar-bg: linear-gradient(135deg, #43577e, #1b2233);
+
+  /* --- hero scrims (backdrop images) --- */
+  --lg-scrim-hero-side: linear-gradient(
+    90deg,
+    rgba(7, 8, 12, 0.94) 0%,
+    rgba(7, 8, 12, 0.72) 30%,
+    rgba(7, 8, 12, 0.16) 62%,
+    rgba(7, 8, 12, 0) 80%
+  );
+  --lg-scrim-hero-bottom: linear-gradient(0deg, #0a0b0f 0%, rgba(10, 11, 15, 0.62) 22%, rgba(10, 11, 15, 0) 50%);
+  --lg-scrim-hero-top: linear-gradient(180deg, rgba(7, 8, 12, 0.6), rgba(7, 8, 12, 0) 24%);
+  --lg-scrim-hero-phone: linear-gradient(0deg, #0a0b0f 2%, rgba(10, 11, 15, 0.72) 34%, rgba(10, 11, 15, 0) 62%);
+  /* behind the fixed top bar once the page scrolls: blurred glass, dense enough that nothing reads through the brand */
+  --lg-topbar-bg: var(--bar);
+
+  /* --- type --- */
+  --lg-font-sans: var(--font-sans);
+  --lg-font-mono: var(--font-mono);
+
+  --lg-text-2xs: 0.65625rem; /* 10.5px  tags, badges (mono) */
+  --lg-text-xs: 0.71875rem; /* 11.5px  mono meta, captions */
+  --lg-text-sm: 0.78125rem; /* 12.5px  secondary lines */
+  --lg-text-md: 0.84375rem; /* 13.5px  list rows, card titles */
+  --lg-text-base: 0.875rem; /* 14px    body, nav */
+  --lg-text-lg: 0.9375rem; /* 15px    buttons, lead */
+  --lg-text-xl: 1.0625rem; /* 17px    brand, phone row headings */
+  --lg-text-2xl: clamp(1.0625rem, 1.6vw, 1.3125rem); /* 17–21px  row headings */
+  --lg-text-3xl: clamp(1.25rem, 2.1vw, 1.6875rem); /* 20–27px  page titles */
+  --lg-text-4xl: clamp(1.75rem, 3.6vw, 2.75rem); /* 28–44px  album title */
+  --lg-text-display: clamp(2rem, 4.4vw, 3.75rem); /* 32–60px  now playing */
+
+  --lg-leading-tight: 1;
+  --lg-leading-snug: 1.15;
+  --lg-leading-normal: 1.45;
+  --lg-leading-relaxed: 1.58;
+
+  --lg-weight-regular: 400;
+  --lg-weight-medium: 500;
+  --lg-weight-strong: 560;
+  --lg-weight-semibold: 620;
+  --lg-weight-bold: 650;
+  --lg-weight-heavy: 720;
+  --lg-weight-display: 760;
+
+  --lg-tracking-display: -0.045em;
+  --lg-tracking-tight: -0.025em;
+  --lg-tracking-snug: -0.015em;
+  --lg-tracking-mono: 0.05em;
+  --lg-tracking-eyebrow: 0.14em;
+
+  /* --- radii --- */
+  --lg-radius-xs: 6px; /* tags, badges, kbd */
+  --lg-radius-sm: 8px; /* thumbnails in rails */
+  --lg-radius-md: 10px; /* cards, posters, icon tiles */
+  --lg-radius-lg: 12px; /* frames, covers */
+  --lg-radius-xl: 14px; /* version options */
+  --lg-radius-2xl: 18px; /* panels */
+  --lg-radius-3xl: 20px; /* version and output sheets */
+  --lg-radius-pill: var(--radius-pill);
+
+  /* --- spacing (4px grid) and layout --- */
+  --lg-space-1: 4px;
+  --lg-space-2: 8px;
+  --lg-space-3: 12px;
+  --lg-space-4: 16px;
+  --lg-space-5: 20px;
+  --lg-space-6: 24px;
+  --lg-space-8: 32px;
+  --lg-space-10: 40px;
+  --lg-space-12: 48px;
+  --lg-gutter: clamp(16px, 3.4vw, 48px);
+  /* With viewport-fit=cover a notched phone in landscape needs the safe-area inset on that side. */
+  --lg-gutter-l: max(var(--lg-gutter), env(safe-area-inset-left));
+  --lg-gutter-r: max(var(--lg-gutter), env(safe-area-inset-right));
+  --lg-row-gap: clamp(28px, 3.2vw, 42px);
+  --lg-card-gap: 14px;
+  --lg-poster-width: clamp(112px, 10.6vw, 152px);
+  --lg-control-h: 52px; /* primary button */
+  --lg-control-h-sm: 40px; /* search, avatar, icon buttons */
+  --lg-tabbar-h: 64px; /* without the safe-area inset */
+  --lg-topbar-h: 88px; /* desktop top bar incl. its padding; pages start below it */
+
+  /* --- elevation --- */
+  --lg-shadow-card: 0 12px 28px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --lg-shadow-poster: 0 12px 26px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --lg-shadow-cover: 0 44px 90px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.1);
+  --lg-shadow-pop: 0 18px 40px rgba(0, 0, 0, 0.55);
+  --lg-shadow-button: 0 12px 34px rgba(0, 0, 0, 0.4);
+  /* Kino's accent halo belongs to the one hero call to action on desktop, not to every primary button */
+  --lg-shadow-button-hero: 0 12px 34px rgba(0, 0, 0, 0.4), 0 0 0 6px rgba(var(--lg-accent-rgb), 0.2);
+  --lg-shadow-logo: drop-shadow(0 6px 26px rgba(0, 0, 0, 0.6));
+  /* A white ring with a lift: readable on any artwork */
+  --lg-focus-ring: 0 0 0 2px #ffffff, 0 18px 40px rgba(0, 0, 0, 0.55);
+
+  --lg-z-nav: 6;
+  --lg-z-mini: 8;
+  --lg-z-tabbar: 10;
+  --lg-z-overlay: 50;
+  --lg-z-toast: 60;
+
+  /* --- motion --- */
+  --lg-ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --lg-ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
+  --lg-duration-fast: 120ms;
+  --lg-duration-base: 200ms;
+  --lg-duration-slow: 320ms;
+  /* Ken Burns drift on hero backdrops */
+  --lg-kenburns-duration: 42s;
+  --lg-kenburns-scale-from: 1.05;
+  --lg-kenburns-scale-to: 1.16;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --lg-duration-fast: 0ms;
+    --lg-duration-base: 0ms;
+    --lg-duration-slow: 0ms;
+    --lg-kenburns-duration: 0s;
+    --lg-kenburns-scale-to: 1.05;
+  }
+}
+
+@layer base {
+  html {
+    background: var(--lg-bg);
+    color: var(--lg-ink);
+    font-family: var(--lg-font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    min-height: 100dvh;
+  }
+
+  /* The visible white ring, on everything that takes focus */
+  :focus-visible {
+    outline: 2px solid var(--lg-white);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: rgba(var(--lg-accent-rgb), 0.35);
+  }
+}
+
+@layer components {
+  .lg-glass {
+    background: var(--lg-glass-bg);
+    -webkit-backdrop-filter: blur(var(--lg-glass-blur)) saturate(var(--lg-glass-saturate));
+    backdrop-filter: blur(var(--lg-glass-blur)) saturate(var(--lg-glass-saturate));
+    border: 1px solid var(--lg-glass-border);
+    box-shadow: var(--lg-glass-shadow);
+  }
+
+  /* Menus, dialogs, the login card: same glass, denser so text stays readable */
+  .lg-popover {
+    background: var(--lg-popover-bg);
+    -webkit-backdrop-filter: blur(var(--lg-glass-blur)) saturate(var(--lg-glass-saturate));
+    backdrop-filter: blur(var(--lg-glass-blur)) saturate(var(--lg-glass-saturate));
+    border: 1px solid var(--lg-glass-border);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.07),
+      var(--lg-shadow-pop);
+  }
+
+  /* The Loge mark: a ring in the four colours of the sweep, as in the panel and the favicon. */
+  .lg-brand-mark {
+    position: relative;
+    border-radius: var(--lg-radius-pill);
+    background: var(--lg-mark);
+    -webkit-mask: radial-gradient(circle, transparent 38%, #000 40%);
+    mask: radial-gradient(circle, transparent 38%, #000 40%);
+  }
+
+  .lg-avatar {
+    background: var(--lg-avatar-bg);
+    border: 1px solid var(--lg-line-bold);
+  }
+
+  /* --- profile tiles (sign-in) --- */
+  .lg-profile {
+    display: grid;
+    justify-items: center;
+    gap: 10px;
+    width: 100%;
+    min-width: 0;
+    padding: 6px;
+    border-radius: 20px;
+    cursor: pointer;
+  }
+  .lg-profile:disabled {
+    cursor: default;
+  }
+  .lg-profile-face {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    max-width: 104px;
+    aspect-ratio: 1;
+    border-radius: 18px;
+    font-size: 2rem;
+    font-weight: 800;
+    transition:
+      transform 160ms ease,
+      border-color 160ms ease;
+  }
+  .lg-profile:not(:disabled):hover .lg-profile-face {
+    transform: scale(1.04);
+    border-color: var(--color-ink, #fff);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .lg-profile:not(:disabled):hover .lg-profile-face {
+      transform: none;
+    }
+  }
+
+  /* --- buttons --- */
+  .lg-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 11px;
+    height: var(--lg-control-h);
+    padding: 0 24px 0 20px;
+    border-radius: var(--lg-radius-pill);
+    font-size: var(--lg-text-lg);
+    font-weight: var(--lg-weight-semibold);
+    white-space: nowrap;
+    user-select: none;
+    cursor: pointer;
+    transition:
+      transform var(--lg-duration-fast) var(--lg-ease-out),
+      background-color var(--lg-duration-base) var(--lg-ease-out),
+      box-shadow var(--lg-duration-base) var(--lg-ease-out),
+      opacity var(--lg-duration-base) var(--lg-ease-out);
+  }
+
+  .lg-btn:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+
+  .lg-btn:disabled {
+    cursor: default;
+    opacity: 0.62;
+  }
+
+  .lg-btn > svg {
+    width: 21px;
+    height: 21px;
+    flex: none;
+  }
+
+  .lg-btn-primary {
+    background: var(--lg-white);
+    color: var(--lg-on-light);
+    box-shadow: var(--lg-shadow-button);
+  }
+
+  .lg-btn-primary:hover:not(:disabled) {
+    background: #eef0f4;
+  }
+
+  .lg-btn-glass {
+    color: var(--lg-ink);
+  }
+
+  .lg-btn-glass:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.12);
+  }
+
+  .lg-btn-sm {
+    height: 42px;
+    padding: 0 18px 0 15px;
+    font-size: var(--lg-text-base);
+    gap: 9px;
+  }
+
+  .lg-btn-sm > svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .lg-btn-label {
+    display: grid;
+    line-height: 1.15;
+    text-align: left;
+  }
+
+  .lg-btn-label small {
+    font-size: 12px;
+    font-weight: var(--lg-weight-medium);
+    opacity: 0.66;
+  }
+
+  .lg-icon-btn {
+    display: inline-grid;
+    place-items: center;
+    width: var(--lg-control-h-sm);
+    height: var(--lg-control-h-sm);
+    flex: none;
+    border-radius: var(--lg-radius-pill);
+    color: var(--lg-ink);
+    cursor: pointer;
+    transition: background-color var(--lg-duration-base) var(--lg-ease-out);
+  }
+
+  .lg-icon-btn > svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  /* --- top bar and navigation --- */
+  .lg-topbar {
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: var(--lg-z-nav);
+    padding: clamp(14px, 2vw, 24px) var(--lg-gutter-r) clamp(14px, 2vw, 24px) var(--lg-gutter-l);
+    padding-top: max(clamp(14px, 2vw, 24px), env(safe-area-inset-top));
+  }
+
+  /* Once the page scrolls, a real glass backing: brand, search and avatar never sit on bare content. */
+  .lg-topbar::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--lg-topbar-bg);
+    -webkit-backdrop-filter: blur(var(--lg-glass-blur)) saturate(var(--lg-glass-saturate));
+    backdrop-filter: blur(var(--lg-glass-blur)) saturate(var(--lg-glass-saturate));
+    border-bottom: 1px solid var(--lg-line-faint);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--lg-duration-slow) var(--lg-ease-out);
+  }
+
+  .lg-topbar[data-scrolled]::before {
+    opacity: 1;
+  }
+
+  .lg-topbar-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 14px;
+  }
+
+  @media (min-width: 48rem) {
+    .lg-topbar-grid {
+      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    }
+  }
+
+  /* pages without the shell: errors, signing in */
+  .lg-screen-bar {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: max(clamp(16px, 2vw, 24px), env(safe-area-inset-top)) var(--lg-gutter-r) 8px var(--lg-gutter-l);
+  }
+
+  /* --- Loge Desktop: the window's bar (web/src/lib/window-bar.ts; the panel's is in web/src/styles.css) --- */
+  .lg-mode {
+    display: flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 9px;
+    background: var(--lg-surface-3);
+    font-size: 13px;
+    font-weight: var(--lg-weight-medium);
+    white-space: nowrap;
+  }
+
+  .lg-mode a {
+    padding: 4px 11px;
+    border-radius: 6px;
+    color: var(--lg-ink-2);
+  }
+
+  .lg-mode a:hover {
+    color: var(--lg-ink);
+  }
+
+  .lg-mode a[aria-current] {
+    background: rgba(255, 255, 255, 0.15);
+    color: var(--lg-ink);
+  }
+
+  .lg-window-edge {
+    display: none;
+  }
+
+  /* The name goes before anything has to overlap in a narrow window. */
+  @media (max-width: 61.999rem) {
+    html[data-edition="desktop"] .lg-topbar-grid {
+      grid-template-columns: auto minmax(0, 1fr) auto;
+    }
+
+    html[data-edition="desktop"] .lg-topbar-grid > nav {
+      justify-self: center;
+    }
+  }
+
+  /* The same height and edges as the panel's bar, so nothing jumps between the two. */
+  html[data-edition="desktop"] {
+    --lg-window-left: 20px;
+    --lg-topbar-h: 68px;
+  }
+
+  html[data-edition="desktop"] .lg-topbar,
+  html[data-edition="desktop"] .lg-screen-bar {
+    display: grid;
+    align-items: center;
+    height: 52px;
+    padding: 0 20px 0 var(--lg-window-left);
+  }
+
+  html[data-edition="desktop"] .lg-screen-bar {
+    justify-content: start;
+    grid-auto-flow: column;
+  }
+
+  /* On the Mac the page reaches under the title bar: its three buttons sit at the left end of this bar, which is as high
+     as the title bar (files/macos/Loge.m) so that they stand in its middle. In full screen they are gone. */
+  html[data-window="mac"] {
+    --lg-window-left: 92px;
+  }
+
+  html[data-window="mac"] [data-window-bar] {
+    -webkit-user-select: none;
+    user-select: none;
+    cursor: default;
+  }
+
+  html[data-window="mac"] .lg-window-edge {
+    display: block;
+    position: absolute;
+    inset: 0 0 auto;
+    height: 52px;
+  }
+
+  .lg-nav-link {
+    padding: 8px 16px;
+    border-radius: var(--lg-radius-pill);
+    font-size: var(--lg-text-base);
+    font-weight: var(--lg-weight-strong);
+    color: var(--lg-ink-2);
+    transition:
+      background-color var(--lg-duration-base) var(--lg-ease-out),
+      color var(--lg-duration-base) var(--lg-ease-out);
+  }
+
+  .lg-nav-link:hover {
+    color: var(--lg-ink);
+  }
+
+  .lg-nav-link[aria-current="page"] {
+    background: var(--lg-surface-solid);
+    color: #0b0c10;
+  }
+
+  .lg-search-pill {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    height: var(--lg-control-h-sm);
+    padding: 0 8px 0 14px;
+    border-radius: var(--lg-radius-pill);
+    color: var(--lg-ink-2);
+    font-size: var(--lg-text-base);
+    transition: color var(--lg-duration-base) var(--lg-ease-out);
+  }
+
+  .lg-search-pill:hover,
+  .lg-search-pill[aria-current="page"] {
+    color: var(--lg-ink);
+  }
+
+  .lg-search-pill[aria-current="page"] {
+    border-color: var(--lg-line-bold);
+  }
+
+  .lg-kbd {
+    font: var(--lg-weight-medium) 11px / 1 var(--lg-font-mono);
+    padding: 5px 6px;
+    border-radius: var(--lg-radius-xs);
+    background: var(--lg-surface-5);
+    color: var(--lg-ink-2);
+  }
+
+  .lg-tabbar {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: var(--lg-z-tabbar);
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    height: calc(var(--lg-tabbar-h) + env(safe-area-inset-bottom));
+    padding: 8px 8px env(safe-area-inset-bottom);
+    background: var(--lg-tabbar-bg);
+    -webkit-backdrop-filter: blur(var(--lg-glass-blur)) saturate(var(--lg-glass-saturate));
+    backdrop-filter: blur(var(--lg-glass-blur)) saturate(var(--lg-glass-saturate));
+    border-top: 1px solid var(--lg-glass-border);
+  }
+
+  .lg-tab {
+    display: grid;
+    justify-items: center;
+    align-content: start;
+    gap: 4px;
+    padding-top: 2px;
+    border-radius: var(--lg-radius-lg);
+    font-size: var(--lg-text-2xs);
+    font-weight: var(--lg-weight-strong);
+    color: var(--lg-ink-3);
+    transition: color var(--lg-duration-base) var(--lg-ease-out);
+  }
+
+  .lg-tab > svg {
+    width: 23px;
+    height: 23px;
+  }
+
+  .lg-tab[aria-current="page"] {
+    color: var(--lg-white);
+  }
+
+  .lg-tab:focus-visible {
+    outline-offset: -2px;
+  }
+
+  /* --- type --- */
+  .lg-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 12px;
+    font-weight: var(--lg-weight-bold);
+    letter-spacing: var(--lg-tracking-eyebrow);
+    text-transform: uppercase;
+    color: var(--lg-accent);
+  }
+
+  .lg-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 7px;
+    border-radius: var(--lg-radius-xs);
+    border: 1px solid var(--lg-line-bold);
+    font: var(--lg-weight-semibold) var(--lg-text-2xs) / 1 var(--lg-font-mono);
+    letter-spacing: var(--lg-tracking-mono);
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.9);
+    white-space: nowrap;
+  }
+
+  .lg-tag-accent {
+    border-color: rgba(var(--lg-accent-rgb), 0.65);
+    color: var(--lg-accent);
+  }
+
+  .lg-tag-warn {
+    border-color: rgba(255, 195, 113, 0.55);
+    color: var(--lg-warn);
+  }
+
+  /* --- form fields --- */
+  .lg-field {
+    width: 100%;
+    height: var(--lg-field-h);
+    padding: 0 16px;
+    border-radius: var(--lg-radius-xl);
+    border: 1px solid var(--lg-line-strong);
+    background: var(--lg-field-bg);
+    color: var(--lg-ink);
+    /* 16px keeps iOS Safari from zooming into the field */
+    font-size: 1rem;
+    transition:
+      border-color var(--lg-duration-base) var(--lg-ease-out),
+      box-shadow var(--lg-duration-base) var(--lg-ease-out),
+      background-color var(--lg-duration-base) var(--lg-ease-out);
+  }
+
+  .lg-field::placeholder {
+    color: var(--lg-ink-3);
+  }
+
+  .lg-field:hover {
+    border-color: var(--lg-line-bold);
+  }
+
+  .lg-field:focus {
+    outline: none;
+    border-color: rgba(var(--lg-accent-rgb), 0.9);
+    background: var(--lg-field-bg-focus);
+    box-shadow: 0 0 0 4px rgba(var(--lg-accent-rgb), 0.22);
+  }
+
+  .lg-field[aria-invalid="true"] {
+    border-color: rgba(var(--lg-keep-rgb), 0.75);
+  }
+
+  .lg-field:-webkit-autofill,
+  .lg-field:-webkit-autofill:hover,
+  .lg-field:-webkit-autofill:focus {
+    -webkit-text-fill-color: var(--lg-ink);
+    caret-color: var(--lg-ink);
+    -webkit-box-shadow: 0 0 0 1000px var(--lg-field-autofill) inset;
+    transition: background-color 600000s 0s;
+  }
+
+  .lg-alert {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    padding: 11px 13px;
+    border-radius: var(--lg-radius-xl);
+    border: 1px solid rgba(var(--lg-keep-rgb), 0.42);
+    background: rgba(var(--lg-keep-rgb), 0.1);
+    color: var(--lg-keep-soft);
+    font-size: var(--lg-text-md);
+    line-height: var(--lg-leading-normal);
+  }
+
+  .lg-alert > svg {
+    width: 18px;
+    height: 18px;
+    flex: none;
+    margin-top: 1px;
+    color: var(--lg-keep);
+  }
+
+  /* --- backdrops: poster wall, scrims, Ken Burns --- */
+  .lg-wall {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    perspective: 1400px;
+    pointer-events: none;
+  }
+
+  .lg-wall-grid {
+    position: absolute;
+    display: grid;
+    gap: var(--lg-card-gap);
+    --lg-wall-transform: translateZ(0);
+    transform: var(--lg-wall-transform);
+    transform-origin: 62% 38%;
+    will-change: transform;
+  }
+
+  .lg-wall-tile {
+    position: relative;
+    aspect-ratio: 2 / 3;
+    border-radius: var(--lg-radius-md);
+    overflow: hidden;
+    box-shadow: var(--lg-shadow-poster);
+  }
+
+  .lg-wall-tile::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0) 38%);
+  }
+
+  .lg-wall-title {
+    position: absolute;
+    left: 12%;
+    right: 12%;
+    bottom: 11%;
+    display: grid;
+    gap: 6px;
+    justify-items: center;
+  }
+
+  .lg-wall-title i {
+    display: block;
+    height: 7px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.5);
+  }
+
+  .lg-wall-title i + i {
+    height: 4px;
+    background: rgba(255, 255, 255, 0.24);
+  }
+
+  .lg-kenburns {
+    animation: lg-kenburns var(--lg-kenburns-duration) ease-in-out infinite alternate;
+  }
+
+  .lg-scrim-hero {
+    position: absolute;
+    inset: 0;
+    background: var(--lg-scrim-hero-side), var(--lg-scrim-hero-bottom), var(--lg-scrim-hero-top);
+  }
+
+  /* Phones: the hero text sits low over the wall, so the scrim rises from the bottom. */
+  .lg-scrim-hero-phone {
+    position: absolute;
+    inset: 0;
+    background: var(--lg-scrim-hero-phone), var(--lg-scrim-hero-top);
+  }
+
+  .lg-scrim-login {
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(80% 70% at 78% 40%, rgba(10, 11, 15, 0.1), rgba(10, 11, 15, 0.55) 70%), var(--lg-scrim-hero-side),
+      var(--lg-scrim-hero-bottom), var(--lg-scrim-hero-top);
+  }
+
+  .lg-scrim-login-phone {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      180deg,
+      rgba(7, 8, 12, 0.55) 0%,
+      rgba(10, 11, 15, 0.6) 24%,
+      rgba(10, 11, 15, 0.9) 54%,
+      #0a0b0f 100%
+    );
+  }
+
+  .lg-projector {
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(55% 60% at 82% 18%, rgba(var(--lg-accent-rgb), 0.28), rgba(var(--lg-accent-rgb), 0) 70%),
+      radial-gradient(40% 45% at 58% 92%, rgba(255, 95, 109, 0.12), rgba(255, 95, 109, 0) 70%);
+    mix-blend-mode: screen;
+  }
+
+  /* Light from the top of pages without a hero, in the accent colour. */
+  .lg-page-glow {
+    position: absolute;
+    inset: calc(-1 * var(--lg-topbar-h)) 0 auto;
+    z-index: -1;
+    height: min(560px, 70vh);
+    background:
+      radial-gradient(60% 70% at 78% 0%, rgba(var(--lg-accent-rgb), 0.13), rgba(var(--lg-accent-rgb), 0) 70%),
+      radial-gradient(40% 50% at 12% 0%, rgba(255, 95, 109, 0.05), rgba(255, 95, 109, 0) 70%);
+    pointer-events: none;
+  }
+
+  /* --- empty states --- */
+  .lg-ghost {
+    border-radius: var(--lg-radius-md);
+    background: linear-gradient(160deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.015) 70%);
+    box-shadow: inset 0 0 0 1px var(--lg-line-faint);
+  }
+
+  .lg-fade-right {
+    -webkit-mask-image: linear-gradient(90deg, #000 40%, transparent 96%);
+    mask-image: linear-gradient(90deg, #000 40%, transparent 96%);
+  }
+
+  .lg-fade-down {
+    -webkit-mask-image: linear-gradient(180deg, #000 10%, transparent 92%);
+    mask-image: linear-gradient(180deg, #000 10%, transparent 92%);
+  }
+
+  /* A pool of darkness behind the message so the ghost tiles never cross the text. */
+  .lg-empty-message {
+    isolation: isolate;
+  }
+
+  .lg-empty-message::before {
+    content: "";
+    position: absolute;
+    inset: -56px -96px;
+    z-index: -1;
+    background: radial-gradient(closest-side, rgba(10, 11, 15, 0.96) 55%, rgba(10, 11, 15, 0));
+    pointer-events: none;
+  }
+
+  .lg-empty-icon {
+    display: grid;
+    place-items: center;
+    width: 64px;
+    height: 64px;
+    border-radius: var(--lg-radius-pill);
+    color: var(--lg-accent);
+    box-shadow:
+      var(--lg-glass-shadow),
+      0 0 0 6px rgba(var(--lg-accent-rgb), 0.1);
+  }
+
+  .lg-empty-icon > svg {
+    width: 26px;
+    height: 26px;
+  }
+
+  /* --- Base UI: menu, dialog, scroll area --- */
+  .lg-menu {
+    min-width: 256px;
+    padding: 6px;
+    border-radius: var(--lg-radius-2xl);
+    transform-origin: var(--transform-origin);
+    transition:
+      opacity var(--lg-duration-fast) var(--lg-ease-out),
+      transform var(--lg-duration-fast) var(--lg-ease-out);
+  }
+
+  .lg-menu[data-starting-style],
+  .lg-menu[data-ending-style] {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+
+  .lg-menu:focus-visible {
+    outline: none;
+  }
+
+  .lg-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    height: 42px;
+    padding: 0 12px;
+    border-radius: var(--lg-radius-md);
+    font-size: var(--lg-text-base);
+    font-weight: var(--lg-weight-strong);
+    color: var(--lg-ink-2);
+    cursor: default;
+    user-select: none;
+    outline: none;
+  }
+
+  .lg-menu-item > svg {
+    width: 18px;
+    height: 18px;
+    color: var(--lg-ink-3);
+  }
+
+  .lg-menu-item[data-highlighted] {
+    background: var(--lg-surface-5);
+    color: var(--lg-ink);
+  }
+
+  .lg-menu-item[data-highlighted] > svg {
+    color: var(--lg-ink);
+  }
+
+  .lg-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: var(--lg-z-overlay);
+    min-height: 100dvh;
+    background: var(--lg-backdrop);
+    -webkit-backdrop-filter: blur(var(--lg-backdrop-blur));
+    backdrop-filter: blur(var(--lg-backdrop-blur));
+    transition: opacity var(--lg-duration-base) var(--lg-ease-out);
+  }
+
+  .lg-backdrop[data-starting-style],
+  .lg-backdrop[data-ending-style] {
+    opacity: 0;
+  }
+
+  .lg-dialog {
+    position: fixed;
+    z-index: var(--lg-z-overlay);
+    top: 50%;
+    left: 50%;
+    display: flex;
+    flex-direction: column;
+    width: min(560px, calc(100vw - 32px));
+    max-height: min(760px, calc(100dvh - 48px));
+    border-radius: var(--lg-radius-3xl);
+    transform: translate(-50%, -50%);
+    transition:
+      opacity var(--lg-duration-base) var(--lg-ease-out),
+      transform var(--lg-duration-base) var(--lg-ease-out);
+  }
+
+  .lg-dialog[data-starting-style],
+  .lg-dialog[data-ending-style] {
+    opacity: 0;
+    transform: translate(-50%, -48%) scale(0.97);
+  }
+
+  .lg-dialog:focus-visible {
+    outline: none;
+  }
+
+  .lg-scroll {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  .lg-scroll-viewport {
+    flex: 1 1 auto;
+    min-height: 0;
+    overscroll-behavior: contain;
+    border-radius: inherit;
+  }
+
+  .lg-scroll-viewport:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .lg-scrollbar {
+    display: flex;
+    width: 10px;
+    padding: 2px;
+    margin: 4px 2px;
+    opacity: 0;
+    transition: opacity var(--lg-duration-base) var(--lg-ease-out);
+  }
+
+  .lg-scrollbar[data-hovering],
+  .lg-scrollbar[data-scrolling] {
+    opacity: 1;
+  }
+
+  .lg-scroll-thumb {
+    width: 100%;
+    border-radius: var(--lg-radius-pill);
+    background: rgba(255, 255, 255, 0.3);
+  }
+
+  .lg-toast {
+    position: fixed;
+    left: 50%;
+    z-index: var(--lg-z-toast);
+    bottom: calc(var(--lg-tabbar-h) + env(safe-area-inset-bottom) + 14px);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: max-content;
+    max-width: calc(100vw - 24px);
+    padding: 7px 7px 7px 18px;
+    border-radius: var(--lg-radius-pill);
+    font-size: var(--lg-text-md);
+    transform: translateX(-50%);
+  }
+}
+
+/* Phones: dialogs become bottom sheets. */
+@media (max-width: 47.999rem) {
+  /* The message fills the width here, and an ellipse leaves its corners bare: a soft rectangle instead. */
+  .lg-empty-message::before {
+    inset: -28px -8px;
+    border-radius: 48px;
+    background: rgba(10, 11, 15, 0.94);
+    filter: blur(22px);
+  }
+
+  .lg-dialog {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    max-height: 88dvh;
+    padding-bottom: env(safe-area-inset-bottom);
+    border-radius: var(--lg-radius-3xl) var(--lg-radius-3xl) 0 0;
+    border-bottom-width: 0;
+    transform: none;
+  }
+
+  .lg-dialog[data-starting-style],
+  .lg-dialog[data-ending-style] {
+    transform: translateY(32px);
+  }
+}
+
+@media (min-width: 48rem) {
+  .lg-toast {
+    bottom: 28px;
+  }
+
+  /* Kino's accent halo: only the hero call to action, only from md up. */
+  .lg-btn-hero {
+    box-shadow: var(--lg-shadow-button-hero);
+  }
+}
+
+@keyframes lg-kenburns {
+  from {
+    transform: var(--lg-wall-transform) scale(var(--lg-kenburns-scale-from)) translate3d(0, 0, 0);
+  }
+
+  to {
+    transform: var(--lg-wall-transform) scale(var(--lg-kenburns-scale-to)) translate3d(-2.4%, -1.6%, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lg-kenburns {
+    animation: none;
+    transform: var(--lg-wall-transform) scale(var(--lg-kenburns-scale-from));
+  }
+
+  .lg-btn:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+/* Base UI renders no inline <style> under <CSPProvider disableStyleElements>; these are the rules it would add. */
+.base-ui-disable-scrollbar {
+  scrollbar-width: none;
+}
+
+.base-ui-disable-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Rows: sideways scrolling without a visible bar (touch, trackpad, shift+wheel). */
+.lg-row {
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+.lg-row::-webkit-scrollbar {
+  display: none;
+}
+.lg-hero-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgba(10, 11, 15, 0.92) 0%, rgba(10, 11, 15, 0.55) 45%, rgba(10, 11, 15, 0) 75%),
+    linear-gradient(0deg, var(--lg-bg) 0%, rgba(10, 11, 15, 0) 40%);
+}
+@media (max-width: 767px) {
+  .lg-hero-scrim {
+    background: linear-gradient(0deg, var(--lg-bg) 8%, rgba(10, 11, 15, 0.6) 55%, rgba(10, 11, 15, 0.15) 100%);
+  }
+}
+
+/* Sliders (seek, volume): white thumb and fill via accent-color. */
+.lg-range {
+  height: 18px;
+  accent-color: var(--lg-accent);
+  cursor: pointer;
+}
+.lg-range:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+.lg-range-video {
+  accent-color: #ffffff;
+}
+
+/* Request states and other status tags */
+.lg-tag-ok {
+  border-color: rgba(142, 224, 94, 0.55);
+  color: var(--lg-ok);
+}
+.lg-tag-bad {
+  border-color: rgba(255, 95, 109, 0.55);
+  color: var(--lg-danger);
+}
+.lg-tag-accent-soft {
+  border-color: rgba(var(--lg-accent-rgb), 0.45);
+  color: var(--lg-accent);
+}
+
+/* Season picker rows */
+.lg-check-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px 12px;
+  border-radius: var(--lg-radius-md);
+  cursor: pointer;
+}
+.lg-check-row:hover {
+  background: var(--lg-surface-3);
+}
+.lg-check-row input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--lg-accent);
+}
+.lg-check-row:has(input:disabled) {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* Loge Desktop on the Mac: the player's own controls make room for the window's buttons, too. Outside the layers, for they
+   are placed by utilities. */
+html[data-window="mac"]:not(:has(:fullscreen)) .lg-window-inset {
+  padding-top: 4px;
+  padding-left: var(--lg-window-left);
+}
+html[data-window="mac"] .lg-window-back {
+  top: 6px;
+  left: var(--lg-window-left);
+}

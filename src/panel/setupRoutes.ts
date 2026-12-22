@@ -1,0 +1,233 @@
+import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod";
+import { dnsCheck, frontDoor, lanAddress, portCheck } from "../access.ts";
+import { adoptReport } from "../adopt.ts";
+import { versions } from "../catalog.ts";
+import { type Config, parseConfig, tailscaleSchema } from "../config.ts";
+import { Secrets } from "../ctx.ts";
+import { detect } from "../hardware.ts";
+import { http } from "../http.ts";
+import { listNas, NFS_VERSIONS, nfsExports, SERVER_RE, SMB_VERSIONS, smbShares } from "../nas.ts";
+import { pluginHosts, services, siteHosts } from "../plugins/index.ts";
+import { servePanelTarget, entries as tailnetEntries } from "../plugins/tailnet.ts";
+import { Store } from "../secrets.ts";
+import {
+  browse,
+  checkStorage,
+  foreignOwnerWarning,
+  STORAGE_KNOWN_KEY,
+  sharedRootWarning,
+  suggestedOwner,
+} from "../storage.ts";
+import * as ts from "../tailscale.ts";
+import { type Env, type Routes, S, secretsIn, v } from "./routes.ts";
+
+const server = z.string().trim().max(253).regex(SERVER_RE, "a host name or IP address");
+
+/** With Loge's Caddy already on 80/443, ask Caddy itself (it answers port 80 with a redirect to HTTPS). */
+async function caddyCheck(hosts: string[]): Promise<{ host: string; ok: boolean; detail: string }[]> {
+  return Promise.all(
+    hosts.map(async (host) => {
+      try {
+        const r = await http(`http://${host}/`, { timeoutMs: 5000 });
+        const caddy = /caddy/i.test(r.headers.get("server") ?? "");
+        return {
+          host,
+          ok: caddy,
+          detail: caddy ? "Loge's Caddy answers on port 80" : `something else answers (${r.status})`,
+        };
+      } catch (e) {
+        const code = (e as { cause?: { code?: string } }).cause?.code ?? (e as Error).message;
+        return { host, ok: false, detail: `not reachable (${code})` };
+      }
+    }),
+  );
+}
+
+export function setupRoutes({ desired, store, docker, dataDir, requireUser }: Routes) {
+  /** The saved SMB password, but only for the login it was saved for: never sent to another server or user. */
+  const savedNasPassword = (server: string, user: string): string | undefined => {
+    const nas = (desired.raw().storage as { nas?: { type?: string; server?: string; user?: string } } | undefined)?.nas;
+    if (nas?.type !== "smb" || nas.server !== server || (nas.user ?? "") !== user) return undefined;
+    return store.hasSecret("nas.pass") ? store.secret("nas.pass") : undefined;
+  };
+  /** A storage section with typed secrets as `.trial` files (see Desired.trial), and the same rule for the saved password. */
+  const trialStorage = (storage: Config["storage"], secrets: z.infer<typeof secretsIn>): Config => {
+    const raw = desired.trial({ storage }, secrets);
+    const nas = (raw.storage as { nas?: { type?: string; server?: string; user?: string; passwordFile?: string } }).nas;
+    if (nas?.type === "smb" && !secrets?.nasPassword && !savedNasPassword(nas.server ?? "", nas.user ?? ""))
+      delete nas.passwordFile;
+    return parseConfig({ ...raw, version: 1 }, "storage");
+  };
+
+  const LAN_WAIT_MS = 4_000;
+  /** asked through a helper container, so kept: an address for ten minutes, "none" for one */
+  let lanSeen: { until: number; ip: Promise<string | null> } | undefined;
+  const lan = () => {
+    if (!lanSeen || Date.now() > lanSeen.until) {
+      const seen = { until: Date.now() + 10 * 60_000, ip: lanAddress(docker) };
+      void seen.ip.then((ip) => {
+        if (!ip) seen.until = Date.now() + 60_000;
+      });
+      lanSeen = seen;
+    }
+    // the page does not wait long for it: a slow Docker answers "unknown" now, and the address on a later visit
+    return Promise.race([lanSeen.ip, new Promise<null>((r) => setTimeout(r, LAN_WAIT_MS, null).unref())]);
+  };
+
+  return (
+    new Hono<Env>()
+      // ---------------------------------------------------------------- storage, access, hardware
+      .get("/browse", requireUser, v("query", z.object({ path: z.string().max(4096).default("/") })), async (c) =>
+        c.json(await browse(docker, c.req.valid("query").path)),
+      )
+      .post(
+        "/storage/test",
+        requireUser,
+        v("json", z.object({ storage: S.storage, secrets: secretsIn })),
+        async (c) => {
+          const b = c.req.valid("json");
+          let cfg: Config;
+          try {
+            cfg = trialStorage(b.storage, b.secrets);
+          } catch (e) {
+            const msg = (e as Error).message;
+            return c.json({ ok: false, lines: [{ ok: false, text: msg }], error: msg, warning: null, owner: null });
+          }
+          const res = await checkStorage(docker, cfg);
+          // the top of a share that already holds a library: say so before anything is installed on it
+          const warning = sharedRootWarning(cfg, res, store.get<string>(STORAGE_KNOWN_KEY)) ?? null;
+          // folders with files that belong to someone else: left as they are, with the owner the panel can offer
+          const note = foreignOwnerWarning(cfg, res);
+          // (a failed write test says it in its error already.) No owner to offer when it is root's, unreadable or
+          // not the same for every folder.
+          const owner = note ? { text: res.ok ? note : null, uidgid: suggestedOwner(res) } : null;
+          return c.json({ ok: res.ok, lines: res.lines, error: res.error, hardlinks: res.hardlinks, warning, owner });
+        },
+      )
+      // the storage dialogs: what a NAS offers, which version mounts, the folders on a share
+      .post(
+        "/storage/smb/shares",
+        requireUser,
+        v(
+          "json",
+          z.object({ server, user: z.string().max(200), domain: z.string().max(200).optional(), secrets: secretsIn }),
+        ),
+        async (c) => {
+          const b = c.req.valid("json");
+          const password = b.secrets?.nasPassword || savedNasPassword(b.server, b.user);
+          try {
+            return c.json({ shares: await smbShares({ ...b, password }) });
+          } catch (e) {
+            throw new HTTPException(400, { message: (e as Error).message });
+          }
+        },
+      )
+      .post("/storage/nfs/exports", requireUser, v("json", z.object({ server })), async (c) => {
+        try {
+          return c.json({ exports: await nfsExports(c.req.valid("json").server) });
+        } catch (e) {
+          throw new HTTPException(400, { message: (e as Error).message });
+        }
+      })
+      .post(
+        "/storage/nas/list",
+        requireUser,
+        v(
+          "json",
+          z.object({
+            storage: S.storage,
+            secrets: secretsIn,
+            path: z.string().max(4096).default("/"),
+            /** try the versions newest first instead of the one in `storage` */
+            findVersion: z.boolean().default(false),
+          }),
+        ),
+        async (c) => {
+          const b = c.req.valid("json");
+          try {
+            const cfg = trialStorage(b.storage, b.secrets);
+            const nas = cfg.storage.nas;
+            if (!nas) throw new Error("no NAS in this storage section");
+            const all = nas.type === "smb" ? SMB_VERSIONS : NFS_VERSIONS;
+            return c.json(await listNas(docker, cfg, b.path, b.findVersion ? all : [nas.version]));
+          } catch (e) {
+            throw new HTTPException(400, { message: (e as Error).message });
+          }
+        },
+      )
+      .post("/access/check", requireUser, v("json", z.object({ access: S.access, secrets: secretsIn })), async (c) => {
+        const b = c.req.valid("json");
+        let cfg: Config;
+        try {
+          cfg = parseConfig(desired.trial({ access: b.access }, b.secrets), "access");
+        } catch (e) {
+          throw new HTTPException(400, { message: (e as Error).message });
+        }
+        const hosts = siteHosts(cfg).map((h) => h.host);
+        if (!hosts.length) throw new HTTPException(400, { message: "no domain" });
+        const caddy = await docker.inspect("loge-caddy");
+        // since UX4 Caddy runs in LAN mode too, on the services' ports only
+        const on80 = caddy?.State.Running && !!caddy.HostConfig?.PortBindings?.["80/tcp"];
+        const [dns, ports] = await Promise.all([
+          dnsCheck(hosts),
+          on80 ? caddyCheck(hosts) : portCheck(docker, versions.images.helper as string, hosts),
+        ]);
+        return c.json({ dns, ports });
+      })
+      // who holds ports 80/443 on this host, and whether a reverse proxy runs here (read-only)
+      // and this host's address on the LAN, for the addresses the pages show when the panel is open on the host itself
+      .get("/access/front", requireUser, async (c) => c.json({ ...(await frontDoor(docker)), lan: await lan() }))
+      // Tailscale on the host: usable?, and what Loge would add to its Serve config (nothing is changed here)
+      .post(
+        "/access/tailscale",
+        requireUser,
+        v("json", z.object({ tailscale: tailscaleSchema.optional() })),
+        async (c) => {
+          const want = tailscaleSchema.parse(c.req.valid("json").tailscale ?? {});
+          const det = await ts.detect(docker, want.socket);
+          const base = desired.current();
+          if (!det.ok || !det.name || !det.socket || !base)
+            return c.json({ ...det, entries: [], conflicts: [] as string[] });
+          const cfg: Config = {
+            ...base,
+            access: { ...base.access, mode: "tailscale", tailscale: { ...want, socket: det.socket } },
+          };
+          const list = tailnetEntries(
+            cfg,
+            pluginHosts(cfg),
+            services(cfg, new Secrets(store, cfg)),
+            servePanelTarget(await ts.selfContainer(docker)),
+          );
+          const api = await ts.localApi(docker, det.socket);
+          const owned = store.get<ts.Owned>(ts.OWNED_KEY);
+          const p = ts.plan((await ts.serveConfig(api)).config, det.name, list, owned);
+          const name = det.name;
+          return c.json({
+            ...det,
+            entries: list.map((e) => ({ key: e.key, title: e.title, url: ts.urlOf(name, e.port), target: e.target })),
+            conflicts: p.conflicts,
+          });
+        },
+      )
+      .get("/hardware", requireUser, async (c) => c.json(await detect(docker)))
+
+      // ---------------------------------------------------------------- an existing stack (read-only report)
+      .get("/adopt", requireUser, async (c) =>
+        c.json(await adoptReport(docker, desired.current(), new Store(dataDir, { readOnly: true }), services)),
+      )
+      // the same report for an adoption the user is choosing, before it is saved
+      .post("/adopt/check", requireUser, v("json", z.object({ adopt: S.adopt })), async (c) =>
+        c.json(
+          await adoptReport(
+            docker,
+            desired.current(),
+            new Store(dataDir, { readOnly: true }),
+            services,
+            c.req.valid("json").adopt,
+          ),
+        ),
+      )
+  );
+}

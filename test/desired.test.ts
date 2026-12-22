@@ -1,0 +1,66 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+import { Desired } from "../src/panel/desired.ts";
+import { Store } from "../src/secrets.ts";
+
+function fixture() {
+  const dir = mkdtempSync(join(tmpdir(), "loge-config-"));
+  const store = new Store(dir);
+  store.set("panel.draft", { version: 1 });
+  return { dir, store, desired: new Desired(dir, store) };
+}
+
+it("restores replaced, new and deleted secrets when writing the YAML fails", () => {
+  const { dir, store, desired } = fixture();
+  try {
+    desired.save(
+      { storage: { media: "/m", downloads: "/m/dl" } },
+      { nasPassword: "previous", acmeRoot: "previous root" },
+    );
+    const before = desired.raw();
+    // A directory blocks the atomic writer's temporary file even when CI runs as root.
+    mkdirSync(`${desired.path}.tmp`);
+    expect(() => desired.save({ mode: "download" }, { nasPassword: "next", acmeRoot: "", debridKey: "new" })).toThrow();
+    expect(desired.raw()).toEqual(before);
+    expect(store.secret("nas.pass")).toBe("previous");
+    expect(store.secret("acme-root.pem")).toBe("previous root");
+    expect(store.hasSecret("debrid.key")).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("keeps drafts free of secrets and rejects whitespace before trial or save", () => {
+  const { dir, store, desired } = fixture();
+  try {
+    expect(desired.save({ content: ["movies"] }, { acmeRoot: "" }).valid).toBe(false);
+    expect(() => desired.save({}, { nasPassword: "typed" })).toThrow();
+    expect(() => desired.save({}, { nasPassword: "   " })).toThrow(/whitespace/);
+    expect(() => desired.trial({}, { nasPassword: "   " })).toThrow(/whitespace/);
+    expect(store.hasSecret("nas.pass")).toBe(false);
+    expect(store.hasSecret("nas.pass.trial")).toBe(false);
+    expect(desired.raw()).toEqual({ version: 1, content: ["movies"] });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("saves no unknown time zone, but an old one in loge.yaml does not block the other pages", () => {
+  const { dir, desired } = fixture();
+  try {
+    expect(() => desired.save({ timezone: "Europe/Zurch" })).toThrow(/timezone: "Europe\/Zurch" is not a time zone/);
+    expect(desired.raw()).toEqual({ version: 1 });
+
+    writeFileSync(desired.path, "version: 1\nstorage: { media: /m, downloads: /m/dl }\ntimezone: Europe/Zurch\n");
+    expect(desired.current()?.timezone).toBe("Europe/Zurch");
+    expect(desired.save({ mode: "download" }).valid).toBe(true);
+    expect(desired.current()).toMatchObject({ mode: "download", timezone: "Europe/Zurch" });
+    expect(() => desired.save({ timezone: "Europe/Zurch" })).toThrow(/not a time zone/);
+    expect(desired.save({ timezone: "Europe/Zurich" }).valid).toBe(true);
+    expect(desired.current()?.timezone).toBe("Europe/Zurich");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

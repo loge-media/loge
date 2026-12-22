@@ -1,0 +1,355 @@
+import { Menu } from "@base-ui/react/menu";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { createFileRoute, Link, Navigate } from "@tanstack/react-router";
+import { Check, ChevronDown, HardDrive, Heart, Inbox, Play, Star } from "lucide-react";
+import { useState } from "react";
+import type { ItemDetail, Person, Season, Version } from "../../../../src/player/contracts.ts";
+import { SuggestionRow } from "../../features/home/suggestions.tsx";
+import { groupVersions, versionDetail, versionLanguagesLine, versionShort } from "../../features/item/labels.ts";
+import { previewOf } from "../../features/item/preview.ts";
+import { PreviewPage } from "../../features/item/preview-page.tsx";
+import { itemQuery, similarQuery } from "../../features/item/queries.ts";
+import { useWarmStream } from "../../features/item/use-warm-stream.ts";
+import { usePrefer } from "../../features/player/audio-preference.ts";
+import { chooseVersion } from "../../features/player/choose-version.ts";
+import { languageRank, resolvePrefer, versionLanguages } from "../../features/player/language.ts";
+import { probeCaps } from "../../features/player/probe.ts";
+import { SeasonPicker } from "../../features/requests/request-actions.tsx";
+import { BackButton } from "../../features/shell/back-button.tsx";
+import { useConfig } from "../../features/shell/config.ts";
+import { toast } from "../../features/shell/toast-store.ts";
+import { useT } from "../../i18n/index.ts";
+import { api } from "../../lib/api.ts";
+import { cn } from "../../lib/cn.ts";
+import { errorText } from "../../lib/errors.ts";
+import { formatNumber, languageName } from "../../lib/format.ts";
+import { sized } from "../../lib/image.ts";
+import { useDocumentTitle } from "../../lib/use-document-title.ts";
+import { episodeLabel, metaLine, Row, WideCard } from "../../ui/media.tsx";
+
+export const Route = createFileRoute("/_app/item/$id")({
+  // Not waited for: the page shows what is known already. A link that is pointed at asks too.
+  loader: ({ context, params }) => void context.queryClient.prefetchQuery(itemQuery(params.id)),
+  component: ItemPage,
+});
+
+function ItemPage() {
+  const tr = useT();
+  const { id } = Route.useParams();
+  const item = useQuery(itemQuery(id));
+  useDocumentTitle(item.data?.name ?? tr.t("action.details"));
+
+  return (
+    <div className="relative">
+      <BackButton />
+      {item.data ? (
+        <>
+          {item.data.id !== id && <Navigate to="/item/$id" params={{ id: item.data.id }} replace />}
+          {/* Key: a different title gets fresh state (version choice). */}
+          <Detail key={item.data.id} item={item.data} />
+        </>
+      ) : item.isError ? (
+        <div className="pt-40 pr-(--lg-gutter-r) pl-(--lg-gutter-l) text-ink-3">{errorText(item.error, tr)}</div>
+      ) : (
+        <PreviewPage preview={previewOf(id)} />
+      )}
+    </div>
+  );
+}
+
+function Detail({ item }: { item: ItemDetail }) {
+  const tr = useT();
+  const { t } = tr;
+  const config = useConfig();
+  const prefer = usePrefer(config.language.audio);
+  const isSeries = item.kind === "Series";
+  const [caps] = useState(probeCaps);
+  const choose = (x: ItemDetail) => chooseVersion(x.versions, { prefer, originalLanguage: x.originalLanguage, caps });
+  const [versionId, setVersionId] = useState<string | undefined>(() => choose(item)?.id);
+  const [requestOpen, setRequestOpen] = useState(false);
+  // The page may show a kept answer first; the versions of a stream can be others by now.
+  const version = item.versions.find((v) => v.id === versionId) ?? choose(item);
+  useWarmStream(item, version, choose);
+  const similar = useQuery(similarQuery(item.id));
+  const resume = item.progress != null && item.progress > 0;
+  const playTarget = isSeries ? item.playTarget : item;
+  const keep = config.features.includes("keep") && item.kind === "Movie";
+  const streamOnly = !isSeries && item.versions.length > 0 && !item.versions.some((v) => v.origin === "local");
+  const resolved = resolvePrefer(prefer, item.originalLanguage);
+  const firstChoice = resolved[0];
+  // Only said when the versions name their languages: without that, nothing is known to be missing.
+  const missingFirst =
+    !isSeries &&
+    item.versions.some((v) => versionLanguages(v).length > 0) &&
+    item.versions.every((v) => languageRank(v, resolved) !== 0);
+
+  return (
+    <>
+      <section className="relative isolate flex min-h-[clamp(460px,72vh,760px)] items-end pt-40 pr-(--lg-gutter-r) pb-8 pl-(--lg-gutter-l)">
+        <div className="absolute inset-0 -z-10 overflow-hidden">
+          {item.backdrop && (
+            <img
+              src={sized(item.backdrop, 1920, 78)}
+              alt=""
+              className="absolute inset-0 size-full object-cover object-[70%_20%]"
+            />
+          )}
+          <div className="lg-hero-scrim" />
+        </div>
+        <div className="max-w-[680px]">
+          {item.kind === "Episode" && item.seriesId && (
+            <Link to="/item/$id" params={{ id: item.seriesId }} className="lg-eyebrow mb-3 hover:underline">
+              {item.seriesName}
+            </Link>
+          )}
+          {item.logo ? (
+            <img
+              src={sized(item.logo, 800, 90)}
+              alt=""
+              className="max-h-[clamp(72px,12vw,150px)] w-auto max-w-[min(520px,80vw)] object-contain object-left"
+            />
+          ) : null}
+          <h1
+            className={item.logo ? "sr-only" : "text-display leading-[1.02] font-black tracking-tighter text-balance"}
+          >
+            {item.name}
+          </h1>
+          <p className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-2">
+            <span>{item.kind === "Episode" ? episodeLabel(item, tr) : metaLine(item, tr)}</span>
+            {item.rating != null && (
+              <span className="inline-flex items-center gap-1">
+                <Star aria-hidden="true" className="size-3.5 fill-star text-star" />
+                {formatNumber(item.rating, 1)}
+              </span>
+            )}
+            {item.genres.length > 0 && <span className="text-ink-3">{item.genres.slice(0, 3).join(", ")}</span>}
+          </p>
+          {item.tagline && <p className="mt-3 text-[0.95rem] text-ink-2 italic">{item.tagline}</p>}
+          {item.overview && (
+            <p className="mt-3 max-w-[62ch] text-[0.95rem] leading-relaxed text-pretty text-ink-2">{item.overview}</p>
+          )}
+
+          <div className="mt-6 flex flex-wrap items-center gap-2.5">
+            {playTarget && (isSeries || item.versions.length > 0) ? (
+              <Link
+                to="/watch/$id"
+                params={{ id: playTarget.id }}
+                search={version && !isSeries ? { v: version.id } : {}}
+                className="lg-btn lg-btn-primary lg-btn-hero max-sm:w-full"
+              >
+                <Play aria-hidden="true" className="fill-current" strokeWidth={2} />
+                <span className="lg-btn-label">
+                  {!isSeries && resume ? t("action.resume") : t("action.play")}
+                  {isSeries && item.playTarget ? <small>{episodeLabel(item.playTarget, tr)}</small> : null}
+                  {!isSeries && version ? <small>{versionShort(version, tr)}</small> : null}
+                </span>
+              </Link>
+            ) : null}
+            {!isSeries && item.versions.length > 1 && (
+              <VersionMenu
+                versions={item.versions}
+                value={version?.id}
+                onChange={setVersionId}
+                prefer={prefer}
+                originalLanguage={item.originalLanguage}
+              />
+            )}
+            {item.kind !== "Episode" && <HeartButton item={item} keep={keep} />}
+            {isSeries && config.features.includes("requests") && item.tmdbId != null && (
+              <>
+                <button type="button" className="lg-btn lg-btn-glass lg-glass" onClick={() => setRequestOpen(true)}>
+                  <Inbox aria-hidden="true" strokeWidth={1.8} />
+                  <span>{t("item.requestSeasons")}</span>
+                </button>
+                <SeasonPicker tmdbId={item.tmdbId} title={item.name} open={requestOpen} onOpenChange={setRequestOpen} />
+              </>
+            )}
+          </div>
+          {!isSeries && version && versionLanguagesLine(version, tr) && (
+            <p className="mt-3 text-sm text-ink-2">{versionLanguagesLine(version, tr)}</p>
+          )}
+          {missingFirst && firstChoice && (
+            <p className="mt-3 text-sm text-ink-3">
+              {t("item.noPreferred", { language: languageName(firstChoice, tr.lang) })}
+            </p>
+          )}
+          {streamOnly && !item.favorite && (
+            <p className="mt-3 text-sm text-ink-3">{keep ? t("item.streamOnlyKeep") : t("item.streamOnly")}</p>
+          )}
+        </div>
+      </section>
+
+      <div className="grid grid-cols-1 gap-(--lg-row-gap) pb-12">
+        {isSeries && item.seasons.length > 0 && <Seasons seriesId={item.id} seasons={item.seasons} />}
+        {item.people.length > 0 && (
+          <Row title={t("item.cast")}>
+            {item.people.map((p) => (
+              <PersonCard key={`${p.id}-${p.kind}-${p.role ?? ""}`} person={p} />
+            ))}
+          </Row>
+        )}
+        <SuggestionRow title={t("item.similar")} items={similar.data?.items ?? []} />
+      </div>
+    </>
+  );
+}
+
+function PersonCard({ person: p }: { person: Person }) {
+  const { t } = useT();
+  const role = p.kind === "director" ? t("item.director") : p.kind === "writer" ? t("item.writer") : p.role;
+  return (
+    <li className="w-[96px] shrink-0 snap-start text-center">
+      <div className="mx-auto size-20 overflow-hidden rounded-pill bg-surface-3 ring-1 ring-line-faint">
+        {p.image ? (
+          <img src={sized(p.image, 160)} alt="" loading="lazy" className="size-full object-cover" />
+        ) : (
+          <span aria-hidden="true" className="grid size-full place-items-center text-lg font-bold text-ink-3">
+            {Array.from(p.name)[0] ?? "?"}
+          </span>
+        )}
+      </div>
+      <p className="mt-2 line-clamp-2 text-xs font-semibold">{p.name}</p>
+      {role && <p className="line-clamp-1 text-xs text-ink-3">{role}</p>}
+    </li>
+  );
+}
+
+function VersionMenu({
+  versions,
+  value,
+  onChange,
+  prefer,
+  originalLanguage,
+}: {
+  versions: Version[];
+  value: string | undefined;
+  onChange: (id: string) => void;
+  prefer: readonly string[];
+  originalLanguage: string | null;
+}) {
+  const tr = useT();
+  const { t, tn } = tr;
+  const groups = groupVersions(versions, prefer, originalLanguage);
+  return (
+    <Menu.Root>
+      <Menu.Trigger
+        className="lg-btn lg-btn-glass lg-glass"
+        aria-label={`${t("version.menu")}: ${tn("version.count", versions.length)}`}
+      >
+        <span>{t("version.menu")}</span>
+        <span className="text-ink-3">{formatNumber(versions.length)}</span>
+        <ChevronDown aria-hidden="true" className="size-4" />
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Positioner sideOffset={8} align="start" className="z-(--lg-z-overlay) outline-none">
+          <Menu.Popup className="lg-menu lg-popover max-h-[60vh] w-[min(440px,92vw)] overflow-y-auto">
+            <Menu.RadioGroup value={value} onValueChange={(v) => onChange(String(v))}>
+              {groups.map((g) => (
+                <Menu.Group key={g.label}>
+                  {groups.length > 1 && (
+                    <Menu.GroupLabel className="px-3 pt-2 pb-1 font-mono text-2xs font-medium tracking-eyebrow text-ink-3 uppercase">
+                      {t(g.label)}
+                    </Menu.GroupLabel>
+                  )}
+                  {g.versions.map((v) => (
+                    <Menu.RadioItem key={v.id} value={v.id} className="lg-menu-item h-auto min-h-12 items-start py-2">
+                      <span className="mt-0.5 w-4 shrink-0">
+                        <Menu.RadioItemIndicator>
+                          <Check aria-hidden="true" className="size-4" />
+                        </Menu.RadioItemIndicator>
+                      </span>
+                      <span className="min-w-0">
+                        <span className="flex items-center gap-2">
+                          {v.origin === "local" && <HardDrive aria-hidden="true" className="size-3.5 text-ok" />}
+                          <span className="truncate font-semibold">{versionShort(v, tr)}</span>
+                          {v.sizeGb != null && (
+                            <span className="text-xs text-ink-3">
+                              {t("version.size", { size: formatNumber(v.sizeGb, 1) })}
+                            </span>
+                          )}
+                        </span>
+                        <span className="block truncate text-xs text-ink-3">{versionDetail(v, tr)}</span>
+                      </span>
+                    </Menu.RadioItem>
+                  ))}
+                </Menu.Group>
+              ))}
+            </Menu.RadioGroup>
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
+
+/** The heart: "Keep" (download and keep it) for films with the feature `keep`, else a plain favourite. */
+function HeartButton({ item, keep }: { item: ItemDetail; keep: boolean }) {
+  const tr = useT();
+  const { t } = tr;
+  const qc = useQueryClient();
+  const save = useMutation({
+    mutationFn: (on: boolean) => api.favorite(item.id, on),
+    onSuccess: (_d, on) => {
+      qc.setQueryData<ItemDetail>(["item", item.id], (old) => (old ? { ...old, favorite: on } : old));
+      void qc.invalidateQueries({ queryKey: ["home"] });
+      void qc.invalidateQueries({ queryKey: ["library"] });
+    },
+    onError: () => toast(t("item.saveFailed")),
+  });
+  const on = save.isPending ? save.variables : item.favorite;
+  const label = keep ? (on ? t("item.kept") : t("item.keep")) : t("item.favourite");
+  const title = keep
+    ? on
+      ? t("item.keptTitle")
+      : t("item.keepTitle")
+    : on
+      ? t("item.favouriteOnTitle")
+      : t("item.favouriteTitle");
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={() => save.mutate(!on)}
+      disabled={save.isPending}
+      title={title}
+      className={cn("lg-btn lg-btn-glass lg-glass", on && "text-keep")}
+    >
+      <Heart aria-hidden="true" className={cn("size-4", on && "fill-current")} />
+      <span>{label}</span>
+    </button>
+  );
+}
+
+function Seasons({ seriesId, seasons }: { seriesId: string; seasons: Season[] }) {
+  const { t } = useT();
+  const [seasonId, setSeasonId] = useState(seasons[0]?.id ?? "");
+  const episodes = useQuery({
+    queryKey: ["episodes", seriesId, seasonId],
+    queryFn: ({ signal }) => api.episodes(seriesId, seasonId, { signal }),
+    enabled: Boolean(seasonId),
+    staleTime: 30_000,
+  });
+  return (
+    <section aria-label={t("item.episodes")} className="min-w-0">
+      <fieldset className="mb-3 flex flex-wrap gap-2 pr-(--lg-gutter-r) pl-(--lg-gutter-l)">
+        <legend className="sr-only">{t("item.seasons")}</legend>
+        {seasons.map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            aria-pressed={s.id === seasonId}
+            onClick={() => setSeasonId(s.id)}
+            className={cn("lg-btn lg-btn-sm", s.id === seasonId ? "lg-btn-primary" : "lg-btn-glass lg-glass")}
+          >
+            {s.index != null ? t("meta.season", { n: s.index }) : s.name}
+          </button>
+        ))}
+      </fieldset>
+      <ul className="lg-row flex snap-x scroll-pr-(--lg-gutter-r) scroll-pl-(--lg-gutter-l) gap-3 overflow-x-auto pr-(--lg-gutter-r) pb-2 pl-(--lg-gutter-l)">
+        {episodes.data?.episodes.map((e) => (
+          <WideCard key={e.id} item={e} play inSeries />
+        ))}
+      </ul>
+    </section>
+  );
+}

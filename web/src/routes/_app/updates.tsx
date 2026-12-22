@@ -1,0 +1,311 @@
+// Updates: newer Loge releases and what they change, the update itself (Loge restarts, the services follow), rollback,
+// and a backup of the settings to download.
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { createFileRoute } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
+import { api, call, errText, type RunSummary } from "../../lib/api.ts";
+import { Field, Notice, Spinner, Text } from "../../ui/form.tsx";
+import { PageHead } from "../../ui/page.tsx";
+import { Results, RunLog } from "../../ui/run.tsx";
+
+export const Route = createFileRoute("/_app/updates")({ component: UpdatesPage });
+
+const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString() : "");
+
+/** `loge export` as a download; the server asks for the password again, the file holds every secret. */
+async function downloadBackup(password: string): Promise<string[]> {
+  const res = await api.backup.$post({ json: { password } });
+  if (!res.ok) {
+    let msg = `${res.status}`;
+    try {
+      msg = ((await res.json()) as { error?: string }).error ?? msg;
+    } catch {}
+    throw new Error(msg);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "loge-backup.json.gz";
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  let notes: { outside?: string[]; skipped?: string[] } = {};
+  try {
+    notes = JSON.parse(decodeURIComponent(res.headers.get("x-loge-backup-notes") ?? "{}"));
+  } catch {}
+  return [
+    ...(notes.outside ?? []).map((p) => `${p} is outside /data/secrets and not in the file.`),
+    ...(notes.skipped ?? []).map((p) => `${p} was left out.`),
+  ];
+}
+
+function BackupCard() {
+  const [password, setPassword] = useState("");
+  const save = useMutation({ mutationFn: downloadBackup, onSuccess: () => setPassword("") });
+  return (
+    <section className="card" id="backup">
+      <h2>Backup</h2>
+      <p>
+        One file with the settings of this install: <code>loge.yaml</code>, the secrets, the panel accounts. Restore it
+        with <code>loge import</code> (see "Backup and moving" in the README). The services' own data and your media are
+        not in it.
+      </p>
+      <Notice kind="warn">
+        The file holds every secret of the install (the services' password, API keys, the debrid key). Keep it as safe
+        as a password.
+      </Notice>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (password) save.mutate(password);
+        }}
+      >
+        <Field label="Your Loge password">
+          <Text
+            id="backup-password"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={setPassword}
+          />
+        </Field>
+        {save.error ? <Notice kind="error">{errText(save.error)}</Notice> : null}
+        {save.data ? (
+          <Notice kind={save.data.length ? "warn" : "ok"}>
+            Backup downloaded.{save.data.length ? ` ${save.data.join(" ")}` : ""}
+          </Notice>
+        ) : null}
+        <div className="actions">
+          <button type="submit" id="backup-download" disabled={!password || save.isPending}>
+            {save.isPending ? <Spinner /> : "Download backup"}
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+function UpdatesPage() {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const st = useQuery({
+    queryKey: ["update"],
+    queryFn: () => call(api.update.$get()),
+    // while Loge swaps itself the panel is away for a while: keep asking
+    refetchInterval: (q) => {
+      const d = q.state.data;
+      const moving = d && (d.swapping || d.running || d.plan?.status === "swapping" || d.plan?.status === "applying");
+      return busy || moving || d?.checking || q.state.error ? 2000 : false;
+    },
+    retry: false,
+  });
+  const d = st.data;
+  const seen = useRef(d?.current);
+  // A new version answering: reload the page so the UI matches the new server.
+  useEffect(() => {
+    if (!d) return;
+    if (seen.current && seen.current !== d.current) window.location.reload();
+    seen.current = d.current;
+    if (busy && !d.swapping && !d.running && d.plan?.status !== "swapping" && d.plan?.status !== "applying")
+      setBusy(false);
+  }, [d, busy]);
+
+  const check = useMutation({
+    mutationFn: () => call(api.update.check.$post()),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["update"] }),
+  });
+  const start = useMutation({
+    mutationFn: (version: string) => call(api.update.start.$post({ json: { version } })),
+    onSuccess: () => setBusy(true),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["update"] }),
+  });
+  const back = useMutation({
+    mutationFn: () => call(api.update.rollback.$post()),
+    onSuccess: () => setBusy(true),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["update"] }),
+  });
+  const [summary, setSummary] = useState<RunSummary | null>(null);
+
+  if (!d)
+    return (
+      <>
+        <PageHead title="Updates" />
+        {st.error && !busy ? <Notice kind="error">{errText(st.error)}</Notice> : <Spinner />}
+      </>
+    );
+
+  const plan = d.plan;
+  const checkingNow = check.isPending || d.checking;
+  const moving = busy || d.swapping || plan?.status === "swapping" || plan?.status === "applying" || !!d.running;
+  const latest = d.check?.latest;
+
+  return (
+    <>
+      <PageHead title="Updates">
+        This is Loge <b>{d.current}</b>
+        {d.image ? <span className="muted mono"> {d.image}</span> : null}
+      </PageHead>
+      {!d.inContainer ? (
+        <Notice kind="warn">
+          Loge runs directly on this host, not in a container: update it the way you installed it.
+        </Notice>
+      ) : null}
+      {d.check?.error ? <Notice kind="warn">Release check: {d.check.error}</Notice> : null}
+      {check.error ? <Notice kind="error">{errText(check.error)}</Notice> : null}
+
+      {!moving ? (
+        <section className="card">
+          {checkingNow ? (
+            <p id="checking">
+              <Spinner /> Checking for a new release…
+            </p>
+          ) : latest ? (
+            <div id="available">
+              <h2>Loge {latest.version} is available</h2>
+              {latest.changes.length ? (
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Changes</th>
+                      <th>now</th>
+                      <th>new</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {latest.changes.map((x) => (
+                      <tr key={x.what}>
+                        <td>{x.what}</td>
+                        <td>{x.from ?? "–"}</td>
+                        <td>{x.to ?? "removed"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <p>The services keep their versions; only Loge itself changes.</p>
+              )}
+              {latest.notes ? (
+                <p>
+                  <a href={latest.notes} target="_blank" rel="noreferrer">
+                    Release notes
+                  </a>
+                </p>
+              ) : null}
+              <p className="muted">
+                The panel is away for about a minute while Loge restarts. Each service with a new version restarts once;
+                its data is copied first, so you can roll back.
+              </p>
+              {start.error ? <Notice kind="error">{errText(start.error)}</Notice> : null}
+              <div className="actions">
+                <button
+                  type="button"
+                  id="update"
+                  className="primary"
+                  disabled={!d.inContainer || start.isPending}
+                  onClick={() => start.mutate(latest.version)}
+                >
+                  {start.isPending ? <Spinner /> : `Update to ${latest.version}`}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <h2 id="uptodate">{d.check ? "Loge is up to date." : "Not checked yet."}</h2>
+          )}
+          <div className="between checked">
+            <small className="muted">{d.check ? `Last checked ${when(d.check.at)}` : ""}</small>
+            <button type="button" id="check" onClick={() => check.mutate()} disabled={checkingNow || !d.inContainer}>
+              {checkingNow ? <Spinner /> : "Check now"}
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {moving || plan ? (
+        <section className="card" id="progress">
+          <h2>
+            {plan?.kind === "rollback" ? "Rollback" : "Update"}
+            {plan ? ` ${plan.from} → ${plan.to}` : ""}
+          </h2>
+          {st.error && moving ? (
+            <p>
+              <Spinner /> Loge is restarting…
+            </p>
+          ) : null}
+          {plan?.status === "swapping" ? (
+            <p>
+              <Spinner /> Swapping the Loge container…
+            </p>
+          ) : null}
+          {plan?.status === "failed" ? <Notice kind="error">{plan.detail}</Notice> : null}
+          {plan?.status === "done" ? (
+            <Notice kind={plan.result?.failed ? "warn" : "ok"}>
+              {plan.kind === "rollback" ? "Rolled back" : "Updated"} to Loge {plan.to} on {when(plan.done)}
+              {plan.result ? `: ${plan.result.changed} changed, ${plan.result.failed} failed` : ""}.
+              {plan.detail ? ` ${plan.detail}` : ""}
+            </Notice>
+          ) : null}
+          {plan?.log.length ? (
+            <details open={plan.status !== "done"} className="runlog">
+              <summary>Swap log</summary>
+              <pre>{plan.log.join("\n")}</pre>
+            </details>
+          ) : null}
+          {d.running === "update" || d.running === "rollback" ? (
+            <RunLog
+              onDone={(s) => {
+                setSummary(s);
+                void qc.invalidateQueries();
+              }}
+            />
+          ) : null}
+          {summary ? <Results summary={summary} /> : null}
+        </section>
+      ) : null}
+
+      {d.rollback && !moving ? (
+        <section className="card" id="rollback-card">
+          <h2>Roll back to {d.rollback.version}</h2>
+          <p>
+            Settings, accounts and the data of the services that got a new version go back to how they were before the
+            update on {when(d.rollback.since)}. Changes made since then (new requests, watched state) are lost.
+          </p>
+          {back.error ? <Notice kind="error">{errText(back.error)}</Notice> : null}
+          <div className="actions">
+            <button
+              type="button"
+              id="rollback"
+              onClick={() =>
+                confirm(`Roll back to Loge ${d.rollback?.version}? Changes since the update are lost.`) && back.mutate()
+              }
+              disabled={back.isPending}
+            >
+              {back.isPending ? <Spinner /> : `Roll back to ${d.rollback.version}`}
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {d.history.length ? (
+        <section className="card">
+          <h2>History</h2>
+          <ul className="log-rows" id="history">
+            {d.history.map((h) => (
+              <li key={h.at}>
+                <span className={`dot ${h.status === "done" && !h.result?.failed ? "ok" : "bad"}`} />
+                <div>
+                  <b>
+                    {h.kind === "rollback" ? "Rollback" : "Update"} {h.from} → {h.to}
+                  </b>
+                  <small>{h.detail ?? (h.result ? `${h.result.changed} changed` : "")}</small>
+                </div>
+                <time>{when(h.done ?? h.at)}</time>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      {!moving ? <BackupCard /> : null}
+    </>
+  );
+}

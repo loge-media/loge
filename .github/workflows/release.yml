@@ -1,0 +1,332 @@
+name: release
+# A release of Loge: the server image and Loge Desktop for Linux, macOS and Windows, each built, tested with its own
+# smoke test, and described (checksum, signature); then SHA256SUMS, loge-release.json (the website's download manifest)
+# and the release notes. A tag vX.Y.Z (versions.json must say X.Y.Z) makes a *draft* GitHub release: a person reads it
+# and publishes it. Run by hand (workflow_dispatch) it is a dry run: nothing is pushed or released, the release folder
+# is an artifact of the run. docs/release.md describes it.
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: Loge Desktop packages to build (comma-separated)
+        default: linux-x64,macos-arm64,windows-x64
+      gelato:
+        description: Gelato in the desktop packages (open licence question, docs/desktop.md)
+        type: choice
+        options: [left-out, bundled]
+        default: left-out
+      require-signed:
+        description: fail when a package is not signed
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GELATO: ${{ inputs.gelato || 'left-out' }}
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+      channel: ${{ steps.v.outputs.channel }}
+      publish: ${{ steps.v.outputs.publish }}
+      platforms: ${{ steps.v.outputs.platforms }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # a tag must be the version in versions.json; only a pushed tag publishes, "Run workflow" (also on a tag) is a dry run
+      - id: v
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+        run: node scripts/release/release.ts version --platforms "$PLATFORMS"
+
+  # check, smoke, image of ci.yml; the image :X.Y.Z is pushed only for a tag
+  ci:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      publish: ${{ needs.version.outputs.publish == 'true' }}
+
+  linux-x64:
+    needs: version
+    if: contains(format(',{0},', needs.version.outputs.platforms), ',linux-x64,')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # an empty cache, as docs/desktop.md asks of a release: what lies in a cache is trusted
+      - name: build
+        run: |
+          pnpm desktop:build --cache "$RUNNER_TEMP/desktop-cache" ${{ env.GELATO == 'left-out' && '--without-gelato' || '' }}
+          echo "PKG=dist/desktop/$(node scripts/release/release.ts build-name linux-x64)" >> "$GITHUB_ENV"
+      # the package as it installs, not the folder it was made from
+      - name: smoke test of the unpacked .deb
+        run: |
+          dpkg-deb -x "$PKG" "$RUNNER_TEMP/deb"
+          pnpm desktop:smoke "$RUNNER_TEMP/deb/opt/loge-desktop"
+      - name: describe
+        run: >
+          node scripts/release/release.ts describe --target linux-x64 --gelato "$GELATO" --smoke passed
+          --package "$PKG" --built-on "GitHub Actions ubuntu-24.04" --out "$RUNNER_TEMP/package"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-linux-x64
+          path: ${{ runner.temp }}/package
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+  macos-arm64:
+    needs: version
+    if: contains(format(',{0},', needs.version.outputs.platforms), ',macos-arm64,')
+    # Apple Silicon; the build compiles the window and the yEnc addon with the Command Line Tools, signs ad hoc
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # the disk image is made in the Mac's build folder, as with --mac from Linux
+      - name: build
+        run: |
+          pnpm desktop:build --target macos-arm64 --cache "$RUNNER_TEMP/desktop-cache" ${{ env.GELATO == 'left-out' && '--without-gelato' || '' }}
+          echo "PKG=$HOME/Library/Caches/loge-desktop-build/$(node scripts/release/release.ts build-name macos-arm64)" >> "$GITHUB_ENV"
+      # the app out of the disk image, copied as a user would (it refuses to run from the image itself)
+      - name: smoke test of the app from the disk image
+        run: |
+          mnt="$RUNNER_TEMP/dmg"
+          mkdir -p "$mnt" "$RUNNER_TEMP/Applications"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$PKG"
+          ditto "$mnt/Loge.app" "$RUNNER_TEMP/Applications/Loge.app"
+          hdiutil detach "$mnt"
+          codesign --verify --strict "$RUNNER_TEMP/Applications/Loge.app"
+          pnpm desktop:smoke "$RUNNER_TEMP/Applications/Loge.app"
+      - name: describe
+        run: >
+          node scripts/release/release.ts describe --target macos-arm64 --gelato "$GELATO" --smoke passed
+          --package "$PKG" --app "$RUNNER_TEMP/Applications/Loge.app"
+          --built-on "GitHub Actions macos-15" --out "$RUNNER_TEMP/package"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-macos-arm64
+          path: ${{ runner.temp }}/package
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+  # Windows compiles only Loge.exe and loge-helper.exe, with its own csc.exe; everything else is built on Linux
+  windows-programs:
+    needs: version
+    if: contains(format(',{0},', needs.version.outputs.platforms), ',windows-x64,')
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\desktop\windows-programs.ps1 -Out "$env:RUNNER_TEMP\programs"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-programs
+          path: ${{ runner.temp }}/programs
+          retention-days: 1
+          if-no-files-found: error
+
+  windows-x64:
+    needs: [version, windows-programs]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nsis
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-programs
+          path: ${{ runner.temp }}/programs
+      - name: build
+        run: |
+          pnpm desktop:build --target windows-x64 --windows-programs "$RUNNER_TEMP/programs" \
+            --cache "$RUNNER_TEMP/desktop-cache" ${{ env.GELATO == 'left-out' && '--without-gelato' || '' }}
+          echo "PKG=dist/desktop/$(node scripts/release/release.ts build-name windows-x64)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-setup
+          path: ${{ env.PKG }}
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  # the installer, installed silently, then the smoke test against the installed folder
+  windows-smoke:
+    needs: [version, windows-x64]
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-setup
+          path: ${{ runner.temp }}/setup
+      - name: install
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem "$env:RUNNER_TEMP\setup\*.exe" | Select-Object -First 1
+          $p = Start-Process -Wait -PassThru -FilePath $setup.FullName -ArgumentList "/S"
+          if ($p.ExitCode -ne 0) { throw "installer: $($p.ExitCode)" }
+          if (-not (Test-Path "$env:LOCALAPPDATA\Programs\Loge\Loge.exe")) { throw "not installed" }
+          "SETUP=$($setup.FullName)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: smoke test of the installed folder
+        shell: pwsh
+        run: node scripts\desktop\smoke.ts "$env:LOCALAPPDATA\Programs\Loge"
+      - name: describe
+        shell: pwsh
+        run: >
+          node scripts/release/release.ts describe --target windows-x64 --gelato "$env:GELATO" --smoke passed
+          --package "$env:SETUP" --built-on "GitHub Actions ubuntu-24.04 and windows-2022" --out "$env:RUNNER_TEMP\package"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows-x64
+          path: ${{ runner.temp }}/package
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+  # Only what was built and tested goes in; what is missing is named, with its reason, in the manifest and the notes.
+  assemble:
+    needs: [version, ci, linux-x64, macos-arm64, windows-programs, windows-x64, windows-smoke]
+    if: always() && needs.version.result == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # none at all when no package was built; assemble fails for a job that succeeded without its package
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: desktop-*
+          path: ${{ runner.temp }}/in
+      - name: source
+        run: git archive --format=tar.gz --prefix="loge-${{ needs.version.outputs.version }}/" -o "$RUNNER_TEMP/loge-${{ needs.version.outputs.version }}-source.tar.gz" HEAD
+      - name: assemble and verify
+        env:
+          DIGEST: ${{ needs.ci.outputs.digest }}
+          PUBLISH: ${{ needs.version.outputs.publish }}
+          CI_RESULT: ${{ needs.ci.result }}
+          REQUIRE_SIGNED: ${{ inputs.require-signed && 'yes' || '' }}
+          # attestations need a public repository (or GitHub Enterprise Cloud); the draft job attests only then
+          ATTEST: ${{ github.event.repository.private == false && 'yes' || '' }}
+          # where the files will be downloaded from; GitHub's releases unless a repository variable says otherwise
+          BASE: ${{ vars.LOGE_RELEASE_BASE_URL }}
+          WINDOWS: ${{ needs.windows-programs.result }} ${{ needs.windows-x64.result }} ${{ needs.windows-smoke.result }}
+        run: |
+          # Windows is three jobs: the first that did not succeed says why there is no installer
+          win=success
+          for r in $WINDOWS; do [ "$r" = success ] || { win="$r"; break; }; done
+          docker=()
+          if [ "$PUBLISH" = true ] && [ "$CI_RESULT" = success ]; then
+            [ -n "$DIGEST" ] || { echo "the image was pushed, but ci.yml gave no digest"; exit 1; }
+            docker=(--docker-digest "$DIGEST" --docker-platforms linux/amd64)
+          elif [ "$PUBLISH" != true ] && [ "$CI_RESULT" = success ]; then
+            docker=(--missing "server-docker=dry run: the image was built and smoke-tested, nothing was pushed")
+          else
+            docker=(--missing "server-docker=no image: checks, smoke test or push ended with \"$CI_RESULT\"")
+          fi
+          flags=()
+          [ -n "$REQUIRE_SIGNED" ] && flags+=(--require-signed)
+          [ -n "$ATTEST" ] && flags+=(--attested)
+          [ -n "$BASE" ] && flags+=(--base "$BASE")
+          [ "$PUBLISH" = true ] || flags+=(--dry-run)
+          node scripts/release/release.ts assemble --in "$RUNNER_TEMP/in" --out "$RUNNER_TEMP/release" \
+            --version "${{ needs.version.outputs.version }}" --commit "$GITHUB_SHA" \
+            --source "$RUNNER_TEMP/loge-${{ needs.version.outputs.version }}-source.tar.gz" "${docker[@]}" \
+            --job "linux-x64=${{ needs.linux-x64.result }}" --job "macos-arm64=${{ needs.macos-arm64.result }}" \
+            --job "windows-x64=$win" \
+            "${flags[@]}"
+          cat "$RUNNER_TEMP/release/RELEASE_NOTES.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ needs.version.outputs.version }}
+          path: ${{ runner.temp }}/release
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+  # A tag only, and only when the checks passed: a draft release with every file and a provenance attestation for each.
+  draft:
+    needs: [version, ci, assemble]
+    if: >
+      github.event_name == 'push' && needs.version.outputs.publish == 'true'
+      && needs.ci.result == 'success' && needs.assemble.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-${{ needs.version.outputs.version }}
+          path: release
+      - uses: actions/attest-build-provenance@v2
+        if: github.event.repository.private == false
+        with:
+          subject-path: release/*
+      - name: draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
+          CHANNEL: ${{ needs.version.outputs.channel }}
+        run: |
+          pre=(); [ "$CHANNEL" = beta ] && pre=(--prerelease)
+          # gh finds drafts by tag, too; any other error than "not found" stops here
+          if state="$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2>view.err)"; then
+            # a run again for the same tag: only a draft may change
+            [ "$state" = true ] || { echo "$TAG is published already; nothing is changed"; exit 1; }
+            gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber release/*
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes-file release/RELEASE_NOTES.md
+          elif ! grep -q "release not found" view.err; then
+            cat view.err; exit 1
+          else
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --verify-tag "${pre[@]}" \
+              --title "Loge $VERSION" --notes-file release/RELEASE_NOTES.md release/*
+          fi

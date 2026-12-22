@@ -1,0 +1,145 @@
+import { mkdtempSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import { Docker, DockerError, oldDockerNote, pickApiVersion } from "../src/docker.ts";
+
+describe("Docker older than 28", () => {
+  it("is warned about, newer ones and unreadable versions are not", () => {
+    expect(oldDockerNote("27.5.1")).toMatch(/^Docker 27\.5\.1 is older than 28: a device on your LAN can reach/);
+    expect(oldDockerNote("20.10.24")).toContain("Update Docker");
+    for (const v of ["28.0.0", "29.9.3", "100.1", undefined, "", "dev", "master-dockerproject-2026"])
+      expect(oldDockerNote(v), String(v)).toBeUndefined();
+  });
+});
+
+describe("pickApiVersion", () => {
+  it("speaks the daemon's version, capped at what Loge knows", () => {
+    expect(pickApiVersion({ ApiVersion: "1.43", MinAPIVersion: "1.12" })).toBe("1.43");
+    expect(pickApiVersion({ ApiVersion: "1.48", MinAPIVersion: "1.24" })).toBe("1.47");
+    expect(pickApiVersion({ ApiVersion: "1.41" })).toBe("1.41");
+  });
+
+  it("refuses a daemon that is too old, in plain words", () => {
+    expect(() => pickApiVersion({ ApiVersion: "1.40", MinAPIVersion: "1.12" })).toThrow(
+      "Docker Engine with API 1.40 is too old for Loge; it needs Docker 20.10 (API 1.41) or newer.",
+    );
+  });
+
+  it("uses 1.47 on a newer daemon only while the daemon still accepts it", () => {
+    expect(pickApiVersion({ ApiVersion: "1.52", MinAPIVersion: "1.47" })).toBe("1.47");
+    expect(() => pickApiVersion({ ApiVersion: "1.60", MinAPIVersion: "1.50" })).toThrow(
+      "Docker Engine only accepts API 1.50 or newer, Loge speaks up to 1.47; update Loge.",
+    );
+  });
+});
+
+describe("Docker client", () => {
+  const servers: Server[] = [];
+  afterAll(() => {
+    for (const s of servers) s.close();
+  });
+
+  async function fakeDaemon(api: string): Promise<{ socket: string; paths: string[] }> {
+    const socket = join(mkdtempSync(join(tmpdir(), "loge-docker-")), "docker.sock");
+    const paths: string[] = [];
+    const server = createServer((req, res) => {
+      paths.push(req.url ?? "");
+      res.setHeader("Content-Type", "application/json");
+      if (req.url === "/version") return res.end(JSON.stringify({ ApiVersion: api, MinAPIVersion: "1.12" }));
+      if (req.url?.endsWith("/_ping")) return res.end("OK");
+      if (req.url?.includes("/containers/json")) return res.end("[]");
+      res.statusCode = 404;
+      res.end(JSON.stringify({ message: "not found" }));
+    });
+    servers.push(server);
+    await new Promise<void>((r) => server.listen(socket, r));
+    return { socket, paths };
+  }
+
+  it("negotiates once and sends every call with the daemon's version", async () => {
+    const { socket, paths } = await fakeDaemon("1.43");
+    const docker = new Docker(socket);
+    await docker.ping();
+    expect(await docker.listContainers("loge.managed=true")).toEqual([]);
+    expect(paths[0]).toBe("/version");
+    expect(paths.filter((p) => p === "/version")).toHaveLength(1);
+    expect(paths.slice(1).every((p) => p.startsWith("/v1.43/"))).toBe(true);
+  });
+
+  it("fails ping with the clear message on an old daemon", async () => {
+    const { socket } = await fakeDaemon("1.39");
+    await expect(new Docker(socket).ping()).rejects.toThrow("needs Docker 20.10");
+  });
+});
+
+describe("Docker client timeouts", () => {
+  const servers: Server[] = [];
+  afterAll(() => {
+    for (const s of servers) s.closeAllConnections();
+    for (const s of servers) s.close();
+  });
+
+  /** A daemon that answers /version, then hands every other request to `other` (which may never answer). */
+  async function daemon(other: (req: IncomingMessage, res: ServerResponse) => void): Promise<string> {
+    const socket = join(mkdtempSync(join(tmpdir(), "loge-docker-")), "docker.sock");
+    const server = createServer((req, res) => {
+      if (req.url === "/version") return res.end(JSON.stringify({ ApiVersion: "1.47", MinAPIVersion: "1.12" }));
+      other(req, res);
+    });
+    servers.push(server);
+    await new Promise<void>((r) => server.listen(socket, r));
+    return socket;
+  }
+
+  it("gives up on a daemon that accepts the call and never answers", async () => {
+    const socket = await daemon(() => {});
+    const docker = new Docker(socket, 200);
+    const started = Date.now();
+    await expect(docker.call("GET", "/containers/json")).rejects.toThrow(
+      "Docker did not answer GET /containers/json within 0.2 s",
+    );
+    expect(Date.now() - started).toBeLessThan(2000);
+    await expect(docker.ping()).rejects.toBeInstanceOf(DockerError);
+  });
+
+  it("lets a pull go on while it keeps streaming progress, longer than the call timeout", async () => {
+    const socket = await daemon((req, res) => {
+      if (!req.url?.includes("/images/create")) return;
+      res.setHeader("Content-Type", "application/json");
+      let n = 0;
+      const t = setInterval(() => {
+        res.write(`${JSON.stringify({ status: "Downloading", progress: `${++n}` })}\n`);
+        if (n === 8) {
+          clearInterval(t);
+          res.end(`${JSON.stringify({ status: "Downloaded newer image" })}\n`);
+        }
+      }, 50);
+    });
+    const docker = new Docker(socket, 150);
+    const started = Date.now();
+    await docker.pull("example/app:1.0");
+    expect(Date.now() - started).toBeGreaterThan(300);
+  });
+
+  it("waits for a helper as long as its own timeout, not the call timeout", async () => {
+    const socket = await daemon((req, res) => {
+      if (req.url?.endsWith("/wait")) setTimeout(() => res.end(JSON.stringify({ StatusCode: 0 })), 400);
+    });
+    const docker = new Docker(socket, 100);
+    expect(await docker.wait("abc", 500)).toEqual({ StatusCode: 0 });
+  });
+
+  it("reads the default from DOCKER_TIMEOUT_MS", async () => {
+    const socket = await daemon(() => {});
+    const before = process.env.DOCKER_TIMEOUT_MS;
+    process.env.DOCKER_TIMEOUT_MS = "150";
+    try {
+      await expect(new Docker(socket).call("GET", "/info")).rejects.toThrow("within 0.15 s");
+    } finally {
+      if (before === undefined) delete process.env.DOCKER_TIMEOUT_MS;
+      else process.env.DOCKER_TIMEOUT_MS = before;
+    }
+  });
+});

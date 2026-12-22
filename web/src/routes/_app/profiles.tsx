@@ -1,0 +1,298 @@
+// Who watches: one profile per person, each with an account in Jellyfin (src/wire/household.ts). Names and what someone
+// may add are configuration and take effect with Apply; a PIN and signing a TV in work at once.
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { createFileRoute } from "@tanstack/react-router";
+import { type FormEvent, useState } from "react";
+import { api, type ConfigPatch, call, errText } from "../../lib/api.ts";
+import { Field, Notice, Text } from "../../ui/form.tsx";
+import { Icon } from "../../ui/icon.tsx";
+import { PageHead, Saved, usePage } from "../../ui/page.tsx";
+
+export const Route = createFileRoute("/_app/profiles")({ component: ProfilesPage });
+
+type Profile = NonNullable<ConfigPatch["profiles"]>[number];
+type NewTitles = NonNullable<Profile["newTitles"]>;
+
+const NEW_TITLES: { value: NewTitles; label: string }[] = [
+  { value: "ask", label: "asks first" },
+  { value: "auto", label: "adds titles at once" },
+  { value: "none", label: "only watches" },
+];
+
+/** Not crypto.randomUUID: the panel is often opened over plain HTTP, where browsers leave that out. */
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => (b % 36).toString(36)).join("");
+
+function ProfilesPage() {
+  const page = usePage("/profiles");
+  const c = page.cfg.config;
+  const saved = c.profiles ?? [];
+  const [people, setPeople] = useState<Profile[]>(saved);
+  const [name, setName] = useState("");
+  const [err, setErr] = useState("");
+  const status = useQuery({ queryKey: ["profiles"], queryFn: () => call(api.profiles.$get()) });
+  const s = status.data;
+  const change = (id: string, patch: Partial<Profile>) =>
+    setPeople((all) => all.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+
+  const add = () => {
+    const n = name.trim();
+    if (!n) return people;
+    const next = [...people, { id: newId(), name: n, newTitles: "ask" as const }];
+    setPeople(next);
+    setName("");
+    return next;
+  };
+
+  const save = async () => {
+    setErr("");
+    // a name typed and not added yet counts: leaving it out would lose it without a word
+    const list = add();
+    try {
+      await call(api.config.$put({ json: { profiles: list, step: page.next } }));
+      await page.onSaved();
+      await status.refetch();
+    } catch (e) {
+      setErr(errText(e));
+    }
+  };
+
+  return (
+    <>
+      <PageHead title="Who watches?">
+        One profile per person: their own history, their own list. You can add people later, too.
+      </PageHead>
+      <Saved show={page.saved} />
+      <section className="card">
+        <h2 id="people">People</h2>
+        {people.length ? (
+          <ul className="people" aria-labelledby="people">
+            {people.map((p) => (
+              <li key={p.id} data-profile={p.name}>
+                <div className="person">
+                  <Text label={`Name of ${p.name}`} value={p.name} onChange={(v) => change(p.id, { name: v })} />
+                  {s?.newTitles ? (
+                    <select
+                      aria-label={`New titles: ${p.name}`}
+                      value={p.newTitles ?? "ask"}
+                      onChange={(e) => change(p.id, { newTitles: e.target.value as NewTitles })}
+                    >
+                      {NEW_TITLES.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="square"
+                    aria-label={`Remove ${p.name}`}
+                    onClick={() => setPeople(people.filter((x) => x.id !== p.id))}
+                  >
+                    <Icon name="cross" />
+                  </button>
+                </div>
+                {saved.some((x) => x.id === p.id) && s ? (
+                  <Account
+                    id={p.id}
+                    name={p.name}
+                    status={s.list.find((x) => x.id === p.id)}
+                    home={s.home}
+                    pinMin={s.pinMin}
+                    passwordMin={s.passwordMin}
+                  />
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="muted">
+            Nobody yet. Without profiles everyone shares the login for apps, with one history for all.
+          </p>
+        )}
+        <form
+          className="row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            add();
+          }}
+        >
+          <Text id="new-person" label="Name of a new person" placeholder="Name" value={name} onChange={setName} />
+          <button type="submit" disabled={!name.trim() || people.length >= 20}>
+            Add
+          </button>
+        </form>
+        {s?.ownSeerr ? (
+          <p className="muted">
+            Who may ask for titles is also set in your own Seerr. Here "adds titles at once" means: films this person
+            marks as a favourite are downloaded.
+          </p>
+        ) : null}
+        {saved.some((x) => !people.some((p) => p.id === x.id)) ? (
+          <p className="muted" id="removed-note">
+            Removed people can no longer sign in after the next Apply. Their history stays: add the same name again to
+            bring it back.
+          </p>
+        ) : null}
+      </section>
+      <Rules home={s?.home ?? true} pinMin={s?.pinMin ?? 4} passwordMin={s?.passwordMin ?? 8} wizard={page.wizard} />
+      {status.isError ? <Notice kind="warn">{errText(status.error)}</Notice> : null}
+      {err ? <Notice kind="error">{err}</Notice> : null}
+      <div className="actions">
+        <button type="button" id="save" className="primary" onClick={save}>
+          {page.saveLabel}
+        </button>
+      </div>
+    </>
+  );
+}
+
+function Rules(p: { home: boolean; pinMin: number; passwordMin: number; wizard: boolean }) {
+  return (
+    <section className="card">
+      <h2>PINs and passwords</h2>
+      {p.home ? (
+        <ul className="bullets">
+          <li>Without a PIN a profile opens with one click, at home only.</li>
+          <li>
+            A PIN ({p.pinMin} to {p.passwordMin - 1} characters) keeps others in the house out. At home only.
+          </li>
+          <li>A password with {p.passwordMin} characters or more also works away from home.</li>
+        </ul>
+      ) : (
+        <p id="needs-password">
+          Everyone needs a password with at least {p.passwordMin} characters: with your own proxy or your own Jellyfin,
+          Loge cannot tell who is at home.
+        </p>
+      )}
+      <p className="muted">
+        {p.wizard ? "You set them on this page once setup is done. " : ""}
+        {p.home
+          ? "Did you open Loge to the internet yourself, with a tunnel or a proxy of your own? Then give everyone a password: visitors may look as if they were at home."
+          : ""}
+      </p>
+    </section>
+  );
+}
+
+interface Status {
+  state: "new" | "ready" | "locked" | "gone" | "unknown";
+  lock: "open" | "pin" | "password" | "unset" | null;
+}
+
+const LOCK = { open: "No PIN", pin: "PIN, at home only", password: "Password, also away from home" } as const;
+
+function Account(p: {
+  id: string;
+  name: string;
+  status: Status | undefined;
+  home: boolean;
+  pinMin: number;
+  passwordMin: number;
+}) {
+  const qc = useQueryClient();
+  const [form, setForm] = useState<"password" | "tv" | null>(null);
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const st = p.status;
+  if (!st || st.state === "new") return <small className="hint">Gets an account with the next Apply.</small>;
+  if (st.state === "gone")
+    return <small className="hint">The account was deleted in Jellyfin. The next Apply makes a new one.</small>;
+  if (st.state === "unknown") return <small className="hint">Jellyfin does not answer right now.</small>;
+
+  const open = (f: "password" | "tv") => {
+    setForm(form === f ? null : f);
+    setValue("");
+    setNote(null);
+  };
+  const run = async (what: () => Promise<string>) => {
+    setBusy(true);
+    setNote(null);
+    try {
+      setNote({ ok: true, text: await what() });
+      setForm(null);
+      setValue("");
+    } catch (e) {
+      setNote({ ok: false, text: errText(e) });
+    } finally {
+      setBusy(false);
+      await qc.invalidateQueries({ queryKey: ["profiles"] });
+    }
+  };
+  const setPassword = (password: string) =>
+    run(async () => {
+      const r = await call(api.profiles[":id"].password.$post({ param: { id: p.id }, json: { password } }));
+      const text = password ? "Saved. Devices that were signed in may ask again." : "PIN removed.";
+      return r.told ? text : `${text} The player did not answer: run Apply so it knows, too.`;
+    });
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (form === "password") void setPassword(value);
+    else
+      void run(async () => {
+        await call(api.profiles[":id"].tv.$post({ param: { id: p.id }, json: { code: value.replace(/\s/g, "") } }));
+        return `Connected. The app signs in as ${p.name} in a moment.`;
+      });
+  };
+  const hasLock = st.lock === "pin" || st.lock === "password";
+
+  return (
+    <div className="account">
+      <div className="row">
+        <small className="hint grow">
+          {st.state === "locked"
+            ? "Locked after too many wrong tries. A new PIN or password opens it again."
+            : st.lock === "unset" || !st.lock
+              ? "Needs a password before anyone can sign in."
+              : LOCK[st.lock]}
+        </small>
+        <button type="button" aria-expanded={form === "password"} onClick={() => open("password")}>
+          {p.home ? (hasLock ? "Change PIN" : "Set PIN") : "Set password"}
+          <span className="sr-only"> for {p.name}</span>
+        </button>
+        <button type="button" aria-expanded={form === "tv"} onClick={() => open("tv")}>
+          Connect a TV or phone
+          <span className="sr-only"> as {p.name}</span>
+        </button>
+      </div>
+      {form ? (
+        <form onSubmit={submit}>
+          <Field
+            label={
+              form === "tv" ? `Code for ${p.name}` : p.home ? `PIN or password for ${p.name}` : `Password for ${p.name}`
+            }
+            hint={
+              form === "tv"
+                ? `Choose Quick Connect in the Jellyfin app. It shows six digits.${st.lock === "password" || !p.home ? "" : " Without a real password this profile works on it at home only."}`
+                : p.home
+                  ? `From ${p.pinMin} characters at home, from ${p.passwordMin} also away.`
+                  : `At least ${p.passwordMin} characters.`
+            }
+          >
+            <Text
+              value={value}
+              onChange={setValue}
+              type={form === "tv" ? "text" : "password"}
+              autoComplete={form === "tv" ? "one-time-code" : "new-password"}
+            />
+          </Field>
+          <div className="row">
+            <button type="submit" className="primary" disabled={busy || !value.trim()}>
+              {form === "tv" ? "Connect" : "Set"}
+            </button>
+            {form === "password" && p.home && hasLock ? (
+              <button type="button" disabled={busy} onClick={() => void setPassword("")}>
+                Remove
+              </button>
+            ) : null}
+            <button type="button" disabled={busy} onClick={() => setForm(null)}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : null}
+      {note ? <Notice kind={note.ok ? "ok" : "error"}>{note.text}</Notice> : null}
+    </div>
+  );
+}

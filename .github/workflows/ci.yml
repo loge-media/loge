@@ -1,0 +1,95 @@
+name: ci
+on:
+  push:
+    branches: [master]
+  pull_request:
+  # a release (.github/workflows/release.yml, on tag vX.Y.Z) runs these jobs first; with publish, image :X.Y.Z is pushed
+  workflow_call:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+    outputs:
+      digest:
+        description: the pushed image's digest (empty when nothing was pushed)
+        value: ${{ jobs.image.outputs.digest }}
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The repo must never name an indexer or stream add-on (bring your own sources).
+      - name: no content-source names
+        run: pnpm check:sources
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm exec playwright install --with-deps --only-shell chromium
+      - run: pnpm test:e2e
+
+  # The built image against the runner's real Docker daemon: apply, run lock, helper cleanup, doctor, export/import.
+  smoke:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: loge:smoke
+          cache-from: type=gha
+      - run: scripts/smoke.sh loge:smoke
+      # the storage dialogs against a Samba and an NFS server in containers
+      - run: scripts/smoke-nas.sh loge:smoke
+
+  # nothing is pushed (and no update offered) from a commit whose image fails the smoke test
+  image:
+    needs: [check, smoke]
+    runs-on: ubuntu-latest
+    env:
+      # master: latest and the commit; a release tag only through release.yml, which says so with publish
+      PUSH: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/master' || (startsWith(github.ref, 'refs/tags/v') && inputs.publish)) }}
+    outputs:
+      digest: ${{ env.PUSH == 'true' && steps.build.outputs.digest || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        if: env.PUSH == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: image tags
+        id: tags
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            v="${GITHUB_REF#refs/tags/v}"
+            pinned="$(jq -r .loge versions.json)"
+            if [ "$v" != "$pinned" ]; then echo "tag v$v, but versions.json says $pinned"; exit 1; fi
+            echo "list=ghcr.io/loge-media/loge:$v" >> "$GITHUB_OUTPUT"
+          else
+            echo "list=ghcr.io/loge-media/loge:latest,ghcr.io/loge-media/loge:$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: docker/build-push-action@v6
+        id: build
+        with:
+          context: .
+          push: ${{ env.PUSH == 'true' }}
+          tags: ${{ steps.tags.outputs.list }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

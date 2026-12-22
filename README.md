@@ -1,0 +1,260 @@
+# Loge
+
+Self-hosted media at home, without the weekend of wiring.
+
+One container starts a control panel. Everything else happens in the browser: storage (local paths or SMB/NFS), access (LAN,
+own domain with automatic HTTPS, your existing proxy, or your tailnet when the host runs Tailscale), and which parts you want. Loge then creates the containers and wires
+them together: Jellyfin, requests, downloads, streaming, subtitles, and optional music and audiobooks. It also ships its own
+player app for films, series and music.
+
+Loge ships **no content sources**. Indexers, add-ons and debrid accounts are yours to bring; the panel lists what the underlying
+tools (Prowlarr, AIOStreams) offer and you pick. A debrid key is checked with the service at every Apply and once a day;
+the Services page turns red when the key is rejected or premium has ended, and warns a week before it ends.
+
+Status: early. License: AGPL-3.0. Design notes: [docs/player.md](docs/player.md) (the player),
+[docs/updates.md](docs/updates.md), [docs/desktop.md](docs/desktop.md), [docs/profiles.md](docs/profiles.md) and
+[docs/release.md](docs/release.md).
+
+## Run
+
+Needs Docker 20.10 or newer (Engine API 1.41+); Loge speaks the daemon's own API version up to 1.47. Use Docker 28 or
+newer if you can: older versions let a device on your LAN reach container ports directly, past Loge's Caddy (Apply and
+`loge doctor` warn about it; the services keep their own login either way).
+
+```sh
+docker run -d --name loge --restart unless-stopped -p 8080:8080 \
+  -v /var/run/docker.sock:/var/run/docker.sock -v loge-data:/data \
+  ghcr.io/loge-media/loge:latest
+docker logs loge          # prints the one-time setup token
+```
+
+Open `http://<host>:8080`, enter the token and create the admin account (your Loge login; the panel keeps its password
+only as a hash). The wizard then asks for storage (a folder on the
+host, or a NAS share over SMB/NFS, each with a write test; a folder that already has files keeps its owner, and the
+panel offers to run Loge as that owner), access (LAN, own domain with automatic HTTPS, your own proxy, or Tailscale),
+hardware transcoding (the GPU it finds is picked for you), language and region (taken from your browser), installs
+everything, lets you pick your sources from the catalogs of Prowlarr and AIOStreams and applies them on the same page,
+and ends with a test that plays a public-domain film when streaming is on (streaming without any stream add-on fails
+the test instead of passing unchecked). How you watch (stream, download, or both) is yours to pick: none is
+preselected. The "Existing stack" step shows up only when media containers already run on the host, or a container
+holds a port one of Loge's services needs. After the test, and on "Services", the panel says how to watch on a TV: the
+Jellyfin app, the server's address on your network, and which login to use. A small (i) next to a word explains it. Afterwards the same pages are
+the settings, and "Services" shows status, logs and restart for every container, plus the plugins' periodic jobs. One of
+them, "Check the download apps", turns red once an hour when Prowlarr, Sonarr or Radarr report an error of their own
+(download client unreachable, root folder missing, ...) or the media folder has less than 5 % or 10 GiB free (a
+warning below 15 %).
+
+Optional plugins are switched on under "Mode & presets": Requests (Seerr), Subtitles (Bazarr, with downloads), Audiobooks
+and podcasts (Audiobookshelf) and, in hybrid mode, Keep favourites (a film marked as favourite in Jellyfin is downloaded and
+kept). Switching one off stops its containers and keeps their data.
+
+**Updates:** each Loge release (image tag `X.Y.Z`) pins a tested version of every service. The "Updates" tab checks once a
+day for a newer release and lists what it changes; "Update" restarts Loge on the new image through a short-lived helper
+container (if the new one does not come up, the old one is started again), then the services with a new pin restart once.
+Before that, `/data` and those services' volumes are copied to `/data/update/`, and "Roll back" returns to the previous
+release from that copy (changes made since the update are lost). Only the newest copy is kept. Jellyfin's cache volume is
+not copied (Jellyfin rebuilds it), and "Update" refuses to start when the copies would not fit in the data folder with
+1 GB to spare. If you run Loge with
+Compose, update it there instead. `LOGE_IMAGE` points the release check at another repository (a mirror).
+A Docker call that gets no answer for 60 s fails with "Docker did not answer …" instead of holding the run lock (pulls may
+stay silent for 10 minutes, helper containers for their own time limit); `DOCKER_TIMEOUT_MS` raises the 60 s on a slow host.
+
+The panel writes `/data/loge.yaml`; secrets stay in `/data/secrets/` (0600). Everything the panel does can also run
+without it: `docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v loge-data:/data ghcr.io/loge-media/loge apply`
+reconciles `loge.yaml` once, prints a table and exits (non-zero if a step failed). Running it again is safe. Only one run
+changes containers at a time: while the panel (or a plugin job) runs, `apply` prints who is running and exits with code 3,
+and the panel refuses Apply while a CLI run is going (`/data/run.lock`; a lock without a heartbeat for a minute is taken
+over). Helper containers an interrupted run left behind are removed at the next start or run.
+
+| Service | Port | Login |
+|---|---|---|
+| Panel | 8080 | your Loge login (setup) |
+| Jellyfin | 8096 | the login for apps; "Open" in the panel signs you in |
+| Seerr | 5055 | the login for apps (it is Jellyfin's); "Open" in the panel signs you in |
+| Sonarr / Radarr / Prowlarr | 8989 / 7878 / 9696 | a Loge session, then the login for apps; "Open" signs you in |
+| rdt-client (with debrid) or qBittorrent | 6500 / 8081 | the login for apps |
+| AIOStreams | 3000 | user + password in `secrets/aiostreams.password`, uuid in `state.json` |
+| Bazarr (Subtitles) | 6767 | a Loge session, then the login for apps; "Open" signs you in. Pick subtitle providers under Settings → Providers |
+| Audiobookshelf (Audiobooks) | 13378 | the login for apps |
+
+**Two logins.** Your Loge login is for the panel only. The services get a login of their own, made up by Loge: the same
+user name with a generated password (`/data/secrets/services.pass`). The panel shows it under Services → Logins as the
+"login for apps": that is what a Jellyfin app on a TV or phone asks for. It is the administrator of Jellyfin and the
+other services, so keep it to your own devices and add a profile for everyone else in the house (Settings → Profiles):
+own history, own list, a PIN if they want one, and TVs sign in with a code ([docs/profiles.md](docs/profiles.md)). No
+service ever sees your Loge password. The
+panel's own password can be changed in the same place.
+
+Loge's Caddy answers on the port of every service (the containers themselves publish none), so the panel's session
+cookie, which a browser sends to every port of a host, never reaches a service. In front of the *arr apps and Bazarr it
+also lets a request through only with a Loge session (signed in to the panel; without one the browser is sent to the
+panel's sign-in); their own login stays on behind it, and the panel signs your browser in. That happens on a sign-in
+page at `/.loge/signin` on each service's port, which the panel's "Open" button uses (Jellyfin and Seerr: Jellyfin Quick
+Connect, authorised by Loge; the *arr apps and Bazarr: the panel logs in and hands over the app's own cookie). The
+apps on TVs and phones keep using the same address. With access mode "existing proxy" none of this happens: every
+service keeps its own port and login, and your proxy is in front.
+
+Forgot your Loge password? Nothing can show it any more, but whoever has Docker on the host can set a new one:
+`docker run --rm -v loge-data:/data ghcr.io/loge-media/loge password` prints it once and signs every browser out.
+
+Other web services on the same host get the panel's cookie from your browser too (cookies do not know ports). The
+cookie alone opens nothing in the panel: its API also wants a token that only the panel's own page holds. It still
+passes Caddy's check in front of the *arr apps, so sign out of the panel when you are done if you do not trust
+everything that runs on this host.
+
+**Updating from 0.2.1 or older.** There one password was both your Loge login and the login of every service. The first
+Apply after the update (it runs by itself after "Update") gives the services their generated login, sets it in Jellyfin,
+the *arr apps, Bazarr, the download client and Audiobookshelf, and deletes the plain-text copy of your password
+(`secrets/admin.pass`). Your Loge login stays as it is; since the services have seen that password, change it under
+Services → Logins. Apps that are signed in to Jellyfin stay signed in; a new sign-in needs the login for apps. A
+roll-back to 0.2.1 brings the old file back, but not the old password inside the download client and Audiobookshelf:
+Apply there fails at their login step until you update again.
+
+With an own domain, Loge's Caddy also serves `watch.<domain>` (Jellyfin), `requests.<domain>` (Seerr), `books.<domain>`
+(Audiobookshelf) and `loge.<domain>` (panel) on ports 80/443; the download apps and Bazarr stay LAN-only.
+
+Jellyfin sees each visitor's real address through Caddy: devices at home play in full quality, visitors from the
+tailnet count as away from home ("Auto" in the apps adapts to the line). If a router on your LAN passes remote devices
+on under its own address (a Tailscale subnet router), list that address under Access → Advanced.
+
+With Tailscale on the host (offered only then; MagicDNS and HTTPS certificates on in the tailnet), Tailscale Serve
+publishes them on the machine's tailnet name instead: `https://<name>.<tailnet>.ts.net` (Jellyfin), `:8443` (Seerr),
+`:10443` (Audiobookshelf) and `:9443` (panel), for devices in your tailnet only. Loge adds only these entries to Serve
+(you tick that in the panel) and removes them again when you switch to another way.
+
+These host ports are fixed for now. If one is already taken, the run names the container that holds it (or tells you how
+to find the program on the host); free the port and run Apply again.
+
+**Something wrong?** `docker run --rm --network loge -v /var/run/docker.sock:/var/run/docker.sock -v loge-data:/data ghcr.io/loge-media/loge doctor`
+checks Docker, `/data`, every container, the last run (panel or `loge apply`; a run cut off by a restart shows as
+failed) and the jobs, and changes nothing. Paste its output into an issue:
+keys and passwords are left out. Without `--network loge` it still runs, but cannot ask the services whether they answer;
+`--json` prints the same list as JSON, and the exit code is 1 when a check failed.
+`docker run --rm ghcr.io/loge-media/loge --help` lists every command, `version` prints Loge's version.
+
+The image has a Docker health check (`GET /api/health` of the panel every 30 s), so `docker ps`, Portainer or an Uptime
+Kuma Docker monitor show the Loge container as `healthy` or `unhealthy`; one-shot runs such as `doctor` or `export` pass it.
+
+## On one laptop, without Docker (prototype)
+
+Loge Desktop is for one person on one computer who only wants to stream: Loge's player, Jellyfin, AIOStreams and Gelato run as
+background programs of your user, reachable from this computer only. Install the `.deb` with a double click, start "Loge"
+from the applications menu, answer three questions in the browser, press "Watch". On a Mac it is a `.dmg`. Linux on x86-64 (Debian 12, Ubuntu 22.04
+or newer) and Macs with Apple Silicon (macOS 13.5 or newer) for now, and there is no published download yet: `pnpm desktop:build` makes the package. What it does, what it
+ships under which licences and what is open: [docs/desktop.md](docs/desktop.md).
+
+## Playing away from home (bitrate and buffering)
+
+Measured on a 4-core test VM with software transcoding:
+
+- **Pick the quality yourself when you are away.** In the Jellyfin player's quality menu (e.g. 5 Mbps) Jellyfin
+  transcodes to that rate, for downloaded and for streamed titles alike; a 4-core CPU did that at 2–5× real time.
+  On a 6 Mbit/s line, a 4K title stalled 16 times in two minutes on "Auto" and played through at 5 Mbps.
+  Loge leaves transcoding allowed for its Jellyfin user and sets no remote bitrate limit (Jellyfin's default).
+- **"Auto" does not lower the quality by itself.** Behind Loge's Caddy and Tailscale Serve, Jellyfin sees every
+  client as part of the local network, so the apps never test the connection and Jellyfin's remote bitrate limit never
+  applies. Until that changes, choose the bitrate by hand on a slow connection.
+- **Server side** needs no tuning: Jellyfin's transcoding throttle is off (it transcodes as far ahead as the CPU
+  allows) and old segments are kept. When the connection to the debrid service drops, Jellyfin starts a new transcode
+  at the next segment the player asks for; with the player's usual 30 s buffer that was not even noticed.
+- **Subtitles on streamed titles:** the first time a text subtitle that is part of the file is shown, Jellyfin reads
+  the *whole* file once to get it (a 24 GB release: 24 GB from your debrid service). The video starts meanwhile and the
+  subtitle appears when the read is done; a player that burns the subtitle into the picture (some TV apps, ASS
+  subtitles) waits for it, which took 3½ minutes for a 4K film. Releases often mark an English subtitle as "default";
+  set Jellyfin → Settings → Subtitles → "Subtitle mode" to "Only forced" or "None" if you do not want them.
+- **A bigger buffer in the app**, where the app allows it:
+  - *Jellyfin Media Player* (desktop, mpv): Settings → mpv configuration at the bottom, or an `mpv.conf` in its data
+    folder (Linux `~/.local/share/jellyfinmediaplayer/`, Windows `%LOCALAPPDATA%\JellyfinMediaPlayer\`, macOS
+    `~/Library/Application Support/Jellyfin Media Player/`), e.g. `cache=yes`, `demuxer-max-bytes=500MiB`,
+    `demuxer-readahead-secs=120`.
+  - *Kodi* with the Jellyfin add-on: Settings → Services → Caching (Kodi 21 and later; before, `advancedsettings.xml`).
+  - The web player and the official Android, iOS and TV apps have no buffer setting; Android can hand playback to an
+    external player such as mpv or VLC, which have their own cache settings.
+
+## Already running Jellyfin, Sonarr, Radarr, Bazarr or Seerr?
+
+Loge finds them by their image (linuxserver, hotio or official; any container name, Compose or not) and can use them
+instead of creating its own: the panel's "Existing stack" page (in the wizard it appears when Loge finds one), or from
+the shell
+
+```sh
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v loge-data:/data ghcr.io/loge-media/loge adopt
+```
+
+lists what it finds, whether it can read the API keys, what Loge would add and what it would change in your containers,
+which host ports Loge's own services need that a running container already holds, and prints the `adopt:` section for `loge.yaml`. Loge never pulls, recreates, stops, restarts or removes a container it
+did not create. Jellyfin can be adopted alone; Sonarr, Radarr and Prowlarr only together with it and as a whole (Loge
+then sets up none of the download side itself). Your Seerr or Jellyseerr can be adopted together with the Jellyfin it
+belongs to, your Bazarr together with your Sonarr and Radarr; Loge then creates none of its own and only adds a missing
+Radarr/Sonarr server or connection to yours. Overseerr works with Plex only and is left alone.
+
+## Backup and moving
+
+`export` writes the settings of an install into one file, `import` puts them into an empty `loge-data` volume: on a new
+host, or after the volume was lost.
+
+```sh
+# on the old host: writes ./loge-<version>-<date>-<time>.json.gz
+docker run --rm -v loge-data:/data -v "$PWD":/out ghcr.io/loge-media/loge export --out /out
+
+# on the new host, before Loge runs there (stop it first if it does)
+docker run --rm -v loge-data:/data -v "$PWD":/in ghcr.io/loge-media/loge import /in/loge-<version>-<date>-<time>.json.gz
+```
+
+Without a shell on the host, "Download backup" on the panel's Updates page gives you the same file (it asks for your
+Loge password again and keeps no copy on the host); restoring it still goes through `import` as above.
+
+Then start Loge as under "Run", sign in with your Loge login and press Apply: the services are created and wired again
+with the same logins and API keys. Without `--out` the file goes to `/data/backup/` (an update or "Roll back" leaves that
+folder alone), which only helps while the volume still exists.
+
+- The file holds `loge.yaml`, everything in `/data/secrets/`, `state.json` and the panel accounts (`panel.db`), so **every
+  secret of the install** is in it: the services' password, API keys, debrid key (your Loge password only as a hash). It is written with mode 0600 and belongs to
+  root; keep it as safe as a password.
+- Not in it: the data of the services (Jellyfin's watched state and users, the *arr databases, download history) and your
+  media. Back up the `loge-*` Docker volumes and the media folder yourself. Files that `loge.yaml` names outside
+  `/data/secrets/` are not in it either; `export` lists them.
+- `import` only writes files, it starts and changes no container. From `state.json` it takes the panel's own entries
+  only; what earlier runs noted about the services is left out, so the first Apply checks and sets up every service again. It refuses when the volume already holds a `loge.yaml`;
+  `--force` then replaces the settings, all secrets and the panel accounts with those from the file. It also refuses a
+  file written by a newer Loge than the one importing it.
+- Like `apply`, both exit with code 3 while an Apply or a plugin job is running; run them again afterwards.
+- After a crash or power cut, a file in `/data/secrets/` can be left empty or `state.json` cut short. Loge then stops
+  with a message that names the file instead of making a new key or starting over, and `doctor` lists it. Restore it with
+  `import` from a recent export, or delete the empty secret so the next Apply makes a new one (a service whose login or
+  API key it held then needs that login set again).
+
+## Development
+
+```sh
+pnpm install
+pnpm typecheck && pnpm lint && pnpm test
+pnpm exec playwright install --only-shell chromium  # once for the browser tests
+pnpm test:e2e           # build the panel and run the Chromium wizard tests
+pnpm check:sources      # fails if any tracked file names an indexer or stream add-on (hashed denylist)
+LOGE_DATA=./data node src/main.ts serve   # panel on :8080 against the local Docker socket
+pnpm dev:web                              # UI with hot reload on :5173, /api proxied to :8080
+LOGE_DATA=./data node src/main.ts apply   # one reconcile run of ./data/loge.yaml
+LOGE_DATA=./data node src/main.ts job favourites   # run one plugin job now
+docker build -t loge:smoke . && scripts/smoke.sh   # end-to-end against real Docker; not on a host that runs Loge
+pnpm release:dry        # a release folder (checksums, download manifest, notes) without publishing anything
+```
+
+Releases (server image, Loge Desktop for Linux, macOS and Windows, checksums and the website's download manifest) come
+from `.github/workflows/release.yml`, as a draft for a tag: [docs/release.md](docs/release.md).
+
+The wizard tests use a fresh data directory per scenario, the built panel, a loopback Hono server and Chromium.
+They exercise setup, storage checks, resuming after reload, automatic source selection, final checks and the Services
+page for downloads, hybrid mode and audiobooks. Docker, provisioning, catalogs and external account and playback
+checks are simulated. No running stack or accounts are needed.
+
+The unit tests fake Docker. `scripts/smoke.sh` (CI job "smoke") runs the built image against a real daemon, first with
+Jellyfin only: apply twice, a second apply against the run lock, doctor, a leftover helper, then export, a wiped host, import and
+apply again; then Radarr and Prowlarr behind Caddy (no session: sign-in redirect and 401, with the session: open) and a
+Jellyfin sign-in through the sign-in page; last a foreign Jellyfin, Sonarr and Radarr under odd names that Loge adopts
+without recreating or restarting them, and then their own Seerr and Bazarr as well (Loge runs no container of its own
+any more). No image is pushed from a commit that fails it.
+
+The server runs its TypeScript directly on Node 24 (type stripping): Hono, better-auth (SQLite via `node:sqlite`), `yaml`,
+`zod`. The UI (React, TanStack Router/Query, Tailwind) is built with Vite into `web/dist` (`pnpm build:web`, done by the
+Dockerfile) and calls the API through Hono RPC.

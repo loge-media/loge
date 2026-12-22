@@ -1,0 +1,177 @@
+{
+  "linux-x64": {
+    "node": {
+      "version": "24.18.1",
+      "license": "MIT",
+      "url": "https://nodejs.org/dist/v24.18.1/node-v24.18.1-linux-x64.tar.xz",
+      "sha256": "d6c664df3f3f61458e8c277585571328522d705166723a7c7823a9253a4d15a0",
+      "source": "https://github.com/nodejs/node/tree/v24.18.1"
+    },
+    "jellyfin": {
+      "version": "12.2",
+      "license": "GPL-2.0",
+      "url": "https://repo.jellyfin.org/files/server/linux/stable/v12.2/amd64/jellyfin_12.2-amd64.tar.gz",
+      "sha256": "55bc031a2df4758667fb61d93881013cbc84a84808f730f2ac7585c33d3f35eb",
+      "source": "https://github.com/jellyfin/jellyfin/tree/v12.2 and https://github.com/jellyfin/jellyfin-web/tree/v12.2",
+      "licenseText": {
+        "url": "https://raw.githubusercontent.com/jellyfin/jellyfin/v12.2/LICENSE",
+        "sha256": "f371b80469fb235bc500ec29e0e85b682d4a6157a158567d828ff0be544d4f1d"
+      }
+    },
+    "ffmpeg": {
+      "version": "8.1.3-2",
+      "license": "GPL-3.0-or-later",
+      "url": "https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v8.1.3-2/jellyfin-ffmpeg_8.1.3-2_portable_linux64-gpl.tar.xz",
+      "sha256": "1df84d04c4322902dba81c290508cdf3d89524d210b9fe03154bea6c4e3bfbb6",
+      "source": "https://github.com/jellyfin/jellyfin-ffmpeg/tree/v8.1.3-2",
+      "licenseText": {
+        "url": "https://raw.githubusercontent.com/jellyfin/jellyfin-ffmpeg/v8.1.3-2/COPYING.GPLv3",
+        "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+      }
+    },
+    "icu": {
+      "version": "72.1.0.3",
+      "license": "MIT (packaging), Unicode-DFS-2016 (ICU)",
+      "url": "https://api.nuget.org/v3-flatcontainer/microsoft.icu.icu4c.runtime.linux-x64/72.1.0.3/microsoft.icu.icu4c.runtime.linux-x64.72.1.0.3.nupkg",
+      "sha256": "4afb3b4c2e79909ad7b531135f4b742b199c671ea9396ee4240f77f898ea5207",
+      "source": "https://github.com/microsoft/icu"
+    },
+    "gelato": {
+      "version": "0.26.27.0",
+      "license": "GPL-3.0",
+      "url": "https://github.com/lostb1t/Gelato/releases/download/v0.26.27.0/gelato_0.26.27.0.zip",
+      "sha256": "1c2af43e7fb6a638056afd948fab91637b9debf836b768f069daf1443e5a7a23",
+      "source": "https://github.com/lostb1t/Gelato/tree/v0.26.27.0",
+      "licenseText": {
+        "url": "https://raw.githubusercontent.com/lostb1t/Gelato/v0.26.27.0/LICENSE",
+        "sha256": "8b1ba204bb69a0ade2bfcf65ef294a920f6bb361b317dba43c7ef29d96332b9b"
+      }
+    },
+    "aiostreams": {
+      "version": "2.36.0",
+      "license": "AGPL-3.0-only",
+      "url": "https://github.com/Viren070/AIOStreams/archive/refs/tags/v2.36.0.tar.gz",
+      "sha256": "291b628c491070e5157526c4f7883f4422369e46269b20e22baf7319f31fa6fa",
+      "source": "https://github.com/Viren070/AIOStreams/tree/v2.36.0"
+    }
+  },
+  "macos-arm64": {
+    "node": {
+      "version": "24.18.1",
+      "license": "MIT",
+      "url": "https://nodejs.org/dist/v24.18.1/node-v24.18.1-darwin-arm64.tar.xz",
+      "sha256": "1d60b703fe5d7e7072489be8187f430f1a095a658c31e5e1e281331a5873fac3",
+      "source": "https://github.com/nodejs/node/tree/v24.18.1"
+    },
+    "jellyfin": {
+      "version": "12.2",
+      "license": "GPL-2.0",
+      "url": "https://repo.jellyfin.org/files/server/macos/stable/v12.2/arm64/jellyfin_12.2-arm64.tar.xz",
+      "sha256": "f56a76b84471ac615ddf597f66d7445a9b1e90f3a8f76dedbe8fc30fbad732ca",
+      "source": "https://github.com/jellyfin/jellyfin/tree/v12.2 and https://github.com/jellyfin/jellyfin-web/tree/v12.2",
+      "licenseText": {
+        "url": "https://raw.githubusercontent.com/jellyfin/jellyfin/v12.2/LICENSE",
+        "sha256": "f371b80469fb235bc500ec29e0e85b682d4a6157a158567d828ff0be544d4f1d"
+      }
+    },
+    "ffmpeg": {
+      "version": "8.1.3-2",
+      "license": "GPL-3.0-or-later",
+      "url": "https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v8.1.3-2/jellyfin-ffmpeg_8.1.3-2_portable_macarm64-gpl.tar.xz",
+      "sha256": "d898cc819e7c4e9219d6410ddbdaada0838f14bec6ff89e283639915394cb43f",
+      "source": "https://github.com/jellyfin/jellyfin-ffmpeg/tree/v8.1.3-2",
+      "licenseText": {
+        "url": "https://raw.githubusercontent.com/jellyfin/jellyfin-ffmpeg/v8.1.3-2/COPYING.GPLv3",
+        "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+      }
+    },
+    "gelato": {
+      "version": "0.26.27.0",
+      "license": "GPL-3.0",
+      "url": "https://github.com/lostb1t/Gelato/releases/download/v0.26.27.0/gelato_0.26.27.0.zip",
+      "sha256": "1c2af43e7fb6a638056afd948fab91637b9debf836b768f069daf1443e5a7a23",
+      "source": "https://github.com/lostb1t/Gelato/tree/v0.26.27.0",
+      "licenseText": {
+        "url": "https://raw.githubusercontent.com/lostb1t/Gelato/v0.26.27.0/LICENSE",
+        "sha256": "8b1ba204bb69a0ade2bfcf65ef294a920f6bb361b317dba43c7ef29d96332b9b"
+      }
+    },
+    "aiostreams": {
+      "version": "2.36.0",
+      "license": "AGPL-3.0-only",
+      "url": "https://github.com/Viren070/AIOStreams/archive/refs/tags/v2.36.0.tar.gz",
+      "sha256": "291b628c491070e5157526c4f7883f4422369e46269b20e22baf7319f31fa6fa",
+      "source": "https://github.com/Viren070/AIOStreams/tree/v2.36.0"
+    },
+    "better-sqlite3": {
+      "version": "12.11.1",
+      "license": "MIT",
+      "url": "https://github.com/WiseLibs/better-sqlite3/releases/download/v12.11.1/better-sqlite3-v12.11.1-node-v137-darwin-arm64.tar.gz",
+      "sha256": "6eaefc8a9c088fea873365f7db2c0f89be6ea021ede62f6a71832f5130826a93",
+      "source": "https://github.com/WiseLibs/better-sqlite3/tree/v12.11.1"
+    }
+  },
+  "windows-x64": {
+    "node": {
+      "version": "24.18.1",
+      "license": "MIT",
+      "url": "https://nodejs.org/dist/v24.18.1/node-v24.18.1-win-x64.zip",
+      "sha256": "ec56b84a7551893ab2324ebdfdc4ab974a63b4781162600b68a1293cc3e53765",
+      "source": "https://github.com/nodejs/node/tree/v24.18.1"
+    },
+    "jellyfin": {
+      "version": "12.2",
+      "license": "GPL-2.0",
+      "url": "https://repo.jellyfin.org/files/server/windows/stable/v12.2/amd64/jellyfin_12.2-amd64.zip",
+      "sha256": "ab247745b54cea9af2460c3d62622f5f30a323b02b92d11cea501b67b9a8d83f",
+      "source": "https://github.com/jellyfin/jellyfin/tree/v12.2 and https://github.com/jellyfin/jellyfin-web/tree/v12.2",
+      "licenseText": {
+        "url": "https://raw.githubusercontent.com/jellyfin/jellyfin/v12.2/LICENSE",
+        "sha256": "f371b80469fb235bc500ec29e0e85b682d4a6157a158567d828ff0be544d4f1d"
+      }
+    },
+    "ffmpeg": {
+      "version": "8.1.3-2",
+      "license": "GPL-3.0-or-later",
+      "url": "https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v8.1.3-2/jellyfin-ffmpeg_8.1.3-2_portable_win64-clang-gpl.zip",
+      "sha256": "b65dd5011a80b5abec08bd559489cf188217238c8e38b5bf553504c974f5694d",
+      "source": "https://github.com/jellyfin/jellyfin-ffmpeg/tree/v8.1.3-2",
+      "licenseText": {
+        "url": "https://raw.githubusercontent.com/jellyfin/jellyfin-ffmpeg/v8.1.3-2/COPYING.GPLv3",
+        "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+      }
+    },
+    "gelato": {
+      "version": "0.26.27.0",
+      "license": "GPL-3.0",
+      "url": "https://github.com/lostb1t/Gelato/releases/download/v0.26.27.0/gelato_0.26.27.0.zip",
+      "sha256": "1c2af43e7fb6a638056afd948fab91637b9debf836b768f069daf1443e5a7a23",
+      "source": "https://github.com/lostb1t/Gelato/tree/v0.26.27.0",
+      "licenseText": {
+        "url": "https://raw.githubusercontent.com/lostb1t/Gelato/v0.26.27.0/LICENSE",
+        "sha256": "8b1ba204bb69a0ade2bfcf65ef294a920f6bb361b317dba43c7ef29d96332b9b"
+      }
+    },
+    "aiostreams": {
+      "version": "2.36.0",
+      "license": "AGPL-3.0-only",
+      "url": "https://github.com/Viren070/AIOStreams/archive/refs/tags/v2.36.0.tar.gz",
+      "sha256": "291b628c491070e5157526c4f7883f4422369e46269b20e22baf7319f31fa6fa",
+      "source": "https://github.com/Viren070/AIOStreams/tree/v2.36.0"
+    },
+    "better-sqlite3": {
+      "version": "12.11.1",
+      "license": "MIT",
+      "url": "https://github.com/WiseLibs/better-sqlite3/releases/download/v12.11.1/better-sqlite3-v12.11.1-node-v137-win32-x64.tar.gz",
+      "sha256": "4ee5e653174d6ddd301605d351798cdae2613da06c4f37ecdce263021fcf1255",
+      "source": "https://github.com/WiseLibs/better-sqlite3/tree/v12.11.1"
+    },
+    "webview2": {
+      "version": "1.0.4402.50",
+      "license": "BSD-3-Clause (Microsoft WebView2 SDK)",
+      "url": "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4402.50/microsoft.web.webview2.1.0.4402.50.nupkg",
+      "sha256": "ce932a5fc2e49a050839434eec3d31f8ff0b7cb8e2ffcc79cb541b256f4b1f2b",
+      "source": "https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4402.50"
+    }
+  }
+}

@@ -1,0 +1,268 @@
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterEach, describe, expect, it } from "vitest";
+import type { Service } from "../src/catalog.ts";
+import type { Ctx } from "../src/ctx.ts";
+import type { ContainerSummary, Docker } from "../src/docker.ts";
+import { StopWaiting, until } from "../src/http.ts";
+import { reconcile, waitHealthy } from "../src/reconcile.ts";
+
+const svc: Service = { id: "app", plugin: "core", spec: { image: "example/app:1" } };
+
+/** A Docker that only remembers containers in memory and records what was done to them. */
+function fakeDocker() {
+  const containers: ContainerSummary[] = [];
+  const calls: string[] = [];
+  let n = 0;
+  const docker = {
+    ensureNetwork: async () => {},
+    hasImage: async () => true,
+    listContainers: async () => containers.map((c) => ({ ...c })),
+    listVolumes: async () => [],
+    create: async (spec: { name: string; labels: Record<string, string> }) => {
+      const id = `id${++n}`;
+      containers.push({ Id: id, Names: [`/${spec.name}`], Labels: spec.labels, State: "created" } as ContainerSummary);
+      calls.push(`create ${id}`);
+      return id;
+    },
+    start: async (id: string) => {
+      calls.push(`start ${id}`);
+      const c = containers.find((x) => x.Id === id);
+      if (c) c.State = "running";
+    },
+    remove: async (id: string) => {
+      calls.push(`remove ${id}`);
+      containers.splice(
+        containers.findIndex((x) => x.Id === id),
+        1,
+      );
+    },
+  };
+  return { docker: docker as unknown as Docker, calls, containers };
+}
+
+const ctxOf = (docker: Docker) => ({ docker, log: () => {} }) as unknown as Ctx;
+
+describe("reconcile after a failed preseed", () => {
+  it("removes the new container, so the next run creates and preseeds it again", async () => {
+    const { docker, calls, containers } = fakeDocker();
+    const preseeded: string[] = [];
+    const broken = async () => {
+      throw new Error("putArchive failed");
+    };
+    const first = await reconcile(ctxOf(docker), [svc], broken);
+    expect(first.results).toEqual([
+      { service: "app", step: "container", status: "failed", detail: "putArchive failed" },
+    ]);
+    expect(calls).toEqual(["create id1", "remove id1"]);
+    expect(containers).toEqual([]);
+
+    const second = await reconcile(ctxOf(docker), [svc], async (_s, id) => {
+      preseeded.push(id);
+    });
+    expect(second.results[0]).toMatchObject({ status: "done", detail: "created" });
+    expect(preseeded).toEqual(["id2"]);
+    expect(calls.slice(2)).toEqual(["create id2", "start id2"]);
+  });
+
+  it("retries preseed before starting a container left in created state when cleanup failed", async () => {
+    const { docker, calls } = fakeDocker();
+    docker.remove = async () => {
+      throw new Error("daemon gone");
+    };
+    await reconcile(ctxOf(docker), [svc], async () => {
+      throw new Error("putArchive failed");
+    });
+    const retry = await reconcile(ctxOf(docker), [svc], async (_, id) => {
+      calls.push(`seed ${id}`);
+    });
+    expect(calls).toEqual(["create id1", "seed id1", "start id1"]);
+    expect(retry.results[0]?.status).toBe("done");
+  });
+
+  it("leaves an exited container's configuration alone when restarting it", async () => {
+    const { docker, containers, calls } = fakeDocker();
+    const seed = async () => {
+      calls.push("seed");
+    };
+    await reconcile(ctxOf(docker), [svc], seed);
+    const first = containers[0];
+    if (!first) throw new Error("missing container");
+    first.State = "exited";
+    const restart = await reconcile(ctxOf(docker), [svc], seed);
+    expect(restart.results[0]).toMatchObject({ status: "ok", detail: "started" });
+    expect(calls).toEqual(["create id1", "seed", "start id1", "start id1"]);
+  });
+
+  it("still reports the preseed error when removing the container fails too", async () => {
+    const { docker } = fakeDocker();
+    (docker as unknown as { remove: () => Promise<void> }).remove = () => Promise.reject(new Error("daemon gone"));
+    const r = await reconcile(ctxOf(docker), [svc], async () => {
+      throw new Error("putArchive failed");
+    });
+    expect(r.results[0]).toMatchObject({ status: "failed", detail: "putArchive failed" });
+  });
+});
+
+describe("the owner of a service's volumes (#108)", () => {
+  const helperDocker = (code = 0) => {
+    const f = fakeDocker();
+    const runs: { cmd: string[]; mounts: string[] }[] = [];
+    Object.assign(f.docker, {
+      ensureVolume: async () => {},
+      runOnce: async (_image: string, cmd: string[], mounts: string[]) => {
+        f.calls.push("chown");
+        runs.push({ cmd, mounts });
+        return { code, output: "refused" };
+      },
+    });
+    return { ...f, runs };
+  };
+  const own = (uid: string, mounts: string[]): Service => ({
+    ...svc,
+    ownVolumes: uid,
+    spec: { ...svc.spec, user: uid, mounts },
+  });
+
+  it("hands over the whole volume, never the NAS share, before the container is made again", async () => {
+    const { docker, runs, calls } = helperDocker();
+    const mounts = ["loge-nas-media-0a1b2c3d:/media", "loge-app-config:/config", "loge-app-meta:/metadata"];
+    await reconcile(ctxOf(docker), [own("1000:1000", mounts)], async () => {});
+    await reconcile(ctxOf(docker), [own("1001:1001", mounts)], async () => {});
+    expect(calls).toEqual(["chown", "create id1", "start id1", "remove id1", "chown", "create id2", "start id2"]);
+    expect(runs[1]).toEqual({
+      cmd: ["chown", "-Rh", "1001:1001", "/v0", "/v1"],
+      mounts: ["loge-app-config:/v0", "loge-app-meta:/v1"],
+    });
+  });
+
+  it("starts no helper for a NAS share alone, and makes no container when the helper fails", async () => {
+    const nas = helperDocker();
+    await reconcile(ctxOf(nas.docker), [own("1000:1000", ["loge-nas-media-0a1b2c3d:/media"])], async () => {});
+    expect(nas.runs).toEqual([]);
+    const bad = helperDocker(1);
+    const r = await reconcile(ctxOf(bad.docker), [own("1000:1000", ["loge-app-config:/config"])], async () => {});
+    expect(r.results[0]).toMatchObject({ status: "failed", detail: "chown volumes: refused" });
+    expect(bad.containers).toEqual([]);
+  });
+});
+
+describe("until()", () => {
+  it("ends the wait at once on StopWaiting and still retries other errors", async () => {
+    let calls = 0;
+    const t0 = Date.now();
+    await expect(
+      until(
+        "x",
+        async () => {
+          calls++;
+          throw new StopWaiting("x exited with code 1");
+        },
+        5000,
+        10,
+      ),
+    ).rejects.toThrow("x exited with code 1");
+    expect(calls).toBe(1);
+    expect(Date.now() - t0).toBeLessThan(1000);
+
+    let tries = 0;
+    const v = await until(
+      "y",
+      async () => {
+        if (++tries < 3) throw new Error("not yet");
+        return "up";
+      },
+      5000,
+      10,
+    );
+    expect(v).toBe("up");
+    expect(tries).toBe(3);
+  });
+});
+
+describe("waitHealthy with a broken container", () => {
+  type State = { Running: boolean; Status: string; ExitCode?: number; OOMKilled?: boolean };
+  let server: Server | undefined;
+  afterEach(() => server?.close());
+
+  /** A health URL that answers 200 once `up()` returns true, 503 before. */
+  async function healthUrl(up: () => boolean): Promise<string> {
+    server = createServer((_req, res) => {
+      res.statusCode = up() ? 200 : 503;
+      res.end();
+    });
+    await new Promise<void>((r) => server?.listen(0, "127.0.0.1", r));
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  }
+
+  /** Each inspect returns the next state of `seq` (the last one repeats). */
+  function run(seq: { State: State; RestartCount?: number }[], base: string, health: string | undefined = "/ping") {
+    let i = 0;
+    const docker = {
+      inspect: async () => ({ Id: "id1", ...seq[Math.min(i++, seq.length - 1)] }),
+      logs: async () => "starting\nError: cannot open /config/config.xml\n",
+    } as unknown as Docker;
+    const ctx = { docker, log: () => {}, url: () => base } as unknown as Ctx;
+    const app: Service = { ...svc, health };
+    return waitHealthy(ctx, [app], new Map([["app", "id1"]]), 3000, 10);
+  }
+
+  const running: State = { Running: true, Status: "running", ExitCode: 0 };
+
+  it("fails at the first poll when the container has exited", async () => {
+    const base = await healthUrl(() => false);
+    const t0 = Date.now();
+    const [r] = await run([{ State: running }, { State: { Running: false, Status: "exited", ExitCode: 1 } }], base);
+    expect(r).toMatchObject({ status: "failed" });
+    expect(r?.detail).toBe("app exited with code 1 | log: Error: cannot open /config/config.xml");
+    expect(Date.now() - t0).toBeLessThan(1000);
+  });
+
+  it("says out of memory when the kernel killed it", async () => {
+    const base = await healthUrl(() => false);
+    const [r] = await run(
+      [{ State: running }, { State: { Running: false, Status: "exited", ExitCode: 137, OOMKilled: true } }],
+      base,
+    );
+    expect(r?.detail).toMatch(/^app was killed: out of memory/);
+  });
+
+  it("fails when the restart count climbs by 3", async () => {
+    const base = await healthUrl(() => false);
+    const restarting: State = { Running: true, Status: "restarting", ExitCode: 2 };
+    const [r] = await run(
+      [0, 0, 1, 2, 3].map((n) => ({ State: n ? restarting : running, RestartCount: n })),
+      base,
+    );
+    expect(r?.detail).toMatch(/^app keeps restarting \(3 restarts, last exit code 2\)/);
+  });
+
+  it("still passes a container that restarts once and then answers", async () => {
+    let polls = 0;
+    const base = await healthUrl(() => ++polls > 3);
+    const [r] = await run(
+      [
+        { State: running, RestartCount: 0 },
+        { State: { Running: true, Status: "restarting", ExitCode: 1 }, RestartCount: 1 },
+        { State: running, RestartCount: 1 },
+      ],
+      base,
+    );
+    expect(r).toMatchObject({ status: "ok" });
+  });
+
+  it("passes a healthy container as before, and waits out a restarting one without a health path", async () => {
+    const base = await healthUrl(() => true);
+    expect((await run([{ State: running }], base))[0]).toMatchObject({ status: "ok" });
+    const [r] = await run(
+      [
+        { State: running, RestartCount: 0 },
+        { State: { Running: true, Status: "restarting" }, RestartCount: 1 },
+        { State: running, RestartCount: 1 },
+      ],
+      base,
+      undefined,
+    );
+    expect(r).toMatchObject({ status: "ok" });
+  });
+});

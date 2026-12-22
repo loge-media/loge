@@ -1,0 +1,193 @@
+// What a stream's name says about it: resolution, HDR, size and audio languages. Stream versions come from the
+// add-ons through Gelato before Jellyfin has probed them, so their media streams are often empty and the name is all
+// there is. The parser is generic and tolerant of emoji, flags and any separators.
+//
+// To check on a real install (docs/player.md §0.2, question 1): what Loge's AIOStreams formatter actually writes into the
+// names that reach Jellyfin. The table in test/player-stream-names.test.ts is built from common release styles.
+import { isoFromRelease3 } from "./languages.ts";
+
+export interface StreamName {
+  /** the raw name without leading emoji, whitespace collapsed; null when nothing is left */
+  name: string | null;
+  height: number | null;
+  /** "DV", "HDR10+", "HDR10", "HDR", or null */
+  hdr: string | null;
+  sizeGb: number | null;
+  /** two-letter codes in the order they appear, plus "multi" for multi-language releases */
+  languages: string[];
+}
+
+const B = "(?<![A-Za-z0-9])";
+const E = "(?![A-Za-z0-9])";
+
+const HEIGHTS: Array<[RegExp, number | null]> = [
+  [new RegExp(`${B}(4320|2160|1440|1080|720|576|480|360)[pi]${E}`, "i"), null],
+  [new RegExp(`${B}8K${E}`, "i"), 4320],
+  [new RegExp(`${B}(4K|UHD)${E}`, "i"), 2160],
+  [new RegExp(`${B}QHD${E}`, "i"), 1440],
+  [new RegExp(`${B}FHD${E}`, "i"), 1080],
+];
+
+const HDRS: Array<[RegExp, string]> = [
+  [new RegExp(`${B}(DV|DoVi|DOVI)${E}|Dolby[\\s._-]?Vision`, "i"), "DV"],
+  [/HDR10(\+|Plus)/i, "HDR10+"],
+  [new RegExp(`${B}HDR10(?![A-Za-z0-9+])`, "i"), "HDR10"],
+  [new RegExp(`${B}(HDR|HLG)${E}`, "i"), "HDR"],
+];
+
+const SIZE = /(\d+(?:[.,]\d+)?)\s*(TiB|TB|GiB|GB|MiB|MB)(?![A-Za-z])/i;
+const SIZE_FACTOR: Record<string, number> = {
+  tb: 1000,
+  tib: 1099.511627776,
+  gb: 1,
+  gib: 1.073741824,
+  mb: 0.001,
+  mib: 0.001048576,
+};
+
+/** Flags as releases use them: the country of the language, so GB and US both mean English. */
+const FLAGS: Record<string, string> = {
+  GB: "en",
+  US: "en",
+  AU: "en",
+  DE: "de",
+  AT: "de",
+  FR: "fr",
+  IT: "it",
+  ES: "es",
+  MX: "es",
+  PT: "pt",
+  BR: "pt",
+  NL: "nl",
+  SE: "sv",
+  NO: "no",
+  DK: "da",
+  FI: "fi",
+  PL: "pl",
+  CZ: "cs",
+  HU: "hu",
+  RO: "ro",
+  GR: "el",
+  TR: "tr",
+  RU: "ru",
+  UA: "uk",
+  JP: "ja",
+  KR: "ko",
+  CN: "zh",
+  TW: "zh",
+  HK: "zh",
+  SA: "ar",
+  IL: "he",
+  IN: "hi",
+  TH: "th",
+  VN: "vi",
+};
+
+const NAMES: Record<string, string> = {
+  english: "en",
+  german: "de",
+  deutsch: "de",
+  french: "fr",
+  français: "fr",
+  francais: "fr",
+  truefrench: "fr",
+  italian: "it",
+  italiano: "it",
+  spanish: "es",
+  español: "es",
+  espanol: "es",
+  castellano: "es",
+  latino: "es",
+  portuguese: "pt",
+  português: "pt",
+  dutch: "nl",
+  swedish: "sv",
+  norwegian: "no",
+  danish: "da",
+  finnish: "fi",
+  polish: "pl",
+  czech: "cs",
+  hungarian: "hu",
+  romanian: "ro",
+  greek: "el",
+  turkish: "tr",
+  russian: "ru",
+  ukrainian: "uk",
+  japanese: "ja",
+  korean: "ko",
+  chinese: "zh",
+  mandarin: "zh",
+  cantonese: "zh",
+  arabic: "ar",
+  hebrew: "he",
+  hindi: "hi",
+  tamil: "ta",
+  telugu: "te",
+  thai: "th",
+  vietnamese: "vi",
+  indonesian: "id",
+};
+
+/** Upper-case two-letter codes that count as languages; others ("DV", "TS", "UK" for the country) do not. */
+const CODES2 = new Set(
+  "EN DE FR IT ES PT NL SV NO DA FI PL CS HU RO EL TR RU JA KO ZH AR HE HI TH VI".split(" ").map((c) => c),
+);
+/** Upper-case three-letter codes; only those that are not also ordinary words in release names. */
+const CODES3 = new Set(
+  "ENG GER DEU FRE FRA ITA SPA JPN KOR RUS POR CHI ZHO DUT NLD SWE NOR DAN FIN POL CZE CES HUN TUR ARA HEB HIN THA VIE UKR GRE ELL RUM RON".split(
+    " ",
+  ),
+);
+
+const TOKENS = /\p{Regional_Indicator}{2}|[\u{1F310}\u{1F30D}\u{1F30E}\u{1F30F}]|[\p{L}\p{N}]+/gu;
+const LEADING = /^(?:\s|\p{Extended_Pictographic}|\p{Regional_Indicator}|\p{Emoji_Modifier}|\uFE0F|\u200D|[|·•:-])+/u;
+
+function flagCountry(flag: string): string {
+  return [...flag].map((ch) => String.fromCharCode((ch.codePointAt(0) ?? 0) - 0x1f1e6 + 65)).join("");
+}
+
+export function streamLanguages(raw: string): string[] {
+  const out: string[] = [];
+  const add = (code: string | null | undefined) => {
+    if (code && !out.includes(code)) out.push(code);
+  };
+  const tokens = raw.match(TOKENS) ?? [];
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i] ?? "";
+    const lower = t.toLowerCase();
+    if (/^\p{Regional_Indicator}{2}$/u.test(t)) add(FLAGS[flagCountry(t)]);
+    else if (/^[\u{1F310}\u{1F30D}\u{1F30E}\u{1F30F}]$/u.test(t)) add("multi");
+    else if (lower === "multi" || lower === "multilang" || lower === "multilanguage") add("multi");
+    else if (lower === "dual" && tokens[i + 1]?.toLowerCase() === "audio") add("multi");
+    else if (lower === "dualaudio") add("multi");
+    else if (NAMES[lower]) add(NAMES[lower]);
+    else if (t.length === 2 && CODES2.has(t)) add(lower);
+    else if (t.length === 3 && CODES3.has(t)) add(isoFromRelease3(t));
+  }
+  return out;
+}
+
+export function parseStreamName(raw: string | null | undefined): StreamName {
+  const text = (raw ?? "").replace(/\s+/g, " ").trim();
+  const name = text.replace(LEADING, "").trim() || null;
+
+  let height: number | null = null;
+  for (const [re, fixed] of HEIGHTS) {
+    const m = re.exec(text);
+    if (m) {
+      height = fixed ?? Number(m[1]);
+      break;
+    }
+  }
+
+  const hdr = HDRS.find(([re]) => re.test(text))?.[1] ?? null;
+
+  const size = SIZE.exec(text);
+  const sizeGb = size
+    ? Math.round(
+        Number((size[1] ?? "0").replace(",", ".")) * (SIZE_FACTOR[(size[2] ?? "gb").toLowerCase()] ?? 1) * 10,
+      ) / 10
+    : null;
+
+  return { name, height, hdr, sizeGb, languages: streamLanguages(text) };
+}

@@ -1,0 +1,201 @@
+// loge-desktop [start] [--no-browser]: start Loge in the background unless it runs, then open it in the browser.
+// loge-desktop start --window: the same for Loge's own window (scripts/desktop/files/macos, windows): no browser, and on
+// stdout one line of JSON with the addresses it shows.
+// loge-desktop stop | restart | status: what they say. The start menu entry offers them, too.
+// loge-desktop run: the background process itself, in the foreground (src/desktop/server.ts).
+import { spawn } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, openSync, renameSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { versions } from "../catalog.ts";
+import { sleep } from "../http.ts";
+import { ask, instanceHeld, type Status } from "./control.ts";
+import { buildId, bundle, dirs, openDirs, runningSocket } from "./paths.ts";
+import { runDesktop } from "./server.ts";
+import { misplaced, notify, openBrowser } from "./system.ts";
+
+/** A first start on Windows, with the virus scanner reading every file, takes a while. */
+const START_MS = 90_000;
+const STOP_MS = 40_000;
+
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: { "no-browser": { type: "boolean", default: false }, window: { type: "boolean", default: false } },
+});
+
+const made = () => existsSync(dirs().data);
+/** Read anew each time: on Windows the pipe has a new name at every start of Loge, which it notes in the data folder. */
+const askLoge = <T>(method: "GET" | "POST", url: string) => {
+  // no data folder, no Loge: "stop" and "status" (the uninstaller) must not make one
+  if (!made()) return Promise.resolve(undefined);
+  const s = runningSocket(openDirs().data);
+  return ask<T>(s.path, method, url, s.key);
+};
+const status = () => askLoge<Status>("GET", "/status").catch(() => undefined);
+
+/** Started from the menu there is no terminal to read an error in. */
+function tell(message: string): void {
+  console.error(message);
+  if (!process.stderr.isTTY && !values.window) notify(message); // the window shows it itself
+}
+
+function launch(): { ended: () => boolean } {
+  const d = openDirs();
+  mkdirSync(d.logs, { recursive: true, mode: 0o700 });
+  const path = join(d.logs, "loge.log");
+  try {
+    if (statSync(path).size > 5 * 1024 * 1024) renameSync(path, `${path}.1`);
+  } catch {}
+  const out = openSync(path, "a", 0o600);
+  const child = spawn(
+    process.execPath,
+    // trusts what the computer trusts, like the services: the panel asks the debrid account over the internet itself
+    ["--disable-warning=ExperimentalWarning", "--use-system-ca", fileURLToPath(import.meta.url), "run"],
+    { cwd: d.data, detached: true, windowsHide: true, stdio: ["ignore", out, out], env: process.env },
+  );
+  closeSync(out);
+  let ended = false;
+  child.once("exit", () => {
+    ended = true;
+  });
+  child.once("error", () => {
+    ended = true;
+  });
+  child.unref();
+  return { ended: () => ended };
+}
+
+/** What Loge's own window shows; `open` signs in and, once Loge is set up, goes on to the player. */
+export interface WindowStart {
+  pid: number;
+  open: string;
+  home: string;
+  watch: string;
+  /** the player's address: its pages and the panel's bring the window's bar with them, others (Jellyfin's) do not */
+  player: string;
+}
+
+async function start(browser: boolean, window = false): Promise<number> {
+  const wrong = misplaced();
+  if (wrong) {
+    tell(wrong);
+    return 1;
+  }
+  let now = await status();
+  // another package installed over a running Loge: the old one goes, its data stays
+  if (now && now.state !== "stopping" && (now.version !== versions.loge || now.build !== buildId()))
+    // the window reads the first line of the output as its answer
+    await stop(window ? console.error : console.log);
+  // quit a moment ago: it keeps the data folder until its services have ended
+  else if (now?.state === "stopping") await gone(now.pid);
+  now = await status();
+  let child: ReturnType<typeof launch> | undefined;
+  if (!now) {
+    bundle(); // an incomplete install fails here, where somebody reads it
+    child = launch();
+  }
+  let url: string | undefined;
+  let setupDone = false;
+  for (const end = Date.now() + START_MS; Date.now() < end && !url; ) {
+    const r = await askLoge<{ url: string; setupDone?: boolean }>("POST", "/open").catch(() => undefined);
+    url = r?.url;
+    setupDone = !!r?.setupDone;
+    if (url) break;
+    // the one that was there a moment ago has been told to stop by somebody else
+    if (!child && !(await status()) && !instanceHeld(openDirs().data)) child = launch();
+    // "another Loge has it" also ends the child: the other one may be about to answer
+    if (child?.ended() && !(await status())) {
+      await sleep(1000);
+      if (!(await status())) break;
+    }
+    await sleep(150);
+  }
+  if (!url) {
+    tell(`Loge did not start. What happened is in ${join(openDirs().logs, "loge.log")}`);
+    return 1;
+  }
+  if (window) {
+    const s = await status();
+    if (!s?.player) return start(browser, window); // stopped by somebody else in this very moment
+    const home = `${new URL(url).origin}/`;
+    const w: WindowStart = {
+      pid: s.pid,
+      open: setupDone ? `${url}&to=watch` : url,
+      home,
+      watch: `${home}open#to=watch`,
+      player: `${s.player}/`,
+    };
+    console.log(JSON.stringify(w));
+    return 0;
+  }
+  if (!browser) {
+    // the ticket in it signs in; without a browser to hand it to, print the address for the person who asked
+    console.log(url);
+    return 0;
+  }
+  if (!openBrowser(url)) tell(`Loge is running. Open this address in your browser within a minute: ${url}`);
+  return 0;
+}
+
+async function gone(pid: number): Promise<boolean> {
+  for (const end = Date.now() + STOP_MS; Date.now() < end; ) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return true;
+    }
+    await sleep(100);
+  }
+  return false;
+}
+
+/** Stop the running Loge and wait until it and its services are gone. */
+async function stop(say: (m: string) => void = console.log): Promise<number> {
+  let s = await status();
+  // it holds the data folder, but its socket is not there yet: started this very moment
+  for (let i = 0; i < 50 && !s && made() && instanceHeld(openDirs().data); i++) {
+    await sleep(100);
+    s = await status();
+  }
+  if (!s) {
+    say("Loge is not running");
+    return 0;
+  }
+  await askLoge("POST", "/stop");
+  if (await gone(s.pid)) {
+    say("Loge has stopped");
+    return 0;
+  }
+  tell("Loge is still stopping");
+  return 1;
+}
+
+async function main(): Promise<number> {
+  if (process.getuid?.() === 0) {
+    console.error("Loge Desktop runs as your own user, not as root");
+    return 2;
+  }
+  const cmd = positionals[0] ?? "start";
+  if (cmd === "run") return (await runDesktop()) ? -1 : 0;
+  if (cmd === "start") return start(!values["no-browser"] && !values.window, values.window);
+  if (cmd === "stop") return stop();
+  if (cmd === "restart") return (await stop()) || start(!values["no-browser"]);
+  if (cmd === "status") {
+    const s = await status();
+    console.log(s ? JSON.stringify(s, null, 2) : "Loge is not running");
+    return s ? 0 : 3;
+  }
+  console.error("usage: loge-desktop [start|stop|restart|status] [--no-browser]");
+  return 2;
+}
+
+main().then(
+  (code) => {
+    if (code >= 0) process.exit(code);
+  },
+  (e) => {
+    tell(e instanceof Error ? e.message : String(e));
+    process.exit(1);
+  },
+);

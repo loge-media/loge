@@ -1,0 +1,144 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { configSchema, parseConfig } from "../src/config.ts";
+import { Secrets } from "../src/ctx.ts";
+import { activePlugins, jobs, services, siteHosts, steps } from "../src/plugins/index.ts";
+import { arrApps, pluginProblems, unavailable } from "../src/plugins/meta.ts";
+import { Store } from "../src/secrets.ts";
+import { profileFor, subtitleLanguages } from "../src/wire/bazarr.ts";
+import { recyclarrYaml } from "../src/wire/recyclarr.ts";
+
+const dir = mkdtempSync(join(tmpdir(), "loge-plugins-"));
+const raw = {
+  version: 1,
+  storage: { media: "/m", downloads: "/m/dl" },
+  admin: { passwordFile: "/x" },
+  mode: "hybrid",
+  plugins: ["core", "requests", "downloads", "streaming", "subtitles", "audiobooks", "favourites"],
+};
+const all = parseConfig(raw);
+const secrets = new Secrets(new Store(dir), all);
+
+describe("what the user watches", () => {
+  const films = parseConfig({ ...raw, content: ["movies"], plugins: ["core", "downloads", "streaming", "requests"] });
+  const ids = (c: typeof all) => services(c, new Secrets(new Store(dir), c)).map((x) => x.id);
+
+  it("keeps distinct step IDs per service when the displayed text changes", () => {
+    for (const cfg of [all, films]) {
+      const keys = steps(cfg).map((s) => `${s.service}/${s.id}`);
+      expect(new Set(keys).size).toBe(keys.length);
+    }
+    const labels = [all, films].map((cfg) => steps(cfg).find((s) => s.id === "apps")?.step);
+    expect(labels).not.toContain(undefined);
+    expect(labels[0]).not.toEqual(labels[1]);
+  });
+
+  it("runs Radarr only for films and Sonarr only for series or anime", () => {
+    expect(arrApps(["movies"])).toEqual(["radarr"]);
+    expect(arrApps(["anime"])).toEqual(["sonarr"]);
+    expect(arrApps(["movies", "series", "anime"])).toEqual(["radarr", "sonarr"]);
+    expect(ids(films)).toContain("radarr");
+    expect(ids(films)).not.toContain("sonarr");
+    expect(steps(films).map((s) => s.service)).not.toContain("sonarr");
+    expect(steps(films).find((s) => s.id === "apps")?.needs).toEqual(["prowlarr", "radarr"]);
+    expect(jobs(films).find((j) => j.id === "first-imports")?.needs).toEqual(["jellyfin", "radarr"]);
+    expect(jobs(films).find((j) => j.id === "download-health")?.needs).toEqual(["prowlarr", "radarr"]);
+    expect(recyclarrYaml(films)).not.toContain("sonarr:");
+  });
+
+  it("refuses video extras without films, series or anime", () => {
+    expect(() => parseConfig({ ...raw, content: [], plugins: ["core", "downloads"] })).toThrow(
+      /Downloads needs films or series or anime/,
+    );
+    expect(() => parseConfig({ ...raw, content: ["series"] })).toThrow(/Keep favourites needs films/);
+    expect(parseConfig({ ...raw, content: [], plugins: ["core", "audiobooks"] }).content).toEqual([]);
+    expect(unavailable("favourites", ["core", "downloads", "streaming"], "hybrid", ["series"])).toBe("needs films");
+  });
+
+  it("defaults to films and series for configs written before", () => {
+    expect(all.content).toEqual(["movies", "series"]);
+  });
+});
+
+describe("plugin rules", () => {
+  it("accepts every plugin in hybrid mode", () => {
+    expect(pluginProblems(all.plugins, "hybrid")).toEqual([]);
+  });
+
+  it("refuses impossible combinations with a sentence", () => {
+    expect(() => parseConfig({ ...raw, mode: "streaming", plugins: ["core", "streaming", "subtitles"] })).toThrow(
+      /Subtitles needs Downloads/,
+    );
+    expect(() => parseConfig({ ...raw, mode: "download", plugins: ["core", "downloads", "favourites"] })).toThrow(
+      /Keep favourites only works in mode Hybrid/,
+    );
+    expect(() => parseConfig({ ...raw, plugins: ["core", "nope"] })).toThrow();
+  });
+
+  it("says why a plugin cannot be switched on", () => {
+    expect(unavailable("subtitles", ["core", "streaming"], "streaming")).toBe(
+      "needs Downloads, which mode Streaming only does not have",
+    );
+    expect(unavailable("favourites", ["core", "downloads"], "download")).toBe("only in mode Hybrid");
+    expect(unavailable("audiobooks", ["core"], "streaming")).toBeUndefined();
+  });
+
+  it("keeps old configs valid (B0/B1 plugin lists)", () => {
+    const old = configSchema.parse({ ...raw, plugins: ["core", "requests", "downloads", "streaming"] });
+    expect(old.access.hosts.audiobooks).toBe("books");
+  });
+});
+
+describe("plugin manifests", () => {
+  it("collects services from the active plugins", () => {
+    const ids = services(all, secrets).map((s) => s.id);
+    expect(ids).toContain("bazarr");
+    expect(ids).toContain("audiobookshelf");
+    expect(new Set(ids).size).toBe(ids.length);
+    const bazarr = services(all, secrets).find((s) => s.id === "bazarr");
+    // same /media path as Sonarr/Radarr, so subtitles land next to the video without path mapping
+    expect(bazarr?.spec.mounts).toContain("/m:/media");
+  });
+
+  it("collects steps and jobs only from active plugins", () => {
+    const minimal = parseConfig({ ...raw, mode: "download", plugins: ["core", "downloads"] });
+    expect(steps(minimal).some((s) => s.service === "bazarr")).toBe(false);
+    expect(jobs(minimal).map((j) => j.id)).toEqual(["first-imports", "download-health"]);
+    expect(jobs(all).map((j) => j.id)).toEqual(["first-imports", "download-health", "favourites"]);
+    expect(jobs(parseConfig({ ...raw, mode: "streaming", plugins: ["core", "streaming"] }))).toEqual([]);
+    // Caddy fronts the services in every access mode but "proxy" (UX4)
+    expect(activePlugins(minimal).map((p) => p.id)).toEqual(["core", "downloads", "access"]);
+    expect(activePlugins({ ...minimal, access: { ...minimal.access, mode: "proxy" } }).map((p) => p.id)).toEqual([
+      "core",
+      "downloads",
+    ]);
+  });
+
+  it("serves Audiobookshelf below the domain when it is on", () => {
+    const dom = parseConfig({ ...raw, access: { mode: "domain", domain: "example.org" } });
+    expect(siteHosts(dom).map((h) => h.host)).toEqual([
+      "watch.example.org",
+      "requests.example.org",
+      "books.example.org",
+      "loge.example.org",
+    ]);
+    expect(services(dom, secrets).find((s) => s.id === "caddy")?.spec.env?.CADDYFILE).toContain(
+      "reverse_proxy audiobookshelf:80",
+    );
+  });
+});
+
+describe("bazarr", () => {
+  it("builds the language profile from the language preset", () => {
+    const de = parseConfig({ ...raw, presets: { language: { prefer: ["original", "de", "en"], require: [] } } });
+    expect(subtitleLanguages(de)).toEqual(["de", "en"]);
+    expect(subtitleLanguages(parseConfig({ ...raw, presets: { language: { prefer: ["original"] } } }))).toEqual(["en"]);
+    const p = profileFor(de, 1);
+    expect(p.items.map((i) => [i.id, i.language, i.hi, i.forced])).toEqual([
+      [1, "de", "False", "False"],
+      [2, "en", "False", "False"],
+    ]);
+  });
+});

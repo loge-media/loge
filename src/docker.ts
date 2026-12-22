@@ -1,0 +1,535 @@
+// Minimal Docker Engine API client over the unix socket (node:http, no dependencies).
+import { request } from "node:http";
+import { helperLabels } from "./helpers.ts";
+import { cmpVersion } from "./version.ts";
+
+/** Newest Engine API version Loge is written against; older daemons are spoken to in their own version. */
+export const API_MAX = "1.47";
+/** Oldest Engine API Loge works with: Docker 20.10, the first with everything `create()` uses (DeviceRequests, Init). */
+export const API_MIN = "1.41";
+
+/**
+ * Pick the API version to speak, like the docker CLI's negotiation: the server's version, capped at what Loge knows.
+ * Throws with a plain message when the daemon is too old for Loge, or only accepts versions newer than Loge knows.
+ */
+export function pickApiVersion(server: { ApiVersion: string; MinAPIVersion?: string }): string {
+  const v = cmpVersion(server.ApiVersion, API_MAX) < 0 ? server.ApiVersion : API_MAX;
+  if (cmpVersion(v, API_MIN) < 0)
+    throw new Error(
+      `Docker Engine with API ${server.ApiVersion} is too old for Loge; it needs Docker 20.10 (API ${API_MIN}) or newer.`,
+    );
+  if (server.MinAPIVersion && cmpVersion(server.MinAPIVersion, v) > 0)
+    throw new Error(
+      `Docker Engine only accepts API ${server.MinAPIVersion} or newer, Loge speaks up to ${API_MAX}; update Loge.`,
+    );
+  return v;
+}
+
+/**
+ * What an Engine older than 28 means for Loge (undefined for 28 and newer, or a version that cannot be read). Before
+ * Docker 28 a device on the same LAN could reach a container's ports directly by adding a route to Docker's network
+ * (and ports published on 127.0.0.1 from a neighbour), so Loge's Caddy on the host ports was not the only way in. The
+ * services keep their own login behind Caddy, so such a visitor meets that login, not an open service.
+ */
+export function oldDockerNote(serverVersion: string | undefined): string | undefined {
+  const major = Number(/^(\d+)\./.exec(serverVersion ?? "")?.[1]);
+  if (!Number.isInteger(major) || major >= 28) return undefined;
+  return `Docker ${serverVersion} is older than 28: a device on your LAN can reach the services' container ports directly, past Loge's Caddy and its session check (it then meets each service's own login). Update Docker when you can.`;
+}
+
+/** How long a Docker call may stay silent (no bytes either way) before it is given up: 60 s, `DOCKER_TIMEOUT_MS` on slow hosts. */
+export const DEFAULT_TIMEOUT_MS = 60_000;
+/** A pull streams progress lines; ten silent minutes mean the daemon or the registry is stuck. */
+export const PULL_TIMEOUT_MS = 600_000;
+/** `/exec/<id>/start` answers only when the command ends (a tool's sync can go quiet for minutes). */
+export const EXEC_TIMEOUT_MS = 600_000;
+/** Extra time for `/containers/<id>/wait` over the helper's own timeout, so the kill and its answer still arrive. */
+const WAIT_MARGIN_MS = 30_000;
+
+function timeoutFromEnv(v: string | undefined): number {
+  const n = Number(v);
+  return v && Number.isFinite(n) && n > 0 ? n : DEFAULT_TIMEOUT_MS;
+}
+
+export class DockerError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export interface ContainerSummary {
+  Id: string;
+  Names: string[];
+  Image: string;
+  State: string;
+  Status?: string;
+  Labels: Record<string, string>;
+  /** creation time, unix seconds */
+  Created?: number;
+  /** published ports; PublicPort only when bound on the host */
+  Ports?: { PrivatePort: number; PublicPort?: number; Type: string; IP?: string }[];
+}
+
+export interface ContainerSpec {
+  name: string;
+  image: string;
+  env?: Record<string, string>;
+  labels: Record<string, string>;
+  /** host port, or "address:port" to bind one host address only ("127.0.0.1:48096") → container port ("8096/tcp") */
+  ports?: Record<string, string>;
+  /** "source:target[:ro]"; source is a host path (absolute) or a named volume */
+  mounts?: string[];
+  user?: string;
+  init?: boolean;
+  network: string;
+  aliases: string[];
+  cmd?: string[];
+  entrypoint?: string[];
+  restart?: "unless-stopped" | "no";
+  /** host device paths passed through 1:1 (e.g. /dev/dri) */
+  devices?: string[];
+  /** request all GPUs of a driver (nvidia) through the container toolkit */
+  gpus?: "nvidia";
+  /** B2.3: the root file system is read-only (the player); writable places come from mounts and `tmpfs` */
+  readOnly?: boolean;
+  /** Linux capabilities dropped ("ALL") */
+  capDrop?: string[];
+  /** in-memory mounts: container path → options ("rw,noexec,nosuid,size=16m") */
+  tmpfs?: Record<string, string>;
+  /** replaces the image's HEALTHCHECK (the player runs from the panel's image, whose check asks the panel) */
+  healthcheck?: { test: string[]; intervalSeconds: number; timeoutSeconds: number; retries: number };
+}
+
+export class Docker {
+  private readonly socketPath: string;
+  private readonly timeoutMs: number;
+  private api?: Promise<string>;
+  constructor(
+    socketPath = process.env.DOCKER_SOCKET ?? "/var/run/docker.sock",
+    timeoutMs = timeoutFromEnv(process.env.DOCKER_TIMEOUT_MS),
+  ) {
+    this.socketPath = socketPath;
+    this.timeoutMs = timeoutMs;
+  }
+
+  /** The negotiated API version; asked once per instance (`GET /version` is unversioned). */
+  apiVersion(): Promise<string> {
+    if (!this.api) {
+      this.api = this.send("GET", "/version").then((res) => {
+        if (res.status !== 200) throw new DockerError(res.status, `GET /version: ${res.status} ${res.body.toString()}`);
+        return pickApiVersion(JSON.parse(res.body.toString("utf8")));
+      });
+      this.api.catch(() => {
+        this.api = undefined; // daemon not up yet or too old: ask again next time
+      });
+    }
+    return this.api;
+  }
+
+  async raw(
+    method: string,
+    path: string,
+    body?: unknown,
+    headers: Record<string, string> = {},
+    timeoutMs?: number,
+  ): Promise<{ status: number; body: Buffer }> {
+    return this.send(method, `/v${await this.apiVersion()}${path}`, body, headers, timeoutMs);
+  }
+
+  /**
+   * One request over the socket. `timeoutMs` is an idle timeout: the call fails once the daemon has sent nothing for
+   * that long, so a hung daemon cannot block a run (and its lock) forever, while a pull that keeps streaming goes on.
+   */
+  private send(
+    method: string,
+    path: string,
+    body?: unknown,
+    headers: Record<string, string> = {},
+    timeoutMs = this.timeoutMs,
+  ): Promise<{ status: number; body: Buffer }> {
+    return new Promise((resolve, reject) => {
+      const payload =
+        body === undefined ? undefined : Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body), "utf8");
+      const req = request(
+        {
+          socketPath: this.socketPath,
+          method,
+          path,
+          headers: {
+            ...(payload && !Buffer.isBuffer(body) ? { "Content-Type": "application/json" } : {}),
+            ...(payload ? { "Content-Length": String(payload.length) } : {}),
+            ...headers,
+          },
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (c: Buffer) => chunks.push(c));
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks) }));
+          res.on("error", reject);
+        },
+      );
+      req.on("error", reject);
+      req.setTimeout(timeoutMs, () => {
+        const where = path.replace(/^\/v[\d.]+/, "");
+        reject(new DockerError(0, `Docker did not answer ${method} ${where} within ${timeoutMs / 1000} s`));
+        req.destroy();
+      });
+      if (payload) req.write(payload);
+      req.end();
+    });
+  }
+
+  async call<T = unknown>(
+    method: string,
+    path: string,
+    body?: unknown,
+    ok: number[] = [200, 201, 204],
+    timeoutMs?: number,
+  ): Promise<T> {
+    const res = await this.raw(method, path, body, {}, timeoutMs);
+    if (!ok.includes(res.status)) {
+      let msg = res.body.toString("utf8");
+      try {
+        msg = (JSON.parse(msg) as { message?: string }).message ?? msg;
+      } catch {}
+      throw new DockerError(res.status, `${method} ${path}: ${res.status} ${msg}`);
+    }
+    if (res.body.length === 0) return undefined as T;
+    const text = res.body.toString("utf8");
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      return text as T;
+    }
+  }
+
+  /** Reachability check; negotiates the API version first, so a too-old daemon fails here with a clear message. */
+  async ping(): Promise<void> {
+    await this.call("GET", "/_ping");
+  }
+
+  async hasImage(ref: string): Promise<boolean> {
+    const res = await this.raw("GET", `/images/${encodeURIComponent(ref)}/json`);
+    return res.status === 200;
+  }
+
+  /** Pull an image; the API streams progress JSON lines, an error shows up as {"error": …} in the stream. */
+  async pull(ref: string): Promise<void> {
+    const at = ref.lastIndexOf(":");
+    const slash = ref.lastIndexOf("/");
+    const [image, tag] = at > slash ? [ref.slice(0, at), ref.slice(at + 1)] : [ref, "latest"];
+    const res = await this.raw(
+      "POST",
+      `/images/create?fromImage=${encodeURIComponent(image)}&tag=${encodeURIComponent(tag)}`,
+      undefined,
+      {},
+      PULL_TIMEOUT_MS,
+    );
+    const text = res.body.toString("utf8");
+    const err = text
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => {
+        try {
+          return JSON.parse(l) as { error?: string };
+        } catch {
+          return {};
+        }
+      })
+      .find((l) => l.error);
+    if (res.status !== 200 || err)
+      throw new DockerError(res.status, `pull ${ref}: ${err?.error ?? text.slice(0, 300)}`);
+  }
+
+  async ensureNetwork(name: string, labels: Record<string, string>): Promise<"created" | "exists"> {
+    const res = await this.raw("GET", `/networks/${encodeURIComponent(name)}`);
+    if (res.status === 200) return "exists";
+    await this.call("POST", "/networks/create", { Name: name, Driver: "bridge", Labels: labels });
+    return "created";
+  }
+
+  async ensureVolume(
+    name: string,
+    labels: Record<string, string>,
+    driverOpts?: Record<string, string>,
+  ): Promise<"created" | "exists"> {
+    const res = await this.raw("GET", `/volumes/${encodeURIComponent(name)}`);
+    if (res.status === 200) return "exists";
+    await this.call("POST", "/volumes/create", {
+      Name: name,
+      Labels: labels,
+      ...(driverOpts ? { Driver: "local", DriverOpts: driverOpts } : {}),
+    });
+    return "created";
+  }
+
+  listVolumes(label: string): Promise<{ Name: string; Labels: Record<string, string> | null }[]> {
+    const filters = encodeURIComponent(JSON.stringify({ label: [label] }));
+    return this.call<{ Volumes: { Name: string; Labels: Record<string, string> | null }[] | null }>(
+      "GET",
+      `/volumes?filters=${filters}`,
+    ).then((r) => r.Volumes ?? []);
+  }
+
+  /** Remove a volume; false if it is still in use. */
+  async removeVolume(name: string): Promise<boolean> {
+    const res = await this.raw("DELETE", `/volumes/${encodeURIComponent(name)}`);
+    return res.status === 204 || res.status === 404;
+  }
+
+  info(): Promise<{
+    Runtimes?: Record<string, unknown>;
+    CDISpecDirs?: string[];
+    DiscoveredDevices?: { Source: string; ID: string }[];
+    ServerVersion: string;
+    DockerRootDir?: string;
+  }> {
+    return this.call("GET", "/info");
+  }
+
+  /** Containers with this label, or every container on the host without one. */
+  listContainers(label?: string): Promise<ContainerSummary[]> {
+    const filters = label ? `&filters=${encodeURIComponent(JSON.stringify({ label: [label] }))}` : "";
+    return this.call<ContainerSummary[]>("GET", `/containers/json?all=1${filters}`);
+  }
+
+  async inspect(name: string): Promise<
+    | {
+        Id: string;
+        State: { Running: boolean; Status: string; ExitCode?: number; OOMKilled?: boolean };
+        RestartCount?: number;
+        Config: { Labels: Record<string, string> };
+        HostConfig?: { PortBindings?: Record<string, { HostIp?: string; HostPort?: string }[] | null> | null };
+        NetworkSettings?: { Networks?: Record<string, { IPAddress?: string; GlobalIPv6Address?: string }> };
+      }
+    | undefined
+  > {
+    const res = await this.raw("GET", `/containers/${encodeURIComponent(name)}/json`);
+    if (res.status === 404) return undefined;
+    if (res.status !== 200) throw new DockerError(res.status, `inspect ${name}: ${res.body.toString()}`);
+    return JSON.parse(res.body.toString("utf8"));
+  }
+
+  async create(spec: ContainerSpec): Promise<string> {
+    const binds: string[] = [];
+    for (const m of spec.mounts ?? []) binds.push(m);
+    const exposed: Record<string, object> = {};
+    const portBindings: Record<string, { HostIp?: string; HostPort: string }[]> = {};
+    for (const [host, cport] of Object.entries(spec.ports ?? {})) {
+      exposed[cport] = {};
+      const at = host.lastIndexOf(":");
+      portBindings[cport] = [at < 0 ? { HostPort: host } : { HostIp: host.slice(0, at), HostPort: host.slice(at + 1) }];
+    }
+    const body = {
+      Image: spec.image,
+      Env: Object.entries(spec.env ?? {}).map(([k, v]) => `${k}=${v}`),
+      Labels: spec.labels,
+      ExposedPorts: exposed,
+      ...(spec.user ? { User: spec.user } : {}),
+      ...(spec.cmd ? { Cmd: spec.cmd } : {}),
+      ...(spec.entrypoint ? { Entrypoint: spec.entrypoint } : {}),
+      ...(spec.healthcheck
+        ? {
+            Healthcheck: {
+              Test: spec.healthcheck.test,
+              Interval: spec.healthcheck.intervalSeconds * 1e9,
+              Timeout: spec.healthcheck.timeoutSeconds * 1e9,
+              Retries: spec.healthcheck.retries,
+            },
+          }
+        : {}),
+      HostConfig: {
+        Binds: binds,
+        PortBindings: portBindings,
+        RestartPolicy: { Name: spec.restart ?? "unless-stopped" },
+        NetworkMode: spec.network,
+        Init: spec.init ?? false,
+        ...(spec.devices?.length
+          ? { Devices: spec.devices.map((d) => ({ PathOnHost: d, PathInContainer: d, CgroupPermissions: "rwm" })) }
+          : {}),
+        ...(spec.gpus ? { DeviceRequests: [{ Driver: spec.gpus, Count: -1, Capabilities: [["gpu"]] }] } : {}),
+        ...(spec.readOnly ? { ReadonlyRootfs: true } : {}),
+        ...(spec.capDrop?.length ? { CapDrop: spec.capDrop } : {}),
+        ...(spec.tmpfs && Object.keys(spec.tmpfs).length ? { Tmpfs: spec.tmpfs } : {}),
+        LogConfig: { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } },
+      },
+      NetworkingConfig: { EndpointsConfig: { [spec.network]: { Aliases: spec.aliases } } },
+    };
+    const res = await this.call<{ Id: string }>(
+      "POST",
+      `/containers/create?name=${encodeURIComponent(spec.name)}`,
+      body,
+    );
+    return res.Id;
+  }
+
+  async start(id: string): Promise<void> {
+    await this.call("POST", `/containers/${id}/start`, undefined, [204, 304]);
+  }
+
+  async stop(id: string): Promise<void> {
+    await this.call("POST", `/containers/${id}/stop?t=20`, undefined, [204, 304, 404]);
+  }
+
+  async restart(id: string): Promise<void> {
+    await this.call("POST", `/containers/${id}/restart?t=20`, undefined, [204]);
+  }
+
+  async remove(id: string): Promise<void> {
+    await this.call("DELETE", `/containers/${id}?force=1`, undefined, [204, 404]);
+  }
+
+  async rename(id: string, name: string): Promise<void> {
+    await this.call("POST", `/containers/${id}/rename?name=${encodeURIComponent(name)}`, undefined, [204]);
+  }
+
+  /** Give a local image another name (`repo:tag`). */
+  async tag(image: string, repo: string, tag: string): Promise<void> {
+    await this.call(
+      "POST",
+      `/images/${encodeURIComponent(image)}/tag?repo=${encodeURIComponent(repo)}&tag=${encodeURIComponent(tag)}`,
+      undefined,
+      [200, 201],
+    );
+  }
+
+  /** Upload a tar archive into a (created or running) container, extracted at `path`. */
+  async putArchive(id: string, path: string, tar: Buffer): Promise<void> {
+    const res = await this.raw("PUT", `/containers/${id}/archive?path=${encodeURIComponent(path)}`, tar, {
+      "Content-Type": "application/x-tar",
+    });
+    if (res.status !== 200) throw new DockerError(res.status, `archive ${path}: ${res.body.toString()}`);
+  }
+
+  /** Read one file from a container (null if it does not exist). */
+  async readFile(id: string, path: string): Promise<Buffer | null> {
+    const res = await this.raw("GET", `/containers/${id}/archive?path=${encodeURIComponent(path)}`);
+    if (res.status === 404) return null;
+    if (res.status !== 200) throw new DockerError(res.status, `archive get ${path}: ${res.body.toString()}`);
+    return untarFirst(res.body);
+  }
+
+  /** Run a command in a running container; returns exit code and combined output. */
+  async exec(id: string, cmd: string[], user?: string): Promise<{ code: number; output: string }> {
+    const ex = await this.call<{ Id: string }>("POST", `/containers/${id}/exec`, {
+      AttachStdout: true,
+      AttachStderr: true,
+      Cmd: cmd,
+      ...(user ? { User: user } : {}),
+    });
+    const res = await this.raw("POST", `/exec/${ex.Id}/start`, { Detach: false, Tty: false }, {}, EXEC_TIMEOUT_MS);
+    const output = demux(res.body);
+    const info = await this.call<{ ExitCode: number }>("GET", `/exec/${ex.Id}/json`);
+    return { code: info.ExitCode, output };
+  }
+
+  /** Run a short-lived helper container to completion and remove it. */
+  async runOnce(
+    image: string,
+    cmd: string[],
+    mounts: string[],
+    network?: string,
+    user?: string,
+    timeoutMs = 120_000,
+  ): Promise<{ code: number; output: string }> {
+    const name = `loge-helper-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const res = await this.call<{ Id: string }>("POST", `/containers/create?name=${name}`, {
+      Image: image,
+      Cmd: cmd,
+      ...(user ? { User: user } : {}),
+      Labels: helperLabels(timeoutMs),
+      HostConfig: { Binds: mounts, ...(network ? { NetworkMode: network } : {}) },
+    });
+    try {
+      await this.start(res.Id);
+      const timer = setTimeout(() => void this.raw("POST", `/containers/${res.Id}/kill`).catch(() => {}), timeoutMs);
+      const wait = await this.wait(res.Id, timeoutMs).finally(() => clearTimeout(timer));
+      const logs = await this.raw("GET", `/containers/${res.Id}/logs?stdout=1&stderr=1`);
+      return { code: wait.StatusCode, output: demux(logs.body) };
+    } finally {
+      await this.remove(res.Id);
+    }
+  }
+
+  /** Block until a container exits; allowed to stay silent for the helper's own timeout plus a margin. */
+  wait(id: string, helperTimeoutMs: number): Promise<{ StatusCode: number }> {
+    return this.call("POST", `/containers/${id}/wait`, undefined, [200], helperTimeoutMs + WAIT_MARGIN_MS);
+  }
+
+  async logs(id: string, tail = 50, timestamps = false): Promise<string> {
+    const res = await this.raw(
+      "GET",
+      `/containers/${id}/logs?stdout=1&stderr=1&tail=${tail}${timestamps ? "&timestamps=1" : ""}`,
+    );
+    return demux(res.body);
+  }
+}
+
+/** Docker multiplexes stdout/stderr in 8-byte framed chunks when no TTY is attached. */
+export function demux(buf: Buffer): string {
+  const out: Buffer[] = [];
+  let i = 0;
+  while (i + 8 <= buf.length) {
+    const type = buf[i];
+    const len = buf.readUInt32BE(i + 4);
+    if (type !== undefined && type > 2) return buf.toString("utf8"); // not framed
+    out.push(buf.subarray(i + 8, i + 8 + len));
+    i += 8 + len;
+  }
+  return Buffer.concat(out).toString("utf8");
+}
+
+export interface TarEntry {
+  path: string;
+  content: string | Buffer;
+  mode?: number;
+  uid?: number;
+  gid?: number;
+}
+
+/** Minimal ustar writer: regular files only, parent directories implied by docker's extractor. */
+export function tar(entries: TarEntry[]): Buffer {
+  const blocks: Buffer[] = [];
+  for (const e of entries) {
+    const data = Buffer.isBuffer(e.content) ? e.content : Buffer.from(e.content, "utf8");
+    const h = Buffer.alloc(512);
+    if (Buffer.byteLength(e.path) > 100) throw new Error(`tar path too long: ${e.path}`);
+    h.write(e.path, 0, 100, "utf8");
+    h.write(`${(e.mode ?? 0o644).toString(8).padStart(7, "0")}\0`, 100);
+    h.write(`${(e.uid ?? 0).toString(8).padStart(7, "0")}\0`, 108);
+    h.write(`${(e.gid ?? 0).toString(8).padStart(7, "0")}\0`, 116);
+    h.write(`${data.length.toString(8).padStart(11, "0")}\0`, 124);
+    h.write(
+      `${Math.floor(Date.now() / 1000)
+        .toString(8)
+        .padStart(11, "0")}\0`,
+      136,
+    );
+    h.write("        ", 148); // checksum placeholder
+    h.write("0", 156); // regular file
+    h.write("ustar\0", 257);
+    h.write("00", 263);
+    let sum = 0;
+    for (const b of h) sum += b;
+    h.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148);
+    blocks.push(h, data, Buffer.alloc((512 - (data.length % 512)) % 512));
+  }
+  blocks.push(Buffer.alloc(1024));
+  return Buffer.concat(blocks);
+}
+
+/** Content of the first regular file in a tar archive. */
+export function untarFirst(buf: Buffer): Buffer | null {
+  let i = 0;
+  while (i + 512 <= buf.length) {
+    const h = buf.subarray(i, i + 512);
+    if (h.every((b) => b === 0)) return null;
+    const size = Number.parseInt(h.subarray(124, 136).toString("ascii").replace(/\0.*$/, "").trim() || "0", 8);
+    const type = String.fromCharCode(h[156] ?? 48);
+    if (type === "0" || type === "\0") return buf.subarray(i + 512, i + 512 + size);
+    i += 512 + Math.ceil(size / 512) * 512;
+  }
+  return null;
+}

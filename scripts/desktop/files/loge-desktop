@@ -1,0 +1,5 @@
+#!/bin/sh
+# Starts Loge Desktop with the Node it ships. Links to this file (/usr/bin/loge-desktop) lead back to the bundle.
+root=$(dirname "$(readlink -f "$0")")
+unset NODE_OPTIONS NODE_PATH
+NODE_ENV=production exec "$root/runtime/node" --disable-warning=ExperimentalWarning "$root/app/src/desktop/main.ts" "$@"

@@ -1,0 +1,52 @@
+// Jellyfin with the signed-in user's own token, as the browse routes and the suggestions ask it.
+import type { Context } from "hono";
+import { z } from "zod";
+import type { Feature } from "./contracts.ts";
+import { fail, type Query, UpstreamError, upstreamFail } from "./http.ts";
+import { type Dto, parseItems } from "./jellyfin-map.ts";
+import { endSession } from "./security.ts";
+import type { AppEnv, Services } from "./services.ts";
+import { authOf } from "./session.ts";
+
+const IMAGES = "Primary,Backdrop,Logo,Thumb";
+export const CARD_FIELDS = "Genres,ProviderIds,RecursiveItemCount";
+
+export const has = (c: Context<AppEnv>, f: Feature): boolean => c.get("settings").features.includes(f);
+
+/** Only the kinds whose feature is on (`films`, `series`), for lists that would mix them. */
+export const kinds = (c: Context<AppEnv>, wanted: ("Movie" | "Series" | "Episode")[]): string =>
+  wanted.filter((k) => (k === "Movie" ? has(c, "films") : has(c, "series"))).join(",");
+
+export type AsUser = ReturnType<typeof asUser>;
+
+export function asUser(s: Services, c: Context<AppEnv>) {
+  const session = c.get("session");
+  const auth = authOf(session, c.get("net").ip);
+  const get = (path: string, query: Query = {}, timeoutMs?: number) =>
+    s.jellyfin.call("GET", path, auth, {
+      query: { userId: session.userId, ...query },
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    });
+  return {
+    userId: session.userId,
+    get,
+    post: (path: string, body?: unknown, query: Query = {}) =>
+      s.jellyfin.call("POST", path, auth, { query: { userId: session.userId, ...query }, body, timeoutMs: 30_000 }),
+    del: (path: string, query: Query = {}) => s.jellyfin.call("DELETE", path, auth, { query }),
+    list: async (path: string, query: Query, timeoutMs?: number): Promise<Dto[]> =>
+      parseItems(await get(path, { EnableImageTypes: IMAGES, ImageTypeLimit: 1, ...query }, timeoutMs)),
+  };
+}
+
+/** 401 from Jellyfin ends the session; 404 is ours too; the rest maps to the upstream codes. */
+export function jellyfinFail(s: Services, c: Context<AppEnv>, err: unknown, what: string): Response {
+  if (err instanceof z.ZodError) {
+    s.logger.warn("jellyfin.invalid", { upstream: "jellyfin", detail: what });
+    return fail(c, "upstream-error", { upstream: "jellyfin", detail: "invalid" });
+  }
+  if (!(err instanceof UpstreamError)) throw err;
+  if (err.status === 401) return endSession(s, c);
+  s.logger.warn("jellyfin.failed", { upstream: "jellyfin", reason: err.kind, detail: `${what} ${err.status ?? ""}` });
+  if (err.status === 404 || err.status === 400) return fail(c, "not-found");
+  return upstreamFail(c, err);
+}

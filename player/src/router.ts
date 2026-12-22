@@ -1,0 +1,69 @@
+import type { QueryClient } from "@tanstack/react-query";
+import { createRouter } from "@tanstack/react-router";
+import { markSignedOut, meQueryKey } from "./features/auth/session.ts";
+import { clearPreviews } from "./features/item/preview.ts";
+import { setSessionLostHandler } from "./lib/api.ts";
+import { logClientError } from "./lib/client-log.ts";
+import { createQueryClient } from "./lib/query-client.ts";
+import { routeTree } from "./routeTree.gen.ts";
+
+function createAppRouter(queryClient: QueryClient) {
+  return createRouter({
+    routeTree,
+    context: { queryClient },
+    defaultPreload: "intent",
+    defaultPreloadDelay: 100,
+    // The guard's `me` lives in the query cache; the router itself never caches loader data.
+    defaultPreloadStaleTime: 0,
+    scrollRestoration: true,
+  });
+}
+
+export type AppRouter = ReturnType<typeof createAppRouter>;
+
+declare module "@tanstack/react-router" {
+  interface Register {
+    router: AppRouter;
+  }
+}
+
+/** Pages that work without a session; a 401 there is theirs to explain. */
+const OPEN_PATHS = /^\/(login|auth\/handoff)(\/|$)/;
+
+/** Query client and router, wired so that a lost session anywhere leads to the sign-in page and back. */
+export function createApp(): { queryClient: QueryClient; router: AppRouter } {
+  const queryClient = createQueryClient({
+    onServerError: (err) => logClientError("warn", `api ${err.status} ${err.code}`),
+  });
+  const router = createAppRouter(queryClient);
+  setSessionLostHandler(() => {
+    const location = router.state.location;
+    // The guard's own first probe redirects by itself; only an established session is "lost".
+    if (OPEN_PATHS.test(location.pathname) || queryClient.getQueryData(meQueryKey) === undefined) return;
+    markSignedOut();
+    clearPreviews();
+    // Leave the shell before clearing, or its `me` observer would refetch (and 401) once more.
+    void router
+      .navigate({ to: "/login", search: { redirect: location.href }, replace: true })
+      .then(() => queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "config" }));
+  });
+  focusMainOnNavigate(router);
+  return { queryClient, router };
+}
+
+/**
+ * After an in-app move to another page, focus goes to `<main>` (tabIndex -1), so a screen reader starts reading the
+ * new page and the next Tab doesn't walk the top bar again. Back and forward keep the browser's own restore.
+ */
+function focusMainOnNavigate(router: AppRouter): void {
+  let restoring = false;
+  router.history.subscribe(({ action }) => {
+    restoring = action.type === "BACK" || action.type === "FORWARD" || action.type === "GO";
+  });
+  router.subscribe("onResolved", ({ fromLocation, pathChanged }) => {
+    const restore = restoring;
+    restoring = false;
+    if (!fromLocation || !pathChanged || restore) return;
+    document.getElementById("main")?.focus({ preventScroll: true });
+  });
+}

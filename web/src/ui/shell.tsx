@@ -1,0 +1,127 @@
+// Page frame: a bar with the name and version, the main navigation (once set up) and the signed-in user.
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { type ReactNode, useEffect } from "react";
+import { apiToken, stateQuery } from "../lib/api.ts";
+import { authClient } from "../lib/auth.ts";
+import { desktop } from "../lib/edition.ts";
+import { useWatch } from "../lib/watch.ts";
+import { WATCH } from "../lib/window-bar.ts";
+
+/** The browser tab's title: the page, then the product. */
+export function useTitle(title: string) {
+  useEffect(() => {
+    document.title = `${title} · Loge`;
+  }, [title]);
+}
+
+/** Loge Desktop: between the player and these pages. The player has the same switch at the same place. */
+function Mode({ at }: { at: "watch" | "settings" }) {
+  const watch = useWatch();
+  return (
+    <nav className="mode" id="mode" aria-label="Loge">
+      <a
+        href={WATCH}
+        aria-current={at === "watch" || undefined}
+        onClick={(e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+          e.preventDefault();
+          watch();
+        }}
+      >
+        Watch
+      </a>
+      <Link to="/" aria-current={at === "settings" || undefined}>
+        Settings
+      </Link>
+    </nav>
+  );
+}
+
+export function Shell(p: { children: ReactNode; top?: ReactNode; nav?: ReactNode; at?: "watch" | "settings" }) {
+  const { data: s } = useQuery(stateQuery);
+  const qc = useQueryClient();
+  const nav = useNavigate();
+  const signOut = async () => {
+    await authClient.signOut();
+    apiToken.set(null);
+    qc.clear();
+    await nav({ to: "/login" });
+  };
+  return (
+    <>
+      <header data-window-bar>
+        <div className="side">
+          <span className="logo">
+            <span className="mark" />
+            Loge
+          </span>
+          {desktop ? (
+            s?.user && s.setupDone && <Mode at={p.at ?? "settings"} />
+          ) : (
+            <span className="version">{s?.version ?? ""}</span>
+          )}
+        </div>
+        {p.top}
+        <div className="side end">
+          {/* the desktop has one account, which the launcher signs in: nobody to name, and no way back in after "Sign out" */}
+          {desktop ? (
+            <span className="version">{s?.version ?? ""}</span>
+          ) : s?.user ? (
+            <>
+              <span className="avatar" title={s.user}>
+                {s.user.slice(0, 1)}
+              </span>
+              <span className="muted who">{s.user}</span>
+              <button type="button" className="ghost" onClick={signOut}>
+                Sign out
+              </button>
+            </>
+          ) : null}
+        </div>
+      </header>
+      <main>
+        {p.nav}
+        {p.children}
+      </main>
+    </>
+  );
+}
+
+/** The bar without anything that asks the server: for pages that show when it does not answer. */
+export function Bare(p: { children: ReactNode }) {
+  return (
+    <>
+      <header data-window-bar>
+        <span className="logo">
+          <span className="mark" />
+          Loge
+        </span>
+      </header>
+      <main>{p.children}</main>
+    </>
+  );
+}
+
+/** A page of its own around one card, under the brand mark: the way in (setup, sign-in) and dead ends. */
+export function Gate(p: { title: string; children: ReactNode; onSubmit?: (e: React.FormEvent) => void }) {
+  useTitle(p.title);
+  const inner = (
+    <>
+      <span className="mark" />
+      <h1>{p.title}</h1>
+      {p.children}
+    </>
+  );
+  return (
+    <div className="gate">
+      {p.onSubmit ? (
+        <form className="card" onSubmit={p.onSubmit}>
+          {inner}
+        </form>
+      ) : (
+        <section className="card">{inner}</section>
+      )}
+    </div>
+  );
+}

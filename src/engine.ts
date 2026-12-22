@@ -1,0 +1,211 @@
+// One reconcile run: storage, containers, health, wiring. Used by the CLI (`apply`) and the panel.
+import { join } from "node:path";
+import { adoptedHealth, type Endpoint, endpoints, endpointUrl, releaseAdopted, resolveAdopted } from "./adopt.ts";
+import { NETWORK, type Service, versions } from "./catalog.ts";
+import { type Config, isAdopted, RUNS_IN_UTC, timeZoneProblem } from "./config.ts";
+import { type Ctx, finishServicePassword, SERVICE_PASSWORD, Secrets, type StepResult, WARNING } from "./ctx.ts";
+import { Docker, oldDockerNote } from "./docker.ts";
+import { cleanupHelpers } from "./helpers.ts";
+import { http, until } from "./http.ts";
+import { acquireRunLock } from "./lock.ts";
+import { ownImageMissing, resolveOwnImage } from "./own-image.ts";
+import { preseed, services } from "./plugins/index.ts";
+import { releaseServe } from "./plugins/tailnet.ts";
+import { attachSelf, prepareStorage, reconcile, waitHealthy } from "./reconcile.ts";
+import { Store } from "./secrets.ts";
+import { wire } from "./wire/index.ts";
+
+export interface RunResult {
+  results: StepResult[];
+  failed: number;
+  changed: number;
+  seconds: number;
+}
+
+/** A context for talking to the running services without a full run (catalogs, final test). */
+export async function makeCtx(dataDir: string, config: Config, log: (m: string) => void): Promise<Ctx> {
+  const store = new Store(dataDir);
+  const secrets = new Secrets(store, config);
+  const docker = new Docker();
+  if (config.plugins.includes("player")) await resolveOwnImage(docker).catch(() => undefined);
+  const wanted = services(config, secrets);
+  const inContainer = await attachSelf({ docker }).catch(() => false);
+  const ids = new Map<string, string>();
+  for (const c of await docker.listContainers("loge.managed=true")) {
+    const s = c.Labels["loge.service"];
+    if (s) ids.set(s, c.Id);
+  }
+  // adopted services as the last run found them
+  const adopted = new Map(Object.entries(endpoints(store)).filter(([id]) => id in (config.adopt ?? {})));
+  for (const [id, e] of adopted) if (e) ids.set(id, e.container);
+  return {
+    config,
+    docker,
+    store,
+    secrets,
+    url: urlOf(wanted, adopted as Map<string, Endpoint>, () => inContainer),
+    container: (svc) => ids.get(svc),
+    log,
+  };
+}
+
+/** Base URL of a service for the controller: an adopted one as found, Loge's own by name or host port. */
+function urlOf(wanted: Service[], adopted: Map<string, Endpoint>, inContainer: () => boolean) {
+  return (svc: string) => {
+    const e = adopted.get(svc);
+    if (e) return endpointUrl(e, inContainer());
+    const s = wanted.find((w) => w.id === svc);
+    if (!s?.port) throw new Error(`${svc} has no HTTP port`);
+    return inContainer() ? `http://${svc}:${s.port}` : `http://127.0.0.1:${s.hostPort ?? s.port}`;
+  };
+}
+
+export async function run(
+  dataDir: string,
+  config: Config,
+  log: (m: string) => void,
+  skipWire = false,
+  opts: { beforeImageChange?: (svc: Service, id: string) => Promise<void>; owner?: string } = {},
+): Promise<RunResult> {
+  // other processes (CLI apply, a job, another panel) must not change the same containers meanwhile
+  const lock = acquireRunLock(dataDir, opts.owner ?? "apply", log);
+  try {
+    return await runLocked(dataDir, config, log, skipWire, opts);
+  } finally {
+    lock.release();
+  }
+}
+
+async function runLocked(
+  dataDir: string,
+  config: Config,
+  log: (m: string) => void,
+  skipWire: boolean,
+  opts: { beforeImageChange?: (svc: Service, id: string) => Promise<void> },
+): Promise<RunResult> {
+  const t0 = Date.now();
+  const store = new Store(dataDir);
+  const secrets = new Secrets(store, config);
+  const docker = new Docker();
+  await docker.ping();
+
+  // first of all: what is no longer adopted is let go of, before a container of Loge's own is planned with its key
+  const released = await releaseAdopted(docker, store, config);
+  // the same for Loge's Tailscale Serve entries once loge.yaml no longer has the tailscale section
+  released.push(...(await releaseServe(docker, store, config)));
+  // the player runs from Loge's own image, which planning needs to know
+  if (config.plugins.includes("player")) await resolveOwnImage(docker);
+  const wanted = services(config, secrets);
+  const ids = new Map<string, string>();
+  const adopted = new Map<string, Endpoint>();
+  let inContainer = false;
+  const ctx: Ctx = {
+    config,
+    docker,
+    store,
+    secrets,
+    url: urlOf(wanted, adopted, () => inContainer),
+    container: (svc) => ids.get(svc),
+    log,
+  };
+  log(`loge ${versions.loge}: plugins ${config.plugins.join(", ")}, mode ${config.mode}`);
+
+  const results: StepResult[] = [...released];
+  const noImage = config.plugins.includes("player") ? ownImageMissing() : undefined;
+  if (noImage) results.push({ service: "player", step: "container", status: "skipped", detail: noImage });
+  // not a failure and nothing Loge changes: a line the result shows (and the panel as a warning)
+  const old = oldDockerNote((await docker.info().catch(() => undefined))?.ServerVersion);
+  if (old) {
+    log(`warning: ${old}`);
+    results.push({ service: "docker", step: "version", status: "ok", detail: `${WARNING}${old}` });
+  }
+  const zone = timeZoneProblem(config.timezone);
+  if (zone) {
+    const detail = `${WARNING}timezone in loge.yaml: ${zone}. ${RUNS_IN_UTC}`;
+    log(detail);
+    results.push({ service: "loge", step: "timezone", status: "ok", detail });
+  }
+  const removed = await cleanupHelpers(docker, log);
+  if (removed)
+    results.push({
+      service: "loge",
+      step: "cleanup",
+      status: "done",
+      detail: `removed ${removed} leftover helper container${removed === 1 ? "" : "s"}`,
+    });
+  const storage = await prepareStorage(ctx);
+  results.push(storage);
+  // Without its storage no service is useful (and a NAS volume must never be created empty), so stop here.
+  if (storage.status !== "failed") {
+    // The user's own containers first: found, reached and their keys read before anything is created next to them.
+    let adoptedOk: Endpoint["service"][] = [];
+    if (Object.keys(config.adopt ?? {}).length) {
+      await docker.ensureNetwork(NETWORK, { "loge.managed": "true" });
+      inContainer = await attachSelf(ctx);
+      // Loge's own container of a service that is adopted now answers to the same name on the loge network: it stops
+      // before the user's one is asked for its key (reconcile would stop it a moment later; its data is kept)
+      for (const c of await docker.listContainers("loge.managed=true")) {
+        const svc = c.Labels["loge.service"];
+        if (!svc || !isAdopted(config, svc) || c.State !== "running") continue;
+        await docker.stop(c.Id);
+        results.push({ service: svc, step: "container", status: "done", detail: "stopped (you adopted your own)" });
+      }
+      const res = await resolveAdopted(ctx, inContainer);
+      for (const e of res.endpoints) {
+        adopted.set(e.service, e);
+        ids.set(e.service, e.container);
+      }
+      results.push(...res.results);
+      adoptedOk = res.endpoints.map((e) => e.service);
+    }
+    const rec = await reconcile(ctx, wanted, (svc, id) => preseed(ctx, svc, id), opts.beforeImageChange);
+    for (const [k, v] of rec.ids) ids.set(k, v);
+    results.push(...rec.results);
+    inContainer = await attachSelf(ctx);
+
+    log("waiting for services");
+    const health = await waitHealthy(ctx, wanted, ids);
+    results.push(...health);
+    // adopted ones answered with their key just now; a short wait covers one that is still starting after a recreate
+    const adoptedHealthResults = await Promise.all(
+      adoptedOk.map(async (id): Promise<StepResult> => {
+        const url = ctx.url(id) + adoptedHealth(id);
+        try {
+          await until(`${id} health`, async () => (await http(url, { timeoutMs: 5000 })).status < 400, 30_000);
+          return { service: id, step: "health", status: "ok" };
+        } catch (e) {
+          return { service: id, step: "health", status: "failed", detail: (e as Error).message };
+        }
+      }),
+    );
+    results.push(...adoptedHealthResults);
+
+    if (!skipWire) {
+      const healthy = new Set(
+        [...health, ...adoptedHealthResults].filter((h) => h.status === "ok").map((h) => h.service),
+      );
+      const present = new Set([...wanted.map((s) => s.id), ...adoptedOk]);
+      results.push(...(await wire(ctx, present, healthy)));
+    }
+  }
+  const failed = results.filter((r) => r.status === "failed").length;
+  // An install from 0.2.1 or older: once every step has passed, each service has its new login and the old password's
+  // copy can go. With a failed step it stays, so the next run can still get in where it has to.
+  if (!skipWire && !failed && storage.status !== "failed" && secrets.legacyPassword() !== undefined) {
+    const did = finishServicePassword(dataDir, store);
+    if (did)
+      results.push({
+        service: "loge",
+        step: "login for apps",
+        status: "done",
+        detail: `the services have their own login now (${config.admin.user}, password shown in the panel under Services); your Loge password is unchanged and no longer saved in plain text: ${did}`,
+      });
+  }
+  log(`login for apps: ${config.admin.user} / password in ${join(store.secretsDir, SERVICE_PASSWORD)}`);
+  return {
+    results,
+    failed,
+    changed: results.filter((r) => r.status === "done").length,
+    seconds: (Date.now() - t0) / 1000,
+  };
+}

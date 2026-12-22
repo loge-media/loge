@@ -1,0 +1,200 @@
+// One engine run at a time. Log lines and the final summary go to every subscriber (SSE) and stay for late ones.
+import { randomUUID } from "node:crypto";
+import type { StepResult } from "../ctx.ts";
+import type { Store } from "../secrets.ts";
+
+export interface Check {
+  name: string;
+  ok: boolean;
+  detail: string;
+  /** setup may be finished although this one failed, once the user says so */
+  optional?: true;
+}
+
+export interface RunSummary {
+  /** the id `start` gave the run; missing in command-line runs and in summaries saved by older versions */
+  id?: string;
+  kind: string;
+  at: string;
+  seconds: number;
+  failed: number;
+  changed: number;
+  results: StepResult[];
+  checks?: Check[];
+  /** who ran it; missing on runs recorded before 0.2.2, which were all panel runs */
+  source?: "panel" | "cli";
+  /** the panel's configuration revision the run started from (see `configRev`); missing for command-line runs */
+  rev?: number;
+}
+
+/** Set while a panel run goes; still there after a restart means that run was cut off. */
+const CURRENT = "panel.currentRun";
+const LAST = "panel.lastRun";
+/** The last Apply on its own: a final test after it must not make the wizard apply the same settings again. */
+const LAST_APPLY = "panel.lastApply";
+
+/** The Apply's own copy first: a restart between the two writes then leaves `LAST` behind, which recovery repairs. */
+function setLast(store: Store, s: RunSummary) {
+  if (s.kind === "apply") store.set(LAST_APPLY, s);
+  store.set(LAST, s);
+}
+
+/** At panel start: a run that a restart cut off becomes a failed last run, so no older green result stays on show. */
+export function recoverInterruptedRun(store: Store): boolean {
+  const cur = store.get<{ id?: string; kind: string; at: string; rev?: number }>(CURRENT);
+  if (!cur) return false;
+  // the run ended and its result is saved; only the marker was left behind
+  const last = store.get<RunSummary>(LAST);
+  if (cur.id && last?.id === cur.id) {
+    if (last.kind === "apply" && store.get<RunSummary>(LAST_APPLY)?.id !== cur.id) store.set(LAST_APPLY, last);
+    store.set(CURRENT, undefined);
+    return false;
+  }
+  const t = Date.parse(cur.at);
+  const when = Number.isNaN(t) ? cur.at : `${new Date(t).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  setLast(store, {
+    id: cur.id,
+    kind: cur.kind,
+    at: cur.at,
+    ...(cur.rev !== undefined ? { rev: cur.rev } : {}),
+    seconds: 0,
+    failed: 1,
+    changed: 0,
+    source: "panel",
+    results: [
+      {
+        service: "loge",
+        step: cur.kind,
+        status: "failed",
+        detail: `Loge was restarted while this run was going (started ${when}). Run ${cur.kind === "test" ? "Test" : "Apply"} again.`,
+      },
+    ],
+  } satisfies RunSummary);
+  store.set(CURRENT, undefined);
+  return true;
+}
+
+/** `loge apply` from the command line: its result becomes the last run the panel and `loge doctor` show. */
+export function recordCliRun(
+  store: Store,
+  r: Omit<RunSummary, "id" | "kind" | "at" | "source">,
+  at = new Date(),
+): void {
+  setLast(store, { ...r, kind: "apply", source: "cli", at: at.toISOString() } satisfies RunSummary);
+}
+
+type Event = { event: "log"; data: string } | { event: "done"; data: RunSummary | null };
+type Sub = (e: Event) => void;
+
+export class Runner {
+  private lines: string[] = [];
+  private subs = new Set<Sub>();
+  kind: string | undefined;
+  /** the run in progress */
+  id: string | undefined;
+  private readonly store: Store;
+  /** results state.json did not take (a full disk): shown from here until a newer one is saved */
+  private readonly unsaved = new Map<string, RunSummary>();
+  constructor(store: Store) {
+    this.store = store;
+  }
+
+  get running(): boolean {
+    return this.kind !== undefined;
+  }
+
+  last(): RunSummary | undefined {
+    return this.read(LAST);
+  }
+
+  /** The last Apply, also when a final test came after it. */
+  lastApply(): RunSummary | undefined {
+    return this.read(LAST_APPLY);
+  }
+
+  private read(key: string): RunSummary | undefined {
+    const kept = this.unsaved.get(key);
+    if (!kept) return this.store.get<RunSummary>(key);
+    try {
+      const saved = this.store.get<RunSummary>(key);
+      return saved && saved.at > kept.at ? saved : kept;
+    } catch {
+      return kept;
+    }
+  }
+
+  /** A state.json that cannot be written must not stop a run, nor keep its slot taken for good. */
+  private save(what: string, write: () => void): boolean {
+    try {
+      write();
+      return true;
+    } catch (e) {
+      console.error(`${what} not saved: ${(e as Error).message}`);
+      return false;
+    }
+  }
+
+  /** Start `job` unless a run is in progress; returns the run's id at once. `rev`: the configuration it applies. */
+  start(
+    kind: string,
+    job: (log: (m: string) => void) => Promise<Omit<RunSummary, "id" | "kind" | "at" | "source" | "rev">>,
+    rev?: number,
+  ): string {
+    if (this.running) throw new Error(`a ${this.kind} run is in progress`);
+    const id = randomUUID();
+    this.kind = kind;
+    this.id = id;
+    this.lines = [];
+    const t0 = Date.now();
+    const log = (m: string) => {
+      const line = `[${((Date.now() - t0) / 1000).toFixed(0).padStart(4)}s] ${m}`;
+      this.lines.push(line);
+      if (this.lines.length > 2000) this.lines.splice(0, 500);
+      for (const s of this.subs) s({ event: "log", data: line });
+    };
+    this.save("start of the run", () =>
+      this.store.set(CURRENT, { id, kind, at: new Date(t0).toISOString(), ...(rev !== undefined ? { rev } : {}) }),
+    );
+    log(`${kind} started`);
+    job(log)
+      .catch(
+        (e: unknown): Omit<RunSummary, "id" | "kind" | "at" | "source" | "rev"> => ({
+          seconds: (Date.now() - t0) / 1000,
+          failed: 1,
+          changed: 0,
+          results: [{ service: "loge", step: kind, status: "failed", detail: (e as Error).message }],
+        }),
+      )
+      .then((r) => {
+        const summary: RunSummary = {
+          ...r,
+          id,
+          kind,
+          source: "panel",
+          at: new Date().toISOString(),
+          ...(rev !== undefined ? { rev } : {}),
+        };
+        if (this.save("run summary", () => setLast(this.store, summary))) {
+          this.unsaved.delete(LAST);
+          if (kind === "apply") this.unsaved.delete(LAST_APPLY);
+          this.save("end of the run", () => this.store.set(CURRENT, undefined));
+        } else for (const key of kind === "apply" ? [LAST, LAST_APPLY] : [LAST]) this.unsaved.set(key, summary);
+        this.kind = undefined;
+        this.id = undefined;
+        for (const s of this.subs) s({ event: "done", data: summary });
+        this.subs.clear();
+      });
+    return id;
+  }
+
+  /** Replays the lines so far, then follows; `done` comes at once when nothing runs. */
+  subscribe(sub: Sub): () => void {
+    for (const l of this.lines) sub({ event: "log", data: l });
+    if (!this.running) {
+      sub({ event: "done", data: this.last() ?? null });
+      return () => {};
+    }
+    this.subs.add(sub);
+    return () => this.subs.delete(sub);
+  }
+}

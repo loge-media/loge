@@ -1,0 +1,400 @@
+// The household's profiles: their Jellyfin accounts and Seerr rights, what the panel sets at once, and who may use them
+// from where in the player. Invented names only.
+import { mkdtempSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { type Config, parseConfig } from "../src/config.ts";
+import { type Ctx, Secrets } from "../src/ctx.ts";
+import type { Docker } from "../src/docker.ts";
+import type { PlayerSettings } from "../src/player/contracts.ts";
+import { steps } from "../src/plugins/index.ts";
+import { Store } from "../src/secrets.ts";
+import * as hh from "../src/wire/household.ts";
+import { settingsFor } from "../src/wire/player.ts";
+import { harness, USERS } from "./fakes/jellyfin.ts";
+
+interface FakeUser {
+  Id: string;
+  Name: string;
+  password: string;
+  Policy: Record<string, unknown>;
+  Configuration: Record<string, unknown>;
+}
+
+const servers: { close(): void }[] = [];
+afterEach(() => {
+  for (const s of servers.splice(0)) s.close();
+});
+
+/** Jellyfin's and Seerr's user endpoints as probed on Jellyfin 12.2 and Seerr 3.5. */
+async function media() {
+  const users: FakeUser[] = [
+    { Id: "0".repeat(32), Name: "admin", password: "x", Policy: { IsAdministrator: true }, Configuration: {} },
+  ];
+  const seerr = [{ id: 1, permissions: 2, jellyfinUserId: "0".repeat(32) }];
+  const writes: string[] = [];
+  const fail = new Set<string>();
+  const server = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (d) => {
+      raw += d;
+    });
+    req.on("end", () => {
+      const url = new URL(req.url ?? "/", "http://x");
+      const body = raw ? JSON.parse(raw) : {};
+      const send = (code: number, v?: unknown) => {
+        res.writeHead(code, { "Content-Type": "application/json" });
+        res.end(v === undefined ? "" : JSON.stringify(v));
+      };
+      const path = url.pathname;
+      const u = users.find((x) => x.Id === (url.searchParams.get("userId") ?? path.split("/")[2]));
+      if (req.method === "POST") {
+        writes.push(path);
+        for (const f of fail) if (path.includes(f)) return send(500, { message: "no" });
+      }
+      if (path === "/System/Info") return send(200, {});
+      if (path === "/Users" && req.method === "GET") return send(200, users);
+      if (path === "/Users/New") {
+        const n = {
+          Id: String(users.length).padStart(32, "a"),
+          Name: body.Name,
+          password: body.Password ?? "",
+          Policy: { IsAdministrator: false, IsDisabled: false, EnableRemoteAccess: true, MaxParentalRating: null },
+          Configuration: { SubtitleMode: "Default", PlayDefaultAudioTrack: true },
+        };
+        users.push(n);
+        if (fail.has("answer to /Users/New")) return res.destroy();
+        return send(200, n);
+      }
+      if (path === "/Users/Password" && u) {
+        u.password = body.ResetPassword ? "" : body.NewPw;
+        return send(204);
+      }
+      if (path === "/Users/Configuration" && u) {
+        u.Configuration = body;
+        return send(204);
+      }
+      if (path === "/Users" && u) {
+        u.Name = body.Name;
+        return send(204);
+      }
+      if (path.endsWith("/Policy") && u) {
+        u.Policy = body;
+        return send(204);
+      }
+      if (path === "/QuickConnect/Authorize")
+        return url.searchParams.get("code") === "123456" ? send(200, true) : send(404, "Unknown code");
+      if (path === "/api/v1/user") return send(200, { results: seerr });
+      if (path === "/api/v1/user/import-from-jellyfin") {
+        for (const id of body.jellyfinUserIds)
+          seerr.push({ id: seerr.length + 1, permissions: 32, jellyfinUserId: id });
+        return send(201, []);
+      }
+      const m = /^\/api\/v1\/user\/(\d+)\/settings\/permissions$/.exec(path);
+      const s = seerr.find((x) => x.id === Number(m?.[1]));
+      if (s) {
+        s.permissions = body.permissions;
+        return send(200, body);
+      }
+      send(404, {});
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  servers.push(server);
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const store = new Store(mkdtempSync(join(tmpdir(), "loge-household-")));
+  const ctx = (config: Config): Ctx => {
+    const secrets = new Secrets(store, config);
+    for (const k of ["jellyfin", "seerr"]) secrets.set(`${k}.apikey`, `${k}key`);
+    return { config, store, secrets, docker: {} as Docker, url: () => url, container: () => undefined, log: () => {} };
+  };
+  const named = (n: string) => users.find((x) => x.Name === n) as FakeUser;
+  return { users, seerr, writes, fail, store, ctx, named };
+}
+
+const conf = (profiles: unknown, more: Record<string, unknown> = {}) =>
+  parseConfig({ version: 1, storage: { media: "/srv/media", downloads: "/srv/media/dl" }, profiles, ...more });
+const mia = { id: "miamiamia", name: "Mia" };
+const tom = { id: "tomtomtom", name: "Tom", newTitles: "auto" };
+
+describe("the config", () => {
+  it("wants a name of its own for everyone", () => {
+    expect(conf([mia]).profiles).toEqual([{ ...mia, newTitles: "ask" }]);
+    expect(() => conf([mia, { id: "miamiami2", name: "mia" }])).toThrow(/there twice/);
+    // what Jellyfin takes for a user name, no more and no less (tried on 12.2)
+    expect(conf([{ id: "nameokaay", name: "ไทยที่ Zoë" }]).profiles).toHaveLength(1);
+    expect(() => conf([{ id: "nameokaay", name: "Mia²" }])).toThrow(/letters/);
+    expect(() => conf([{ id: "adminadmin", name: "Admin" }])).toThrow(/admin's name/);
+    expect(() => conf([mia, { ...tom, id: mia.id }])).toThrow(/two profiles/);
+    expect(() => conf([{ id: "miamiamia", name: "Mia<b>" }])).toThrow(/letters/);
+  });
+
+  it("has the steps only once there are profiles", () => {
+    const ids = (c: Config) => steps(c).map((s) => s.id);
+    expect(ids(conf(undefined))).not.toContain("householdProfiles");
+    expect(ids(conf([]))).toContain("householdProfiles"); // the last one was removed: its account goes off
+    expect(ids(conf([mia], { plugins: ["core", "downloads", "requests"], mode: "download" }))).toContain(
+      "householdRequests",
+    );
+  });
+});
+
+describe("Jellyfin accounts", () => {
+  it("are made once, open at home only, and a second Apply changes nothing", async () => {
+    const m = await media();
+    const ctx = m.ctx(conf([mia, tom]));
+    expect(await hh.profiles(ctx)).toMatchObject({ status: "done", detail: "Mia added, Tom added" });
+    expect(m.named("Mia")).toMatchObject({
+      password: "",
+      Policy: { IsAdministrator: false, EnableRemoteAccess: false, LoginAttemptsBeforeLockout: 10 },
+      // the rest of the settings went back as they were
+      Configuration: { SubtitleMode: "OnlyForced", PlayDefaultAudioTrack: true },
+    });
+    m.writes.length = 0;
+    expect(await hh.profiles(ctx)).toMatchObject({ status: "ok", detail: "Mia, Tom" });
+    expect(m.writes).toEqual([]);
+  });
+
+  it("a failure halfway never leaves an account without a password open, and the next Apply goes on with it", async () => {
+    const m = await media();
+    const ctx = m.ctx(conf([mia]));
+    m.fail.add("/Policy");
+    await expect(hh.profiles(ctx)).rejects.toThrow();
+    expect(m.named("Mia").password.length).toBeGreaterThan(20);
+    m.fail.clear();
+    await hh.profiles(ctx);
+    expect(m.users).toHaveLength(2);
+    expect(m.named("Mia")).toMatchObject({ password: "", Policy: { EnableRemoteAccess: false } });
+  });
+
+  it("never touch a user Loge did not make", async () => {
+    const m = await media();
+    m.users.push({ Id: "f".repeat(32), Name: "mia", password: "own", Policy: {}, Configuration: {} });
+    await expect(hh.profiles(m.ctx(conf([mia])))).rejects.toThrow(/already has a user mia/);
+    expect(m.writes).toEqual([]);
+  });
+
+  it("follow a new name; a removed profile is switched off and comes back with its account", async () => {
+    const m = await media();
+    await hh.profiles(m.ctx(conf([mia, tom])));
+    const id = m.named("Mia").Id;
+    expect(await hh.profiles(m.ctx(conf([{ ...mia, name: "Mia R." }, tom])))).toMatchObject({ status: "done" });
+    expect(m.named("Mia R.").Id).toBe(id);
+    expect(await hh.profiles(m.ctx(conf([tom])))).toMatchObject({ detail: "Mia R. switched off" });
+    expect(m.named("Mia R.").Policy.IsDisabled).toBe(true);
+    expect(await hh.profiles(m.ctx(conf([tom])))).toMatchObject({ status: "ok" });
+    // added again in the panel: a new profile id, the same name
+    expect(await hh.profiles(m.ctx(conf([tom, { id: "newnewnew", name: "Mia R." }])))).toMatchObject({
+      detail: "Mia R. is back",
+    });
+    expect(m.named("Mia R.")).toMatchObject({ Id: id, Policy: { IsDisabled: false } });
+    expect(await hh.profiles(m.ctx(conf([tom, { id: "newnewnew", name: "Mia R." }])))).toMatchObject({ status: "ok" });
+    // and with the old id, by hand in loge.yaml
+    await hh.profiles(m.ctx(conf([{ id: "newnewnew", name: "Mia R." }])));
+    await hh.profiles(m.ctx(conf([tom])));
+    expect(m.named("Tom").Policy.IsDisabled).toBe(false);
+  });
+
+  it("is found again when Jellyfin made it and the answer got lost", async () => {
+    const m = await media();
+    const ctx = m.ctx(conf([mia]));
+    m.fail.add("answer to /Users/New");
+    await expect(hh.profiles(ctx)).rejects.toThrow();
+    expect(await hh.status(ctx)).toEqual([{ id: mia.id, state: "new", lock: null }]);
+    m.fail.clear();
+    expect(await hh.profiles(ctx)).toMatchObject({ status: "done", detail: "Mia added" });
+    expect(m.users).toHaveLength(2);
+    expect(await hh.profiles(ctx)).toMatchObject({ status: "ok" });
+  });
+
+  it("let two people swap names, and one take the name of someone who left", async () => {
+    const m = await media();
+    await hh.profiles(m.ctx(conf([mia, tom])));
+    const [a, b] = [m.named("Mia").Id, m.named("Tom").Id];
+    const swapped = m.ctx(
+      conf([
+        { ...mia, name: "Tom" },
+        { ...tom, name: "Mia" },
+      ]),
+    );
+    await hh.profiles(swapped);
+    expect([m.named("Tom").Id, m.named("Mia").Id]).toEqual([a, b]);
+    expect(await hh.profiles(swapped)).toMatchObject({ status: "ok" });
+    // the first (called Tom now) leaves, the second takes the name
+    await hh.profiles(m.ctx(conf([{ ...tom, name: "Tom" }])));
+    expect(m.named("Tom")).toMatchObject({ Id: b, Policy: { IsDisabled: false } });
+    expect(m.users.find((u) => u.Id === a)?.Policy.IsDisabled).toBe(true);
+  });
+
+  it("comes back even when the first try to switch it on fails", async () => {
+    const m = await media();
+    await hh.profiles(m.ctx(conf([mia])));
+    await hh.profiles(m.ctx(conf([])));
+    const again = m.ctx(conf([{ id: "newnewnew", name: "Mia" }]));
+    m.fail.add("/Policy");
+    await expect(hh.profiles(again)).rejects.toThrow();
+    expect(await hh.status(again)).toEqual([{ id: "newnewnew", state: "new", lock: null }]);
+    m.fail.clear();
+    expect(await hh.profiles(again)).toMatchObject({ detail: "Mia is back" });
+    expect(m.named("Mia").Policy.IsDisabled).toBe(false);
+  });
+
+  it("a lock of Jellyfin's own stays with Apply and goes with a new PIN", async () => {
+    const m = await media();
+    const ctx = m.ctx(conf([mia]));
+    await hh.profiles(ctx);
+    m.named("Mia").Policy.IsDisabled = true;
+    expect(await hh.profiles(ctx)).toMatchObject({ status: "ok" });
+    expect(await hh.status(ctx)).toEqual([{ id: mia.id, state: "locked", lock: "open" }]);
+    await hh.setPassword(ctx, mia.id, "4711");
+    expect(await hh.status(ctx)).toEqual([{ id: mia.id, state: "ready", lock: "pin" }]);
+  });
+
+  it("a PIN is for home, a password also for away, and neither is written down", async () => {
+    const m = await media();
+    const ctx = m.ctx(conf([mia]));
+    await hh.profiles(ctx);
+    await expect(hh.setPassword(ctx, mia.id, "123")).rejects.toThrow(/at least 4/);
+    await hh.setPassword(ctx, mia.id, "4711");
+    expect(m.named("Mia")).toMatchObject({ password: "4711", Policy: { EnableRemoteAccess: false } });
+    await hh.setPassword(ctx, mia.id, "long enough");
+    // no lockout there: anyone outside who knows the name could use it to lock Mia out
+    expect(m.named("Mia")).toMatchObject({
+      password: "long enough",
+      Policy: { EnableRemoteAccess: true, LoginAttemptsBeforeLockout: -1, InvalidLoginAttemptCount: 0 },
+    });
+    // back to none: first the way in from outside goes, so a failure in between is no open account
+    m.fail.add("/Users/Password");
+    await expect(hh.setPassword(ctx, mia.id, "")).rejects.toThrow();
+    expect(m.named("Mia")).toMatchObject({ password: "long enough", Policy: { EnableRemoteAccess: false } });
+    m.fail.clear();
+    await hh.setPassword(ctx, mia.id, "");
+    expect(m.named("Mia").password).toBe("");
+    expect(JSON.stringify(m.store.get(hh.ACCOUNTS_KEY))).not.toContain("long enough");
+  });
+
+  it("where nobody can tell who is at home, everyone needs a password", async () => {
+    const m = await media();
+    const lan = m.ctx(conf([mia]));
+    await hh.profiles(lan);
+    const proxy = m.ctx(conf([mia, tom], { access: { mode: "proxy" } }));
+    const r = await hh.profiles(proxy);
+    expect(r).toMatchObject({ status: "done", detail: expect.stringMatching(/Mia needs a password now, Tom added/) });
+    expect(m.named("Mia").password.length).toBeGreaterThan(20);
+    expect(m.named("Tom").password.length).toBeGreaterThan(20);
+    await expect(hh.setPassword(proxy, mia.id, "4711")).rejects.toThrow(/at least 8/);
+    await expect(hh.setPassword(proxy, mia.id, "")).rejects.toThrow(/at least 8/);
+    expect(settingsFor(proxy).profiles).toEqual([]);
+    await hh.setPassword(proxy, mia.id, "long enough");
+    expect(settingsFor(proxy).profiles.map((p) => p.lock)).toEqual(["password"]);
+    expect(await hh.profiles(proxy)).toMatchObject({ status: "ok", detail: expect.stringContaining("Tom") });
+    // saved back to home and not applied yet: the old proxy still stands there, so no PIN and no tiles for home
+    const back = m.ctx(conf([mia, tom]));
+    await expect(hh.setPassword(back, mia.id, "4711")).rejects.toThrow(/at least 8/);
+    expect(settingsFor(back).awayAddresses).toEqual(["0.0.0.0/0"]);
+    await hh.profiles(back);
+    await hh.setPassword(back, mia.id, "4711");
+    expect(settingsFor(back).awayAddresses).toEqual([]);
+  });
+
+  it("sign a TV in by its code", async () => {
+    const m = await media();
+    const ctx = m.ctx(conf([mia]));
+    await expect(hh.connectTv(ctx, mia.id, "123456")).rejects.toThrow(/Apply first/);
+    await hh.profiles(ctx);
+    await hh.connectTv(ctx, mia.id, "123456");
+    await expect(hh.connectTv(ctx, mia.id, "999999")).rejects.toThrow(/does not know this code/);
+  });
+});
+
+describe("what a profile may add", () => {
+  it("becomes its rights in Seerr; rights an admin gave there stay", async () => {
+    const m = await media();
+    const three = [mia, tom, { id: "annannann", name: "Ann", newTitles: "none" }];
+    const ctx = m.ctx(conf(three));
+    await hh.profiles(ctx);
+    expect(await hh.requesters(ctx)).toMatchObject({ status: "done" });
+    expect(m.seerr.map((s) => s.permissions)).toEqual([2, 32, 160, 0]);
+    m.writes.length = 0;
+    expect(await hh.requesters(ctx)).toMatchObject({ status: "ok" });
+    expect(m.writes).toEqual([]);
+    const s = m.seerr[1];
+    if (s) s.permissions = 32 | 1024;
+    await hh.requesters(m.ctx(conf([{ ...mia, newTitles: "auto" }, tom])));
+    expect(m.seerr[1]?.permissions).toBe(160 | 1024);
+  });
+
+  it("decides whose favourites are downloaded", async () => {
+    const m = await media();
+    const ctx = m.ctx(conf([mia, tom]));
+    await hh.profiles(ctx);
+    expect([...hh.notKept(ctx)]).toEqual([m.named("Mia").Id]);
+    // one that was removed no longer adds anything either
+    expect(hh.notKept(m.ctx(conf([mia]))).has(m.named("Tom").Id)).toBe(true);
+  });
+});
+
+describe("in the player", () => {
+  const profile = (over: Partial<PlayerSettings["profiles"][number]> = {}) => ({
+    userId: USERS.ada.id,
+    name: "ada",
+    lock: "pin" as const,
+    requests: true,
+    keep: true,
+    ...over,
+  });
+  const HOME = { peer: "192.168.1.20" };
+  const tiles = async (h: ReturnType<typeof harness>, headers = {}, o: { peer?: string } = HOME) =>
+    ((await (await h.request("/api/profiles", { headers }, o)).json()) as { profiles: unknown[] }).profiles;
+
+  it("shows the tiles at home only", async () => {
+    const h = harness({ profiles: [profile()], awayAddresses: ["192.168.1.7"], trustedProxies: ["172.18.0.9"] });
+    expect(await tiles(h)).toEqual([{ name: "ada", ask: true }]);
+    expect(await tiles(h, {}, { peer: "203.0.113.5" })).toEqual([]);
+    expect(await tiles(h, {}, { peer: "100.101.1.1" })).toEqual([]);
+    expect(await tiles(h, {}, { peer: "192.168.1.7" })).toEqual([]);
+    // through Loge's proxy the visitor's address counts, not the proxy's
+    const proxy = { peer: "172.18.0.9" };
+    expect(await tiles(h, { "X-Forwarded-For": "192.168.1.20" }, proxy)).toHaveLength(1);
+    expect(await tiles(h, { "X-Forwarded-For": "203.0.113.5" }, proxy)).toEqual([]);
+    expect(await tiles(h, {}, proxy)).toHaveLength(1);
+    // a proxy or tunnel nobody named speaks for someone unknown
+    expect(await tiles(h, { "X-Forwarded-For": "192.168.1.20" })).toEqual([]);
+    for (const name of ["Cf-Connecting-Ip", "X-Real-Ip", "Forwarded"])
+      expect(await tiles(h, { "X-Forwarded-For": "192.168.1.20", [name]: "203.0.113.5" }, proxy), name).toEqual([]);
+  });
+
+  it("takes a PIN at home only, and a real password from anywhere", async () => {
+    const h = harness({ profiles: [profile()] });
+    const body = { username: "Ada", password: USERS.ada.password };
+    const away = { peer: "203.0.113.5" };
+    expect((await h.post("/api/auth/login", body, "", {}, HOME)).status).toBe(200);
+    const calls = h.jf.calls.length;
+    const refused = await h.post("/api/auth/login", body, "", {}, away);
+    expect(refused.status).toBe(401);
+    expect(h.jf.calls).toHaveLength(calls); // Jellyfin was not even asked
+    const strong = harness({ profiles: [profile({ lock: "password" })] });
+    expect((await strong.post("/api/auth/login", body, "", {}, away)).status).toBe(200);
+  });
+
+  it("says what the profile may do, and holds to it", async () => {
+    const h = harness({ profiles: [profile({ requests: false, keep: false })] });
+    const cookie = await h.login("ada", HOME);
+    expect(await (await h.request("/api/auth/me", { headers: { Cookie: cookie } }, HOME)).json()).toMatchObject({
+      requests: false,
+      keep: false,
+      profiles: true,
+    });
+    const r = await h.post("/api/requests", { mediaType: "movie", tmdbId: 1001 }, cookie, {}, HOME);
+    expect(r.status).toBe(422);
+    expect(h.seerr.calls).toEqual([]);
+    // an account that is no profile keeps everything
+    const ben = await h.login("ben", HOME);
+    expect(await (await h.request("/api/auth/me", { headers: { Cookie: ben } }, HOME)).json()).toMatchObject({
+      requests: true,
+      keep: true,
+    });
+  });
+});

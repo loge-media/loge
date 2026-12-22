@@ -1,0 +1,22 @@
+# Example desired state for the Loge controller (B0). Copy to /opt/loge/loge.yaml on the host and run:
+#   docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v /opt/loge:/data ghcr.io/loge-media/loge
+version: 1
+storage:
+  media: /srv/media                 # host path; Movies/ and TV/ below it are created
+  downloads: /srv/media/downloads   # same filesystem as media → hardlinks work
+  uid: 1000
+  gid: 1000
+mode: hybrid                        # download | streaming | hybrid
+plugins: [core, requests, downloads, streaming]
+timezone: Europe/Zurich             # IANA name; with an unknown one the services run in UTC
+locale: { language: en, country: CH }
+presets:
+  language: { require: [en, de, unknown], prefer: [original, en] }
+  quality: balanced-1080p           # 4k | balanced-1080p | compatible
+sources:                            # bring your own; nothing is pre-filled
+  debrid: { provider: torbox, keyFile: /data/secrets/debrid.key }
+  indexers: []                      # Prowlarr definition names, e.g. picked from /api/v1/indexer/schema
+  streamAddons: []                  # AIOStreams preset types (or {type, options})
+# The name of the login Loge gives the services (Jellyfin, the download client, ...). Its password is generated into
+# /data/secrets/services.pass on the first apply and shown in the panel.
+admin: { user: admin }

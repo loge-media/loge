@@ -1,0 +1,554 @@
+// A fake Jellyfin for the player's tests: the endpoints the player calls, with invented users, titles and ids. Some
+// answers carry what must never reach a browser (a `Path` with a debrid-style link, `ApiKey=` in HLS addresses and
+// playlists), so the tests can check it is gone. Every request is recorded.
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Hono } from "hono";
+import type { PlayerSettings } from "../../src/player/contracts.ts";
+import { createPlayer } from "../../src/player/server.ts";
+import { fakeCatalogue } from "./catalogue.ts";
+import { fakeSeerr } from "./seerr.ts";
+
+export const hex = (n: number): string => n.toString(16).padStart(32, "0");
+
+export const USERS = {
+  ada: { id: "a".repeat(32), name: "ada", password: "ada-password", admin: false },
+  ben: { id: "b".repeat(32), name: "ben", password: "ben-password", admin: true },
+} as const;
+
+export const IDS = {
+  film: hex(0x101),
+  streamFilm: hex(0x102),
+  deadFilm: hex(0x103),
+  series: hex(0x201),
+  seriesGelato: hex(0x202),
+  season: hex(0x211),
+  episode: hex(0x221),
+  source: hex(0x301),
+  streamSource: hex(0x302),
+  person: hex(0x401),
+} as const;
+
+/** What a debrid link in a stream's path looks like; it must never appear in an answer. */
+export const SECRET_PATH = "https://debrid.example/resolve/SECRETDEBRIDKEY/abc/film.mkv";
+export const LOCAL_PATH = "/srv/media/films/Invented Film (2001)/Invented Film.mkv";
+
+export interface Call {
+  method: string;
+  path: string;
+  query: URLSearchParams;
+  headers: Headers;
+  body: string;
+}
+
+const tokenOf = (h: Headers): string | null => /Token="([^"]+)"/.exec(h.get("authorization") ?? "")?.[1] ?? null;
+
+function film(id: string, name: string, extra: Record<string, unknown> = {}) {
+  return {
+    Id: id,
+    Name: name,
+    Type: "Movie",
+    ServerId: "f".repeat(32),
+    Path: LOCAL_PATH,
+    ProductionYear: 2001,
+    Overview: "An invented film for tests.",
+    Genres: ["Drama"],
+    RunTimeTicks: 6_000_000_000 * 9,
+    CommunityRating: 7.25,
+    OfficialRating: "PG",
+    LocationType: "FileSystem",
+    ImageTags: { Primary: "tagprimary1" },
+    BackdropImageTags: ["tagbackdrop1"],
+    ProviderIds: { Tmdb: "1234" },
+    UserData: { PlayedPercentage: 25, PlaybackPositionTicks: 100, Played: false, IsFavorite: false },
+    ...extra,
+  };
+}
+
+const localSource = {
+  Id: IDS.source,
+  Name: "Invented Film 1080p",
+  Path: LOCAL_PATH,
+  Protocol: "File",
+  Container: "mkv",
+  Size: 4_200_000_000,
+  Bitrate: 8_000_000,
+  RunTimeTicks: 54_000_000_000,
+  SupportsDirectPlay: true,
+  SupportsDirectStream: true,
+  DefaultAudioStreamIndex: 1,
+  MediaStreams: [
+    { Type: "Video", Index: 0, Codec: "h264", Width: 1920, Height: 800, VideoRangeType: "SDR", RealFrameRate: 24 },
+    { Type: "Audio", Index: 1, Codec: "eac3", Language: "ger", Channels: 6, IsDefault: true, Title: "Main" },
+    { Type: "Audio", Index: 2, Codec: "aac", Language: "eng", Channels: 2 },
+    { Type: "Subtitle", Index: 3, Codec: "subrip", Language: "eng", IsTextSubtitleStream: true },
+    { Type: "Subtitle", Index: 4, Codec: "PGSSUB", Language: "fre", IsTextSubtitleStream: false, IsForced: true },
+  ],
+};
+
+const streamSource = {
+  Id: IDS.streamSource,
+  Name: "⚡ 2160p WEB-DL DV HDR10 🇬🇧 🇩🇪 18.4 GB",
+  Path: SECRET_PATH,
+  Protocol: "Http",
+  IsRemote: true,
+  Container: "mkv",
+  MediaStreams: [],
+};
+
+/** Jellyfin writes the user's own token into HLS addresses and playlists (spike 3b). */
+const transcodingUrl = (id: string, token: string) =>
+  `/videos/${id}/master.m3u8?DeviceId=dev&MediaSourceId=${IDS.streamSource}&VideoCodec=h264&VideoBitrate=6000000&AudioBitrate=192000&TranscodeReasons=VideoCodecNotSupported&ApiKey=${token}`;
+
+export function fakeJellyfin() {
+  const calls: Call[] = [];
+  const tokens = new Map<string, string>(); // token → user id
+  let nextToken = 1;
+  let down = false;
+  const state = {
+    favorite: new Set<string>(),
+    playbackBodies: [] as unknown[],
+    hidden: new Set<string>(),
+    /** what a user watched: `name` → item ids, last first; films among `begun` only have a resume point */
+    watched: new Map<string, string[]>(),
+    begun: new Set<string>(),
+    policy: {} as Record<string, unknown>,
+    /** titles outside the library, found by their name or their director as with the streaming plugin */
+    catalogue: [] as Record<string, unknown>[],
+    empty: false,
+    /** what PlaybackInfo waits for before it answers */
+    hang: null as Promise<void> | null,
+  };
+
+  const app = new Hono();
+  app.use("*", async (c, next) => {
+    const url = new URL(c.req.url);
+    const body = c.req.method === "GET" || c.req.method === "HEAD" ? "" : await c.req.raw.clone().text();
+    calls.push({ method: c.req.method, path: url.pathname, query: url.searchParams, headers: c.req.raw.headers, body });
+    if (down) return c.text("down", 503);
+    await next();
+  });
+
+  const user = (c: { req: { raw: Request } }) => {
+    const token = tokenOf(c.req.raw.headers);
+    const id = token ? tokens.get(token) : undefined;
+    return Object.values(USERS).find((u) => u.id === id) ?? null;
+  };
+  const userDto = (u: (typeof USERS)[keyof typeof USERS]) => ({
+    Id: u.id,
+    Name: u.name,
+    ServerId: "f".repeat(32),
+    Policy: { IsAdministrator: u.admin, IsDisabled: false, AuthenticationProviderId: "x", ...state.policy },
+  });
+
+  app.post("/Users/AuthenticateByName", async (c) => {
+    const b = (await c.req.json()) as { Username: string; Pw: string };
+    const u = Object.values(USERS).find((x) => x.name === b.Username.toLowerCase());
+    if (!u || u.password !== b.Pw) return c.text("Error processing request.", 401);
+    const token = `jftoken${String(nextToken++).padStart(26, "0")}`;
+    tokens.set(token, u.id);
+    return c.json({ User: userDto(u), AccessToken: token, ServerId: "f".repeat(32), SessionInfo: { Id: "x" } });
+  });
+
+  app.get("/Users/Me", (c) => {
+    const u = user(c);
+    return u ? c.json(userDto(u)) : c.body(null, 401);
+  });
+
+  app.post("/Sessions/Logout", (c) => {
+    const token = tokenOf(c.req.raw.headers);
+    if (token) tokens.delete(token);
+    return c.body(null, 204);
+  });
+
+  app.get("/System/Info/Public", (c) => c.json({ Version: "12.2.0", ServerName: "test", Id: "f".repeat(32) }));
+  app.get("/System/Info", (c) => c.json({ Version: "12.2.0", OperatingSystem: "SECRET-SYSTEM-INFO" }));
+
+  // Everything below needs a signed-in user, as in Jellyfin (except the media paths further down).
+  const authed = new Hono();
+  authed.use("*", async (c, next) => {
+    if (!user(c)) return c.body(null, 401);
+    await next();
+  });
+
+  const items = {
+    [IDS.film]: film(IDS.film, "Invented Film", { MediaSources: [localSource], People: people() }),
+    [IDS.streamFilm]: film(IDS.streamFilm, "Streamed Film", {
+      LocationType: "Remote",
+      Path: SECRET_PATH,
+      MediaSources: [streamSource],
+      ProviderIds: { Tmdb: "5678" },
+    }),
+    [IDS.deadFilm]: film(IDS.deadFilm, "Dead Stream", { LocationType: "Remote", MediaSources: [] }),
+    [IDS.series]: {
+      Id: IDS.series,
+      Name: "Invented Series",
+      Type: "Series",
+      LocationType: "FileSystem",
+      Path: "/srv/media/series/Invented Series",
+      ProviderIds: { Tmdb: "999", Tvdb: "777" },
+      RecursiveItemCount: 10,
+      ImageTags: { Primary: "tagseries1" },
+    },
+    [IDS.seriesGelato]: {
+      Id: IDS.seriesGelato,
+      Name: "Invented Series",
+      Type: "Series",
+      LocationType: "Remote",
+      Path: SECRET_PATH,
+      ProviderIds: { Tmdb: "999" },
+      RecursiveItemCount: 3,
+    },
+  } as Record<string, Record<string, unknown>>;
+
+  function people() {
+    return [
+      { Id: IDS.person, Name: "Invented Actor", Role: "Hero", Type: "Actor", PrimaryImageTag: "tagperson1" },
+      { Id: hex(0x402), Name: "Invented Director", Type: "Director" },
+      { Id: hex(0x403), Name: "Invented Producer", Type: "Producer" },
+    ];
+  }
+
+  const episode = {
+    Id: IDS.episode,
+    Name: "Pilot",
+    Type: "Episode",
+    SeriesId: IDS.series,
+    SeriesName: "Invented Series",
+    SeriesPrimaryImageTag: "tagseries1",
+    IndexNumber: 1,
+    ParentIndexNumber: 1,
+    Path: "/srv/media/series/Invented Series/S01E01.mkv",
+    ImageTags: { Primary: "tagepisode1" },
+    UserData: { LastPlayedDate: "2026-12-01T00:00:00Z" },
+  };
+
+  const list = (xs: unknown[]) => ({ Items: xs, TotalRecordCount: xs.length, StartIndex: 0 });
+
+  authed.get("/UserItems/Resume", (c) => c.json(list(state.empty ? [] : [items[IDS.film]])));
+  authed.get("/Shows/NextUp", (c) => c.json(list(state.empty ? [] : [episode])));
+  authed.get("/Items/Latest", (c) => c.json(state.empty ? [] : [items[IDS.film], items[IDS.streamFilm]]));
+  authed.get("/Items", (c) => {
+    const q = new URL(c.req.url).searchParams;
+    const types = (q.get("IncludeItemTypes") ?? "").split(",");
+    const term = q.get("SearchTerm");
+    const filter = q.get("Filters");
+    const every = [...Object.values(items), ...state.catalogue];
+    const ids = q.get("Ids")?.split(",");
+    if (ids) return c.json(list(every.filter((x) => ids.includes(String(x.Id)))));
+    if (q.has("PersonIds")) return c.json(list(state.catalogue.filter((x) => types.includes(String(x.Type)))));
+    if (filter === "IsPlayed" || filter === "IsResumable") {
+      const seen = (state.watched.get(user(c)?.name ?? "") ?? []).filter(
+        (id) => state.begun.has(id) === (filter === "IsResumable"),
+      );
+      return c.json(
+        list(
+          seen
+            .slice(Number(q.get("StartIndex") ?? 0))
+            .slice(0, Number(q.get("Limit") ?? seen.length))
+            .flatMap((id, i) => {
+              const x = every.find((e) => e.Id === id);
+              const day = new Date(Date.UTC(2026, 11, 20) - i * 86_400_000).toISOString();
+              const UserData = { Played: filter === "IsPlayed", LastPlayedDate: day };
+              if (types.includes(String(x?.Type))) return [{ ...x, UserData }];
+              return types.includes("Episode") && x?.Type === "Series" ? [{ ...episode, SeriesId: id, UserData }] : [];
+            }),
+        ),
+      );
+    }
+    if (state.empty && term === null) return c.json(list([]));
+    if (term !== null && !term.startsWith("local:")) {
+      const hits = state.catalogue.filter((x) => types.includes(String(x.Type)) && x.Name === term);
+      if (hits.length > 0) return c.json(list(hits));
+    }
+    let all = Object.values(items).filter((x) => types.includes(String(x.Type)));
+    if (types.includes("Episode")) all = [...all, episode];
+    if (term?.startsWith("local:")) all = all.filter((x) => x.LocationType !== "Remote");
+    return c.json(list(all));
+  });
+  authed.get("/Items/:id", (c) => {
+    // a title this user may not see: in a library not shared with them, or above their age limit
+    if (state.hidden.has(`${user(c)?.name}:${c.req.param("id")}`)) return c.body(null, 404);
+    const item =
+      items[c.req.param("id")] ??
+      state.catalogue.find((x) => x.Id === c.req.param("id")) ??
+      (c.req.param("id") === IDS.episode ? episode : undefined);
+    return item ? c.json(item) : c.body(null, 404);
+  });
+  authed.get("/Items/:id/Similar", (c) => c.json(list([items[IDS.streamFilm]])));
+  authed.get("/Shows/:id/Seasons", (c) =>
+    c.json(list([{ Id: IDS.season, Name: "Season 1", Type: "Season", IndexNumber: 1 }])),
+  );
+  authed.get("/Shows/:id/Episodes", (c) => c.json(list([episode])));
+
+  authed.post("/Items/:id/PlaybackInfo", async (c) => {
+    const id = c.req.param("id");
+    const body = await c.req.json();
+    state.playbackBodies.push(body);
+    if (state.hang) await state.hang;
+    const token = tokenOf(c.req.raw.headers) ?? "";
+    const playSessionId = "c".repeat(32);
+    if (id === IDS.film) return c.json({ MediaSources: [localSource], PlaySessionId: playSessionId });
+    if (id === IDS.streamFilm) {
+      return c.json({
+        MediaSources: [
+          {
+            ...streamSource,
+            MediaStreams: [
+              { Type: "Video", Index: 0, Codec: "hevc", Width: 3840, Height: 2160, VideoRangeType: "DOVI" },
+              { Type: "Audio", Index: 1, Codec: "eac3", Language: "eng", Channels: 6, IsDefault: true },
+            ],
+            SupportsDirectPlay: false,
+            TranscodingUrl: transcodingUrl(id, token),
+            TranscodingSubProtocol: "hls",
+          },
+        ],
+        PlaySessionId: playSessionId,
+      });
+    }
+    return c.json({ MediaSources: [], PlaySessionId: playSessionId });
+  });
+
+  for (const p of ["/Sessions/Playing", "/Sessions/Playing/Progress", "/Sessions/Playing/Stopped"]) {
+    authed.post(p, (c) => c.body(null, 204));
+  }
+  authed.delete("/Videos/ActiveEncodings", (c) => c.body(null, 204));
+  // Shaped like Jellyfin 12.2's answer: PlayState has no PlaySessionId, only MediaSourceId and PlayMethod; the session
+  // is known by its device and the item it plays. `deviceId` filters as in Jellyfin.
+  authed.get("/Sessions", (c) => {
+    const device = new URL(c.req.url).searchParams.get("deviceId");
+    const all = [
+      {
+        DeviceId: device ?? "player-device",
+        NowPlayingItem: { Id: IDS.film, Name: "Invented Film" },
+        PlayState: { MediaSourceId: IDS.source, PlayMethod: "Transcode" },
+        TranscodingInfo: { Framerate: 48, IsVideoDirect: false, HardwareAccelerationType: "vaapi" },
+      },
+      {
+        DeviceId: "another-device-0001",
+        NowPlayingItem: { Id: IDS.streamFilm, Name: "Streamed Film" },
+        PlayState: { MediaSourceId: IDS.streamSource, PlayMethod: "Transcode" },
+        TranscodingInfo: { Framerate: 12, IsVideoDirect: true, HardwareAccelerationType: "none" },
+      },
+    ];
+    return c.json(device ? all.filter((x) => x.DeviceId === device) : all);
+  });
+  authed.post("/UserFavoriteItems/:id", (c) => {
+    state.favorite.add(c.req.param("id"));
+    return c.json({ IsFavorite: true });
+  });
+  authed.delete("/UserFavoriteItems/:id", (c) => {
+    state.favorite.delete(c.req.param("id"));
+    return c.json({ IsFavorite: false });
+  });
+
+  // Media paths: Jellyfin checks nothing on images, static streams and subtitles (spike 3); HLS needs a token.
+  const media = new Hono();
+  media.get("/Items/:id/Images/:type", (c) =>
+    c.body("JPEGDATA", 200, { "Content-Type": "image/jpeg", ETag: '"img1"' }),
+  );
+  media.get("/Videos/:id/:file{stream(\\.[a-z0-9]+)?}", (c) => {
+    const data = "0123456789".repeat(10);
+    const range = c.req.header("range");
+    const q = new URL(c.req.url).searchParams;
+    const odd = q.get("odd") === "1";
+    const type = odd ? "text/html" : "video/x-matroska";
+    // What Node's fetch hands over from a server that compressed anyway: the body decoded, the headers as sent.
+    if (q.get("enc") === "1") {
+      return c.body(data, 200, { "Content-Type": type, "Content-Encoding": "gzip", "Content-Length": "37" });
+    }
+    if (range) {
+      const m = /bytes=(\d+)-(\d*)/.exec(range);
+      const start = Number(m?.[1] ?? 0);
+      const end = m?.[2] ? Number(m[2]) : data.length - 1;
+      return c.body(data.slice(start, end + 1), 206, {
+        "Content-Type": type,
+        "Content-Range": `bytes ${start}-${end}/${data.length}`,
+        "Accept-Ranges": "bytes",
+        "Set-Cookie": "jellyfin=1",
+        "X-Internal": "1",
+      });
+    }
+    return c.body(data, 200, { "Content-Type": type, "Accept-Ranges": "bytes" });
+  });
+  media.get("/videos/:id/master.m3u8", (c) => {
+    if (!user(c)) return c.body(null, 401);
+    // A playlist far too big, sent chunked (no Content-Length to check first).
+    const big = Number(new URL(c.req.url).searchParams.get("big") ?? "0");
+    if (big > 0) {
+      const line = `${"#EXT-X-COMMENT:".padEnd(1023, "x")}\n`;
+      let sent = 0;
+      const body = new ReadableStream<Uint8Array>({
+        pull(ctl) {
+          if (sent >= big) return ctl.close();
+          sent += line.length;
+          ctl.enqueue(new TextEncoder().encode(line));
+        },
+      });
+      return c.body(body, 200, { "Content-Type": "application/vnd.apple.mpegurl" });
+    }
+    const token = tokenOf(c.req.raw.headers);
+    return c.body(
+      `#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=6192000\nmain.m3u8?DeviceId=dev&MediaSourceId=${IDS.streamSource}&ApiKey=${token}&VideoCodec=h264\n`,
+      200,
+      { "Content-Type": "application/vnd.apple.mpegurl" },
+    );
+  });
+  media.get("/videos/:id/main.m3u8", (c) => {
+    const token = tokenOf(c.req.raw.headers);
+    if (!user(c)) return c.body(null, 401);
+    return c.body(
+      `#EXTM3U\n#EXT-X-MAP:URI="hls1/main/-1.mp4?ApiKey=${token}&x=1"\n#EXTINF:6.0,\nhls1/main/0.mp4?ApiKey=${token}&runtimeTicks=0\n#EXT-X-ENDLIST\n`,
+      200,
+      { "Content-Type": "application/x-mpegURL" },
+    );
+  });
+  media.get("/videos/:id/hls1/:p/:seg", (c) => c.body("SEGMENT", 200, { "Content-Type": "video/mp4" }));
+  media.get("/Videos/:id/:source/Subtitles/:n/Stream.vtt", (c) =>
+    c.body("WEBVTT\n\n00:00.000 --> 00:01.000\nHello\n", 200, { "Content-Type": "text/vtt" }),
+  );
+
+  app.route("/", media);
+  app.route("/", authed);
+
+  return {
+    app,
+    calls,
+    tokens,
+    state,
+    setDown: (v: boolean) => {
+      down = v;
+    },
+    fetch: (input: string | URL | Request, init?: RequestInit) => app.fetch(new Request(input, init)),
+  };
+}
+
+// ---------------------------------------------------------------- a player wired to the fakes
+
+export const TOKEN = "t".repeat(40);
+export const ORIGIN = "http://player.test";
+
+export function testSettings(over: Partial<PlayerSettings> = {}): PlayerSettings {
+  return {
+    version: 1,
+    release: "0.3.0-test",
+    session: { secret: "s".repeat(48) },
+    jellyfin: { url: "http://jellyfin.test/" },
+    seerr: { url: "http://seerr.test", apiKey: "seerr-api-key-0000" },
+    catalog: null,
+    trustedProxies: [],
+    allowedHosts: [],
+    cookies: { secure: "auto" },
+    features: ["films", "series", "streaming", "requests", "keep"],
+    nav: [],
+    language: { audio: ["original", "en"], ui: "en", country: "US" },
+    requests: { newRequesters: "import" },
+    profiles: [],
+    awayAddresses: [],
+    panelUrl: "http://panel.test/",
+    ...over,
+  };
+}
+
+export interface ReqOptions {
+  peer?: string;
+  /** raw request target as Node would see it (`incoming.url`) */
+  rawUrl?: string;
+}
+
+export function harness(
+  over: Partial<PlayerSettings> | null = {},
+  opts: { resolve?: (h: string) => Promise<string[]> } = {},
+) {
+  const dir = mkdtempSync(join(tmpdir(), "loge-player-"));
+  const jf = fakeJellyfin();
+  const seerr = fakeSeerr();
+  const catalogue = fakeCatalogue();
+  let t = 1_800_000_000_000;
+  const tmdbCalls: string[] = [];
+  const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+    const req = new Request(input, init);
+    const host = new URL(req.url).host;
+    if (host === "jellyfin.test") return jf.app.fetch(req);
+    if (host === "aiostreams.test") return catalogue.app.fetch(req);
+    if (host === "seerr.test") return seerr.app.fetch(req);
+    if (host === "image.tmdb.org") {
+      tmdbCalls.push(req.url);
+      return new Response("PNGDATA", { headers: { "Content-Type": "image/png" } });
+    }
+    throw new TypeError("fetch failed");
+  }) as typeof fetch;
+  const lines: string[] = [];
+  const player = createPlayer({
+    dataDir: dir,
+    token: TOKEN,
+    dist: join(dir, "no-dist"),
+    fetch: fetchFn,
+    now: () => t,
+    failureDelayMs: 0,
+    logSink: (line) => lines.push(line),
+    ...(opts.resolve ? { resolve: opts.resolve } : {}),
+  });
+  if (over !== null) player.settings.save(testSettings(over));
+
+  const request = (path: string, init: RequestInit = {}, o: ReqOptions = {}) => {
+    const env = {
+      incoming: { socket: { remoteAddress: o.peer ?? "192.0.2.10" }, ...(o.rawUrl ? { url: o.rawUrl } : {}) },
+    };
+    const url = path.startsWith("http") ? path : `${ORIGIN}${path}`;
+    return player.app.request(url, init, env);
+  };
+
+  /** A same-origin JSON write as the SPA sends it. */
+  const post = (path: string, body: unknown, cookie = "", extra: Record<string, string> = {}, o: ReqOptions = {}) =>
+    request(
+      path,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: ORIGIN,
+          ...(cookie ? { Cookie: cookie } : {}),
+          ...extra,
+        },
+        body: JSON.stringify(body),
+      },
+      o,
+    );
+
+  const login = async (name: keyof typeof USERS = "ada", o: ReqOptions = {}) => {
+    const u = USERS[name];
+    const res = await post("/api/auth/login", { username: u.name, password: u.password }, "", {}, o);
+    if (res.status !== 200) throw new Error(`login failed: ${res.status}`);
+    return cookieFrom(res);
+  };
+
+  const get = (path: string, cookie = "", o: ReqOptions = {}) =>
+    request(path, { headers: cookie ? { Cookie: cookie } : {} }, o);
+
+  return {
+    dir,
+    jf,
+    seerr,
+    catalogue,
+    player,
+    log: { lines },
+    tmdbCalls,
+    request,
+    post,
+    get,
+    login,
+    internal: (path: string, init: RequestInit = {}) => player.internal.request(`http://127.0.0.1:8091${path}`, init),
+    advance: (ms: number) => {
+      t += ms;
+    },
+    now: () => t,
+  };
+}
+
+/** `name=value` of the first cookie the answer sets (for the next request's `Cookie`). */
+export function cookieFrom(res: Response): string {
+  const set = res.headers.getSetCookie()[0] ?? "";
+  return set.split(";")[0] ?? "";
+}
