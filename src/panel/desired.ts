@@ -3,8 +3,10 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { type Config, parseConfig, saveConfig, timeZoneProblem } from "../config.ts";
+import { VPN_LOGIN } from "../ctx.ts";
 import { writeDurable } from "../fsutil.ts";
 import type { Store } from "../secrets.ts";
+import { type VpnLoginIn, vpnLoginProblem, vpnProvider } from "../vpnProviders.ts";
 
 /** Sections the panel may change; `admin` and `version` only through setup. */
 export const SECTIONS = [
@@ -29,6 +31,8 @@ export interface SecretsIn {
   acmeRoot?: string;
   /** an adopted Jellyfin's API key, when Loge cannot read one from its database */
   jellyfinKey?: string;
+  /** the login of the VPN in `sources.vpn` */
+  vpnLogin?: VpnLoginIn;
 }
 
 export class Desired {
@@ -115,8 +119,36 @@ export class Desired {
     };
     put("nas.pass", sec.nasPassword);
     put("debrid.key", sec.debridKey);
+    // whole and with its provider: nothing of an earlier login may stay behind in it
+    if (sec.vpnLogin) put(VPN_LOGIN, this.vpnFile(sec.vpnLogin));
     put("jellyfin.apikey", sec.jellyfinKey);
     put("acme-root.pem", sec.acmeRoot, sec.acmeRoot === "");
+  }
+
+  /** The provider `patch` checked this login for; `save` has not written loge.yaml yet when it writes the secrets. */
+  private vpnFor = "";
+
+  private vpnFile(l: VpnLoginIn): string {
+    const kind = vpnProvider(this.vpnFor)?.login;
+    const keep: VpnLoginIn =
+      kind === "file"
+        ? { file: l.file }
+        : {
+            user: l.user?.trim(),
+            password: l.password?.trim(),
+            ...(kind === "certificate" ? { certificate: l.certificate, key: l.key } : {}),
+          };
+    return JSON.stringify({ provider: this.vpnFor, ...keep });
+  }
+
+  /** The provider the saved VPN login belongs to. */
+  private savedVpn(): string | undefined {
+    if (!this.store.hasSecret(VPN_LOGIN)) return undefined;
+    try {
+      return (JSON.parse(this.store.secret(VPN_LOGIN)) as { provider?: string }).provider;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Storage and access checks only write temporary files. */
@@ -130,7 +162,7 @@ export class Desired {
   /** Plan file references using the pending values without changing the stored credentials. */
   private patch(sections: Record<string, unknown>, sec: SecretsIn, trial = false): Record<string, unknown> {
     for (const [key, value] of Object.entries(sec)) {
-      if (value && !value.trim()) throw new Error(`${key} cannot contain only whitespace`);
+      if (typeof value === "string" && value && !value.trim()) throw new Error(`${key} cannot contain only whitespace`);
     }
     const raw = structuredClone(this.raw());
     for (const k of SECTIONS) if (k in sections && sections[k] !== undefined) raw[k] = structuredClone(sections[k]);
@@ -142,8 +174,15 @@ export class Desired {
         storage.nas.passwordFile = file("nas.pass", sec.nasPassword);
       else delete storage.nas.passwordFile;
     }
-    const sources = raw.sources as { debrid?: { keyFile?: string } } | undefined;
+    const sources = raw.sources as { debrid?: { keyFile?: string }; vpn?: { provider?: string } } | undefined;
     if (sources?.debrid) sources.debrid.keyFile = file("debrid.key");
+    if (sec.vpnLogin || ("sources" in sections && sources?.vpn)) {
+      const provider = sources?.vpn?.provider ?? "";
+      const problem =
+        sec.vpnLogin || this.savedVpn() !== provider ? vpnLoginProblem(provider, sec.vpnLogin ?? {}) : undefined;
+      if (problem) throw new Error(problem);
+      this.vpnFor = provider;
+    }
     const access = raw.access as { acme?: { caRoot?: string } } | undefined;
     if (access?.acme) {
       if (sec.acmeRoot || (sec.acmeRoot === undefined && this.store.hasSecret("acme-root.pem")))
@@ -157,6 +196,8 @@ export class Desired {
     return {
       nas: this.store.hasSecret("nas.pass"),
       debrid: this.store.hasSecret("debrid.key"),
+      /** the provider whose login is saved */
+      vpn: this.savedVpn() ?? null,
       acmeRoot: this.store.hasSecret("acme-root.pem"),
       jellyfinKey: this.store.hasSecret("jellyfin.apikey"),
     };

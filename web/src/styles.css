@@ -1365,6 +1365,9 @@
   ol.howto .field {
     margin: 0;
   }
+  ol.howto .grid2 {
+    row-gap: 14px;
+  }
   /* what Loge sets up (sources) */
   ul.summary {
     list-style: none;

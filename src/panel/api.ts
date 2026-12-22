@@ -11,7 +11,7 @@ import { rateLimiter } from "hono-rate-limiter";
 import { z } from "zod";
 import { JELLYFIN_KEY_FOR } from "../adopt/report.ts";
 import { NETWORK, versions } from "../catalog.ts";
-import type { Config } from "../config.ts";
+import { type Config, usesVpn } from "../config.ts";
 import { SERVICE_PASSWORD, Secrets } from "../ctx.ts";
 import { DESKTOP_SECTIONS } from "../desktop/config.ts";
 import type { Docker } from "../docker.ts";
@@ -19,6 +19,7 @@ import { makeCtx, run } from "../engine.ts";
 import { LockedError, lockHolder } from "../lock.ts";
 import { streamProbe } from "../probe.ts";
 import { swapping } from "../update.ts";
+import { vpnProbe } from "../wire/vpn.ts";
 import { Desired, SECTIONS } from "./desired.ts";
 import { desktopRoutes, SERVER_ONLY } from "./desktopRoutes.ts";
 import { operationRoutes } from "./operationRoutes.ts";
@@ -192,6 +193,15 @@ export function buildApi(d: Deps) {
               probe.detail = `${probe.detail.replace(/\.$/, "")}. Without a debrid account streaming finds next to nothing: add one on Sources${instead}`;
             // a stream depends on services outside this host: setup may be finished without it, once the user says so
             checks.push({ name: "probe title plays", ...probe, optional: true });
+          }
+          if (usesVpn(c)) {
+            let probe: { ok: boolean; detail: string };
+            try {
+              probe = await vpnProbe(await ctxFor(c, log), log);
+            } catch (e) {
+              probe = { ok: false, detail: (e as Error).message };
+            }
+            checks.push({ name: "downloads only through the VPN", ...probe });
           }
           for (const x of checks) log(`${x.ok ? "ok" : "FAILED"}: ${x.name} (${x.detail})`);
           if (checks.every((x) => x.ok)) store.set("panel.setupDone", true);

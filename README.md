@@ -171,6 +171,38 @@ Measured on a 4-core test VM with software transcoding:
   - The web player and the official Android, iOS and TV apps have no buffer setting; Android can hand playback to an
     external player such as mpv or VLC, which have their own cache settings.
 
+## Downloading through a VPN
+
+Without a debrid account, qBittorrent downloads torrents and also uploads them, and everyone in a torrent sees your IP
+address. A debrid account avoids that and is what we recommend. The other way is a VPN: on Sources, pick "Download
+through a VPN", your provider and a country, and enter the login the provider gives you for manual setup.
+
+| Provider | What it wants | Trial or money back (their pages, December 2026) |
+|---|---|---|
+| NordVPN | service credentials | 7-day trial in some countries, 30 days |
+| Surfshark | manual-setup credentials | 7-day trial with the longer plans, 30 days |
+| Proton VPN | WireGuard file | the free plan allows no torrents; 30 days |
+| Private Internet Access | user name and password | 30 days |
+| CyberGhost | credentials, `client.crt`, `client.key` | the trial works in its own app only; 14 to 45 days |
+| Mullvad | WireGuard file | 14 days |
+| Windscribe | WireGuard file | the free plan cannot create the file |
+| ExpressVPN, IPVanish, PureVPN | OpenVPN credentials | see their pages |
+| any other | WireGuard file with a server in it | |
+
+qBittorrent then runs inside the network of a second container (`loge-vpn`, [gluetun](https://github.com/qdm12/gluetun))
+and has no network of its own. When the VPN is down or the subscription ends, downloads wait. Loge checks every five
+minutes which address the internet sees, and the final test takes the VPN down for a moment to see that nothing gets
+out. For both it asks a public "what is my IP" page (ipify.org, icanhazip.com) from both sides.
+
+What to know:
+
+- Only torrents use the VPN. Searches (Prowlarr), covers and everything else use your own connection.
+- We have not tried the providers with real accounts yet; Loge's own tests use a WireGuard server of ours. If yours does
+  not work, please open an issue (without your login).
+- There is no port forwarding: torrents with few sharers can be slow.
+- The host needs a tunnel device (`/dev/net/tun`); in an LXC container you may have to allow it.
+- A VPN hides your address. It does not change what is allowed where you live.
+
 ## Already running Jellyfin, Sonarr, Radarr, Bazarr or Seerr?
 
 Loge finds them by their image (linuxserver, hotio or official; any container name, Compose or not) and can use them
@@ -253,7 +285,9 @@ Jellyfin only: apply twice, a second apply against the run lock, doctor, a lefto
 apply again; then Radarr and Prowlarr behind Caddy (no session: sign-in redirect and 401, with the session: open) and a
 Jellyfin sign-in through the sign-in page; last a foreign Jellyfin, Sonarr and Radarr under odd names that Loge adopts
 without recreating or restarting them, and then their own Seerr and Bazarr as well (Loge runs no container of its own
-any more). No image is pushed from a commit that fails it.
+any more). `scripts/smoke-vpn.sh` does the same for downloads through a VPN, with a WireGuard server of its own: which
+address the internet sees, and that nothing gets out when the VPN is down, restarted, removed or has a hole. No image is
+pushed from a commit that fails them.
 
 The server runs its TypeScript directly on Node 24 (type stripping): Hono, better-auth (SQLite via `node:sqlite`), `yaml`,
 `zod`. The UI (React, TanStack Router/Query, Tailwind) is built with Vite into `web/dist` (`pnpm build:web`, done by the

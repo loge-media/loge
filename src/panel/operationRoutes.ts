@@ -7,7 +7,7 @@ import { rateLimiter } from "hono-rate-limiter";
 import { z } from "zod";
 import { adoptedHealth, endpoints } from "../adopt.ts";
 import { BackupError, exportBundle } from "../backup.ts";
-import { versions } from "../catalog.ts";
+import { CARRIES_LABEL, versions } from "../catalog.ts";
 import type { Config } from "../config.ts";
 import { Secrets } from "../ctx.ts";
 import { type Diagnosis, diagnose } from "../doctor.ts";
@@ -291,6 +291,11 @@ export function operationRoutes({
         }
         const ct = await managed(c.req.param("id"));
         await docker.restart(ct.Id);
+        // what lives in its network (qBittorrent in the VPN's) would hang in the old one
+        for (const id of ct.Labels[CARRIES_LABEL]?.split(",") ?? []) {
+          const carried = await managed(id).catch(() => undefined);
+          if (carried?.State === "running") await docker.restart(carried.Id);
+        }
         diagnosing = undefined; // the next diagnosis sees the restarted container
         return c.json({ ok: true });
       })

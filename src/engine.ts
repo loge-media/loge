@@ -11,7 +11,7 @@ import { acquireRunLock } from "./lock.ts";
 import { ownImageMissing, resolveOwnImage } from "./own-image.ts";
 import { preseed, services } from "./plugins/index.ts";
 import { releaseServe } from "./plugins/tailnet.ts";
-import { attachSelf, prepareStorage, reconcile, waitHealthy } from "./reconcile.ts";
+import { attachSelf, prepareStorage, reconcile, stopOutsideVpn, waitHealthy } from "./reconcile.ts";
 import { Store } from "./secrets.ts";
 import { wire } from "./wire/index.ts";
 
@@ -133,6 +133,8 @@ async function runLocked(
       status: "done",
       detail: `removed ${removed} leftover helper container${removed === 1 ? "" : "s"}`,
     });
+  // also when the storage fails and nothing else is done
+  await stopOutsideVpn(ctx, wanted);
   const storage = await prepareStorage(ctx);
   results.push(storage);
   // Without its storage no service is useful (and a NAS volume must never be created empty), so stop here.

@@ -6,9 +6,11 @@ import { type Config, parseConfig, saveConfig } from "./config.ts";
 import type { Docker } from "./docker.ts";
 import type { NativeServices } from "./native.ts";
 import { hex, password, readFileSecret, type Store } from "./secrets.ts";
+import type { VpnLoginIn } from "./vpnProviders.ts";
 
 export const SERVICE_PASSWORD = "services.pass";
 const LEGACY_PASSWORD = "admin.pass";
+export const VPN_LOGIN = "vpn.json";
 
 export class Secrets {
   private readonly store: Store;
@@ -49,6 +51,18 @@ export class Secrets {
   debridKey(): string | undefined {
     const d = this.config.sources.debrid;
     return d ? readFileSecret(d.keyFile) : undefined;
+  }
+
+  /** The login of the VPN in loge.yaml; undefined when none is saved, or the saved one is another provider's. */
+  vpnLogin(): VpnLoginIn | undefined {
+    if (!this.store.hasSecret(VPN_LOGIN)) return undefined;
+    try {
+      const { provider, ...login } = JSON.parse(this.store.secret(VPN_LOGIN)) as VpnLoginIn & { provider: string };
+      return provider === this.config.sources.vpn?.provider ? login : undefined;
+    } catch {
+      // the parser's message would quote the file
+      throw new Error(`secrets/${VPN_LOGIN} cannot be read. Enter the VPN's login again on Sources`);
+    }
   }
 
   get(name: string, make?: () => string): string {

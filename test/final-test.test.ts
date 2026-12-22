@@ -9,6 +9,7 @@ import type { Docker } from "../src/docker.ts";
 import { createApp } from "../src/panel/server.ts";
 import { streamProbe } from "../src/probe.ts";
 import { Store } from "../src/secrets.ts";
+import { vpnProbe } from "../src/wire/vpn.ts";
 
 vi.mock("../src/engine.ts", async (original) => ({
   ...(await original<typeof import("../src/engine.ts")>()),
@@ -18,6 +19,10 @@ vi.mock("../src/engine.ts", async (original) => ({
 vi.mock("../src/probe.ts", async (original) => ({
   ...(await original<typeof import("../src/probe.ts")>()),
   streamProbe: vi.fn(async () => ({ ok: true, detail: "Fixture played" })),
+}));
+vi.mock("../src/wire/vpn.ts", async (original) => ({
+  ...(await original<typeof import("../src/wire/vpn.ts")>()),
+  vpnProbe: vi.fn(async () => ({ ok: true, detail: "nothing gets out" })),
 }));
 
 process.env.NODE_ENV = "production";
@@ -116,6 +121,31 @@ describe("the final test with streaming", () => {
     });
     expect(last.checks.map((x) => x.name)).toEqual(["services healthy", "nothing left to change"]);
     expect(streamProbe).not.toHaveBeenCalled();
+    expect(vpnProbe).not.toHaveBeenCalled();
+    expect(done()).toBe(true);
+  });
+});
+
+describe("the final test with a VPN", () => {
+  const vpn = {
+    content: ["movies"],
+    mode: "download",
+    plugins: ["core", "downloads"],
+    sources: { vpn: { provider: "nordvpn", country: "CH" } },
+    secrets: { vpnLogin: { user: "fixture", password: "fixture" } },
+  };
+
+  it("is only passed when nothing gets out next to it", async () => {
+    vi.mocked(vpnProbe).mockResolvedValueOnce({ ok: false, detail: "Something got out" });
+    const failed = await finalTest(vpn);
+    const check = failed.checks.find((x) => x.name === "downloads only through the VPN");
+    expect(check).toEqual({ name: "downloads only through the VPN", ok: false, detail: "Something got out" });
+    expect(done()).toBe(false);
+
+    vi.mocked(vpnProbe).mockRejectedValueOnce(new Error("NordVPN does not accept the login"));
+    expect((await finalTest(vpn)).checks.at(-1)).toMatchObject({ ok: false, detail: expect.stringMatching(/login/) });
+
+    expect((await finalTest(vpn)).failed).toBe(0);
     expect(done()).toBe(true);
   });
 });

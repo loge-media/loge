@@ -113,6 +113,10 @@ export function nextStep(from: StepPath, c: Partial<Cfg> | undefined, seen: Seen
   return all[Math.min(i + 1, all.length - 1)]?.to ?? "/start";
 }
 
+/** Whether Loge downloads itself. With an *arr app of the user's own it sets up no download client (src/config.ts). */
+export const ownDownloads = (c: Parameters<typeof picksIndexers>[0]) =>
+  !!c?.plugins?.includes("downloads") && !(c.adopt?.sonarr || c.adopt?.radarr || c.adopt?.prowlarr);
+
 /**
  * Whether Loge picks indexers: only for a Prowlarr it fills, its own or an adopted one. With the user's own Sonarr or
  * Radarr and no Prowlarr adopted, the indexers are theirs (the catalog answers 409), and Sources must not wait for it.

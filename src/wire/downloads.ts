@@ -1,9 +1,10 @@
 // Download clients: rdt-client (debrid, speaks the qBittorrent API) or qBittorrent itself.
 import { pbkdf2Sync, randomBytes } from "node:crypto";
-import { storageLayout } from "../config.ts";
+import { storageLayout, usesVpn } from "../config.ts";
 import { type Ctx, done, type Outcome, ok } from "../ctx.ts";
 import { tar } from "../docker.ts";
 import { http, json } from "../http.ts";
+import { TUNNEL } from "./vpn.ts";
 
 interface RdtSetting {
   key: string;
@@ -91,25 +92,69 @@ export function qbitHash(password: string): string {
   return `@ByteArray(${salt.toString("base64")}:${hash.toString("base64")})`;
 }
 
-/** Written into the qBittorrent config volume before its first start (admin login, paths, no seeding beyond ratio 1). */
+/**
+ * An INI file with these values set; everything else in it stays, `undefined` takes a key out. "?" before a key: only when
+ * the file has none yet.
+ */
+export function setIni(text: string, want: Record<string, Record<string, string | undefined>>): string {
+  const sections: { name: string; lines: string[] }[] = [{ name: "", lines: [] }];
+  for (const line of text.split(/\r?\n/)) {
+    const name = /^\[(.+)\]$/.exec(line.trim())?.[1];
+    if (name !== undefined) sections.push({ name, lines: [] });
+    else if (line.trim()) sections.at(-1)?.lines.push(line);
+  }
+  for (const [name, values] of Object.entries(want)) {
+    let s = sections.find((x) => x.name === name);
+    if (!s) {
+      s = { name, lines: [] };
+      sections.push(s);
+    }
+    for (const [k, value] of Object.entries(values)) {
+      const key = k.replace(/^\?/, "");
+      const has = (l: string) => l.slice(0, l.indexOf("=")).trim() === key;
+      if (k.startsWith("?") && s.lines.some(has)) continue;
+      s.lines = s.lines.filter((l) => !has(l));
+      if (value !== undefined) s.lines.push(`${key}=${value}`);
+    }
+  }
+  return `${sections
+    .filter((s) => s.name || s.lines.length)
+    .map((s) => [...(s.name ? [`[${s.name}]`] : []), ...s.lines].join("\n"))
+    .join("\n\n")}\n`;
+}
+
+/**
+ * Written into the qBittorrent config volume before a container's first start: admin login, paths, no seeding beyond ratio
+ * 1, the VPN's interface. A new container gets the volume of the one before (a new image, a new VPN): what the user set
+ * there stays.
+ */
 export async function preseedQbit(ctx: Ctx, id: string): Promise<void> {
   const st = storageLayout(ctx.config);
-  const conf = [
-    "[BitTorrent]",
-    `Session\\DefaultSavePath=${st.downloads}`,
-    `Session\\TempPath=${st.downloads}/incomplete`,
-    "Session\\GlobalMaxRatio=1",
-    "",
-    "[Preferences]",
-    "WebUI\\Port=8081",
-    `WebUI\\Username=${ctx.config.admin.user}`,
-    `WebUI\\Password_PBKDF2="${qbitHash(ctx.secrets.servicePassword())}"`,
-    "WebUI\\HostHeaderValidation=false",
-    "WebUI\\CSRFProtection=false",
-    "",
-  ].join("\n");
+  const path = "qBittorrent/qBittorrent.conf";
+  const old = (await ctx.docker.readFile(id, `/config/${path}`))?.toString() ?? "";
+  // without a VPN, an interface the user chose there is theirs
+  const tunnel = usesVpn(ctx.config) ? TUNNEL : undefined;
+  const network =
+    tunnel || old.includes(`Session\\Interface=${TUNNEL}`)
+      ? { "Session\\Interface": tunnel, "Session\\InterfaceName": tunnel }
+      : {};
+  const content = setIni(old, {
+    BitTorrent: {
+      "Session\\DefaultSavePath": st.downloads,
+      "Session\\TempPath": `${st.downloads}/incomplete`,
+      "?Session\\GlobalMaxRatio": "1",
+      ...network,
+    },
+    Preferences: {
+      "WebUI\\Port": "8081",
+      "WebUI\\Username": ctx.config.admin.user,
+      "WebUI\\Password_PBKDF2": `"${qbitHash(ctx.secrets.servicePassword())}"`,
+      "WebUI\\HostHeaderValidation": "false",
+      "WebUI\\CSRFProtection": "false",
+    },
+  });
   const { uid, gid } = ctx.config.storage;
-  await ctx.docker.putArchive(id, "/config", tar([{ path: "qBittorrent/qBittorrent.conf", content: conf, uid, gid }]));
+  await ctx.docker.putArchive(id, "/config", tar([{ path, content, uid, gid }]));
 }
 
 export async function qbittorrent(ctx: Ctx): Promise<Outcome> {
@@ -137,4 +182,32 @@ export async function qbittorrent(ctx: Ctx): Promise<Outcome> {
   if (set.status !== 200 || !good(await login(pw)))
     throw new Error(`qBittorrent did not take the new password (${set.status})`);
   return done("new password (the login for apps)");
+}
+
+/** Behind a VPN qBittorrent may use the tunnel's interface only; without one, any again (src/wire/vpn.ts). */
+export async function qbittorrentNetwork(ctx: Ctx): Promise<Outcome> {
+  const Q = ctx.url("qbittorrent");
+  const headers = { "Content-Type": "application/x-www-form-urlencoded", Referer: Q };
+  const login = await http(`${Q}/api/v2/auth/login`, {
+    raw: new URLSearchParams({ username: ctx.config.admin.user, password: ctx.secrets.servicePassword() }).toString(),
+    headers,
+  });
+  const h = { ...headers, Cookie: cookieOf(login) };
+  const read = async () =>
+    (await json<{ current_network_interface?: string }>(`${Q}/api/v2/app/preferences`, { headers: h }))
+      .current_network_interface ?? "";
+  const now = await read();
+  const vpn = usesVpn(ctx.config);
+  // without a VPN, an interface the user chose there is theirs
+  if (vpn ? now === TUNNEL : now !== TUNNEL) return ok(vpn ? "the VPN's only" : "in place");
+  const want = vpn ? TUNNEL : "";
+  const set = await http(`${Q}/api/v2/app/setPreferences`, {
+    raw: new URLSearchParams({
+      json: JSON.stringify({ current_network_interface: want, current_interface_name: want }),
+    }).toString(),
+    headers: h,
+  });
+  if (set.status !== 200 || (await read()) !== want)
+    throw new Error(`qBittorrent did not take the network setting (${set.status})`);
+  return done(vpn ? "the VPN's only" : "your own connection again");
 }

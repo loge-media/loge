@@ -297,6 +297,11 @@ it.each(["download", "books", "hybrid"])("completes and persists the %s wizard",
             results: [{ service: "radarr", step: "health", status: "failed" }],
           });
         }
+        if (mode === "download") {
+          // downloads without a debrid account: through a VPN or not has no answer yet either
+          expect(await page.locator("#save").isDisabled()).toBe(true);
+          await page.locator('input[name="vpn"][value="direct"]').check();
+        }
         // Sources applies on the same page
         await page.locator("#save").click();
         await page.locator("#run-card").waitFor();

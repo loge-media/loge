@@ -26,8 +26,19 @@ export interface Service {
   health?: string;
   /** named volumes (created by Loge) that must belong to this uid:gid before the first start */
   ownVolumes?: string;
+  /**
+   * The service whose network this one lives in (qBittorrent behind the VPN): it has no network of its own, so without
+   * that service it has no connection at all. Its ports and its name on the loge network are published there (`carries`).
+   */
+  via?: string;
+  /** the services that live in this one's network, with the host ports they publish */
+  carries?: { id: string; ports: Record<string, string> }[];
   spec: Omit<ContainerSpec, "labels" | "network" | "aliases" | "name">;
 }
+
+/** The container id of the service a container shares the network of, and (on that one) the services it carries. */
+export const VIA_LABEL = "loge.via";
+export const CARRIES_LABEL = "loge.carries";
 
 export const vol = (svc: string, what = "config") => `loge-${svc}-${what}`;
 
@@ -63,18 +74,31 @@ export function specHash(svc: Service): string {
     ...(s.capDrop?.length ? { capDrop: s.capDrop } : {}),
     ...(s.tmpfs && Object.keys(s.tmpfs).length ? { tmpfs: Object.entries(s.tmpfs).sort() } : {}),
     ...(s.healthcheck ? { healthcheck: s.healthcheck } : {}),
+    ...(s.capAdd?.length ? { capAdd: s.capAdd } : {}),
+    ...(svc.via ? { via: svc.via } : {}),
+    ...(svc.carries ? { carries: svc.carries } : {}),
   });
   return createHash("sha256").update(canonical).digest("hex").slice(0, 16);
 }
 
-export function containerSpec(svc: Service, hash: string): ContainerSpec {
+/** `viaId`: the running container of `svc.via`. */
+export function containerSpec(svc: Service, hash: string, viaId?: string): ContainerSpec {
+  if (svc.via && !viaId) throw new Error(`${svc.id} needs the network of ${svc.via}, which is not there`);
   return {
     ...svc.spec,
     name: `loge-${svc.id}`,
-    network: NETWORK,
-    aliases: [svc.id],
-    ports: { ...(svc.hostPort && svc.port ? { [svc.hostPort]: `${svc.port}/tcp` } : {}), ...svc.ports },
+    network: viaId ? `container:${viaId}` : NETWORK,
+    aliases: viaId ? [] : [svc.id, ...(svc.carries ?? []).map((c) => c.id)],
+    ports: viaId
+      ? {}
+      : {
+          ...(svc.hostPort && svc.port ? { [svc.hostPort]: `${svc.port}/tcp` } : {}),
+          ...svc.ports,
+          ...Object.assign({}, ...(svc.carries ?? []).map((c) => c.ports)),
+        },
     labels: {
+      ...(viaId ? { [VIA_LABEL]: viaId } : {}),
+      ...(svc.carries?.length ? { [CARRIES_LABEL]: svc.carries.map((c) => c.id).join(",") } : {}),
       "loge.managed": "true",
       "loge.plugin": svc.plugin,
       "loge.service": svc.id,

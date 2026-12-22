@@ -42,7 +42,7 @@ jobs:
   smoke:
     needs: check
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -55,6 +55,8 @@ jobs:
       - run: scripts/smoke.sh loge:smoke
       # the storage dialogs against a Samba and an NFS server in containers
       - run: scripts/smoke-nas.sh loge:smoke
+      # downloads through a VPN, with a WireGuard server in a container
+      - run: scripts/smoke-vpn.sh loge:smoke
 
   # nothing is pushed (and no update offered) from a commit whose image fails the smoke test
   image:

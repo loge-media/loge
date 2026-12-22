@@ -9,14 +9,16 @@ import type { InferResponseType } from "hono/client";
 import { useEffect, useState } from "react";
 import { DEBRID_SERVICES, type DebridService } from "../../../../src/debridServices.ts";
 import { addonFits, langName, pickAddons, sourceLanguages } from "../../../../src/sources.ts";
+import { defaultCountry, vpnProvider } from "../../../../src/vpnProviders.ts";
 import { api, type ConfigPatch, call, errText } from "../../lib/api.ts";
 import { desktop } from "../../lib/edition.ts";
-import { picksIndexers } from "../../lib/steps.ts";
+import { ownDownloads, picksIndexers } from "../../lib/steps.ts";
 import { Choice, Field, Notice, Spinner, Text } from "../../ui/form.tsx";
 import { Icon } from "../../ui/icon.tsx";
 import { PageHead, Saved, usePage } from "../../ui/page.tsx";
 import { RunPanel } from "../../ui/run.tsx";
 import { Term } from "../../ui/term.tsx";
+import { VpnQuestion, type VpnState, vpnMissing, vpnPatch } from "../../ui/vpn.tsx";
 
 export const Route = createFileRoute("/_app/sources")({ component: SourcesPage });
 
@@ -61,6 +63,14 @@ function SourcesPage() {
   );
   const [debrid, setDebrid] = useState(c.sources?.debrid?.provider ?? "");
   const [key, setKey] = useState("");
+  // Asked where Loge downloads torrents itself: no debrid account, and the download apps are Loge's.
+  const [vpn, setVpn] = useState<VpnState>({
+    use: c.sources?.vpn ? "vpn" : page.wizard && !page.chose("sources") ? undefined : "direct",
+    provider: c.sources?.vpn?.provider ?? "",
+    country: c.sources?.vpn?.country ?? defaultCountry(c.locale?.country),
+    login: {},
+  });
+  const asksVpn = hasDebrid === "no" && ownDownloads(c);
   const [indexers, setIndexers] = useState<Picked>(fromIndexers(c.sources?.indexers ?? []));
   const [addons, setAddons] = useState<Picked>(fromAddons(c.sources?.streamAddons ?? []));
   /** null until the catalogs are in: then "custom" if the saved lists differ from what Loge would pick */
@@ -158,6 +168,7 @@ function SourcesPage() {
   const verdict = check.data?.for === checkKey ? check.data : undefined;
   const keyOk = hasDebrid === "no" || (!!verdict && verdict.ok !== false);
   const unanswered = hasDebrid === undefined;
+  const needVpn = asksVpn ? vpnMissing(vpn, page.cfg.secrets.vpn) : undefined;
   // biome-ignore lint/correctness/useExhaustiveDependencies: check a saved key once when the page opens
   useEffect(() => {
     if (savedKey && hasDebrid === "yes") check.mutate(checkKey);
@@ -169,7 +180,7 @@ function SourcesPage() {
   const downloadsOnly = async () => {
     if (
       !confirm(
-        "Switch to downloads only? Loge then stops streaming. Films and series are downloaded to your storage instead, from public torrent sites over this server's own internet connection (or through a debrid account, if you add one later).",
+        "Switch to downloads only? Loge then stops streaming. Films and series are downloaded to your storage instead, from public torrent sites. Next you choose whether they go through a VPN or over this server's own internet connection. You can also add a debrid account later.",
       )
     )
       return;
@@ -201,11 +212,15 @@ function SourcesPage() {
     if (saving) return;
     setSaving(true);
     setErr("");
+    // not asked: a VPN chosen earlier stays, for when Loge downloads torrents again
+    const kept = c.sources?.vpn && page.cfg.secrets.vpn === c.sources.vpn.provider ? { vpn: c.sources.vpn } : {};
+    const viaVpn = asksVpn ? vpnPatch(vpn) : { sources: kept, secrets: undefined };
     try {
       await call(
         api.config.$put({
           json: {
             sources: {
+              ...viaVpn.sources,
               ...(provider ? { debrid: { provider } } : {}),
               indexers: pickIdx
                 ? Object.entries(pickedIdx).map(([name, f]) =>
@@ -218,7 +233,7 @@ function SourcesPage() {
                   )
                 : [],
             },
-            secrets: provider && key ? { debridKey: key } : undefined,
+            secrets: provider && key ? { debridKey: key } : viaVpn.secrets,
             step: page.wizard ? "/apply" : page.next,
           },
         }),
@@ -226,6 +241,7 @@ function SourcesPage() {
       if (!page.wizard) return await page.onSaved();
       await qc.invalidateQueries({ queryKey: ["config"] });
       setKey("");
+      setVpn((x) => ({ ...x, login: {} }));
       setPhase("apply");
       scrollTo(0, 0);
     } catch (e) {
@@ -243,10 +259,12 @@ function SourcesPage() {
 
   if (phase === "apply") {
     const saved = c.sources;
+    const savedVpn = !saved?.debrid && ownDownloads(c) ? saved?.vpn : undefined;
     const into = [
       ...(pickIdx ? ["the indexers to Prowlarr"] : []),
       ...(streaming ? ["the stream add-ons to AIOStreams"] : []),
       ...(saved?.debrid ? ["your debrid account to the apps that use it"] : []),
+      ...(savedVpn ? ["the VPN in front of the downloads"] : []),
     ];
     return (
       <>
@@ -259,6 +277,12 @@ function SourcesPage() {
                 ? `Debrid: ${providers.find((x) => x.id === saved.debrid?.provider)?.name ?? saved.debrid.provider}`
                 : "No debrid account"}
             </li>
+            {savedVpn ? (
+              <li className="ok">
+                Downloads through{" "}
+                {savedVpn.provider === "other" ? "your VPN" : (vpnProvider(savedVpn.provider)?.name ?? "a VPN")}
+              </li>
+            ) : null}
             {streaming ? (
               <li className="ok">{count(saved?.streamAddons?.length ?? 0, "stream add-on", "stream add-ons")}</li>
             ) : null}
@@ -485,14 +509,15 @@ function SourcesPage() {
             </button>
           </Notice>
         ) : null}
-        {hasDebrid === "no" && downloads && pickIdx ? (
+        {hasDebrid === "no" && pickIdx && !asksVpn ? (
           <Notice kind="warn">
             <p id="torrentupload">
-              Torrents also upload from your connection, and others can see your IP address. A debrid account avoids
+              Your own download app also uploads torrents, and others can see its IP address. A debrid account avoids
               this. Check what is allowed where you live.
             </p>
           </Notice>
         ) : null}
+        {asksVpn ? <VpnQuestion value={vpn} saved={page.cfg.secrets.vpn} onChange={setVpn} /> : null}
         {hasDebrid === "yes" ? (
           <div className="grid2">
             <Field label="Service">{serviceSelect}</Field>
@@ -739,7 +764,7 @@ function SourcesPage() {
           id="save"
           className="primary"
           onClick={keyOk ? save : () => check.mutate(checkKey)}
-          disabled={!loaded || unanswered || needKey || empty || tooMany || check.isPending || saving}
+          disabled={!loaded || unanswered || needKey || !!needVpn || empty || tooMany || check.isPending || saving}
         >
           {check.isPending ? (
             <>
@@ -758,6 +783,11 @@ function SourcesPage() {
       </div>
       {unanswered ? <small className="hint end">Choose one of the answers above first.</small> : null}
       {needKey ? <small className="hint end">Pick a service and enter its access key.</small> : null}
+      {needVpn && !unanswered ? (
+        <small className="hint end" id="needvpn">
+          {needVpn}
+        </small>
+      ) : null}
       {tooMany ? <small className="hint end">Pick at most 15 stream add-ons ({nAdd} now).</small> : null}
     </>
   );

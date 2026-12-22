@@ -17,6 +17,10 @@ export const TERMS = {
     title: "Public torrent sites",
     text: "Torrents download from other people and share (upload) what you download while they do. Check what is allowed where you live.",
   },
+  vpn: {
+    title: "VPN",
+    text: "A paid service that passes your traffic through its own servers, so others see its address and not yours. Loge uses it only to download torrents: your TV, your apps and the rest of this server stay as they are.",
+  },
   streamAddon: {
     title: "Stream add-on",
     text: "A search for streams, as in Stremio: when you press play, the add-ons look for the film at your debrid service or on direct links.",

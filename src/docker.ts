@@ -83,6 +83,7 @@ export interface ContainerSpec {
   mounts?: string[];
   user?: string;
   init?: boolean;
+  /** a network's name, or "container:<id>" to live in that container's */
   network: string;
   aliases: string[];
   cmd?: string[];
@@ -96,6 +97,8 @@ export interface ContainerSpec {
   readOnly?: boolean;
   /** Linux capabilities dropped ("ALL") */
   capDrop?: string[];
+  /** Linux capabilities added (the VPN: NET_ADMIN) */
+  capAdd?: string[];
   /** in-memory mounts: container path → options ("rw,noexec,nosuid,size=16m") */
   tmpfs?: Record<string, string>;
   /** replaces the image's HEALTHCHECK (the player runs from the panel's image, whose check asks the panel) */
@@ -298,10 +301,13 @@ export class Docker {
   async inspect(name: string): Promise<
     | {
         Id: string;
-        State: { Running: boolean; Status: string; ExitCode?: number; OOMKilled?: boolean };
+        State: { Running: boolean; Status: string; ExitCode?: number; OOMKilled?: boolean; StartedAt?: string };
         RestartCount?: number;
         Config: { Labels: Record<string, string> };
-        HostConfig?: { PortBindings?: Record<string, { HostIp?: string; HostPort?: string }[] | null> | null };
+        HostConfig?: {
+          NetworkMode?: string;
+          PortBindings?: Record<string, { HostIp?: string; HostPort?: string }[] | null> | null;
+        };
         NetworkSettings?: { Networks?: Record<string, { IPAddress?: string; GlobalIPv6Address?: string }> };
       }
     | undefined
@@ -322,6 +328,8 @@ export class Docker {
       const at = host.lastIndexOf(":");
       portBindings[cport] = [at < 0 ? { HostPort: host } : { HostIp: host.slice(0, at), HostPort: host.slice(at + 1) }];
     }
+    // in another container's network Docker refuses ports and names of its own
+    const shared = spec.network.startsWith("container:");
     const body = {
       Image: spec.image,
       Env: Object.entries(spec.env ?? {}).map(([k, v]) => `${k}=${v}`),
@@ -352,10 +360,11 @@ export class Docker {
         ...(spec.gpus ? { DeviceRequests: [{ Driver: spec.gpus, Count: -1, Capabilities: [["gpu"]] }] } : {}),
         ...(spec.readOnly ? { ReadonlyRootfs: true } : {}),
         ...(spec.capDrop?.length ? { CapDrop: spec.capDrop } : {}),
+        ...(spec.capAdd?.length ? { CapAdd: spec.capAdd } : {}),
         ...(spec.tmpfs && Object.keys(spec.tmpfs).length ? { Tmpfs: spec.tmpfs } : {}),
         LogConfig: { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } },
       },
-      NetworkingConfig: { EndpointsConfig: { [spec.network]: { Aliases: spec.aliases } } },
+      ...(shared ? {} : { NetworkingConfig: { EndpointsConfig: { [spec.network]: { Aliases: spec.aliases } } } }),
     };
     const res = await this.call<{ Id: string }>(
       "POST",

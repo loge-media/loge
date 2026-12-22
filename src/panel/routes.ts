@@ -52,6 +52,15 @@ export const secretsIn = z
     debridKey: z.string().max(500),
     acmeRoot: z.string().max(20_000),
     jellyfinKey: z.string().max(200),
+    vpnLogin: z
+      .object({
+        user: z.string().max(500),
+        password: z.string().max(500),
+        file: z.string().max(20_000),
+        certificate: z.string().max(20_000),
+        key: z.string().max(20_000),
+      })
+      .partial(),
   })
   .partial()
   .optional();
