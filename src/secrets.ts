@@ -122,6 +122,10 @@ export class Store {
     try {
       db = new DatabaseSync(this.lockPath, { timeout: this.lockWaitMs });
       if (fresh) chmodSync(this.lockPath, 0o600);
+      // Without this SQLite makes state.json.lock-journal when the lock is taken, and a process killed while holding it
+      // leaves that file behind. Nothing is ever written to the lock file, so there is nothing a journal would protect.
+      // (OFF would do too, but node:sqlite opens databases in defensive mode, which refuses it.)
+      db.exec("PRAGMA journal_mode = MEMORY");
       db.exec("BEGIN IMMEDIATE");
     } catch (e) {
       db?.close();

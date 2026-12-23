@@ -130,6 +130,20 @@ describe("state.json written by several processes at once (#10)", () => {
     const s = state(dir);
     for (const n of ["a", "b", "c"]) expect(indices(s, n)).toEqual([...Array(50).keys()]);
     expect(s.slow).toBeUndefined(); // the killed write never landed
+    // and it left nothing behind but the lock file itself (no SQLite journal)
+    expect(files(dir)).toEqual(["secrets", "state.json", "state.json.lock"]);
+  }, 60_000);
+
+  it("leaves no SQLite journal behind when the last writer is killed while holding the lock", async () => {
+    const dir = tmp();
+    new Store(dir).set("before", 1);
+    const holder = slowWriter(dir, 60_000);
+    await heard(holder, "holding");
+    expect(files(dir)).toEqual(["secrets", "state.json", "state.json.lock"]);
+    holder.kill("SIGKILL");
+    await holder.done;
+    expect(files(dir)).toEqual(["secrets", "state.json", "state.json.lock"]);
+    expect(state(dir)).toEqual({ before: 1 });
   }, 60_000);
 
   it("never takes the lock from a slow writer, however old the lock file looks", async () => {
