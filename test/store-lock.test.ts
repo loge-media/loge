@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Store } from "../src/secrets.ts";
+import { backupData, checkCopy, restoreData } from "../src/update-copy.ts";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "loge-store-lock-"));
 /** Advice to remove or move the lock file; given only where no Loge process can be holding it. */
@@ -275,4 +276,69 @@ describe("state.json written by several processes at once (#10)", () => {
     expect(existsSync(left)).toBe(false);
     expect(existsSync(fresh)).toBe(true);
   });
+});
+
+describe("the state.json lock and an update's copy of the settings (#10, #60)", () => {
+  /** Holds the lock without writing, as long as `ms`. */
+  const holder = (dir: string, ms: number) => proc(dir, `store.locked(() => { say("holding"); sleep(${ms}); });`);
+
+  it("copies a whole state.json while other processes write it, and leaves locks and temp files out", async () => {
+    const dir = tmp();
+    new Store(dir).set("before", 1);
+    const N = 1_000;
+    const writers = [writer(dir, "a", N), writer(dir, "b", N)];
+    let running = writers.length;
+    for (const w of writers) void w.done.then(() => running--);
+    // copy again and again while both write, from their first key on
+    while (running && indices(state(dir), "a").length + indices(state(dir), "b").length === 0)
+      await new Promise((r) => setTimeout(r, 2));
+    const copies: string[] = [];
+    while (running && copies.length < 50) {
+      const copy = join(dir, "update", `copy${copies.length}`);
+      await backupData(dir, copy);
+      copies.push(copy);
+    }
+    expect((await Promise.all(writers.map((w) => w.done))).map((r) => r.err)).toEqual(["", ""]);
+    let midway = 0;
+    for (const copy of copies) {
+      const m = await checkCopy(copy); // every file is what the manifest says
+      expect(Object.keys(m.data).filter((f) => /\.lock|\.tmp$|journal/.test(f))).toEqual([]);
+      const s = JSON.parse(readFileSync(join(copy, "data", "state.json"), "utf8")) as Record<string, unknown>;
+      expect(s.before).toBe(1);
+      // each copy is one complete state: an unbroken run of each writer's keys
+      for (const n of ["a", "b"]) expect(indices(s, n)).toEqual([...Array(indices(s, n).length).keys()]);
+      const got = indices(s, "a").length + indices(s, "b").length;
+      if (got > 0 && got < 2 * N) midway++;
+    }
+    expect(midway).toBeGreaterThan(0); // the copies were really made while the writers wrote
+    for (const n of ["a", "b"]) expect(indices(state(dir), n)).toEqual([...Array(N).keys()]);
+  }, 60_000);
+
+  it("keeps the lock file and its holder in place through a restore, and writes go on afterwards", async () => {
+    const dir = tmp();
+    new Store(dir).set("before", 1);
+    const copy = join(dir, "update", "copy");
+    await backupData(dir, copy);
+    new Store(dir).set("after", 1);
+    const lock = statSync(join(dir, "state.json.lock")).ino;
+
+    const h = holder(dir, 1_500);
+    await heard(h, "holding");
+    await restoreData(dir, copy);
+    // the same lock file, and it still keeps a second writer out
+    expect(statSync(join(dir, "state.json.lock")).ino).toBe(lock);
+    expect(thrown(() => new Store(dir, { lockWaitMs: 200 }).set("x", 1)).message).toMatch(
+      /another Loge process has held/,
+    );
+    expect(state(dir)).toEqual({ before: 1 });
+    expect((await h.done).err).toBe("");
+
+    const writers = ["a", "b", "c"].map((n) => writer(dir, n, 50));
+    expect((await Promise.all(writers.map((w) => w.done))).map((r) => r.err)).toEqual(["", "", ""]);
+    const s = state(dir);
+    expect(s.before).toBe(1);
+    expect(s.after).toBeUndefined(); // the restore went back to the copy
+    for (const n of ["a", "b", "c"]) expect(indices(s, n)).toEqual([...Array(50).keys()]);
+    expect(files(dir)).toEqual(["secrets", "state.json", "state.json.lock", "update"]);
+  }, 60_000);
 });
