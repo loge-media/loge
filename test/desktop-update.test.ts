@@ -1,9 +1,10 @@
 // Loge Desktop's updates (src/desktop/update): whose releases it takes, the download, and the swap with its way back, on
 // folders in place of the program and the data. Real packages: docs/desktop.md, "Checks".
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -17,6 +18,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { acquireInstance, type Status } from "../src/desktop/control.ts";
 import { download } from "../src/desktop/update/download.ts";
@@ -790,6 +792,34 @@ describe("an update", () => {
       expect(read<Journal>(f.journal)?.phase).toBe("swapped");
       tool?.release();
     });
+
+    it("opened several times at once, one of them prepares the tool, and the update runs once", async () => {
+      // the launcher's part as it lies in a bundle, for the tool is copied from there
+      const app = join(dir, "bundle/app");
+      for (const f of ["src/desktop/update", "src/desktop/control.ts", "src/fsutil.ts"])
+        cpSync(resolve(f), join(app, f), { recursive: true });
+      writeFileSync(join(app, "package.json"), '{ "type": "module" }');
+      writeFileSync(join(app, "update.json"), JSON.stringify(server.source([key.pub])));
+      await agreed();
+      await go();
+      const u = updater(NEW);
+      u.back(false);
+      await u.close();
+      const script = `const { takeTurn } = await import(${JSON.stringify(join(app, "src/desktop/update/handover.ts"))});
+        while (Date.now() < Number(process.argv[1]));
+        console.log(JSON.stringify(takeTurn(JSON.parse(process.argv[2])) ?? null));`;
+      const at = String(Date.now() + 1500);
+      const turns = await Promise.all(
+        Array.from({ length: 5 }, () => {
+          const args = ["--input-type=module", "-e", script, at, JSON.stringify(here(NEW))];
+          return promisify(execFile)(process.execPath, args).then((r) => JSON.parse(r.stdout) as unknown);
+        }),
+      );
+      expect(turns).toEqual(Array(5).fill({ version: OLD }));
+      await expect.poll(() => read<Journal>(files(data).journal)?.phase, { timeout: 15_000 }).toBe("reverted");
+      expect(versionOf(program)).toBe(OLD);
+      expect(readFileSync(join(data, "logs/update.log"), "utf8").match(/: reverted/g)).toHaveLength(1);
+    }, 40_000);
 
     it("one that was cut short before anything changed is not tried again by itself", async () => {
       await agreed();

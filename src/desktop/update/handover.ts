@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { constants, copyFileSync, cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { acquireInstance, instanceHeld, type Status } from "../control.ts";
+import { acquireInstance, type Instance, instanceHeld, type Status } from "../control.ts";
 import {
   type Approved,
   advance,
@@ -53,7 +53,7 @@ function layTool(dataDir: string, node: string): string[] {
 
 function begin(dataDir: string, j: Journal, node: string, window: boolean): Turn {
   const [command = "", ...args] = layTool(dataDir, node);
-  write(files(dataDir).journal, j);
+  write(files(dataDir).journal, { ...j, launched: new Date().toISOString() } satisfies Journal);
   const version = j.kind === "back" || j.phase === "reverting" || j.phase === "swapping" ? j.from : j.to;
   if (window && process.platform === "win32") return { version, command, args };
   spawn(command, args, { cwd: dataDir, detached: true, windowsHide: true, stdio: "ignore" }).unref();
@@ -72,11 +72,14 @@ export interface Here {
 /** The launcher, and the window it answers to; a terminal it was typed into stays. */
 const waitFor = (mode: Mode) => [process.pid, ...(mode === "window" ? [process.ppid] : [])];
 
-/** A tool that was started a moment ago may not have its lock yet: Loge was opened twice. Waits for it. */
-function toolComes(dir: string, j: Journal): boolean {
+/** A tool that was started a moment ago may not have its lock yet: Loge was opened twice. Waits for it, or for its end. */
+function toolComes(f: ReturnType<typeof files>): boolean {
   for (;;) {
-    if (instanceHeld(dir)) return true;
-    const age = Date.now() - Date.parse(j.since);
+    if (instanceHeld(f.dir)) return true;
+    // it can be through already
+    const j = read<Journal>(f.journal);
+    if (!j || ended(j)) return true;
+    const age = Date.now() - Date.parse(j.launched ?? j.since);
     if (!(age >= 0 && age < TOOL_STARTS_MS)) return false;
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
   }
@@ -89,24 +92,65 @@ const TOOL_STARTS_MS = 15_000;
  */
 export function takeTurn(h: Here): Turn | "trial" | undefined {
   const f = files(h.dataDir);
+  const nothing = () => ended(read<Journal>(f.journal)) && !read<Approved>(f.approved);
+  if (nothing()) return undefined;
+  const mine = onlyLauncher(f.launch);
+  try {
+    // another one may have settled it meanwhile
+    return nothing() ? replaced(h) : decide(h);
+  } finally {
+    mine.release();
+  }
+}
+
+/**
+ * One launcher at a time: two would copy the tool over each other. The next one goes on when the first has started it, and
+ * finds its journal.
+ */
+function onlyLauncher(dir: string): Instance {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  for (const end = Date.now() + LAUNCHER_MS; ; ) {
+    const mine = acquireInstance(dir);
+    if (mine) return mine;
+    if (Date.now() > end) throw new Error("another start of Loge is preparing an update and does not get ahead");
+  }
+}
+/** Copying the tool takes a moment, with a virus scanner some more. */
+const LAUNCHER_MS = 120_000;
+
+/** The update went through while this launcher waited: it is of the version that is gone, and the tool opens the other. */
+function replaced(h: Here): Turn | undefined {
+  const j = read<Journal>(files(h.dataDir).journal);
+  const version = j?.phase === "confirmed" ? j.to : j?.phase === "reverted" ? j.from : h.version;
+  return version === h.version ? undefined : { version };
+}
+
+const nextLook = (h: Here) => (ended(read<Journal>(files(h.dataDir).journal)) ? replaced(h) : decide(h));
+
+function decide(h: Here): Turn | "trial" | undefined {
+  const f = files(h.dataDir);
   let j = read<Journal>(f.journal);
   const agreed = read<Approved>(f.approved);
-  if (ended(j) && !agreed) return undefined;
   if (instanceHeld(f.dir)) {
     j = read<Journal>(f.journal);
     if (j?.phase === "swapped") return j.to === h.version ? "trial" : { version: j.to };
     if (j && !ended(j)) return { version: j.kind === "back" || j.phase === "reverting" ? j.from : j.to };
-    return undefined; // it is done and about to end
+    return replaced(h); // it is done and about to end
   }
   // it was cut short: the power, a restart of the computer
   if (j && !ended(j)) {
     if (j.phase === "swapped" && j.to === h.version) return "trial";
+    if (toolComes(f)) return nextLook(h);
     // nothing was changed yet, or somebody has installed a version by hand since
     if (j.phase === "preparing" || ![j.from, j.to].includes(h.version)) {
-      const mine = toolComes(f.dir, j) ? undefined : acquireInstance(f.dir);
+      const mine = acquireInstance(f.dir);
+      const now = read<Journal>(f.journal);
       // the tool has begun meanwhile
-      if (!mine) return takeTurn(h);
-      advance(h.dataDir, j, "aborted", "it was cut short");
+      if (!mine || !now || ended(now)) {
+        mine?.release();
+        return nextLook(h);
+      }
+      advance(h.dataDir, now, "aborted", "it was cut short");
       // not again by itself: whatever cut it short may do so every time, and Loge would never open
       remove(f.approved);
       mine.release();

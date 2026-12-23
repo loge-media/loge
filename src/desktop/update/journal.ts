@@ -8,6 +8,7 @@
 //   way.json        the way back: the last update that was confirmed. The next one leaves it alone until it is confirmed itself
 //   before-<v>/     the data folder as version <v> left it; with ".replaced", what a return to <v> put aside
 //   program/        the new program right before the swap, the old one after it
+//   launch/         the lock of the launcher that prepares the tool (handover.ts)
 //   tool/           the program that swaps them: Node and this folder, for nothing of the bundle may be in use then
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -33,6 +34,7 @@ export function files(dataDir: string) {
     reopen: at("reopen"),
     way: at("way.json"),
     program: at("program"),
+    launch: at("launch"),
     tool: at("tool"),
   };
 }
@@ -73,6 +75,8 @@ export interface Journal {
   at: string;
   /** when the phase changed last */
   since: string;
+  /** when a launcher started the tool for it last */
+  launched?: string;
   target: Target;
   program: Program;
   /** the data folder's logs */
