@@ -491,6 +491,42 @@
     justify-content: space-between;
     gap: 8px 16px;
   }
+  .news {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin-left: 6px;
+    border-radius: 50%;
+    background: #ffc371;
+    vertical-align: 1px;
+  }
+  .changes {
+    margin: 14px 0;
+    max-height: 45vh;
+    overflow: auto;
+    overflow-wrap: anywhere;
+  }
+  .changes h3 {
+    margin: 14px 0 4px;
+    font-size: 0.95em;
+  }
+  .changes ul {
+    list-style: disc;
+    padding-left: 20px;
+  }
+  .changes li {
+    margin: 4px 0;
+  }
+  #download-progress progress {
+    width: 100%;
+    accent-color: #6fb6ff;
+  }
+  #update-settings .check {
+    margin-top: 16px;
+  }
+  #update-settings .check small {
+    display: block;
+  }
   .checked {
     margin-top: 18px;
     padding-top: 14px;

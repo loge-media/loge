@@ -21,6 +21,7 @@ import { Route as AppDoctorRouteImport } from './routes/_app/doctor'
 import { Route as AppHardwareRouteImport } from './routes/_app/hardware'
 import { Route as AppInstallRouteImport } from './routes/_app/install'
 import { Route as AppLanguageRouteImport } from './routes/_app/language'
+import { Route as AppLogeUpdateRouteImport } from './routes/_app/loge-update'
 import { Route as AppProfilesRouteImport } from './routes/_app/profiles'
 import { Route as AppServicesRouteImport } from './routes/_app/services'
 import { Route as AppSourcesRouteImport } from './routes/_app/sources'
@@ -88,6 +89,11 @@ const AppLanguageRoute = AppLanguageRouteImport.update({
   path: '/language',
   getParentRoute: () => AppRoute,
 } as any)
+const AppLogeUpdateRoute = AppLogeUpdateRouteImport.update({
+  id: '/loge-update',
+  path: '/loge-update',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppProfilesRoute = AppProfilesRouteImport.update({
   id: '/profiles',
   path: '/profiles',
@@ -136,6 +142,7 @@ export interface FileRoutesByFullPath {
   '/hardware': typeof AppHardwareRoute
   '/install': typeof AppInstallRoute
   '/language': typeof AppLanguageRoute
+  '/loge-update': typeof AppLogeUpdateRoute
   '/profiles': typeof AppProfilesRoute
   '/services': typeof AppServicesRoute
   '/sources': typeof AppSourcesRoute
@@ -156,6 +163,7 @@ export interface FileRoutesByTo {
   '/hardware': typeof AppHardwareRoute
   '/install': typeof AppInstallRoute
   '/language': typeof AppLanguageRoute
+  '/loge-update': typeof AppLogeUpdateRoute
   '/profiles': typeof AppProfilesRoute
   '/services': typeof AppServicesRoute
   '/sources': typeof AppSourcesRoute
@@ -178,6 +186,7 @@ export interface FileRoutesById {
   '/_app/hardware': typeof AppHardwareRoute
   '/_app/install': typeof AppInstallRoute
   '/_app/language': typeof AppLanguageRoute
+  '/_app/loge-update': typeof AppLogeUpdateRoute
   '/_app/profiles': typeof AppProfilesRoute
   '/_app/services': typeof AppServicesRoute
   '/_app/sources': typeof AppSourcesRoute
@@ -200,6 +209,7 @@ export interface FileRouteTypes {
     | '/hardware'
     | '/install'
     | '/language'
+    | '/loge-update'
     | '/profiles'
     | '/services'
     | '/sources'
@@ -220,6 +230,7 @@ export interface FileRouteTypes {
     | '/hardware'
     | '/install'
     | '/language'
+    | '/loge-update'
     | '/profiles'
     | '/services'
     | '/sources'
@@ -241,6 +252,7 @@ export interface FileRouteTypes {
     | '/_app/hardware'
     | '/_app/install'
     | '/_app/language'
+    | '/_app/loge-update'
     | '/_app/profiles'
     | '/_app/services'
     | '/_app/sources'
@@ -344,6 +356,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppLanguageRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/loge-update': {
+      id: '/_app/loge-update'
+      path: '/loge-update'
+      fullPath: '/loge-update'
+      preLoaderRoute: typeof AppLogeUpdateRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/profiles': {
       id: '/_app/profiles'
       path: '/profiles'
@@ -404,6 +423,7 @@ interface AppRouteChildren {
   AppHardwareRoute: typeof AppHardwareRoute
   AppInstallRoute: typeof AppInstallRoute
   AppLanguageRoute: typeof AppLanguageRoute
+  AppLogeUpdateRoute: typeof AppLogeUpdateRoute
   AppProfilesRoute: typeof AppProfilesRoute
   AppServicesRoute: typeof AppServicesRoute
   AppSourcesRoute: typeof AppSourcesRoute
@@ -421,6 +441,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppHardwareRoute: AppHardwareRoute,
   AppInstallRoute: AppInstallRoute,
   AppLanguageRoute: AppLanguageRoute,
+  AppLogeUpdateRoute: AppLogeUpdateRoute,
   AppProfilesRoute: AppProfilesRoute,
   AppServicesRoute: AppServicesRoute,
   AppSourcesRoute: AppSourcesRoute,

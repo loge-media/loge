@@ -1,0 +1,5 @@
+{
+  "releases": "https://github.com/loge-media/loge/releases",
+  "list": "https://api.github.com/repos/loge-media/loge/releases?per_page=30",
+  "keys": []
+}

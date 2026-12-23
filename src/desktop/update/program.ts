@@ -1,0 +1,299 @@
+// The installed program: how it was installed, whether Loge may replace it by itself, how a checked package becomes the new
+// program, and the swap with its way back. Nothing here turns off or works around what the system checks.
+import { spawnSync } from "node:child_process";
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync } from "node:fs";
+import { basename, dirname, join, resolve, sep } from "node:path";
+import { type Journal, type Mode, type Program, remove } from "./journal.ts";
+import type { Package, Target } from "./release.ts";
+
+export interface Install extends Program {
+  target: Target;
+  /** why Loge cannot replace it by itself; the user can, with the package */
+  cannot?: string;
+}
+
+const BUNDLE_ID = "io.github.loge-media.desktop";
+export const ROOT_HELPER = "/opt/loge-desktop/loge-desktop-root";
+/** What the Windows installer puts into its folder. Anything else in there is not Loge's to move. */
+const WINDOWS_FILES = new Set([
+  "app",
+  "runtime",
+  "licenses",
+  "Loge.exe",
+  "Loge.exe.config",
+  "loge-desktop.cmd",
+  "splash.html",
+  "version",
+  "Microsoft.Web.WebView2.Core.dll",
+  "Microsoft.Web.WebView2.WinForms.dll",
+  "WebView2Loader.dll",
+  "Uninstall.exe",
+]);
+const UNINSTALL = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Loge";
+
+interface Ran {
+  ok: boolean;
+  status: number | null;
+  out: string;
+  err: string;
+}
+export function run(cmd: string, args: string[], timeout = 60_000, env?: NodeJS.ProcessEnv): Ran {
+  const r = spawnSync(cmd, args, {
+    encoding: "utf8",
+    timeout,
+    windowsHide: true,
+    maxBuffer: 16 * 1024 * 1024,
+    env: { ...process.env, ...env },
+  });
+  const err = r.error ? r.error.message : (r.stderr ?? "").trim();
+  return { ok: r.status === 0, status: r.status, out: r.stdout ?? "", err };
+}
+
+const writable = (path: string) => {
+  try {
+    accessSync(path, constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const inside = (path: string, dir: string) => `${resolve(path)}${sep}`.startsWith(`${resolve(dir)}${sep}`);
+
+/** `bundle`: the folder with app/ and runtime/. */
+export function installed(bundle: string, target: Target, dataDir: string): Install {
+  if (target === "linux-x64") {
+    const p: Install = { kind: "deb", path: bundle, target };
+    if (bundle !== "/opt/loge-desktop" || !run("dpkg-query", ["-W", "loge-desktop"]).ok)
+      return { ...p, cannot: "This Loge was not installed from its .deb package." };
+    if (!existsSync("/usr/bin/pkexec"))
+      return {
+        ...p,
+        cannot: "This computer has no pkexec, which would ask for your password. Install the package yourself.",
+      };
+    return p;
+  }
+  if (target === "macos-arm64") {
+    const app = dirname(dirname(bundle));
+    const p: Install = { kind: "app", path: app, target };
+    if (!bundle.endsWith(".app/Contents/Resources")) return { ...p, cannot: "This Loge does not run from its app." };
+    if (!writable(dirname(app)) || !writable(app))
+      return {
+        ...p,
+        cannot: `Your account may not change ${dirname(app)}. Somebody who may has to replace Loge there.`,
+      };
+    return p;
+  }
+  const p: Install = { kind: "folder", path: bundle, target };
+  if (!existsSync(join(bundle, "Uninstall.exe")))
+    return { ...p, cannot: "This Loge was not installed by its installer." };
+  if (inside(dataDir, bundle))
+    return { ...p, cannot: "Loge's data is in its program folder. Install the package yourself." };
+  const other = readdirSync(bundle).find((f) => !WINDOWS_FILES.has(f));
+  if (other) return { ...p, cannot: `There is something else in Loge's program folder (${other}).` };
+  if (!writable(dirname(bundle))) return { ...p, cannot: `Your account may not change ${dirname(bundle)}.` };
+  return p;
+}
+
+/**
+ * Where the old and the new program lie next to the installed one: on the same disk, for the swap is a rename. In the data
+ * folder when that is there, too.
+ */
+export function workDir(program: Program, own: string): string {
+  mkdirSync(own, { recursive: true, mode: 0o700 });
+  if (program.kind === "deb" || statSync(own).dev === statSync(dirname(program.path)).dev) return own;
+  return join(dirname(program.path), `.${basename(program.path)}-update`);
+}
+
+// ------------------------------------------------------------------ from the package to the new program
+
+/** The Team ID of a Mac app that is signed with a Developer ID; undefined for one that is signed ad hoc. */
+function team(app: string): string | undefined {
+  const id = /^TeamIdentifier=(\S+)$/m.exec(run("/usr/bin/codesign", ["-dv", app]).err)?.[1];
+  return id && id !== "not" ? id : undefined;
+}
+
+function stageApp(dmg: string, version: string, to: string, app: string): void {
+  const mount = `${to}.image`;
+  // left by a try that was cut short
+  if (existsSync(mount)) run("/usr/bin/hdiutil", ["detach", "-force", mount]);
+  remove(mount);
+  mkdirSync(mount, { recursive: true, mode: 0o700 });
+  const a = run(
+    "/usr/bin/hdiutil",
+    ["attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount, dmg],
+    300_000,
+  );
+  if (!a.ok) throw new Error(`the disk image does not open: ${a.err}`);
+  try {
+    const next = join(mount, "Loge.app");
+    const plist = (key: string) =>
+      run("/usr/bin/plutil", ["-extract", key, "raw", "-o", "-", join(next, "Contents", "Info.plist")]).out.trim();
+    if (plist("CFBundleIdentifier") !== BUNDLE_ID || plist("CFBundleShortVersionString") !== version)
+      throw new Error("the disk image does not hold the app its release names");
+    const c = run("/usr/bin/ditto", [next, to], 600_000);
+    if (!c.ok) throw new Error(`the app could not be copied: ${c.err}`);
+  } finally {
+    run("/usr/bin/hdiutil", ["detach", "-force", mount]);
+    remove(mount);
+  }
+  const must = team(app);
+  const rule = must ? [`-R=anchor apple generic and certificate leaf[subject.OU] = "${must}"`] : [];
+  const v = run("/usr/bin/codesign", ["--verify", "--deep", "--strict", ...rule, to], 300_000);
+  if (!v.ok) throw new Error(`the app's signature is not right: ${v.err.split("\n")[0]}`);
+}
+
+/** The signer of a Windows program, when Windows finds its signature valid. */
+function publisher(path: string): string | undefined {
+  const ps = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const script =
+    "$s = Get-AuthenticodeSignature -LiteralPath $env:LOGE_FILE; if ($s.Status -eq 'Valid') { $s.SignerCertificate.Subject }";
+  const r = run(ps, ["-NoProfile", "-NonInteractive", "-Command", script], 60_000, { LOGE_FILE: path });
+  return r.out.trim() || undefined;
+}
+
+function stageFolder(setup: string, version: string, to: string, folder: string): void {
+  const must = publisher(join(folder, "Loge.exe"));
+  if (must && publisher(setup) !== must) throw new Error("the installer is not signed by the publisher of this Loge");
+  // "/D=" takes the rest of the line as it is, spaces included, and must not be quoted
+  const r = spawnSync(setup, ["/S", "/EXTRACT", `/D=${to}`], {
+    timeout: 900_000,
+    windowsHide: true,
+    windowsVerbatimArguments: true,
+  });
+  if (r.error || r.status !== 0) throw new Error(`the installer ended with ${r.error?.message ?? r.status}`);
+  const missing = [...WINDOWS_FILES].filter((f) => !existsSync(join(to, f)));
+  if (missing.length) throw new Error(`the installer left out ${missing.join(", ")}`);
+  if (readFileSync(join(to, "version"), "utf8").trim() !== version)
+    throw new Error("the installer does not hold the version its release names");
+}
+
+/**
+ * The new program, unpacked and checked, ready for the swap; undefined where the system's package manager does that. The
+ * package's hash is the signed manifest's already (download.ts).
+ */
+export function stage(i: Install, pkg: string, version: string, work: string): string | undefined {
+  if (i.kind === "deb") {
+    const f = (name: string) => run("dpkg-deb", ["-f", pkg, name]).out.trim();
+    if (f("Package") !== "loge-desktop" || f("Architecture") !== "amd64" || debVersion(f("Version")) !== version)
+      throw new Error("the package is not the one its release names");
+    return undefined;
+  }
+  mkdirSync(work, { recursive: true, mode: 0o700 });
+  const to = join(work, i.kind === "app" ? "staged.app" : "staged");
+  remove(to);
+  if (i.kind === "app") stageApp(pkg, version, to, i.path);
+  else stageFolder(pkg, version, to, i.path);
+  return to;
+}
+
+/** Loge's version of a package's: "1.2.0-beta.1+desktop1" → "1.2.0-beta.1". */
+export const debVersion = (v: string) => v.replace(/\+desktop\d+$/, "");
+
+/** Whether the unpacked program is still the one that was checked, as far as its own version says. */
+export function stagedVersion(kind: Program["kind"], staged: string): string | undefined {
+  try {
+    const app = kind === "app" ? join(staged, "Contents", "Resources", "app") : join(staged, "app");
+    return (JSON.parse(readFileSync(join(app, "versions.json"), "utf8")) as { loge?: string }).loge;
+  } catch {
+    return undefined;
+  }
+}
+
+// ------------------------------------------------------------------ the swap
+
+/** Rejected by the user or by the rules of this computer; nothing was changed. */
+export class NotAllowed extends Error {}
+
+const wait = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/** Windows lets go of a folder a moment after the last program in it has ended; a virus scanner takes longer. */
+function move(from: string, to: string, tries = process.platform === "win32" ? 120 : 1): void {
+  for (let n = 1; ; n++)
+    try {
+      renameSync(from, to);
+      return;
+    } catch (e) {
+      const { code } = e as NodeJS.ErrnoException;
+      if (code === "EPERM" && process.platform === "darwin")
+        throw new NotAllowed(
+          "macOS did not let Loge replace its app. Allow it in System Settings → Privacy & Security → App Management, or replace the app yourself.",
+        );
+      if (n >= tries || !["EPERM", "EACCES", "EBUSY"].includes(code ?? "")) throw e;
+      wait(500);
+    }
+}
+
+function asRoot(...args: string[]): void {
+  const r = run("/usr/bin/pkexec", ["--disable-internal-agent", ROOT_HELPER, ...args], 1_800_000);
+  if (r.ok) return;
+  // pkexec's own: 126 the password dialog was closed, 127 not authorised or nobody there to ask
+  if (r.status === 126 || r.status === 127) throw new NotAllowed("The update was not allowed: it needs your password.");
+  throw new Error(r.err.split("\n").filter(Boolean).pop() ?? `the installation ended with ${r.status}`);
+}
+
+/** Windows' list of installed programs, when it is about this folder. */
+function register(program: Program, version: string): void {
+  const reg = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "reg.exe");
+  const where = /InstallLocation\s+REG_SZ\s+(.+)/.exec(
+    run(reg, ["query", UNINSTALL, "/v", "InstallLocation"]).out,
+  )?.[1];
+  if (where?.trim().toLowerCase() === program.path.toLowerCase())
+    run(reg, ["add", UNINSTALL, "/v", "DisplayVersion", "/t", "REG_SZ", "/d", version, "/f"]);
+}
+
+export function swapIn(j: Journal, offer: string, pkg: Package): void {
+  if (j.program.kind === "deb") {
+    asRoot("install", offer, pkg.file);
+    return;
+  }
+  if (!j.staged) throw new Error("there is no new program to put in place");
+  mkdirSync(dirname(j.previous), { recursive: true, mode: 0o700 });
+  move(j.program.path, j.previous);
+  try {
+    move(j.staged, j.program.path);
+  } catch (e) {
+    move(j.previous, j.program.path);
+    throw e;
+  }
+  if (j.program.kind === "folder") register(j.program, j.to);
+}
+
+/** The old program back in its place; does nothing when it is there already. */
+export function swapBack(j: Journal): void {
+  if (j.program.kind === "deb") {
+    const now = debVersion(/^Version: (.+)$/m.exec(run("dpkg-query", ["-s", "loge-desktop"]).out)?.[1] ?? "");
+    if (now !== j.from) asRoot("rollback");
+    return;
+  }
+  if (!existsSync(j.previous)) return;
+  if (existsSync(j.program.path)) {
+    remove(j.failed);
+    move(j.program.path, j.failed);
+  }
+  move(j.previous, j.program.path);
+  remove(j.failed);
+  if (j.program.kind === "folder") register(j.program, j.from);
+}
+
+// ------------------------------------------------------------------ starting the program that is in place
+
+/** Command and arguments that start the installed Loge the way it is to come back. */
+export function starter(program: Program, mode: Mode, dataEnv: string | undefined): { cmd: string; args: string[] } {
+  if (program.kind === "app") {
+    if (mode === "window") {
+      const env = dataEnv ? ["--env", `LOGE_DESKTOP_DATA=${dataEnv}`] : [];
+      return { cmd: "/usr/bin/open", args: ["-n", ...env, program.path] };
+    }
+    return { cmd: join(program.path, "Contents", "MacOS", "Loge"), args: startArgs(mode) };
+  }
+  if (program.kind === "folder") {
+    if (mode === "window") return { cmd: join(program.path, "Loge.exe"), args: [] };
+    const main = join(program.path, "app", "src", "desktop", "main.ts");
+    return {
+      cmd: join(program.path, "runtime", "node.exe"),
+      args: ["--disable-warning=ExperimentalWarning", main, ...startArgs(mode)],
+    };
+  }
+  return { cmd: join(program.path, "loge-desktop"), args: startArgs(mode) };
+}
+const startArgs = (mode: Mode) => ["start", ...(mode === "browser" ? [] : ["--no-browser"])];

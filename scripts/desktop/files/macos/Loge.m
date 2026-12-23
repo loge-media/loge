@@ -40,9 +40,9 @@ static int cli(int argc, char **argv) {
 @property(strong) WKUserContentController *scripts;
 @property(strong) NSButton *back;
 @property(strong) NSEvent *down;
-@property(copy) NSString *home, *watch, *player, *splash;
+@property(copy) NSString *home, *watch, *player, *splash, *reopen;
 @property pid_t pid;
-@property BOOL starting, quitting, buttons;
+@property BOOL starting, quitting, buttons, updating;
 @property(strong) dispatch_source_t ended;
 - (void)finish;
 @end
@@ -267,12 +267,14 @@ static const CGFloat BAR = 52;
   self.starting = YES;
   [self show:@"starting" detail:@""];
   [self run:@[ @"start", @"--window" ]
-       wait:180
+       wait:900 // the first start after an update has to prove itself, or the version before it comes back
        done:^(int code, NSString *out, NSString *err) {
          self.starting = NO;
          // closed while it started: only now is there a Loge to stop
-         if (self.quitting) return [self finish];
          NSDictionary *w = code == 0 ? [NSJSONSerialization JSONObjectWithData:[out dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil] : nil;
+         NSDictionary *u = [w isKindOfClass:NSDictionary.class] ? w[@"update"] : nil;
+         if ([u isKindOfClass:NSDictionary.class]) return [self update:u];
+         if (self.quitting) return [self finish];
          if (![w isKindOfClass:NSDictionary.class] || ![w[@"open"] isKindOfClass:NSString.class]) {
            [self show:@"failed" detail:err.length ? err : [NSString stringWithFormat:@"exit code %d", code]];
            return;
@@ -280,10 +282,20 @@ static const CGFloat BAR = 52;
          self.home = w[@"home"];
          self.watch = w[@"watch"];
          self.player = w[@"player"];
+         self.reopen = w[@"reopen"];
          self.pid = [w[@"pid"] intValue];
          [self follow:self.pid];
          [self.web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:w[@"open"]]]];
        }];
+}
+
+/** An update takes over and opens the new app when it is done; this one must be gone first, and has nothing to stop. */
+- (void)update:(NSDictionary *)u {
+  self.updating = YES;
+  if (self.quitting) return [NSApp replyToApplicationShouldTerminate:YES];
+  [self show:@"updating" detail:[u[@"version"] isKindOfClass:NSString.class] ? u[@"version"] : @""];
+  // long enough to read why the window goes
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [NSApp terminate:nil]; });
 }
 
 /** Loge itself ended: "stop" in a terminal, a crash, the end of the session. */
@@ -293,7 +305,9 @@ static const CGFloat BAR = 52;
   dispatch_source_set_event_handler(self.ended, ^{
     if (self.pid != pid || self.quitting) return;
     self.home = self.watch = nil;
-    [self show:@"stopped" detail:@""];
+    // "Restart and install": it ended to be started again
+    if (self.reopen && [NSFileManager.defaultManager removeItemAtPath:self.reopen error:nil]) [self start];
+    else [self show:@"stopped" detail:@""];
   });
   dispatch_resume(self.ended);
   // gone already, before the source was there
@@ -406,6 +420,7 @@ static void outside(NSURL *u) {
 }
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)a {
+  if (self.updating) return NSTerminateNow;
   if (self.quitting) return NSTerminateLater;
   self.quitting = YES;
   [self.window orderOut:nil];

@@ -4,6 +4,10 @@
 //
 //   node scripts/desktop/build.ts [--target linux-x64|macos-arm64|windows-x64] [--mac SSH_HOST] [--windows SSH_HOST]
 //                                 [--windows-programs DIR] [--out DIR] [--cache DIR] [--no-package] [--without-gelato]
+//                                 [--update FILE] [--as-version VERSION]
+//
+// --update and --as-version are for testing updates only: another update.json (its own releases and keys, docs/desktop.md)
+// and another version of Loge than the one in versions.json. Their packages are not to be given to anybody.
 //
 // The Mac app can be built on Linux, too, with a Mac at hand over ssh (--mac): it compiles two small programs, signs the
 // app and makes the disk image, in ~/Library/Caches/loge-desktop-build. It needs the Command Line Tools, nothing else.
@@ -36,6 +40,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { signinFiles } from "../../src/desktop/open.ts";
+import { publicKey } from "../../src/desktop/update/minisign.ts";
+import { type Source, safeUrl } from "../../src/desktop/update/release.ts";
 import { download } from "./download.ts";
 import { buildName, packageVersion } from "./names.ts";
 
@@ -71,6 +77,8 @@ const { values } = parseArgs({
     "windows-programs": { type: "string" },
     "no-package": { type: "boolean", default: false },
     "without-gelato": { type: "boolean", default: false },
+    update: { type: "string", default: join(root, "scripts", "desktop", "update.json") },
+    "as-version": { type: "string" },
   },
 });
 const { out, cache, target } = values;
@@ -98,7 +106,9 @@ const FOR_TARGET = mac
   : win
     ? ["--os=win32", "--cpu=x64", "--config.node-linker=hoisted", "--ignore-scripts"]
     : [];
-const loge = (JSON.parse(readFileSync(join(root, "versions.json"), "utf8")) as { loge: string }).loge;
+const pins = JSON.parse(readFileSync(join(root, "versions.json"), "utf8")) as { loge: string };
+if (values["as-version"]) pins.loge = values["as-version"];
+const { loge } = pins;
 
 const t0 = Date.now();
 const say = (m: string) => console.log(`[${((Date.now() - t0) / 1000).toFixed(0).padStart(4)}s] ${m}`);
@@ -391,6 +401,17 @@ function windowsProblems(p: string, rel: string): string[] {
   return bad;
 }
 
+/** Whose releases this build takes. A key that does not parse must fail here, not on every user's computer. */
+function updateSource(text: string): string {
+  const s = JSON.parse(text) as Source;
+  for (const u of [s.releases, s.list]) safeUrl(u);
+  const ids = s.keys.map((k) => publicKey(k).id);
+  say(
+    ids.length ? `updates: releases signed with ${ids.join(" or ")}` : "updates: no key, so this build looks for none",
+  );
+  return text;
+}
+
 async function licenses(to: string, nodeDist: string, names: Name[]): Promise<void> {
   mkdirSync(to, { recursive: true });
   cpSync(join(root, "LICENSE"), join(to, "loge.txt"));
@@ -437,6 +458,10 @@ function deb(dir: string): string {
   cpSync(join(files, "loge-desktop.desktop"), at("usr/share/applications/loge-desktop.desktop"));
   cpSync(join(root, "web/public/favicon.svg"), at("usr/share/icons/hicolor/scalable/apps/loge-desktop.svg"));
   cpSync(join(dir, "licenses/README.md"), at("usr/share/doc/loge-desktop/copyright"));
+  const policy = "io.github.loge-media.desktop.policy";
+  cpSync(join(files, policy), at("usr/share/polkit-1/actions", policy));
+  cpSync(join(files, "postrm"), at("DEBIAN/postrm"));
+  chmodSync(at("DEBIAN/postrm"), 0o755);
   sh("chmod", ["-R", "u=rwX,go=rX", join(pkg, "usr", "share")]);
   const kb = execFileSync("du", ["-sk", pkg], { encoding: "utf8" }).split("\t")[0];
   writeFileSync(
@@ -447,7 +472,7 @@ Architecture: amd64
 Maintainer: Loge <loge@loge.invalid>
 Installed-Size: ${kb}
 Depends: libc6 (>= 2.${MAX_GLIBC}), libstdc++6, libgcc-s1, libssl3 | libssl3t64, libfontconfig1, ca-certificates, xdg-utils
-Recommends: libnotify-bin
+Recommends: libnotify-bin, pkexec | policykit-1
 Section: video
 Priority: optional
 Homepage: https://github.com/loge-media/loge
@@ -664,6 +689,8 @@ async function main(): Promise<void> {
   for (const ui of ["web", "player"]) mkdirSync(join(app, ui), { recursive: true });
   for (const f of ["package.json", "pnpm-lock.yaml", "versions.json", "src"])
     cpSync(join(root, f), join(app, f), { recursive: true });
+  if (values["as-version"]) writeFileSync(join(app, "versions.json"), `${JSON.stringify(pins, null, 2)}\n`);
+  writeFileSync(join(app, "update.json"), updateSource(readFileSync(values.update, "utf8")));
   for (const ui of ["web", "player"]) cpSync(join(root, ui, "dist"), join(app, ui, "dist"), { recursive: true });
   sh("corepack", ["pnpm", "install", "--prod", "--frozen-lockfile", "--ignore-workspace", ...FOR_TARGET], app, env);
   if (win) unlink(app);
@@ -673,6 +700,8 @@ async function main(): Promise<void> {
   if (!mac && !win) {
     cpSync(join(files, "loge-desktop"), join(dir, "loge-desktop"));
     chmodSync(join(dir, "loge-desktop"), 0o755);
+    cpSync(join(files, "loge-desktop-root"), join(dir, "loge-desktop-root"));
+    chmodSync(join(dir, "loge-desktop-root"), 0o755);
   }
   // what the window shows while Loge starts; the Mac's goes to Contents/Resources with the rest
   if (mac || win) cpSync(join(files, "splash.html"), join(dir, "splash.html"));

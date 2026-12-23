@@ -79,6 +79,7 @@ export const de: Catalog = {
   "handoff.missing": "Dieser Anmeldelink ist unvollständig.",
   "mode.watch": "Ansehen",
   "mode.settings": "Einstellungen",
+  "mode.news": "(Neues zu Updates)",
   "desktop.signedOut": "Loge konnte dich nicht anmelden",
   "desktop.signedOutBody":
     "Player und Einstellungen sind sich nicht einig, wer du bist. Versuch es noch einmal oder starte Loge neu.",

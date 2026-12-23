@@ -1,6 +1,6 @@
 <!doctype html>
 <!-- What Loge's own window shows while Loge starts, or when it is not running (files/macos, files/windows). The window
-     replaces the placeholder with {"state": "starting" | "failed" | "stopped", "detail": "…"}. -->
+     replaces the placeholder with {"state": "starting" | "updating" | "failed" | "stopped", "detail": "…"}. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -41,17 +41,21 @@
   const s = /*STATE*/ null;
   const text = {
     starting: ["Starting Loge", "The first start takes a moment."],
+    updating: ["Loge is being updated", "This window closes, and Loge opens again by itself. Your settings and data stay."],
     failed: ["Loge did not start", "This is what it said. Its logs are in the logs folder of Loge's data folder."],
     stopped: ["Loge has stopped", "It ended while this window was open."],
   }[s.state];
+  // its detail is the version
+  if (s.state === "updating" && s.detail) text[0] = `Loge is being updated to ${s.detail}`;
   document.getElementById("title").textContent = text[0];
   document.getElementById("lead").textContent = text[1];
-  document.getElementById("spin").hidden = s.state !== "starting";
+  const busy = s.state === "starting" || s.state === "updating";
+  document.getElementById("spin").hidden = !busy;
   const d = document.getElementById("detail");
-  d.textContent = s.detail || "";
-  d.hidden = !s.detail;
+  d.textContent = busy ? "" : s.detail || "";
+  d.hidden = busy || !s.detail;
   const again = document.getElementById("again");
-  again.hidden = s.state === "starting";
+  again.hidden = busy;
   again.onclick = () => {
     const w = window.chrome?.webview ?? window.webkit?.messageHandlers?.loge;
     w?.postMessage("start");

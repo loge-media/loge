@@ -4,6 +4,7 @@ import { createFileRoute, Link, Outlet, redirect, useLocation } from "@tanstack/
 import { type RefObject, Suspense, useEffect, useRef } from "react";
 import { configQuery, stateQuery } from "../lib/api.ts";
 import { isSetting, mainFor, settingsFor, stepOf, stepOrder, stepsFor } from "../lib/steps.ts";
+import { useNews } from "../lib/updates.ts";
 import { Spinner } from "../ui/form.tsx";
 import { useSeen } from "../ui/page.tsx";
 import { Shell } from "../ui/shell.tsx";
@@ -22,12 +23,14 @@ export const Route = createFileRoute("/_app")({
 function MainNav() {
   const { data: cfg } = useSuspenseQuery(configQuery);
   const path = useLocation({ select: (l) => l.pathname });
+  const news = useNews();
   if (!cfg.setupDone) return null;
   return (
     <nav className="pill" id="main-nav" aria-label="Main">
       {mainFor(cfg.config).map((t) => (
         <Link key={t.to} to={t.to} className={(t.to === "/start" ? isSetting(path) : path === t.to) ? "on" : ""}>
           {t.label}
+          {t.to === "/loge-update" && news ? <span className="news" role="img" aria-label="(new)" /> : null}
         </Link>
       ))}
     </nav>

@@ -154,7 +154,7 @@ class Window : Form
     /** over a page without Loge's bar (Jellyfin's own, from Settings): the way back */
     readonly Panel bar = new Panel();
     readonly string name;
-    string home, player, splash;
+    string home, player, splash, reopen;
     int pid;
     bool starting, quitting, done, full;
     /** the start under way: a stop before it has launched Loge would find nothing to stop */
@@ -304,7 +304,8 @@ class Window : Form
         Splash("starting", "");
         startTask = Task.Run(delegate
         {
-            Loge.Result r = Loge.Run("start --window", 180000);
+            // the first start after an update takes its time: it has to prove itself, or the version before it comes back
+            Loge.Result r = Loge.Run("start --window", 900000);
             BeginInvoke((Action)delegate { starting = false; Started(r); });
         });
     }
@@ -314,6 +315,7 @@ class Window : Form
         if (quitting) return;
         Dictionary<string, object> w = null;
         try { if (r.Code == 0) w = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(r.Out); } catch { }
+        if (w != null && w.ContainsKey("update")) { Update(w["update"] as Dictionary<string, object>); return; }
         if (w == null || !w.ContainsKey("open"))
         {
             Splash("failed", r.Err != "" ? r.Err : "exit code " + r.Code);
@@ -321,9 +323,42 @@ class Window : Form
         }
         home = (string)w["home"];
         player = (string)w["player"];
+        reopen = w.ContainsKey("reopen") ? (string)w["reopen"] : null;
         pid = Convert.ToInt32(w["pid"]);
         Watch(pid);
         web.CoreWebView2.Navigate((string)w["open"]);
+    }
+
+    /**
+     * An update takes over and opens a new window when it is done. Nothing of the program may be in use then, this window
+     * included, and what the launcher starts would end with the window's job: so the window starts the tool, outside of it.
+     */
+    void Update(Dictionary<string, object> u)
+    {
+        if (u != null && u.ContainsKey("command"))
+        {
+            StringBuilder args = new StringBuilder();
+            foreach (object a in (System.Collections.IEnumerable)u["args"]) args.Append(args.Length > 0 ? " " : "").Append('"').Append((string)a).Append('"');
+            ProcessStartInfo si = new ProcessStartInfo((string)u["command"], args.ToString());
+            si.UseShellExecute = false;
+            si.CreateNoWindow = true;
+            si.WorkingDirectory = Program.Data;
+            si.EnvironmentVariables.Remove("NODE_OPTIONS");
+            si.EnvironmentVariables.Remove("NODE_PATH");
+            try { Process.Start(si).Dispose(); }
+            catch (Exception e) { Splash("failed", "The update could not be started: " + e.Message); return; }
+        }
+        Splash("updating", u != null && u.ContainsKey("version") ? (string)u["version"] : "");
+        System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
+        t.Interval = 2500; // long enough to read why the window goes
+        t.Tick += delegate { t.Stop(); Save(); done = true; Close(); };
+        t.Start();
+    }
+
+    /** Whether Loge ended to be started again: "Restart and install". */
+    bool Reopen()
+    {
+        try { if (reopen == null || !File.Exists(reopen)) return false; File.Delete(reopen); return true; } catch { return false; }
     }
 
     /** Loge itself ended: with "Quit" in a terminal, a crash, the end of the session. */
@@ -333,7 +368,7 @@ class Window : Form
         {
             Process p = Process.GetProcessById(which);
             p.EnableRaisingEvents = true;
-            p.Exited += delegate { BeginInvoke((Action)delegate { if (pid == which && !quitting) { home = player = null; Splash("stopped", ""); } }); };
+            p.Exited += delegate { BeginInvoke((Action)delegate { if (pid == which && !quitting) { home = player = null; if (Reopen()) Start(); else Splash("stopped", ""); } }); };
         }
         catch (ArgumentException) { Splash("stopped", ""); }
     }

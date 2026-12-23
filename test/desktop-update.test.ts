@@ -1,0 +1,745 @@
+// Loge Desktop's updates (src/desktop/update): whose releases it takes, the download, and the swap with its way back, on
+// folders in place of the program and the data. Real packages: docs/desktop.md, "Checks".
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { acquireInstance, type Status } from "../src/desktop/control.ts";
+import { download } from "../src/desktop/update/download.ts";
+import { newest } from "../src/desktop/update/feed.ts";
+import { type Here, proves, record, takeTurn } from "../src/desktop/update/handover.ts";
+import {
+  type Approved,
+  files,
+  type Journal,
+  KEEP_MS,
+  read,
+  type Trial,
+  wayBack,
+  write,
+} from "../src/desktop/update/journal.ts";
+import { publicKey, verifySignature } from "../src/desktop/update/minisign.ts";
+import type { Install } from "../src/desktop/update/program.ts";
+import { channelOf, compare, readRelease } from "../src/desktop/update/release.ts";
+import { restoreSnapshot, takeSnapshot } from "../src/desktop/update/snapshot.ts";
+import { type Parts, perform } from "../src/desktop/update/tool.ts";
+import { createUpdater, type Updater } from "../src/desktop/update/updater.ts";
+import { minisign, releaseServer, testKey, testRelease } from "./fakes/release.ts";
+
+const key = testKey();
+let dir: string;
+let server: Awaited<ReturnType<typeof releaseServer>>;
+beforeEach(async () => {
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "loge-update-")));
+  server = await releaseServer();
+});
+afterEach(() => {
+  server.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const release = (version: string, o: Parameters<typeof testRelease>[3] = {}, by = key) => {
+  const r = testRelease(server.base, version, by, o);
+  server.releases.set(version, r);
+  return r;
+};
+
+describe("signatures", () => {
+  const data = Buffer.from("a manifest");
+  // made with the minisign program itself (0.12): minisign -G -W; minisign -S -t "loge test" -m file
+  const real = {
+    pub: "RWQg45MZ2xL2LLPWwPfN01KYsKTrSF1GjpfKlCtuI2jZQ4RyydXAPjx8",
+    file: Buffer.from("Loge test vector\n"),
+    sig: `untrusted comment: signature from minisign secret key
+RUQg45MZ2xL2LFc20eCRBm8BlcLWLODtNR0yGRuWumeNeO7qQA6ihZO7btQ7z3oasQwJ6T1zBl6sfDKUoZDnQWiStNQdKR8KyAI=
+trusted comment: loge test
+jWpGsQ1gsU66fD4IccpiDEh6ewFUXm/MVRDT6cmJZBgRf8rTIUMi//ze4TGfr79XvmyG6gxBcgMfjmPD1k2vDw==
+`,
+  };
+
+  it("reads what the minisign program writes", () => {
+    expect(verifySignature(real.file, real.sig, [real.pub])).toBe("loge test");
+    expect(verifySignature(real.file, real.sig.replaceAll("\n", "\r\n"), [real.pub])).toBe("loge test");
+    expect(() => verifySignature(Buffer.from("Loge test vector"), real.sig, [real.pub])).toThrow(/does not fit/);
+  });
+
+  it("takes one of several keys, for the change to a new one, and no other", () => {
+    expect(verifySignature(data, minisign(data, key), [testKey().pub, key.pub])).toBe("test");
+    expect(() => verifySignature(data, minisign(data, testKey()), [key.pub])).toThrow(/does not know/);
+    expect(() => verifySignature(data, minisign(data, key), [])).toThrow(/no key/);
+    // somebody else's key that calls itself by the known one's number
+    const impostor = { ...testKey(), id: key.id };
+    expect(() => verifySignature(data, minisign(data, impostor), [key.pub])).toThrow(/does not fit/);
+  });
+
+  it("refuses a changed file, comment or signature, and anything that is none", () => {
+    const sig = minisign(data, key);
+    expect(() => verifySignature(Buffer.from("A manifest"), sig, [key.pub])).toThrow(/does not fit/);
+    expect(() => verifySignature(data, sig.replace("comment: test", "comment: best"), [key.pub])).toThrow(/comment/);
+    for (const bad of ["", "404: Not Found", sig.split("\n").slice(0, 2).join("\n"), sig.replace("\nRU", "\nRV")])
+      expect(() => verifySignature(data, bad, [key.pub])).toThrow();
+    // the kind without a hash in between
+    const [a, line = "", ...rest] = sig.split("\n");
+    const old = Buffer.from(line, "base64");
+    old.write("Ed");
+    expect(() => verifySignature(data, [a, old.toString("base64"), ...rest].join("\n"), [key.pub])).toThrow(/unknown/);
+    expect(() => publicKey("RWnonsense")).toThrow(/damaged/);
+  });
+});
+
+describe("releases", () => {
+  it("orders versions as semantic versioning does", () => {
+    const sorted = ["1.0.0-alpha", "1.0.0-beta.2", "1.0.0-beta.10", "1.0.0", "1.0.1-beta.1", "1.2.0", "1.10.0"];
+    expect([...sorted].reverse().sort(compare)).toEqual(sorted);
+    expect(compare("1.0.0", "1.0.0")).toBe(0);
+    expect(() => compare("1.0", "1.0.0")).toThrow(/not a version/);
+    expect(channelOf("1.0.0-beta.1")).toBe("beta");
+  });
+
+  it("a signature is not enough: no dry run, wrong channel, other tag, unsafe name or address", () => {
+    const is = (more: Record<string, unknown>) => () => {
+      const r = testRelease(server.base, "1.2.0", key, { more });
+      return readRelease(r.manifest, r.signature ?? "", [key.pub]).package("windows-x64");
+    };
+    expect(is({})()?.file).toBe("loge-1.2.0-windows-x64.pkg");
+    expect(is({ dryRun: true })).toThrow(/dry run/);
+    expect(is({ dryRun: undefined })).toThrow(/dry run/);
+    expect(is({ channel: "beta" })).toThrow(/channel/);
+    expect(is({ tag: "v1.3.0" })).toThrow(/tag/);
+    expect(is({ schema: 2 })).toThrow(/not a release/);
+    const p = { edition: "desktop", target: "windows-x64", file: "a.exe", url: "https://example.org/a.exe", size: 1 };
+    const sha256 = "0".repeat(64);
+    expect(is({ packages: [{ ...p, sha256 }] })()?.size).toBe(1);
+    expect(is({ packages: [{ ...p, sha256, file: "../a.exe" }] })).toThrow(/file/);
+    expect(is({ packages: [{ ...p, sha256, url: "http://example.org/a.exe" }] })).toThrow(/https/);
+    expect(is({ packages: [{ ...p, sha256: "abc" }] })).toThrow(/sha256/);
+    expect(is({ packages: [{ ...p, sha256, size: 5e9 }] })).toThrow(/size/);
+    expect(is({ packages: [] })()).toBeUndefined();
+  });
+
+  it("no release yet is no error; stable never gets a beta; beta gets the newest of both", async () => {
+    const s = server.source([key.pub]);
+    expect(await newest(s, "stable")).toBeUndefined();
+    expect(await newest(s, "beta")).toBeUndefined();
+    release("1.0.0");
+    release("1.1.0-beta.2");
+    release("1.1.0-beta.10");
+    expect((await newest(s, "stable"))?.release.version).toBe("1.0.0");
+    expect((await newest(s, "beta"))?.release.version).toBe("1.1.0-beta.10");
+    release("1.1.0");
+    expect((await newest(s, "beta"))?.release.version).toBe("1.1.0");
+    // a beta handed out as the newest stable release
+    server.releases.set("1.2.0", testRelease(server.base, "1.2.0-beta.1", key));
+    await expect(newest(s, "stable")).rejects.toThrow(/is a beta/);
+  });
+
+  it("without a signature, or with somebody else's, a release is not offered", async () => {
+    const s = server.source([key.pub]);
+    const r = release("1.0.0");
+    r.signature = undefined;
+    await expect(newest(s, "stable")).rejects.toThrow(/not signed/);
+    release("1.0.0", {}, testKey());
+    await expect(newest(s, "stable")).rejects.toThrow(/does not know/);
+    const changed = release("1.0.0");
+    changed.manifest = Buffer.from(changed.manifest.toString().replace("1.0.0", "1.0.1"));
+    await expect(newest(s, "stable")).rejects.toThrow(/does not fit/);
+    // one that is still being signed does not hide the beta before it
+    release("1.1.0-beta.1");
+    release("1.1.0-beta.2").signature = undefined;
+    expect((await newest(s, "beta"))?.release.version).toBe("1.1.0-beta.1");
+  });
+});
+
+describe("download", () => {
+  const body = Buffer.from("0123456789".repeat(20_000));
+  const pkgOf = (b = body) => {
+    const r = release("1.0.0", { pkg: b });
+    const p = readRelease(r.manifest, r.signature ?? "", [key.pub]).package("windows-x64");
+    if (!p) throw new Error("no package");
+    return p;
+  };
+  const signal = new AbortController().signal;
+
+  it("goes on after a cut connection, and takes only what was signed", async () => {
+    const p = pkgOf();
+    const path = join(dir, "p");
+    server.hook.on = (_req, res) => {
+      res.writeHead(200, { "Content-Length": body.length });
+      res.write(body.subarray(0, 50_000));
+      setTimeout(() => res.destroy(), 50);
+      return true;
+    };
+    await expect(download(p, path, { signal })).rejects.toThrow();
+    expect(statSync(`${path}.part`).size).toBe(50_000);
+    server.hook.on = undefined;
+    await download(p, path, { signal });
+    expect(server.asked.at(-1)).toMatch(/ bytes=50000-$/);
+    expect(readFileSync(path).equals(body)).toBe(true);
+    // there already: not asked for again
+    const n = server.asked.length;
+    await download(p, path, { signal });
+    expect(server.asked.length).toBe(n);
+  });
+
+  it("throws away a package that was changed, is longer, or whose start was of another file", async () => {
+    const p = pkgOf();
+    const path = join(dir, "p");
+    const r = server.releases.get("1.0.0");
+    if (!r) throw new Error();
+    const evil = Buffer.from(body);
+    evil[100] = 0;
+    r.pkg = evil;
+    await expect(download(p, path, { signal })).rejects.toThrow(/not the one its release was signed for/);
+    expect(existsSync(path) || existsSync(`${path}.part`)).toBe(false);
+    r.pkg = Buffer.concat([body, Buffer.from("x")]);
+    await expect(download(p, path, { signal })).rejects.toThrow(/larger/);
+    r.pkg = body;
+    writeFileSync(`${path}.part`, "zzz");
+    await expect(download(p, path, { signal })).rejects.toThrow(/not the one/);
+    await download(p, path, { signal });
+    expect(existsSync(path)).toBe(true);
+  });
+
+  it("stops when told to, and when nothing comes any more", async () => {
+    const p = pkgOf();
+    server.hook.on = (_req, res) => {
+      res.writeHead(200);
+      res.write(body.subarray(0, 10));
+      return true;
+    };
+    const stop = new AbortController();
+    const run = download(p, join(dir, "a"), { signal: stop.signal, progress: () => stop.abort() });
+    await expect(run).rejects.toThrow();
+    await expect(download(p, join(dir, "b"), { signal, stallMs: 100 })).rejects.toThrow(/stopped/);
+  });
+});
+
+/** Every file and folder with mode and content. */
+function tree(root: string, skip: string[] = []): Record<string, string> {
+  const out: Record<string, string> = {};
+  const visit = (at: string, rel: string) => {
+    for (const e of readdirSync(at, { withFileTypes: true })) {
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (skip.includes(r)) continue;
+      const p = join(at, e.name);
+      if (e.isSymbolicLink()) out[r] = "link";
+      else {
+        const mode = (statSync(p).mode & 0o777).toString(8);
+        out[r] = e.isDirectory() ? mode : `${mode} ${createHash("sha256").update(readFileSync(p)).digest("hex")}`;
+        if (e.isDirectory()) visit(p, r);
+      }
+    }
+  };
+  visit(root, "");
+  return out;
+}
+
+function makeData(data: string) {
+  mkdirSync(join(data, "jellyfin/data"), { recursive: true });
+  mkdirSync(join(data, "secrets"), { recursive: true });
+  chmodSync(join(data, "secrets"), 0o700);
+  writeFileSync(join(data, "secrets/key"), "secret", { mode: 0o600 });
+  writeFileSync(join(data, "loge.yaml"), "mode: streaming\n");
+  writeFileSync(join(data, "jellyfin/data/library.db"), Buffer.alloc(100_000, 7));
+  writeFileSync(join(data, "jellyfin/data/library.db-wal"), "wal");
+  symlinkSync("nowhere", join(data, "jellyfin/link"));
+  mkdirSync(join(data, "cache"));
+  writeFileSync(join(data, "cache/large"), "x");
+}
+
+describe("the data", () => {
+  it("comes back as it was, also when putting it back is cut short", async () => {
+    const data = join(dir, "data");
+    makeData(data);
+    const before = tree(data, ["updates", "cache"]);
+    const snap = join(data, "updates/snapshot");
+    const spoil = () => {
+      writeFileSync(join(data, "loge.yaml"), "mode: other\n");
+      rmSync(join(data, "secrets"), { recursive: true });
+      writeFileSync(join(data, "jellyfin/data/library.db"), "migrated");
+      writeFileSync(join(data, "new-in-this-version"), "x");
+    };
+    await takeSnapshot(data, snap);
+    expect(existsSync(join(snap, "cache"))).toBe(false);
+    spoil();
+    restoreSnapshot(data, snap, join(data, "updates/replaced"));
+    expect(tree(data, ["updates", "cache"])).toEqual(before);
+    expect(readFileSync(join(data, "updates/replaced/jellyfin/data/library.db"), "utf8")).toBe("migrated");
+    // done: doing it again changes nothing
+    restoreSnapshot(data, snap, join(data, "updates/replaced"));
+    expect(tree(data, ["updates", "cache"])).toEqual(before);
+
+    rmSync(join(data, "updates"), { recursive: true });
+    await takeSnapshot(data, snap);
+    spoil();
+    // cut short in the middle of an entry: the new one is away, the old one is not back yet
+    mkdirSync(join(data, "updates/replaced"));
+    const { renameSync } = await import("node:fs");
+    renameSync(join(data, "jellyfin"), join(data, "updates/replaced/jellyfin"));
+    restoreSnapshot(data, snap, join(data, "updates/replaced"));
+    expect(tree(data, ["updates", "cache"])).toEqual(before);
+    expect(() => restoreSnapshot(data, join(dir, "none"), join(dir, "aside"))).toThrow(/no whole copy/);
+  });
+});
+
+describe("an update", () => {
+  const OLD = "1.0.0";
+  const NEW = "1.1.0";
+  let data: string;
+  let program: string;
+  let install: Install;
+  let started: string[];
+  /** what the program that was started does; it runs like the real one, after the tool has let go of the data folder */
+  let onStart: (version: string) => void;
+  const versionOf = (p: string) =>
+    (JSON.parse(readFileSync(join(p, "app/versions.json"), "utf8")) as { loge: string }).loge;
+  const makeProgram = (p: string, version: string) => {
+    mkdirSync(join(p, "app"), { recursive: true });
+    writeFileSync(join(p, "app/versions.json"), JSON.stringify({ loge: version }));
+    return p;
+  };
+  const here = (version = OLD): Here & { build: string } => ({
+    dataDir: data,
+    logs: join(data, "logs"),
+    version,
+    build: "b",
+    mode: "background",
+    node: process.execPath,
+    root: program,
+  });
+  const timing = { goneMs: 2000, signMs: 1500, beatMs: 1500, trialMs: 5000, pollMs: 20 };
+  const parts = (over: Partial<Parts> = {}): Partial<Parts> => ({
+    start: () => {
+      const v = versionOf(program);
+      started.push(v);
+      onStart(v);
+    },
+    ...over,
+  });
+  const trial = (state: Trial["state"], reason?: string) =>
+    write(files(data).trial, {
+      version: NEW,
+      build: "b",
+      state,
+      at: String(Math.random()),
+      wait: [],
+      ...(reason ? { reason } : {}),
+    });
+
+  beforeEach(() => {
+    data = join(dir, "data");
+    program = makeProgram(join(dir, "Loge"), OLD);
+    makeData(data);
+    install = { kind: "folder", path: program, target: "windows-x64" };
+    started = [];
+    onStart = (v) => {
+      if (v !== NEW) return;
+      // the new version changes the data in its first seconds
+      writeFileSync(join(data, "loge.yaml"), "mode: streaming\nnew: true\n");
+      writeFileSync(join(data, "jellyfin/data/library.db"), "migrated");
+      trial("ok");
+    };
+  });
+
+  const updater = (version = OLD, over: Partial<Parameters<typeof createUpdater>[0]> = {}): Updater =>
+    createUpdater({
+      dataDir: data,
+      version,
+      install,
+      source: server.source([key.pub]),
+      stager: async (_s, _i, _p, v, work) => makeProgram(join(work, "staged"), v),
+      ...over,
+    });
+
+  /** Up to the moment the tool starts: found, downloaded, agreed to, and the launcher's journal. */
+  async function agreed(): Promise<void> {
+    release(NEW);
+    const u = updater();
+    await u.check();
+    await u.download();
+    u.approve(false);
+    expect(u.info().phase).toBe("agreed");
+    await u.close();
+    const a = read<Approved>(files(data).approved) as Approved;
+    const ready = read<{ staged: string }>(files(data).ready);
+    const work = join(files(data).dir, "program");
+    const now = new Date().toISOString();
+    write(files(data).journal, {
+      kind: "update",
+      phase: "preparing",
+      from: a.from,
+      to: a.to,
+      at: now,
+      since: now,
+      target: "windows-x64",
+      program: { kind: "folder", path: program },
+      logs: join(data, "logs"),
+      staged: ready?.staged,
+      previous: join(work, "previous"),
+      failed: join(work, "failed"),
+      mode: "background",
+      wait: [],
+    } satisfies Journal);
+  }
+  const go = (over: Partial<Parts> = {}) => perform(data, server.source([key.pub]), { parts: parts(over), timing });
+  const contents = () => tree(data, ["updates", "cache", "instance.lock"]);
+
+  it("replaces the program, keeps the data, and leaves a way back that restores both", async () => {
+    const before = contents();
+    await agreed();
+    expect(await go()).toMatchObject({ phase: "confirmed", from: OLD, to: NEW });
+    expect(started).toEqual([NEW]);
+    expect(versionOf(program)).toBe(NEW);
+    expect(readFileSync(join(data, "secrets/key"), "utf8")).toBe("secret");
+    expect(existsSync(files(data).offer)).toBe(false);
+
+    const u = updater(NEW);
+    expect(u.info()).toMatchObject({ last: { result: "done", from: OLD, to: NEW }, back: { version: OLD } });
+    u.dismiss();
+    expect(u.info().last).toBeUndefined();
+    u.back(false);
+    await u.close();
+    expect(read<Approved>(files(data).approved)).toMatchObject({ kind: "back", from: NEW, to: OLD });
+    write(files(data).journal, {
+      ...(read<Journal>(files(data).journal) as Journal),
+      kind: "back",
+      phase: "preparing",
+      at: new Date().toISOString(),
+    });
+    expect(await go()).toMatchObject({ kind: "back", phase: "reverted" });
+    expect(started).toEqual([NEW, OLD]);
+    expect(versionOf(program)).toBe(OLD);
+    expect(contents()).toEqual(before);
+    const old = updater();
+    expect(old.info()).toMatchObject({ last: { kind: "back", result: "done" } });
+    expect(old.info().refused).toBeUndefined();
+    await old.close();
+  });
+
+  it("the way back goes after a week, with what it needs", async () => {
+    await agreed();
+    await go();
+    const f = files(data);
+    expect(wayBack(data, NEW)?.version).toBe(OLD);
+    expect(wayBack(data, NEW, Date.now() + KEEP_MS)).toBeUndefined();
+    const j = read<Journal>(f.journal) as Journal;
+    write(f.journal, { ...j, since: new Date(Date.now() - KEEP_MS).toISOString() });
+    await updater(NEW).close();
+    expect(existsSync(f.snapshot) || existsSync(j.previous)).toBe(false);
+  });
+
+  for (const [what, start] of [
+    ["says that it does not work", () => trial("failed", "jellyfin does not run with it")],
+    ["gives no sign of life", () => {}],
+    ["starts and stops answering", () => trial("running")],
+  ] as const)
+    it(`puts program and data back when the new version ${what}`, async () => {
+      const before = contents();
+      await agreed();
+      const good = onStart;
+      onStart = (v) => {
+        good(v);
+        rmSync(files(data).trial, { force: true });
+        if (v === NEW) start();
+      };
+      expect(await go()).toMatchObject({ phase: "reverted" });
+      expect(started).toEqual([NEW, OLD]);
+      expect(versionOf(program)).toBe(OLD);
+      expect(contents()).toEqual(before);
+      // told once, and not tried again by itself
+      const u = updater();
+      expect(u.info()).toMatchObject({ last: { result: "reverted", to: NEW } });
+      await u.check();
+      expect(u.info()).toMatchObject({ phase: "offered", refused: expect.stringMatching(/./) });
+      await u.close();
+    });
+
+  it("changes nothing when the release or its package was tampered with after it was agreed to", async () => {
+    const before = contents();
+    for (const spoil of [
+      () =>
+        writeFileSync(join(files(data).offer, `loge-${NEW}-windows-x64.pkg`), `package of ${NEW.replace("1", "2")}`),
+      () =>
+        writeFileSync(files(data).manifest, readFileSync(files(data).manifest, "utf8").replace("What is", "what is")),
+      () => rmSync(files(data).signature),
+      () => makeProgram(join(files(data).dir, "program/staged"), "9.9.9"),
+      () => write(files(data).journal, { ...(read<Journal>(files(data).journal) as Journal), to: "1.2.0" }),
+    ]) {
+      await agreed();
+      spoil();
+      const j = await go();
+      expect(j?.phase).toBe("aborted");
+      expect(j?.reason).toBeTruthy();
+      expect(versionOf(program)).toBe(OLD);
+      expect(existsSync(files(data).approved)).toBe(false);
+      expect(contents()).toEqual(before);
+      rmSync(files(data).dir, { recursive: true });
+    }
+    expect(started).toEqual([OLD, OLD, OLD, OLD, OLD]);
+  });
+
+  it("a swap that fails, or is not allowed, leaves everything as it was and opens the old version", async () => {
+    const before = contents();
+    await agreed();
+    const j = await go({
+      swapIn: () => {
+        throw new Error("the update was not allowed");
+      },
+    });
+    expect(j).toMatchObject({ phase: "aborted", reason: "the update was not allowed" });
+    expect(started).toEqual([OLD]);
+    expect(contents()).toEqual(before);
+    const u = updater();
+    expect(u.info()).toMatchObject({ phase: "ready", last: { result: "aborted" } });
+    await u.close();
+  });
+
+  it("goes back after a power cut in the middle of the swap, wherever it was", async () => {
+    for (const cut of ["before", "between", "after"]) {
+      const before = contents();
+      await agreed();
+      const f = files(data);
+      const j = read<Journal>(f.journal) as Journal;
+      await takeSnapshot(data, f.snapshot);
+      write(f.journal, { ...j, phase: "swapping" });
+      const { renameSync } = await import("node:fs");
+      if (cut !== "before") renameSync(program, j.previous);
+      if (cut === "after") renameSync(j.staged as string, program);
+      expect(await go()).toMatchObject({ phase: "reverted" });
+      expect(versionOf(program)).toBe(OLD);
+      expect(contents()).toEqual(before);
+      rmSync(f.dir, { recursive: true });
+    }
+  });
+
+  it("waits for another Loge in the data folder and gives up without touching anything", async () => {
+    await agreed();
+    const other = acquireInstance(data);
+    const j = await go();
+    other?.release();
+    expect(j).toMatchObject({ phase: "aborted", reason: "another Loge is running" });
+    expect(started).toEqual([]);
+    expect(versionOf(program)).toBe(OLD);
+  });
+
+  it("only one at a time", async () => {
+    await agreed();
+    const other = acquireInstance(files(data).dir);
+    expect(await go()).toBeUndefined();
+    other?.release();
+  });
+
+  describe("the launcher", () => {
+    it("starts nothing without consent, for another version, or while something is missing", async () => {
+      expect(takeTurn(here())).toBeUndefined();
+      await agreed();
+      rmSync(files(data).journal);
+      expect(takeTurn(here("1.0.5"))).toBeUndefined();
+      expect(existsSync(files(data).approved)).toBe(false);
+    });
+
+    it("is the new version's first start, and settles it when the tool is gone", async () => {
+      await agreed();
+      const f = files(data);
+      write(f.journal, { ...(read<Journal>(f.journal) as Journal), phase: "swapped" });
+      expect(takeTurn(here(NEW))).toBe("trial");
+      const r = record(here(NEW));
+      r.beat(4711);
+      expect(read<Trial>(f.trial)).toMatchObject({ state: "running", pid: 4711, version: NEW });
+      expect(r.finish(undefined)).toBeUndefined();
+      expect(read<Journal>(f.journal)?.phase).toBe("confirmed");
+      expect(takeTurn(here(NEW))).toBeUndefined();
+    });
+
+    it("leaves the decision to the tool while that lives", async () => {
+      await agreed();
+      const f = files(data);
+      write(f.journal, { ...(read<Journal>(f.journal) as Journal), phase: "swapped" });
+      const tool = acquireInstance(f.dir);
+      expect(takeTurn(here(NEW))).toBe("trial");
+      expect(takeTurn(here(OLD))).toEqual({ version: NEW });
+      expect(record(here(NEW)).finish("it broke")).toEqual({ version: OLD });
+      expect(read<Trial>(f.trial)).toMatchObject({ state: "failed", reason: "it broke" });
+      expect(read<Journal>(f.journal)?.phase).toBe("swapped");
+      tool?.release();
+    });
+
+    it("one that was cut short before anything changed is not tried again by itself", async () => {
+      await agreed();
+      expect(takeTurn(here())).toBeUndefined();
+      expect(read<Journal>(files(data).journal)).toMatchObject({ phase: "aborted" });
+      expect(existsSync(files(data).approved)).toBe(false);
+    });
+  });
+});
+
+describe("the new version proves itself", () => {
+  const status = (services: Record<string, string>, state: Status["state"] = "running"): Status => ({
+    version: "1",
+    build: "b",
+    state,
+    pid: 1,
+    services,
+  });
+  const run = (answers: (t: number) => Status | undefined) => {
+    let t = 0;
+    return proves({
+      status: async () => answers(t),
+      now: () => t,
+      pause: async () => {
+        t += 1000;
+      },
+    });
+  };
+  const up = { jellyfin: "running", player: "running", aiostreams: "running" };
+
+  it("when everything runs; AIOStreams may still load", async () => {
+    expect(
+      await run((t) => (t < 5000 ? status({ ...up, jellyfin: "starting" }, "starting") : status(up))),
+    ).toBeUndefined();
+    expect(await run(() => status({ ...up, aiostreams: "starting" }))).toBeUndefined();
+    // one answer that is missing is a busy computer
+    expect(await run((t) => (t < 3000 ? undefined : status(up)))).toBeUndefined();
+  });
+  it("not when it ends, a service gives up or never comes", async () => {
+    expect(await run((t) => (t < 3000 ? status({}, "starting") : undefined))).toMatch(/ended/);
+    expect(await run(() => status({ ...up, jellyfin: "failed" }))).toMatch(/^jellyfin/);
+    expect(await run(() => status({ ...up, jellyfin: "starting" }))).toMatch(/in time/);
+  });
+});
+
+describe("in the running Loge", () => {
+  const install: Install = { kind: "folder", path: "/nowhere/Loge", target: "windows-x64" };
+  const make = (o: Partial<Parameters<typeof createUpdater>[0]> = {}) =>
+    createUpdater({ dataDir: dir, version: "1.0.0", install, source: server.source([key.pub]), ...o });
+
+  it("without a key it asks nobody and offers nothing", async () => {
+    release("1.1.0");
+    const u = make({ source: server.source([]) });
+    await u.check();
+    await u.download();
+    expect(u.info()).toMatchObject({ trusted: false, phase: "new" });
+    expect(u.info().offer).toBeUndefined();
+    expect(server.asked).toEqual([]);
+    expect(() => u.approve(false)).toThrow(/not ready/);
+  });
+
+  it("no release yet is up to date; an unsigned one is a problem, not an offer", async () => {
+    const u = make();
+    await u.check();
+    expect(u.info()).toMatchObject({ phase: "current" });
+    expect(u.info().problem).toBeUndefined();
+    release("1.1.0").signature = undefined;
+    await u.check();
+    expect(u.info()).toMatchObject({ problem: expect.stringMatching(/not signed/) });
+    expect(u.info().offer).toBeUndefined();
+    await u.close();
+  });
+
+  it("beta only when chosen; back on stable the beta is gone", async () => {
+    release("1.0.0");
+    release("1.1.0-beta.1");
+    const u = make();
+    await u.check();
+    expect(u.info()).toMatchObject({ channel: "stable", phase: "current" });
+    u.set({ channel: "beta" });
+    await expect.poll(() => u.info().offer?.version).toBe("1.1.0-beta.1");
+    expect(u.info().offer?.changes).toContain("What is new in 1.1.0-beta.1");
+    u.set({ channel: "stable" });
+    await expect.poll(() => u.info().offer).toBeUndefined();
+    await u.close();
+  });
+
+  it("never offers an older or the same version", async () => {
+    release("0.9.0");
+    const u = make();
+    await u.check();
+    expect(u.info().offer).toBeUndefined();
+    release("1.0.0");
+    await u.check();
+    expect(u.info().offer).toBeUndefined();
+    await u.close();
+  });
+
+  it("shows what this computer cannot install, and does not download it", async () => {
+    release("1.1.0");
+    const u = make({ install: { ...install, cannot: "Not here." } });
+    await u.check();
+    await u.download();
+    expect(u.info()).toMatchObject({ phase: "offered", cannot: "Not here." });
+    expect(server.asked.some((a) => a.endsWith(".pkg"))).toBe(false);
+    await u.close();
+  });
+
+  it("a cancelled download is no error and can go on; what is ready survives a restart, unless it was changed", async () => {
+    release("1.1.0");
+    let hold = true;
+    server.hook.on = (req, res) => {
+      if (!hold || !req.url?.endsWith(".pkg")) return false;
+      res.writeHead(200);
+      res.write("pack");
+      return true;
+    };
+    const stager = async (_s: AbortSignal, _i: Install, _p: string, v: string, work: string) => {
+      mkdirSync(join(work, "staged/app"), { recursive: true });
+      writeFileSync(join(work, "staged/app/versions.json"), JSON.stringify({ loge: v }));
+      return join(work, "staged");
+    };
+    mkdirSync(join(dir, "programs"));
+    const o = { install: { ...install, path: join(dir, "programs", "Loge") }, stager };
+    const u = make(o);
+    await u.check();
+    const run = u.download();
+    await expect.poll(() => u.info().progress?.done).toBe(4);
+    u.cancel();
+    await run;
+    expect(u.info()).toMatchObject({ phase: "offered" });
+    expect(u.info().problem).toBeUndefined();
+    hold = false;
+    await u.download();
+    expect(u.info()).toMatchObject({ phase: "ready" });
+    await u.close();
+    const again = make(o);
+    expect(again.info()).toMatchObject({ phase: "ready", offer: { version: "1.1.0" } });
+    await again.close();
+    writeFileSync(files(dir).manifest, "{}");
+    const changed = make(o);
+    expect(changed.info().offer).toBeUndefined();
+    expect(existsSync(files(dir).offer)).toBe(false);
+    await changed.close();
+  });
+});
+
+describe("the tool", () => {
+  it("imports only what is copied with it (handover.ts)", () => {
+    const seen = new Set<string>();
+    const visit = (file: string) => {
+      if (seen.has(file)) return;
+      seen.add(file);
+      for (const m of readFileSync(file, "utf8").matchAll(/^(?:import|export)(?! type)[^;]*? from "([^"]+)";/gm)) {
+        const from = m[1] ?? "";
+        if (from.startsWith("node:")) continue;
+        expect(from.startsWith("."), `${file} imports ${from}`).toBe(true);
+        visit(resolve(dirname(file), from));
+      }
+    };
+    for (const f of ["tool.ts", "root.ts"]) visit(resolve("src/desktop/update", f));
+    const outside = [...seen]
+      .map((f) => f.slice(resolve(".").length + 1))
+      .filter((f) => !f.startsWith("src/desktop/update/"));
+    expect(outside.sort()).toEqual(["src/desktop/control.ts", "src/fsutil.ts"]);
+  });
+});

@@ -14,6 +14,8 @@ import { ask, instanceHeld, type Status } from "./control.ts";
 import { buildId, bundle, dirs, openDirs, runningSocket } from "./paths.ts";
 import { runDesktop } from "./server.ts";
 import { misplaced, notify, openBrowser } from "./system.ts";
+import { proves, record, type Turn, takeTurn } from "./update/handover.ts";
+import { files, type Mode } from "./update/journal.ts";
 
 /** A first start on Windows, with the virus scanner reading every file, takes a while. */
 const START_MS = 90_000;
@@ -40,7 +42,7 @@ function tell(message: string): void {
   if (!process.stderr.isTTY && !values.window) notify(message); // the window shows it itself
 }
 
-function launch(): { ended: () => boolean } {
+function launch(): { ended: () => boolean; pid?: number } {
   const d = openDirs();
   mkdirSync(d.logs, { recursive: true, mode: 0o700 });
   const path = join(d.logs, "loge.log");
@@ -63,7 +65,7 @@ function launch(): { ended: () => boolean } {
     ended = true;
   });
   child.unref();
-  return { ended: () => ended };
+  return { ended: () => ended, ...(child.pid ? { pid: child.pid } : {}) };
 }
 
 /** What Loge's own window shows; `open` signs in and, once Loge is set up, goes on to the player. */
@@ -74,6 +76,20 @@ export interface WindowStart {
   watch: string;
   /** the player's address: its pages and the panel's bring the window's bar with them, others (Jellyfin's) do not */
   player: string;
+  /** a file: when Loge has ended and it is there, the window takes it away and starts Loge again */
+  reopen: string;
+}
+
+/** An update goes on without this launcher, and starts Loge again when it is done. */
+function giveWay(turn: Turn, mode: Mode): number {
+  // the window ends without stopping anything
+  if (mode === "window") console.log(JSON.stringify({ update: turn }));
+  else {
+    const message = `Loge is being updated to ${turn.version} and starts by itself in a moment`;
+    console.error(message);
+    if (mode === "browser" && !process.stderr.isTTY) notify(message);
+  }
+  return 0;
 }
 
 async function start(browser: boolean, window = false): Promise<number> {
@@ -91,8 +107,17 @@ async function start(browser: boolean, window = false): Promise<number> {
   else if (now?.state === "stopping") await gone(now.pid);
   now = await status();
   let child: ReturnType<typeof launch> | undefined;
+  const mode: Mode = window ? "window" : browser ? "browser" : "background";
+  const d = openDirs();
+  // an incomplete install fails here, where somebody reads it
+  const here = { dataDir: d.data, logs: d.logs, version: versions.loge, build: buildId(), mode, node: bundle().node };
+  const turn = now ? undefined : takeTurn(here);
+  if (turn && turn !== "trial") return giveWay(turn, mode);
+  // the first start after an update: it has to work, or the version before it comes back
+  const trial = turn ? record(here) : undefined;
+  trial?.beat();
+  const beats = trial && setInterval(() => trial.beat(child?.pid), 10_000);
   if (!now) {
-    bundle(); // an incomplete install fails here, where somebody reads it
     child = launch();
   }
   let url: string | undefined;
@@ -111,6 +136,16 @@ async function start(browser: boolean, window = false): Promise<number> {
     }
     await sleep(150);
   }
+  if (trial) {
+    trial.beat(child?.pid);
+    const problem = url ? await proves({ status }) : "Loge did not start";
+    clearInterval(beats);
+    if (problem) await stop(console.error);
+    const back = trial.finish(problem);
+    if (back) return giveWay(back, mode);
+    // the ticket in the address is good for a minute only
+    url = (await askLoge<{ url: string }>("POST", "/open").catch(() => undefined))?.url;
+  }
   if (!url) {
     tell(`Loge did not start. What happened is in ${join(openDirs().logs, "loge.log")}`);
     return 1;
@@ -125,6 +160,7 @@ async function start(browser: boolean, window = false): Promise<number> {
       home,
       watch: `${home}open#to=watch`,
       player: `${s.player}/`,
+      reopen: files(d.data).reopen,
     };
     console.log(JSON.stringify(w));
     return 0;

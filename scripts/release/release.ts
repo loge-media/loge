@@ -11,6 +11,9 @@
 //                                            [--require-signed] [--attested] [--dry-run]
 //       The release folder: the packages found under --in, SHA256SUMS, loge-release.json, RELEASE_NOTES.md; then verify.
 //   node scripts/release/release.ts verify DIR
+//   node scripts/release/release.ts signature DIR [--keys FILE]
+//       Whether Loge Desktop would take the release in DIR as an update: loge-release.json.minisig, made by a person with
+//       the minisign program, against the keys in scripts/desktop/update.json.
 //   node scripts/release/release.ts build-name TARGET
 //       The file name scripts/desktop/build.ts gives the package (scripts/desktop/names.ts).
 //   node scripts/release/release.ts dry-run [--build-linux] [--smoke] [--deb FILE] [--dmg FILE] [--setup FILE]
@@ -50,6 +53,7 @@ import {
   type Signing,
   SUMS,
   sha256File,
+  signatureProblem,
   sums,
   VERSION,
   verify,
@@ -216,6 +220,7 @@ export async function assembleRelease(a: AssembleArgs): Promise<void> {
   const metas = findMetas(a.in);
   const lost = (a.succeeded ?? []).filter((t) => !metas.some((m) => m.meta.target === t));
   if (lost.length) throw new Error(`the job succeeded, but its package is not under ${a.in}: ${lost.join(", ")}`);
+  const changes = a.changes ?? changesFor(a.version);
   const { manifest, files } = await assemble({
     version: a.version,
     commit: a.commit,
@@ -227,13 +232,14 @@ export async function assembleRelease(a: AssembleArgs): Promise<void> {
     missing: a.missing,
     requireSigned: a.requireSigned,
     attested: a.attested,
+    changes,
   });
   replaceable(a.out, releaseFolder, a.in);
   rmSync(a.out, { recursive: true, force: true });
   mkdirSync(a.out, { recursive: true });
   for (const [name, from] of files) placed(from, join(a.out, name));
   writeFileSync(join(a.out, MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
-  writeFileSync(join(a.out, NOTES), notes(manifest, a.changes ?? changesFor(a.version)));
+  writeFileSync(join(a.out, NOTES), notes(manifest, changes));
   const entries: [string, string][] = [];
   for (const f of readdirSync(a.out)) entries.push([f, await sha256File(join(a.out, f))]);
   writeFileSync(join(a.out, SUMS), sums(entries));
@@ -464,12 +470,25 @@ async function main(): Promise<void> {
     for (const b of bad) console.error(`not ok: ${b}`);
     if (bad.length) process.exit(1);
     say(`ok: ${dir}`);
+  } else if (cmd === "signature") {
+    const { values, positionals } = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: { keys: { type: "string", default: join(root, "scripts", "desktop", "update.json") } },
+    });
+    const dir = resolve(positionals[0] ?? "");
+    if (!positionals[0]) throw new Error("signature DIR");
+    const { keys } = JSON.parse(readFileSync(values.keys, "utf8")) as { keys: string[] };
+    const bad = [...(await verify(dir)), signatureProblem(dir, keys)].filter((b) => b !== undefined);
+    for (const b of bad) console.error(`not ok: ${b}`);
+    if (bad.length) process.exit(1);
+    say(`ok: Loge Desktop takes ${dir} as an update`);
   } else if (cmd === "build-name") {
     const [target = ""] = argv;
     if (!isTarget(target)) throw new Error(`build-name ${TARGETS.join("|")}`);
     say(buildName(target, pinned()));
   } else if (cmd === "dry-run") await dryRun(argv);
-  else throw new Error(`release.ts version|describe|assemble|verify|dry-run (not "${cmd}")`);
+  else throw new Error(`release.ts version|describe|assemble|verify|signature|dry-run (not "${cmd}")`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

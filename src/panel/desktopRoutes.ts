@@ -27,6 +27,22 @@ export function desktopRoutes({ native, auth, runner, requireUser }: Routes) {
     if (!native) throw new HTTPException(404, { message: "no such API" });
     return native;
   };
+  const updates = () => host().updates;
+  /** What has to wait for a run. */
+  const idle = () => {
+    if (runner.running)
+      throw new HTTPException(409, { message: "a run is in progress; try again when it has finished" });
+  };
+  /** Note the decision, answer, and end Loge: the launcher that starts it again does the rest. */
+  const decide = (act: (now: boolean) => void, now: boolean, window: boolean) => {
+    if (now) idle();
+    try {
+      act(now && window);
+    } catch (e) {
+      throw new HTTPException(409, { message: (e as Error).message });
+    }
+    if (now) setTimeout(() => host().reopen(window), 200);
+  };
   return (
     new Hono<Env>()
       .post("/desktop/session", v("json", z.object({ ticket: z.string().max(64) })), async (c) => {
@@ -53,6 +69,52 @@ export function desktopRoutes({ native, auth, runner, requireUser }: Routes) {
         // the answer leaves first
         setTimeout(() => h.quit(), 200);
         return c.json({ ok: true });
+      })
+      // Loge Desktop's own updates (src/desktop/update); the server's are at /update
+      .get("/desktop/updates", requireUser, (c) => c.json(updates().info()))
+      .post("/desktop/updates/check", requireUser, async (c) => {
+        await updates().check();
+        return c.json(updates().info());
+      })
+      .post(
+        "/desktop/updates/settings",
+        requireUser,
+        v("json", z.object({ channel: z.enum(["stable", "beta"]).optional(), auto: z.boolean().optional() })),
+        (c) => {
+          const { channel, auto } = c.req.valid("json");
+          updates().set({ ...(channel ? { channel } : {}), ...(auto === undefined ? {} : { auto }) });
+          return c.json(updates().info());
+        },
+      )
+      .post("/desktop/updates/download", requireUser, (c) => {
+        void updates().download();
+        return c.json(updates().info());
+      })
+      .post("/desktop/updates/cancel", requireUser, (c) => {
+        updates().cancel();
+        return c.json(updates().info());
+      })
+      .post(
+        "/desktop/updates/install",
+        requireUser,
+        v("json", z.object({ now: z.boolean(), window: z.boolean() })),
+        (c) => {
+          const { now, window } = c.req.valid("json");
+          decide((reopen) => updates().approve(reopen), now, window);
+          return c.json(updates().info());
+        },
+      )
+      .post("/desktop/updates/later", requireUser, (c) => {
+        updates().later();
+        return c.json(updates().info());
+      })
+      .post("/desktop/updates/back", requireUser, v("json", z.object({ window: z.boolean() })), (c) => {
+        decide((reopen) => updates().back(reopen), true, c.req.valid("json").window);
+        return c.json(updates().info());
+      })
+      .post("/desktop/updates/seen", requireUser, (c) => {
+        updates().dismiss();
+        return c.json(updates().info());
       })
   );
 }

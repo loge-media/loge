@@ -17,7 +17,7 @@ import { NO_DOCKER } from "../src/desktop/host.ts";
 import { buildOpen, signinFiles } from "../src/desktop/open.ts";
 import { peerUser } from "../src/desktop/proc.ts";
 import { createSessions } from "../src/desktop/session.ts";
-import type { NativeHost, NativeService } from "../src/native.ts";
+import type { NativeHost, NativeService, UpdateInfo } from "../src/native.ts";
 import { createApp } from "../src/panel/server.ts";
 import type { JellyfinSession } from "../src/panel/sso.ts";
 import { createPlayer } from "../src/player/server.ts";
@@ -155,6 +155,39 @@ it("sets up, opens the player signed in, quits, and works in Loge's own window",
     return { url: `${playerUrl}/auth/handoff#code=${code}` };
   };
   const quit = vi.fn();
+  // Loge's own updates: what the page shows and asks for; src/desktop/update has its own tests
+  let update: UpdateInfo = {
+    version: "0.2.2",
+    channel: "stable",
+    auto: true,
+    trusted: true,
+    page: "https://example.org/releases",
+    checked: "2026-01-02T03:04:05.000Z",
+    phase: "current",
+  };
+  const set = (u: Partial<UpdateInfo>) => {
+    update = { ...update, ...u };
+  };
+  const offer = {
+    version: "0.3.0",
+    channel: "stable" as const,
+    created: "2026-01-02T03:04:05.000Z",
+    changes: "## New\n\n- A **better** start page\n- <script>alert(1)</script>\n",
+    page: "https://example.org/releases/tag/v0.3.0",
+    size: 250_000_000,
+  };
+  const reopen = vi.fn();
+  const updates = {
+    info: () => update,
+    check: vi.fn(async () => set({ phase: "offered", offer })),
+    set: vi.fn((s: object) => set(s)),
+    download: vi.fn(async () => set({ phase: "downloading", progress: { done: 100_000_000, total: 250_000_000 } })),
+    cancel: vi.fn(() => set({ phase: "offered", progress: undefined })),
+    approve: vi.fn((_reopen: boolean) => set({ phase: "agreed" })),
+    back: vi.fn((_reopen: boolean) => {}),
+    later: vi.fn(() => set({ phase: "ready" })),
+    dismiss: vi.fn(() => set({ last: undefined })),
+  };
   const run = vi.fn(async () => ({
     changed: 0,
     failed: 0,
@@ -173,6 +206,8 @@ it("sets up, opens the player signed in, quits, and works in Loge's own window",
         return {
           run,
           quit,
+          reopen,
+          updates,
           watch,
           redeem: sessions.redeem,
           ctx: async () => ({}),
@@ -296,6 +331,70 @@ it("sets up, opens the player signed in, quits, and works in Loge's own window",
       expect(await page.locator(`a[href="${p}"]`).count()).toBe(0);
 
     page.on("dialog", (d) => d.accept());
+    // Loge's own updates: from the check over the download to the restart
+    await page.locator("#main-nav").getByRole("link", { name: "Updates" }).click();
+    await page.waitForURL("**/loge-update");
+    await page.getByText("Loge is up to date.").waitFor();
+    await page.locator("#check").click();
+    await page.getByRole("heading", { name: "Loge 0.3.0 is available" }).waitFor();
+    expect(await page.locator("#changes li").allTextContents()).toEqual([
+      "A better start page",
+      "<script>alert(1)</script>",
+    ]);
+    await page.locator("#main-nav .news").waitFor();
+    await page.locator("#download").click();
+    await page.getByText("100 MB of 250 MB").waitFor();
+    await page.locator("#cancel").click();
+    await page.locator("#download").waitFor();
+    set({ phase: "ready" });
+    await page.locator("#check").click();
+    await page.locator("#download").waitFor();
+    set({ phase: "ready" });
+    await page.reload();
+    await page.locator("#install-next").click();
+    await page.getByText("It is installed when you open Loge the next time.").waitFor();
+    expect(updates.approve).toHaveBeenLastCalledWith(false);
+    expect(reopen).not.toHaveBeenCalled();
+    await page.locator("#later").click();
+    await page.locator("#install-next").waitFor();
+    await page.locator('input[name="channel"][value="beta"]').click();
+    await expect.poll(() => update.channel).toBe("beta");
+    await page.locator("#auto").click();
+    await expect.poll(() => update.auto).toBe(false);
+    await expect.poll(() => page.locator('input[name="channel"][value="beta"]').isChecked()).toBe(true);
+    // the way to the player tells it: a dot at "Settings" there
+    await mode.getByText("Watch").click();
+    await page.waitForURL(`${playerUrl}/`);
+    await mode.locator(".lg-news").waitFor();
+    await page.goto(`${url}/loge-update`);
+    await page.locator("#install-now").click();
+    await page.locator("#leaving").waitFor();
+    // in a browser no window starts Loge again
+    await vi.waitFor(() => expect(reopen).toHaveBeenCalledWith(false));
+    // back as the new version, which was taken for good; the way back is there
+    set({
+      version: "0.3.0",
+      phase: "current",
+      offer: undefined,
+      last: { kind: "update", from: "0.2.2", to: "0.3.0", at: "2026-01-02T03:04:05.000Z", result: "done" },
+      back: { version: "0.2.2", until: "2026-01-09T03:04:05.000Z" },
+    });
+    await page.getByText("Loge was updated from 0.2.2 to 0.3.0").waitFor();
+    await page.locator("#last-result button").click();
+    await expect.poll(() => page.locator("#last-result").count()).toBe(0);
+    await page.locator("#back").click();
+    await vi.waitFor(() => expect(updates.back).toHaveBeenCalledWith(false));
+    set({
+      version: "0.2.2",
+      back: undefined,
+      last: { kind: "update", from: "0.2.2", to: "0.3.0", at: "", result: "reverted", reason: "it did not start" },
+    });
+    await page.getByText("Loge 0.3.0 did not work here (it did not start). Loge 0.2.2 is back").waitFor();
+    set({ last: undefined, trusted: false });
+    await page.reload();
+    await page.locator("#untrusted").waitFor();
+    expect(await page.locator("#check").count()).toBe(0);
+    await page.goto(`${url}/services`);
     await page.locator("#quit").click();
     await page.getByText("Loge has stopped").waitFor();
     await vi.waitFor(() => expect(quit).toHaveBeenCalledOnce());
