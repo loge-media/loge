@@ -1,15 +1,14 @@
 // Generated secrets live in <dataDir>/secrets (0600 files); controller state in <dataDir>/state.json.
 import { randomBytes, randomInt } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { writeDurable } from "./fsutil.ts";
 
 /** How long `set()` waits for another process's write of state.json before it gives up. */
 const LOCK_WAIT_MS = 5_000;
-/** A state.json.lock older than this belongs to a process that died holding it: a write takes milliseconds. */
-const LOCK_STALE_MS = 10_000;
 
-const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+/** SQLITE_BUSY: another connection holds the lock for longer than the wait. */
+const SQLITE_BUSY = 5;
 
 export class Store {
   readonly secretsDir: string;
@@ -37,8 +36,8 @@ export class Store {
    * state.json is read fresh on every access: the panel and each engine run hold their own Store, and a cached copy
    * would overwrite the other's keys. The run lock (src/lock.ts) does not keep its writers apart: the panel writes its
    * own keys (release check, settings draft, setup) while `loge apply` runs in another container. So `set()` reads,
-   * changes and writes while holding state.json.lock (see `locked()`); a read needs no lock, the file is replaced in one
-   * step.
+   * changes and writes while holding the lock on state.json.lock (see `locked()`); a read needs no lock, the file is
+   * replaced in one step.
    */
   private load(): Record<string, unknown> {
     if (!existsSync(this.statePath)) return {};
@@ -105,35 +104,46 @@ export class Store {
   }
 
   /**
-   * Run `fn` while this process alone holds state.json.lock. Synchronous like every caller expects: the wait between
-   * tries blocks, for a few milliseconds each. A lock older than LOCK_STALE_MS was left by a process killed in the middle
-   * of a write and is taken over.
+   * Run `fn` while this process alone holds the lock on state.json.lock.
+   *
+   * The lock is SQLite's write lock on that (otherwise empty) database file: an fcntl lock on Linux and macOS,
+   * LockFileEx on Windows. The kernel holds it for the process and drops it when the process ends, however it ends,
+   * also with SIGKILL or a container that is stopped. So no lock is ever judged "stale" by its age and taken away:
+   * a process that dies leaves nothing behind that blocks the next writer, and a live one keeps the lock however
+   * slow its disk is. Containers that share /data share one kernel, so the lock holds across them.
+   *
+   * Synchronous like every caller expects: SQLite's busy timeout blocks while it waits. The file is never opened
+   * with node:fs here: closing any other descriptor of it would drop this process's fcntl locks.
    */
   private locked<T>(fn: () => T): T {
-    const end = Date.now() + this.lockWaitMs;
-    for (;;) {
-      try {
-        closeSync(openSync(this.lockPath, "wx", 0o600));
-        break;
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      }
-      const at = statSync(this.lockPath, { throwIfNoEntry: false })?.mtimeMs;
-      if (at !== undefined && Date.now() - at > LOCK_STALE_MS) {
-        rmSync(this.lockPath, { force: true });
-        continue;
-      }
-      if (Date.now() >= end)
+    const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+    const fresh = !existsSync(this.lockPath);
+    let db: InstanceType<typeof DatabaseSync> | undefined;
+    try {
+      db = new DatabaseSync(this.lockPath, { timeout: this.lockWaitMs });
+      if (fresh) chmodSync(this.lockPath, 0o600);
+      db.exec("BEGIN IMMEDIATE");
+    } catch (e) {
+      db?.close();
+      const err = e as Error & { errcode?: number };
+      if (err.errcode === SQLITE_BUSY)
         throw new Error(
-          `${this.lockPath} has been held by another Loge process for more than ${Math.round(this.lockWaitMs / 1000)} s, ` +
-            `so ${this.statePath} was not changed. Try again; a lock left by a process that was killed goes by itself after ${LOCK_STALE_MS / 1000} s.`,
+          `another Loge process has been writing ${this.statePath} for more than ${Math.round(this.lockWaitMs / 1000)} s ` +
+            `(it holds ${this.lockPath}), so this change was not saved. Try again.`,
         );
-      pause(5 + Math.floor(Math.random() * 10));
+      throw new Error(
+        `${this.lockPath} cannot be used to lock ${this.statePath} (${err.message}). ` +
+          "Delete it; Loge makes a new one on the next change.",
+      );
     }
     try {
       return fn();
     } finally {
-      rmSync(this.lockPath, { force: true });
+      try {
+        db.exec("ROLLBACK"); // nothing was written to the lock file; ending the transaction drops the lock
+      } finally {
+        db.close();
+      }
     }
   }
 }
