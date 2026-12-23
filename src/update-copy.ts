@@ -2,7 +2,15 @@
 // manifest of what belongs in it. Nothing is deleted before the copy that replaces it matches its manifest.
 // Everything here is async: a long synchronous copy would stop the heartbeat of the run lock.
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync, promises as fs, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import {
+  createReadStream,
+  existsSync,
+  promises as fs,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+} from "node:fs";
 import { join } from "node:path";
 import { versions } from "./catalog.ts";
 import type { ContainerSummary, Docker } from "./docker.ts";
@@ -161,7 +169,11 @@ export async function restoreData(dataDir: string, copy: string): Promise<void> 
   const want = readManifest(copy).data;
   if (!Object.keys(want).length) throw new Error("the copy of the settings is empty");
   const staged = join(updDir(dataDir), "restoring");
+  const aside = join(updDir(dataDir), "replaced");
+  // left by a restore that was cut short; the caller's copy of how things were before it is what counts
   await drop(staged);
+  await drop(aside);
+  let swapped = false;
   try {
     await copyEntries(join(copy, "data"), staged);
     const got = await sumTree(staged);
@@ -171,20 +183,53 @@ export async function restoreData(dataDir: string, copy: string): Promise<void> 
     // The swap holds the lock of state.json (src/secrets.ts), inside the run lock the caller holds: a writer that is
     // between reading state.json and renaming its temp file over it finishes first, and one that starts later reads
     // the restored file. Without it such a write (the record of a `loge apply`, made after that run let go of the run
-    // lock) would put the replaced settings back over the restored ones. Synchronous, so no other code of this process
-    // runs while the lock is held; temp files stay where they are, like the lock file.
-    withStateLock(
-      dataDir,
-      () => {
-        for (const e of readdirSync(dataDir).filter((x) => !KEPT.has(x) && !isTransient(x)))
-          rmSync(join(dataDir, e), { recursive: true, force: true });
-        for (const e of readdirSync(staged)) renameSync(join(staged, e), join(dataDir, e));
-      },
-      RESTORE_LOCK_WAIT_MS,
-    );
+    // lock) would put the replaced settings back over the restored ones. Temp files stay where they are, like the lock
+    // file.
+    // Synchronous, so no other code of this process runs while the lock is held, and with it no heartbeat of the run
+    // lock: inside, nothing but renames within one file system, whatever the size of the folders. Removing what was
+    // replaced, which can take long on a slow disk, comes after, asynchronously.
+    withStateLock(dataDir, () => swap(dataDir, staged, aside), RESTORE_LOCK_WAIT_MS);
+    swapped = true;
     syncDir(dataDir);
   } finally {
     await drop(staged);
+  }
+  if (swapped) await drop(aside);
+}
+
+/**
+ * Move the current settings aside and the staged ones into their place. If a rename fails half-way, the settings that
+ * were there go back, so the data folder is never left with a mix; what cannot go back stays in `aside`.
+ */
+function swap(dataDir: string, staged: string, aside: string): void {
+  mkdirSync(aside, { recursive: true, mode: 0o700 });
+  const moved: string[] = [];
+  const placed: string[] = [];
+  try {
+    for (const e of readdirSync(dataDir).filter((x) => !KEPT.has(x) && !isTransient(x))) {
+      renameSync(join(dataDir, e), join(aside, e));
+      moved.push(e);
+    }
+    for (const e of readdirSync(staged)) {
+      renameSync(join(staged, e), join(dataDir, e));
+      placed.push(e);
+    }
+  } catch (e) {
+    const left: string[] = [];
+    for (const n of placed)
+      try {
+        renameSync(join(dataDir, n), join(staged, n));
+      } catch {
+        left.push(n);
+      }
+    for (const n of moved)
+      try {
+        renameSync(join(aside, n), join(dataDir, n));
+      } catch {
+        left.push(n);
+      }
+    const more = left.length ? `; not put back: ${left.join(", ")} (the replaced ones are in ${aside})` : "";
+    throw new Error(`the settings could not be swapped in (${(e as Error).message})${more}`);
   }
 }
 

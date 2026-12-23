@@ -365,6 +365,132 @@ describe("a write that is under way while a rollback restores the settings (#10,
   }, 60_000);
 });
 
+const LOCK = new URL("../src/lock.ts", import.meta.url).href;
+
+/**
+ * A rollback in its own process, like the update helper: it holds the run lock and restores `copy`, on a disk where
+ * every removal takes `slowMs` (both the synchronous and the asynchronous one). It reports the longest time its event
+ * loop, which also runs the run lock's heartbeat, did not get to run.
+ */
+const slowRestore = (dir: string, copy: string, slowMs: number) =>
+  proc(
+    dir,
+    `const { createRequire, syncBuiltinESMExports } = await import("node:module");
+     const fs = createRequire(import.meta.url)("node:fs");
+     const rmSync = fs.rmSync;
+     fs.rmSync = (...a) => { sleep(${slowMs}); return rmSync(...a); };
+     const rm = fs.promises.rm;
+     fs.promises.rm = async (...a) => { await new Promise((r) => setTimeout(r, ${slowMs})); return rm(...a); };
+     syncBuiltinESMExports();
+     const { acquireRunLock } = await import(${JSON.stringify(LOCK)});
+     const { restoreData } = await import(${JSON.stringify(UPDATE_COPY)});
+     const lock = acquireRunLock(${JSON.stringify(dir)}, "panel rollback");
+     let last = Date.now(), gap = 0;
+     const tick = setInterval(() => { const t = Date.now(); gap = Math.max(gap, t - last); last = t; }, 20);
+     say("restoring");
+     await restoreData(${JSON.stringify(dir)}, ${JSON.stringify(copy)});
+     clearInterval(tick);
+     gap = Math.max(gap, Date.now() - last);
+     lock.check();
+     lock.release();
+     say("gap " + gap);`,
+  );
+
+describe("a rollback on a slow disk keeps the run lock alive (#10, #60)", () => {
+  /** Settings with a few entries, each removal of which is slow below. */
+  const settings = async () => {
+    const dir = tmp();
+    const store = new Store(dir);
+    store.set("mark", "before");
+    for (const n of ["a", "b", "c"]) store.setSecret(`s${n}`, n);
+    writeFileSync(join(dir, "loge.yaml"), "version: 1\n");
+    writeFileSync(join(dir, "panel.db"), "db");
+    const copy = join(dir, "update", "copy");
+    await backupData(dir, copy);
+    store.set("mark", "after");
+    writeFileSync(join(dir, "loge.yaml"), "version: 1 # changed\n");
+    return { dir, copy };
+  };
+
+  it("does no slow work while it holds the lock: its event loop, and the heartbeat with it, keeps running", async () => {
+    const { dir, copy } = await settings();
+    const r = slowRestore(dir, copy, 1_000);
+    const out = lines(r);
+    expect((await r.done).err).toBe("");
+    const gap = Number(out.find((l) => l.startsWith("gap "))?.slice(4));
+    // every removal took a second; none of them was done while the loop was blocked
+    expect(gap).toBeLessThan(500);
+    expect(state(dir)).toEqual({ mark: "before" });
+    expect(readFileSync(join(dir, "loge.yaml"), "utf8")).toBe("version: 1\n");
+    // what was replaced is gone, after the swap
+    expect(readdirSync(join(dir, "update")).sort()).toEqual(["copy"]);
+  }, 60_000);
+
+  it("puts the settings back when the swap fails half-way, and a later restore still works", async () => {
+    const { dir, copy } = await settings();
+    const before = Object.fromEntries(
+      ["loge.yaml", "state.json", "panel.db", "secrets/sa"].map((f) => [f, readFileSync(join(dir, f), "utf8")]),
+    );
+    // the rename of the restored secrets into the data folder fails, after the others went in
+    const failing = proc(
+      dir,
+      `const { createRequire, syncBuiltinESMExports } = await import("node:module");
+       const fs = createRequire(import.meta.url)("node:fs");
+       const rename = fs.renameSync;
+       fs.renameSync = (from, to) => {
+         if (String(from).endsWith("/restoring/secrets")) throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+         return rename(from, to);
+       };
+       syncBuiltinESMExports();
+       const { restoreData } = await import(${JSON.stringify(UPDATE_COPY)});
+       try { await restoreData(${JSON.stringify(dir)}, ${JSON.stringify(copy)}); say("restored"); }
+       catch (e) { say("failed: " + e.message); }`,
+    );
+    const out = lines(failing);
+    expect((await failing.done).err).toBe("");
+    expect(out.find((l) => l.startsWith("failed: "))).toMatch(
+      /the settings could not be swapped in \(EIO: i\/o error\)$/,
+    );
+    // exactly what was there before, not a mix
+    for (const [f, text] of Object.entries(before)) expect(readFileSync(join(dir, f), "utf8")).toBe(text);
+    expect(state(dir)).toEqual({ mark: "after" });
+    // the copy is untouched, and the next try restores it
+    await restoreData(dir, copy);
+    expect(state(dir)).toEqual({ mark: "before" });
+    expect(readdirSync(join(dir, "update")).sort()).toEqual(["copy"]);
+  }, 60_000);
+
+  // About 75 s each, so only on request: LOGE_SLOW_TESTS=1 pnpm vitest run test/store-lock.test.ts
+  it.runIf(process.env.LOGE_SLOW_TESTS)(
+    "lets no other run take the run lock while it removes slowly for longer than the lock goes stale",
+    async () => {
+      const { dir, copy } = await settings();
+      const { acquireRunLock, LockedError, STALE_MS } = await import("../src/lock.ts");
+      // longer in all than a lock goes stale, with or without a beat in between
+      const r = slowRestore(dir, copy, Math.ceil((STALE_MS + 10_000) / 4));
+      await heard(r, "restoring");
+      let taken = 0;
+      let running = true;
+      void r.done.then(() => {
+        running = false;
+      });
+      while (running) {
+        try {
+          acquireRunLock(dir, "job test").release();
+          taken++;
+        } catch (e) {
+          if (!(e instanceof LockedError)) throw e;
+        }
+        await new Promise((res) => setTimeout(res, 1_000));
+      }
+      expect((await r.done).err).toBe("");
+      expect(taken).toBe(0);
+      expect(state(dir)).toEqual({ mark: "before" });
+    },
+    180_000,
+  );
+});
+
 describe("the state.json lock and an update's copy of the settings (#10, #60)", () => {
   /** Holds the lock without writing, as long as `ms`. */
   const holder = (dir: string, ms: number) => proc(dir, `store.locked(() => { say("holding"); sleep(${ms}); });`);
