@@ -17,11 +17,20 @@ import { Docker } from "../docker.ts";
 import { run } from "../engine.ts";
 import { cleanupHelpers } from "../helpers.ts";
 import { startJobs } from "../jobs.ts";
+import { lockHolder } from "../lock.ts";
 import type { NativeHost } from "../native.ts";
 import { resolveOwnImage } from "../own-image.ts";
 import { attachSelf } from "../reconcile.ts";
 import { Store } from "../secrets.ts";
-import { finishPlan, pendingPlan, readPlan, self, snapshotter, startUpdateChecks, swapping } from "../update.ts";
+import {
+  finishPlan,
+  pendingPlan,
+  readPlan,
+  recoverRollback,
+  startUpdateChecks,
+  swapping,
+  updateSnapshot,
+} from "../update.ts";
 import { buildApi, caddyAddresses, clientIpOf } from "./api.ts";
 import { API_TOKEN_HEADER, CLIENT_IP_HEADER, createAuth, type PanelAuth } from "./auth.ts";
 import { Desired } from "./desired.ts";
@@ -211,6 +220,8 @@ export async function serve(dataDir: string): Promise<void> {
   await docker.ping();
   // helpers an interrupted run left behind (a stuck port check would hold ports 80/443)
   await cleanupHelpers(docker, (m) => console.log(m));
+  if (await recoverRollback(docker, dataDir))
+    console.log("update: a rollback was cut short; the settings are back to how they were before it");
   // Join the loge network (alias loge-panel): the panel reaches services by name, Caddy reaches the panel.
   await attachSelf({ docker }).catch((e: Error) => console.error(`network: ${e.message}`));
   const { app, auth, runner, store } = await createApp(dataDir, docker);
@@ -239,14 +250,12 @@ async function finishUpdate(dataDir: string, docker: Docker, runner: Runner): Pr
   } catch (e) {
     return finishPlan(dataDir, plan, "failed", `loge.yaml: ${(e as Error).message}`);
   }
-  const me = await self(docker, dataDir);
+  // a job or `loge apply` that was quicker: the services follow after it, instead of the update ending here
+  while (runner.running || lockHolder(dataDir)) await new Promise((r) => setTimeout(r, 1000));
   runner.start(plan.kind, async (log) => {
     log(`${plan.kind === "update" ? "update" : "rollback"} from Loge ${plan.from} to ${plan.to}: services follow`);
-    const snap =
-      plan.kind === "update" && me?.dataSource
-        ? snapshotter(docker, me.dataSource, dataDir, plan.backup, log)
-        : undefined;
     try {
+      const snap = await updateSnapshot(docker, dataDir, log);
       const res = await run(dataDir, config, log, false, { beforeImageChange: snap, owner: `panel ${plan.kind}` });
       const p = readPlan(dataDir) ?? plan;
       p.result = { changed: res.changed, failed: res.failed };

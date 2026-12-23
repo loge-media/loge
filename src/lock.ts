@@ -2,7 +2,7 @@
 // share /data. A lock file with a heartbeat; PIDs mean nothing across containers, so a lock whose beat is older than
 // STALE_MS is taken over.
 import { randomUUID } from "node:crypto";
-import { closeSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 
@@ -139,6 +139,16 @@ export function acquireRunLock(
   };
   held.add(release);
   return { release };
+}
+
+/**
+ * Remove a lock whose holder is known to be dead (its container was stopped or is gone), without the minute until it
+ * counts as stale. Only a lock of one of these owners.
+ */
+export function dropDeadLock(dataDir: string, owners: readonly string[]): void {
+  const path = lockPath(dataDir);
+  const owner = read(path)?.info?.owner;
+  if (owner && owners.includes(owner)) rmSync(path, { force: true });
 }
 
 /** Locks of this process; `docker stop` ends the panel through process.exit, which leaves none behind. */

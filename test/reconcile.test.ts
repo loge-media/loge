@@ -104,6 +104,28 @@ describe("reconcile after a failed preseed", () => {
   });
 });
 
+describe("an update whose image could not be pulled (#39)", () => {
+  it("copies the volumes on the later Apply, before the old container goes", async () => {
+    const { docker, calls } = fakeDocker();
+    await reconcile(ctxOf(docker), [svc], async () => {});
+    calls.length = 0;
+    const next: Service = { ...svc, spec: { image: "example/app:2" } };
+    const copy = async (_s: Service, id: string) => void calls.push(`copy ${id}`);
+    Object.assign(docker, {
+      hasImage: async () => false,
+      pull: async () => {
+        throw new Error("registry down");
+      },
+    });
+    const first = await reconcile(ctxOf(docker), [next], async () => {}, copy);
+    expect(first.results[0]?.status).toBe("failed");
+    expect(calls).toEqual([]);
+    Object.assign(docker, { hasImage: async () => true });
+    await reconcile(ctxOf(docker), [next], async () => {}, copy);
+    expect(calls.slice(0, 2)).toEqual(["copy id1", "remove id1"]);
+  });
+});
+
 describe("the owner of a service's volumes (#108)", () => {
   const helperDocker = (code = 0) => {
     const f = fakeDocker();

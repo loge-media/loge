@@ -276,8 +276,9 @@ describe("room for the update's copies", () => {
     const binds: string[][] = [];
     const docker = {
       stop: vi.fn(async () => {}),
-      runOnce: vi.fn(async (_img: string, _cmd: string[], b: string[]) => {
+      runOnce: vi.fn(async (_img: string, cmd: string[], b: string[]) => {
         binds.push(b);
+        writeFileSync(join(d, (cmd[2] ?? "").replace("/b/", "")), "tar");
         return { code: 0, output: "" };
       }),
       call: vi.fn(async () => ({})),
