@@ -1,12 +1,21 @@
 // Generated secrets live in <dataDir>/secrets (0600 files); controller state in <dataDir>/state.json.
 import { randomBytes, randomInt } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { writeDurable } from "./fsutil.ts";
+
+/** How long `set()` waits for another process's write of state.json before it gives up. */
+const LOCK_WAIT_MS = 5_000;
+/** A state.json.lock older than this belongs to a process that died holding it: a write takes milliseconds. */
+const LOCK_STALE_MS = 10_000;
+
+const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 export class Store {
   readonly secretsDir: string;
   private readonly statePath: string;
+  private readonly lockPath: string;
+  private readonly lockWaitMs: number;
 
   readonly dataDir: string;
   private readonly readOnly: boolean;
@@ -14,18 +23,22 @@ export class Store {
   readonly missing = new Set<string>();
 
   /** `readOnly` (for `loge doctor`): nothing is created or written, not even the secrets folder. */
-  constructor(dataDir: string, opts: { readOnly?: boolean } = {}) {
+  constructor(dataDir: string, opts: { readOnly?: boolean; lockWaitMs?: number } = {}) {
     this.dataDir = dataDir;
     this.readOnly = opts.readOnly ?? false;
+    this.lockWaitMs = opts.lockWaitMs ?? LOCK_WAIT_MS;
     this.secretsDir = join(dataDir, "secrets");
     if (!this.readOnly) mkdirSync(this.secretsDir, { recursive: true, mode: 0o700 });
     this.statePath = join(dataDir, "state.json");
+    this.lockPath = `${this.statePath}.lock`;
   }
 
   /**
    * state.json is read fresh on every access: the panel and each engine run hold their own Store, and a cached copy
-   * would overwrite the other's keys. Reads and writes are synchronous, so read-modify-write cannot
-   * interleave within one process; across processes (CLI apply, `loge job`) the run lock (src/lock.ts) keeps runs apart.
+   * would overwrite the other's keys. The run lock (src/lock.ts) does not keep its writers apart: the panel writes its
+   * own keys (release check, settings draft, setup) while `loge apply` runs in another container. So `set()` reads,
+   * changes and writes while holding state.json.lock (see `locked()`); a read needs no lock, the file is replaced in one
+   * step.
    */
   private load(): Record<string, unknown> {
     if (!existsSync(this.statePath)) return {};
@@ -83,10 +96,45 @@ export class Store {
 
   set(key: string, value: unknown): void {
     this.writable();
-    const state = this.load();
-    if (value === undefined) delete state[key];
-    else state[key] = value;
-    writeDurable(this.statePath, `${JSON.stringify(state, null, 2)}\n`, 0o600);
+    this.locked(() => {
+      const state = this.load();
+      if (value === undefined) delete state[key];
+      else state[key] = value;
+      writeDurable(this.statePath, `${JSON.stringify(state, null, 2)}\n`, 0o600);
+    });
+  }
+
+  /**
+   * Run `fn` while this process alone holds state.json.lock. Synchronous like every caller expects: the wait between
+   * tries blocks, for a few milliseconds each. A lock older than LOCK_STALE_MS was left by a process killed in the middle
+   * of a write and is taken over.
+   */
+  private locked<T>(fn: () => T): T {
+    const end = Date.now() + this.lockWaitMs;
+    for (;;) {
+      try {
+        closeSync(openSync(this.lockPath, "wx", 0o600));
+        break;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      }
+      const at = statSync(this.lockPath, { throwIfNoEntry: false })?.mtimeMs;
+      if (at !== undefined && Date.now() - at > LOCK_STALE_MS) {
+        rmSync(this.lockPath, { force: true });
+        continue;
+      }
+      if (Date.now() >= end)
+        throw new Error(
+          `${this.lockPath} has been held by another Loge process for more than ${Math.round(this.lockWaitMs / 1000)} s, ` +
+            `so ${this.statePath} was not changed. Try again; a lock left by a process that was killed goes by itself after ${LOCK_STALE_MS / 1000} s.`,
+        );
+      pause(5 + Math.floor(Math.random() * 10));
+    }
+    try {
+      return fn();
+    } finally {
+      rmSync(this.lockPath, { force: true });
+    }
   }
 }
 
