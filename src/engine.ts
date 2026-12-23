@@ -7,12 +7,14 @@ import { type Ctx, finishServicePassword, SERVICE_PASSWORD, Secrets, type StepRe
 import { Docker, oldDockerNote } from "./docker.ts";
 import { cleanupHelpers } from "./helpers.ts";
 import { http, until } from "./http.ts";
+import { checkRelease, recordRelease } from "./installed.ts";
 import { acquireRunLock } from "./lock.ts";
 import { ownImageMissing, resolveOwnImage } from "./own-image.ts";
 import { preseed, services } from "./plugins/index.ts";
 import { releaseServe } from "./plugins/tailnet.ts";
 import { attachSelf, prepareStorage, reconcile, waitHealthy } from "./reconcile.ts";
 import { Store } from "./secrets.ts";
+import { applyProblem, settlePlan, updateSnapshot } from "./update.ts";
 import { wire } from "./wire/index.ts";
 
 export interface RunResult {
@@ -65,12 +67,23 @@ export async function run(
   config: Config,
   log: (m: string) => void,
   skipWire = false,
-  opts: { beforeImageChange?: (svc: Service, id: string) => Promise<void>; owner?: string } = {},
+  /** `cli`: started from an image of its own, which may be another release than the installed one */
+  opts: { owner?: string; cli?: boolean } = {},
 ): Promise<RunResult> {
   // other processes (CLI apply, a job, another panel) must not change the same containers meanwhile
   const lock = acquireRunLock(dataDir, opts.owner ?? "apply", log);
   try {
-    return await runLocked(dataDir, config, log, skipWire, opts);
+    // both under the lock: before it, an update may just be handing over
+    const problem = applyProblem(dataDir);
+    if (problem) throw new Error(problem);
+    const docker = new Docker();
+    const store = new Store(dataDir);
+    const refuse = opts.cli ? await checkRelease(docker, dataDir, store) : undefined;
+    const beforeImageChange = refuse ?? (await updateSnapshot(docker, dataDir, log));
+    const res = await runLocked(dataDir, config, log, skipWire, { beforeImageChange });
+    if (refuse && !res.failed) recordRelease(store); // every service is on this release's versions
+    if (!skipWire) settlePlan(dataDir, res);
+    return res;
   } finally {
     lock.release();
   }
@@ -81,7 +94,7 @@ async function runLocked(
   config: Config,
   log: (m: string) => void,
   skipWire: boolean,
-  opts: { beforeImageChange?: (svc: Service, id: string) => Promise<void> },
+  opts: { beforeImageChange?: (svc: Service, id?: string) => Promise<void> },
 ): Promise<RunResult> {
   const t0 = Date.now();
   const store = new Store(dataDir);

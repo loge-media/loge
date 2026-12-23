@@ -37,7 +37,7 @@ async function apply(): Promise<number> {
   const log = (m: string) => console.log(`[${((Date.now() - t0) / 1000).toFixed(0).padStart(4)}s] ${m}`);
   let r: Awaited<ReturnType<typeof run>>;
   try {
-    r = await run(dataDir, loadConfig(configPath), log, values["skip-wire"], { owner: "cli apply" });
+    r = await run(dataDir, loadConfig(configPath), log, values["skip-wire"], { owner: "cli apply", cli: true });
   } catch (e) {
     if (!(e instanceof LockedError)) throw e;
     console.error(e.message);

@@ -195,6 +195,26 @@ it("centres the folder picker, and leads from a saved page to Apply", async () =
   await page.close();
 });
 
+it("an update with failed steps says so and offers to apply again", async () => {
+  const { page, api, seen } = await open(390);
+  const plan = { at, kind: "update", from: "0.9.0", to: "1.0.0", log: [], done: at, result: { changed: 3, failed: 2 } };
+  const failed = { ...plan, status: "failed", swapped: true, detail: "Loge 1.0.0 runs, but 2 steps failed." };
+  api["GET /api/update"] = { ...(api["GET /api/update"] as object), plan: failed, history: [failed] };
+  api["POST /api/apply"] = { started: true, id: "run-1" };
+  await page.goto(`${url}/updates`);
+  await page.locator("#progress").getByText("2 steps failed").waitFor();
+  expect(await page.locator("#rollback").isVisible()).toBe(true);
+  await page.locator("#again").click();
+  await expect.poll(() => seen).toContain("POST /api/apply");
+  expect(await overflow(page)).toBeLessThanOrEqual(0);
+  // the same page after a swap that never happened: nothing to apply
+  api["GET /api/update"] = { ...(api["GET /api/update"] as object), plan: { ...failed, swapped: undefined } };
+  await page.goto(`${url}/updates`);
+  await page.locator("#progress").waitFor();
+  expect(await page.locator("#again").count()).toBe(0);
+  await page.close();
+});
+
 it("asks before a rollback", async () => {
   const { page, seen } = await open(1280);
   await page.goto(`${url}/updates`);

@@ -25,7 +25,7 @@ import {
 } from "../src/backup.ts";
 import { versions } from "../src/catalog.ts";
 import { acquireRunLock, LockedError } from "../src/lock.ts";
-import { backupData, restoreData } from "../src/update.ts";
+import { backupData, restoreData } from "../src/update-copy.ts";
 
 // not "loge-backup-": panel-backup.test.ts, which runs at the same time, watches the folders with that name
 const tmp = () => mkdtempSync(join(tmpdir(), "loge-bundle-"));
@@ -417,17 +417,17 @@ describe("loge export / import as commands", () => {
 });
 
 describe("update copies of /data", () => {
-  it("leave the export bundles in backup/ out, and a rollback does not delete them", () => {
+  it("leave the export bundles in backup/ out, and a rollback does not delete them", async () => {
     const { dir, db } = install();
     db.close();
     const copy = join(dir, "update", "20261114");
-    backupData(dir, copy);
+    await backupData(dir, copy);
     expect(readdirSync(join(copy, "data")).sort()).not.toContain("backup");
     expect(readdirSync(join(copy, "data")).sort()).not.toContain("update");
     expect(existsSync(join(copy, "data", "loge.yaml"))).toBe(true);
     const later = exportBundle(dir).path; // made after the update
     writeFileSync(join(dir, "loge.yaml"), "version: 1\n# changed since\n");
-    restoreData(dir, copy);
+    await restoreData(dir, copy);
     expect(readFileSync(join(dir, "loge.yaml"), "utf8")).toBe(YAML);
     expect(existsSync(later)).toBe(true);
     expect(existsSync(join(dir, "backup", "loge-0.1.0-20260101-0000.json.gz"))).toBe(true);

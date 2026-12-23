@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { versions } from "../src/catalog.ts";
 import type { Docker } from "../src/docker.ts";
+import { notesUrl } from "../src/releases.ts";
 import type { Store } from "../src/secrets.ts";
 import {
   checkReleases,
@@ -24,12 +25,23 @@ import {
   updateSpaceCheck,
   writePlan,
 } from "../src/update.ts";
+import { backupData } from "../src/update-copy.ts";
 
 describe("image names", () => {
+  it("links release notes to the source repository, also when the package has another name", () => {
+    expect(notesUrl(parseRef("ghcr.io/loge-media/loge-server:0.3.0"), "0.3.0")).toBe(
+      "https://github.com/loge-media/loge/releases/tag/v0.3.0",
+    );
+    expect(notesUrl(parseRef("ghcr.io/someone/fork:0.3.0"), "0.3.0")).toBe(
+      "https://github.com/someone/fork/releases/tag/v0.3.0",
+    );
+    expect(notesUrl(parseRef("registry.lan:5000/loge:0.3.0"), "0.3.0")).toBeUndefined();
+  });
+
   it("splits registry, name and tag like docker does", () => {
-    expect(parseRef("ghcr.io/loge-media/loge:0.2.0")).toEqual({
+    expect(parseRef("ghcr.io/loge-media/loge-server:0.2.0")).toEqual({
       registry: "ghcr.io",
-      name: "loge-media/loge",
+      name: "loge-media/loge-server",
       tag: "0.2.0",
     });
     expect(parseRef("10.0.0.5:5000/loge:1.2.3")).toEqual({ registry: "10.0.0.5:5000", name: "loge", tag: "1.2.3" });
@@ -71,7 +83,7 @@ describe("the new controller container", () => {
       Name: "/loge",
       Image: "sha256:old",
       Config: {
-        Image: "ghcr.io/loge-media/loge:0.2.0",
+        Image: "ghcr.io/loge-media/loge-server:0.2.0",
         Env: ["PATH=/usr/bin", "NODE_ENV=production", "LOGE_PORT=9000", "TZ=Europe/Zurich"],
         Cmd: ["serve"],
         Entrypoint: ["node", "/app/src/main.ts"],
@@ -88,8 +100,8 @@ describe("the new controller container", () => {
       Entrypoint: ["node", "/app/src/main.ts"],
       Labels: { "org.opencontainers.image.version": "0.2.0" },
     };
-    const spec = likeSpec(old, image, "ghcr.io/loge-media/loge:0.3.0");
-    expect(spec.Image).toBe("ghcr.io/loge-media/loge:0.3.0");
+    const spec = likeSpec(old, image, "ghcr.io/loge-media/loge-server:0.3.0");
+    expect(spec.Image).toBe("ghcr.io/loge-media/loge-server:0.3.0");
     expect(spec.Env).toEqual(["LOGE_PORT=9000", "TZ=Europe/Zurich"]);
     expect(spec.Cmd).toBeUndefined();
     expect(spec.Entrypoint).toBeUndefined();
@@ -149,6 +161,8 @@ describe("update plan", () => {
     expect(rollbackTarget(dir)).toBeUndefined(); // no backup folder
     mkdirSync(join(dir, "update", "0.0.1-x", "data"), { recursive: true });
     writeFileSync(join(dir, "update", "0.0.1-x", "data", "loge.yaml"), "x");
+    expect(rollbackTarget(dir)).toBeUndefined(); // nothing shows that it is complete
+    writeFileSync(join(dir, "update", "0.0.1-x", "manifest.json"), "{}");
     expect(rollbackTarget(dir)).toMatchObject({ version: "0.0.1", image: "r/loge:0.0.1" });
     expect(history(dir)).toHaveLength(1);
     expect(history(dir)[0]).not.toHaveProperty("log");
@@ -256,6 +270,19 @@ describe("room for the update's copies", () => {
     await expect(updateSpaceCheck(fakeDf(sizes), d, [], () => 0.5 * GiB)).rejects.toThrow("(settings) to");
   });
 
+  it("counts the data of a changed service whose container is missing", async () => {
+    const d = dataDir();
+    const Volumes = [
+      { Name: "loge-radarr-config", Labels: { "loge.service": "radarr" }, UsageData: { Size: 5 * GiB } },
+      { Name: "loge-sonarr-config", Labels: { "loge.service": "sonarr" }, UsageData: { Size: 50 * GiB } },
+    ];
+    const docker = { call: async () => ({ Volumes, Containers: [] }) } as unknown as Docker;
+    await expect(updateSpaceCheck(docker, d, changes, () => 5 * GiB)).rejects.toThrow(
+      "5.0 GB (settings and the volumes",
+    );
+    await expect(updateSpaceCheck(docker, d, changes, () => 6.5 * GiB)).resolves.toBeUndefined();
+  });
+
   it("does not block the update when the sizes cannot be read", async () => {
     const d = dataDir();
     const log = vi.fn();
@@ -276,8 +303,9 @@ describe("room for the update's copies", () => {
     const binds: string[][] = [];
     const docker = {
       stop: vi.fn(async () => {}),
-      runOnce: vi.fn(async (_img: string, _cmd: string[], b: string[]) => {
+      runOnce: vi.fn(async (_img: string, cmd: string[], b: string[]) => {
         binds.push(b);
+        writeFileSync(join(d, /\/b\/(\S+)/.exec(cmd[2] ?? "")?.[1] ?? ""), "tar");
         return { code: 0, output: "" };
       }),
       call: vi.fn(async () => ({})),
@@ -288,6 +316,7 @@ describe("room for the update's copies", () => {
       plugin: "core",
       spec: { image: "j:1", mounts: ["loge-jellyfin-config:/config", "loge-jellyfin-cache:/cache", "/m:/media"] },
     };
+    await backupData(d, join(d, "update", "b1"));
     await snapshotter(docker, "loge-data", d, "b1", () => {})(svc, "cid");
     expect(binds.map((b) => b[0])).toEqual(["loge-jellyfin-config:/v:ro"]);
   });

@@ -112,6 +112,7 @@ export function operationRoutes({
       .post("/jobs/:id/run", requireUser, async (c) => {
         const cfg = need();
         if (runner.running) throw new HTTPException(409, { message: "a run is in progress; try again afterwards" });
+        if (swapping()) throw new HTTPException(409, { message: "an update is in progress" });
         const j = jobs(cfg).find((x) => x.id === c.req.param("id"));
         if (!j) throw new HTTPException(404, { message: "no such job" });
         const r = await runJob(dataDir, store, j, () => {}, native && ((_dir, conf, log) => native.ctx(conf, log)));

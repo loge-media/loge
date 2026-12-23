@@ -18,6 +18,9 @@ FROM base AS deps
 RUN pnpm install --prod --frozen-lockfile
 
 FROM node:24-bookworm-slim
+# ghcr.io links the package ghcr.io/loge-media/loge-server to this repository by this label.
+LABEL org.opencontainers.image.source="https://github.com/loge-media/loge" \
+      org.opencontainers.image.licenses="AGPL-3.0-only"
 # smbclient lists a NAS's SMB shares for the storage dialog (share listing is DCE/RPC over SMB; no small JS library does
 # it). NFS exports are asked for in TypeScript, mounts are done by Docker, so nothing else is needed.
 RUN apt-get update && apt-get install -y --no-install-recommends smbclient && rm -rf /var/lib/apt/lists/*
