@@ -2,7 +2,7 @@
 // share /data. A lock file with a heartbeat; PIDs mean nothing across containers, so a lock whose beat is older than
 // STALE_MS is taken over.
 import { randomUUID } from "node:crypto";
-import { closeSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 
@@ -60,6 +60,12 @@ const unknownHolder = (mtime: number): LockInfo => {
   return { owner: "another run", host: "?", pid: 0, since: t, beat: t, token: "" };
 };
 
+export interface RunLock {
+  release(): void;
+  /** Throws when another process took the lock over (this one was suspended for longer than STALE_MS). */
+  check(): void;
+}
+
 /** Remove a stale lock, but only the one we saw (another process may have taken it over meanwhile). */
 function removeStale(path: string, seen: string, now: number): void {
   const guard = `${path}.takeover`;
@@ -87,7 +93,7 @@ export function acquireRunLock(
   owner: string,
   log: (m: string) => void = () => {},
   now: () => number = Date.now,
-): { release(): void } {
+): RunLock {
   const path = lockPath(dataDir);
   const token = randomUUID();
   const since = new Date(now()).toISOString();
@@ -138,7 +144,20 @@ export function acquireRunLock(
     } catch {}
   };
   held.add(release);
-  return { release };
+  const check = () => {
+    if (!ours()) throw new Error("another run took over the run lock");
+  };
+  return { release, check };
+}
+
+/**
+ * Remove a lock whose holder is known to be dead (its container was stopped or is gone), without the minute until it
+ * counts as stale. Only a lock of one of these owners.
+ */
+export function dropDeadLock(dataDir: string, owners: readonly string[]): void {
+  const path = lockPath(dataDir);
+  const owner = read(path)?.info?.owner;
+  if (owner && owners.includes(owner)) rmSync(path, { force: true });
 }
 
 /** Locks of this process; `docker stop` ends the panel through process.exit, which leaves none behind. */

@@ -62,12 +62,18 @@ export interface Reconciled {
   ids: Map<string, string>;
 }
 
+/** state.json: the image a service last ran on. Tells, when its container is missing, whether its data gets a new one. */
+const imageKey = (id: string) => `image.${id}`;
+
 export async function reconcile(
   ctx: Ctx,
   wanted: Service[],
   preseed: (svc: Service, id: string) => Promise<void>,
-  /** called before a container is recreated on another image (update: copy its volumes first) */
-  beforeImageChange?: (svc: Service, id: string) => Promise<void>,
+  /**
+   * called before a container is recreated on another image (update: copy its volumes first), and before one is created
+   * where there is none: its volumes may hold data from a container that an earlier run removed
+   */
+  beforeImageChange?: (svc: Service, id?: string) => Promise<void>,
 ): Promise<Reconciled> {
   const results: StepResult[] = [];
   const ids = new Map<string, string>();
@@ -97,6 +103,7 @@ export async function reconcile(
         // with the right labels but incomplete files. Never reseed a previously running container.
         if (cur.State === "created") await preseed(svc, cur.Id);
         if (cur.State !== "running") await ctx.docker.start(cur.Id);
+        if (ctx.store.get(imageKey(svc.id)) !== svc.spec.image) ctx.store.set(imageKey(svc.id), svc.spec.image);
         ids.set(svc.id, cur.Id);
         results.push({
           service: svc.id,
@@ -106,8 +113,9 @@ export async function reconcile(
         });
         continue;
       }
+      const had = cur ? cur.Image : ctx.store.get<string>(imageKey(svc.id));
+      if (beforeImageChange && had !== svc.spec.image) await beforeImageChange(svc, cur?.Id);
       if (cur) {
-        if (beforeImageChange && cur.Image !== svc.spec.image) await beforeImageChange(svc, cur.Id);
         ctx.log(`recreate ${name} (spec changed)`);
         await ctx.docker.remove(cur.Id);
       }
@@ -115,6 +123,7 @@ export async function reconcile(
       for (const v of volumesOf(svc).filter((v) => !v.startsWith("loge-nas-")))
         await ctx.docker.ensureVolume(v, { ...LABELS, "loge.service": svc.id });
       if (svc.ownVolumes) await chownVolumes(ctx, svc);
+      ctx.store.set(imageKey(svc.id), svc.spec.image);
       const id = await ctx.docker.create(containerSpec(svc, hash));
       try {
         await preseed(svc, id);

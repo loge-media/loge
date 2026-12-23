@@ -16,12 +16,14 @@ import { type Config, loadConfig } from "../config.ts";
 import { Docker } from "../docker.ts";
 import { run } from "../engine.ts";
 import { cleanupHelpers } from "../helpers.ts";
+import { recordRelease } from "../installed.ts";
 import { startJobs } from "../jobs.ts";
+import { lockHolder } from "../lock.ts";
 import type { NativeHost } from "../native.ts";
 import { resolveOwnImage } from "../own-image.ts";
 import { attachSelf } from "../reconcile.ts";
 import { Store } from "../secrets.ts";
-import { finishPlan, pendingPlan, readPlan, self, snapshotter, startUpdateChecks, swapping } from "../update.ts";
+import { finishPlan, pendingPlan, readPlan, recoverSwap, startUpdateChecks, stepsFailed, swapping } from "../update.ts";
 import { buildApi, caddyAddresses, clientIpOf } from "./api.ts";
 import { API_TOKEN_HEADER, CLIENT_IP_HEADER, createAuth, type PanelAuth } from "./auth.ts";
 import { Desired } from "./desired.ts";
@@ -211,6 +213,12 @@ export async function serve(dataDir: string): Promise<void> {
   await docker.ping();
   // helpers an interrupted run left behind (a stuck port check would hold ports 80/443)
   await cleanupHelpers(docker, (m) => console.log(m));
+  await recoverSwap(docker, dataDir);
+  try {
+    recordRelease(new Store(dataDir));
+  } catch (e) {
+    console.error(`release not recorded: ${(e as Error).message}`);
+  }
   // Join the loge network (alias loge-panel): the panel reaches services by name, Caddy reaches the panel.
   await attachSelf({ docker }).catch((e: Error) => console.error(`network: ${e.message}`));
   const { app, auth, runner, store } = await createApp(dataDir, docker);
@@ -227,8 +235,10 @@ export async function serve(dataDir: string): Promise<void> {
   }
 }
 
+const AGAIN_MS = 20_000;
+
 /** After a swap (update or rollback): bring the services to this release's versions with one Apply run. */
-async function finishUpdate(dataDir: string, docker: Docker, runner: Runner): Promise<void> {
+export async function finishUpdate(dataDir: string, docker: Docker, runner: Runner, againMs = AGAIN_MS): Promise<void> {
   const plan = await pendingPlan(docker, dataDir);
   if (!plan) return;
   const path = join(dataDir, "loge.yaml");
@@ -239,18 +249,24 @@ async function finishUpdate(dataDir: string, docker: Docker, runner: Runner): Pr
   } catch (e) {
     return finishPlan(dataDir, plan, "failed", `loge.yaml: ${(e as Error).message}`);
   }
-  const me = await self(docker, dataDir);
+  // a job or `loge apply` that was quicker: the services follow after it, instead of the update ending here
+  while (runner.running || lockHolder(dataDir)) await new Promise((r) => setTimeout(r, 1000));
   runner.start(plan.kind, async (log) => {
     log(`${plan.kind === "update" ? "update" : "rollback"} from Loge ${plan.from} to ${plan.to}: services follow`);
-    const snap =
-      plan.kind === "update" && me?.dataSource
-        ? snapshotter(docker, me.dataSource, dataDir, plan.backup, log)
-        : undefined;
     try {
-      const res = await run(dataDir, config, log, false, { beforeImageChange: snap, owner: `panel ${plan.kind}` });
+      const apply = () => run(dataDir, config, log, false, { owner: `panel ${plan.kind}` });
+      let res = await apply();
+      // a service that just got a new image may answer late, or the registry was busy: what is done stays done
+      for (let again = 0; res.failed && again < 2; again++) {
+        log(`${res.failed} step(s) failed; trying again in ${againMs / 1000} s`);
+        await new Promise((r) => setTimeout(r, againMs));
+        const next = await apply();
+        res = { ...next, changed: res.changed + next.changed };
+      }
       const p = readPlan(dataDir) ?? plan;
       p.result = { changed: res.changed, failed: res.failed };
-      finishPlan(dataDir, p, "done", res.failed ? `${res.failed} step(s) failed; see the results` : undefined);
+      if (res.failed) finishPlan(dataDir, p, "failed", stepsFailed(p, res.failed));
+      else finishPlan(dataDir, p, "done");
       return res;
     } catch (e) {
       finishPlan(dataDir, readPlan(dataDir) ?? plan, "failed", (e as Error).message);

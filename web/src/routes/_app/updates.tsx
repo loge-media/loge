@@ -124,6 +124,11 @@ function UpdatesPage() {
     onSuccess: () => setBusy(true),
     onSettled: () => qc.invalidateQueries({ queryKey: ["update"] }),
   });
+  const again = useMutation({
+    mutationFn: () => call(api.apply.$post()),
+    onSuccess: () => setBusy(true),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["update"] }),
+  });
   const [summary, setSummary] = useState<RunSummary | null>(null);
 
   if (!d)
@@ -237,6 +242,20 @@ function UpdatesPage() {
             </p>
           ) : null}
           {plan?.status === "failed" ? <Notice kind="error">{plan.detail}</Notice> : null}
+          {again.error ? <Notice kind="error">{errText(again.error)}</Notice> : null}
+          {plan?.status === "failed" && plan.swapped && plan.to === d.current && !moving ? (
+            <div className="actions">
+              <button
+                type="button"
+                id="again"
+                className="primary"
+                onClick={() => again.mutate()}
+                disabled={again.isPending}
+              >
+                {again.isPending ? <Spinner /> : "Apply again"}
+              </button>
+            </div>
+          ) : null}
           {plan?.status === "done" ? (
             <Notice kind={plan.result?.failed ? "warn" : "ok"}>
               {plan.kind === "rollback" ? "Rolled back" : "Updated"} to Loge {plan.to} on {when(plan.done)}
@@ -250,7 +269,7 @@ function UpdatesPage() {
               <pre>{plan.log.join("\n")}</pre>
             </details>
           ) : null}
-          {d.running === "update" || d.running === "rollback" ? (
+          {d.running === "update" || d.running === "rollback" || (d.running === "apply" && plan?.swapped) ? (
             <RunLog
               onDone={(s) => {
                 setSummary(s);
