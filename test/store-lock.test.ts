@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Store } from "../src/secrets.ts";
 import { backupData, checkCopy, restoreData } from "../src/update-copy.ts";
 
@@ -278,6 +278,93 @@ describe("state.json written by several processes at once (#10)", () => {
   });
 });
 
+const RUNNER = new URL("../src/panel/runner.ts", import.meta.url).href;
+const UPDATE_COPY = new URL("../src/update-copy.ts", import.meta.url).href;
+
+/**
+ * `loge apply` saving its result (recordCliRun, as src/main.ts does), stopped after its temp file is written and
+ * before the rename that puts it in place, until the file `go` appears in `dir`.
+ */
+const pausedRecord = (dir: string) =>
+  proc(
+    dir,
+    `const { createRequire, syncBuiltinESMExports } = await import("node:module");
+     const fs = createRequire(import.meta.url)("node:fs");
+     const rename = fs.renameSync;
+     fs.renameSync = (from, to) => {
+       if (String(to).endsWith("state.json")) {
+         say("paused " + from);
+         while (!fs.existsSync(${JSON.stringify(join(dir, "go"))})) sleep(10);
+       }
+       return rename(from, to);
+     };
+     syncBuiltinESMExports(); // fsutil.ts imports renameSync by name
+     const { recordCliRun } = await import(${JSON.stringify(RUNNER)});
+     recordCliRun(store, { results: [], failed: 0, changed: 3, seconds: 1 });
+     say("recorded");`,
+  );
+
+/** A rollback putting the settings of `copy` back (restoreData, as the update helper does under the run lock). */
+const restorer = (dir: string, copy: string) =>
+  proc(
+    dir,
+    `const { restoreData } = await import(${JSON.stringify(UPDATE_COPY)});
+     say("restoring");
+     await restoreData(${JSON.stringify(dir)}, ${JSON.stringify(copy)});
+     say("restored");`,
+  );
+
+/** Every line `child` writes, as it comes. */
+const lines = (child: ChildProcess) => {
+  const out: string[] = [];
+  let rest = "";
+  child.stdout?.on("data", (b: Buffer) => {
+    const parts = (rest + b.toString()).split("\n");
+    rest = parts.pop() ?? "";
+    out.push(...parts);
+  });
+  return out;
+};
+
+describe("a write that is under way while a rollback restores the settings (#10, #60)", () => {
+  it("keeps the restored settings: the restore waits for the write, and the write cannot land on top", async () => {
+    const dir = tmp();
+    new Store(dir).set("mark", "before the update");
+    const copy = join(dir, "update", "copy");
+    await backupData(dir, copy);
+    new Store(dir).set("mark", "after the update");
+    new Store(dir).set("added", "by the newer release");
+
+    const record = pausedRecord(dir);
+    const recordOut = lines(record);
+    await vi.waitFor(() => expect(recordOut.some((l) => l.startsWith("paused "))).toBe(true), { timeout: 10_000 });
+    // its temp file is in the data folder, and the restore leaves temp files where they are
+    const temp = recordOut.find((l) => l.startsWith("paused "))?.slice(7) ?? "";
+    expect(temp).toMatch(/state\.json\.\d+\.[0-9a-f]+\.tmp$/);
+    expect(existsSync(temp)).toBe(true);
+
+    const restore = restorer(dir, copy);
+    const restoreOut = lines(restore);
+    await vi.waitFor(() => expect(restoreOut).toContain("restoring"), { timeout: 10_000 });
+    await new Promise((r) => setTimeout(r, 700));
+    // the restore waits for the lock the paused write holds: nothing is swapped yet
+    expect(restoreOut).not.toContain("restored");
+    expect(state(dir).mark).toBe("after the update");
+
+    writeFileSync(join(dir, "go"), "");
+    const [rec, res] = await Promise.all([record.done, restore.done]);
+    expect([rec.err, res.err]).toEqual(["", ""]);
+    expect(recordOut).toContain("recorded");
+    expect(restoreOut).toContain("restored");
+    // exactly the settings of the copy: the write went in first and was replaced with the rest
+    expect(state(dir)).toEqual({ mark: "before the update" });
+    expect(existsSync(temp)).toBe(false);
+    // and the next write goes on from the restored state
+    new Store(dir).set("next", 1);
+    expect(state(dir)).toEqual({ mark: "before the update", next: 1 });
+  }, 60_000);
+});
+
 describe("the state.json lock and an update's copy of the settings (#10, #60)", () => {
   /** Holds the lock without writing, as long as `ms`. */
   const holder = (dir: string, ms: number) => proc(dir, `store.locked(() => { say("holding"); sleep(${ms}); });`);
@@ -314,7 +401,7 @@ describe("the state.json lock and an update's copy of the settings (#10, #60)", 
     for (const n of ["a", "b"]) expect(indices(state(dir), n)).toEqual([...Array(N).keys()]);
   }, 60_000);
 
-  it("keeps the lock file and its holder in place through a restore, and writes go on afterwards", async () => {
+  it("waits for a process that holds the lock before it restores, keeps the lock file, and writes go on", async () => {
     const dir = tmp();
     new Store(dir).set("before", 1);
     const copy = join(dir, "update", "copy");
@@ -324,14 +411,13 @@ describe("the state.json lock and an update's copy of the settings (#10, #60)", 
 
     const h = holder(dir, 1_500);
     await heard(h, "holding");
-    await restoreData(dir, copy);
-    // the same lock file, and it still keeps a second writer out
-    expect(statSync(join(dir, "state.json.lock")).ino).toBe(lock);
-    expect(thrown(() => new Store(dir, { lockWaitMs: 200 }).set("x", 1)).message).toMatch(
-      /another Loge process has held/,
-    );
-    expect(state(dir)).toEqual({ before: 1 });
+    const t0 = Date.now();
+    await restoreData(dir, copy); // the swap waits for the lock
+    expect(Date.now() - t0).toBeGreaterThan(800);
     expect((await h.done).err).toBe("");
+    // the same lock file: it was neither replaced nor removed
+    expect(statSync(join(dir, "state.json.lock")).ino).toBe(lock);
+    expect(state(dir)).toEqual({ before: 1 });
 
     const writers = ["a", "b", "c"].map((n) => writer(dir, n, 50));
     expect((await Promise.all(writers.map((w) => w.done))).map((r) => r.err)).toEqual(["", "", ""]);

@@ -7,13 +7,12 @@ import { writeDurable } from "./fsutil.ts";
 /** How long `set()` waits for another process's write of state.json before it gives up. */
 const LOCK_WAIT_MS = 5_000;
 
-/** SQLite's result codes that `locked()` explains; any other is passed on with SQLite's own words. */
+/** SQLite's result codes that `withStateLock()` explains; any other is passed on with SQLite's own words. */
 const SQLITE = { BUSY: 5, CANTOPEN: 14, NOTADB: 26 } as const;
 
 export class Store {
   readonly secretsDir: string;
   private readonly statePath: string;
-  private readonly lockPath: string;
   private readonly lockWaitMs: number;
 
   readonly dataDir: string;
@@ -29,14 +28,13 @@ export class Store {
     this.secretsDir = join(dataDir, "secrets");
     if (!this.readOnly) mkdirSync(this.secretsDir, { recursive: true, mode: 0o700 });
     this.statePath = join(dataDir, "state.json");
-    this.lockPath = `${this.statePath}.lock`;
   }
 
   /**
    * state.json is read fresh on every access: the panel and each engine run hold their own Store, and a cached copy
    * would overwrite the other's keys. The run lock (src/lock.ts) does not keep its writers apart: the panel writes its
    * own keys (release check, settings draft, setup) while `loge apply` runs in another container. So `set()` reads,
-   * changes and writes while holding the lock on state.json.lock (see `locked()`); a read needs no lock, the file is
+   * changes and writes while holding the lock on state.json.lock (see `withStateLock()`); a read needs no lock, the file is
    * replaced in one step.
    */
   private load(): Record<string, unknown> {
@@ -103,90 +101,98 @@ export class Store {
     });
   }
 
-  /**
-   * Run `fn` while this process alone holds the lock on state.json.lock.
-   *
-   * The lock is SQLite's write lock on that (otherwise empty) database file: an fcntl lock on Linux and macOS,
-   * LockFileEx on Windows. The kernel holds it for the process and drops it when the process ends, however it ends,
-   * also with SIGKILL or a container that is stopped. So no lock is ever judged "stale" by its age and taken away:
-   * a process that dies leaves nothing behind that blocks the next writer, and a live one keeps the lock however
-   * slow its disk is. Containers that share /data share one kernel, so the lock holds across them.
-   *
-   * Synchronous like every caller expects: SQLite's busy timeout blocks while it waits. The file is never opened
-   * with node:fs here: closing any other descriptor of it would drop this process's fcntl locks.
-   */
+  /** See `withStateLock()`. */
   private locked<T>(fn: () => T): T {
-    const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
-    const fresh = !existsSync(this.lockPath);
-    // SQLite opens a file it may not write read-only without saying so, and then BEGIN IMMEDIATE takes no lock at all:
-    // two processes would both go ahead. access() opens no descriptor (see above).
-    if (!fresh)
-      try {
-        accessSync(this.lockPath, constants.W_OK);
-      } catch (e) {
-        throw this.lockError(
-          `Loge may not write ${this.lockPath} (${(e as NodeJS.ErrnoException).code}), so it cannot keep other Loge ` +
-            "processes out while it changes the file. The data folder must belong to the user Loge runs as; " +
-            "`loge doctor` lists what it cannot write.",
-        );
-      }
-    let db: InstanceType<typeof DatabaseSync> | undefined;
+    return withStateLock(this.dataDir, fn, this.lockWaitMs);
+  }
+}
+
+/**
+ * Run `fn` while this process alone holds the lock on state.json.lock.
+ *
+ * The lock is SQLite's write lock on that (otherwise empty) database file: an fcntl lock on Linux and macOS,
+ * LockFileEx on Windows. The kernel holds it for the process and drops it when the process ends, however it ends,
+ * also with SIGKILL or a container that is stopped. So no lock is ever judged "stale" by its age and taken away:
+ * a process that dies leaves nothing behind that blocks the next writer, and a live one keeps the lock however
+ * slow its disk is. Containers that share /data share one kernel, so the lock holds across them.
+ *
+ * Synchronous like every caller expects: SQLite's busy timeout blocks while it waits. The file is never opened
+ * with node:fs here: closing any other descriptor of it would drop this process's fcntl locks.
+ *
+ * Every writer of state.json holds it: `Store.set()`, and a restore of the settings (src/update-copy.ts) while it
+ * swaps the files. Lock order: a process that also holds the run lock (src/lock.ts) takes it first and this one
+ * inside; nothing takes the run lock while holding this one.
+ */
+export function withStateLock<T>(dataDir: string, fn: () => T, waitMs = LOCK_WAIT_MS): T {
+  const statePath = join(dataDir, "state.json");
+  const lockPath = `${statePath}.lock`;
+  const lockError = (why: string) => new Error(`${statePath} was not changed: ${why}`);
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+  const fresh = !existsSync(lockPath);
+  // SQLite opens a file it may not write read-only without saying so, and then BEGIN IMMEDIATE takes no lock at all:
+  // two processes would both go ahead. access() opens no descriptor (see above).
+  if (!fresh)
     try {
-      db = new DatabaseSync(this.lockPath, { timeout: this.lockWaitMs });
-      if (fresh) chmodSync(this.lockPath, 0o600);
-      // Without this SQLite makes state.json.lock-journal when the lock is taken, and a process killed while holding it
-      // leaves that file behind. Nothing is ever written to the lock file, so there is nothing a journal would protect.
-      // (OFF would do too, but node:sqlite opens databases in defensive mode, which refuses it.)
-      db.exec("PRAGMA journal_mode = MEMORY");
-      db.exec("BEGIN IMMEDIATE");
+      accessSync(lockPath, constants.W_OK);
     } catch (e) {
-      db?.close();
-      throw this.lockError(this.lockProblem(e as Error & { errcode?: number }));
+      throw lockError(
+        `Loge may not write ${lockPath} (${(e as NodeJS.ErrnoException).code}), so it cannot keep other Loge ` +
+          "processes out while it changes the file. The data folder must belong to the user Loge runs as; " +
+          "`loge doctor` lists what it cannot write.",
+      );
     }
+  let db: InstanceType<typeof DatabaseSync> | undefined;
+  try {
+    db = new DatabaseSync(lockPath, { timeout: waitMs });
+    if (fresh) chmodSync(lockPath, 0o600);
+    // Without this SQLite makes state.json.lock-journal when the lock is taken, and a process killed while holding it
+    // leaves that file behind. Nothing is ever written to the lock file, so there is nothing a journal would protect.
+    // (OFF would do too, but node:sqlite opens databases in defensive mode, which refuses it.)
+    db.exec("PRAGMA journal_mode = MEMORY");
+    db.exec("BEGIN IMMEDIATE");
+  } catch (e) {
+    db?.close();
+    throw lockError(lockProblem(e as Error & { errcode?: number }, lockPath, waitMs));
+  }
+  try {
+    return fn();
+  } finally {
     try {
-      return fn();
+      db.exec("ROLLBACK"); // nothing was written to the lock file; ending the transaction drops the lock
     } finally {
-      try {
-        db.exec("ROLLBACK"); // nothing was written to the lock file; ending the transaction drops the lock
-      } finally {
-        db.close();
-      }
+      db.close();
     }
   }
+}
 
-  private lockError(why: string): Error {
-    return new Error(`${this.statePath} was not changed: ${why}`);
-  }
-
-  /**
-   * What went wrong when taking the lock, and only advice that is safe in that case: the lock file is never to be
-   * removed while a Loge process may hold it, because the next writer would then go ahead next to that process.
-   */
-  private lockProblem(err: Error & { errcode?: number }): string {
-    switch (err.errcode) {
-      case SQLITE.BUSY:
-        return (
-          `another Loge process has held ${this.lockPath} for more than ${Math.round(this.lockWaitMs / 1000)} s ` +
-          "while it changes the file. Try again once that process is through."
-        );
-      case SQLITE.CANTOPEN:
-        return (
-          `${this.lockPath} cannot be opened or created (SQLite: ${err.message}). The data folder must exist and be ` +
-          "writable for the user Loge runs as, and the lock must be a file, not a folder; `loge doctor` checks the data folder."
-        );
-      case SQLITE.NOTADB:
-        // No SQLite connection can lock such a file, so no Loge process holds it; stopping them first still keeps the
-        // file from being moved under one that is just opening it.
-        return (
-          `${this.lockPath} holds something other than Loge's lock (SQLite: ${err.message}); Loge keeps no data in it. ` +
-          "Stop every Loge process that uses this data folder (the panel and any apply or job container), then move the " +
-          "file aside; Loge makes a new one on the next change."
-        );
-      default:
-        return err.errcode === undefined
-          ? `${this.lockPath} could not be locked (${err.message}).`
-          : `${this.lockPath} could not be locked (SQLite: ${err.message}, code ${err.errcode}).`;
-    }
+/**
+ * What went wrong when taking the lock, and only advice that is safe in that case: the lock file is never to be
+ * removed while a Loge process may hold it, because the next writer would then go ahead next to that process.
+ */
+function lockProblem(err: Error & { errcode?: number }, lockPath: string, waitMs: number): string {
+  switch (err.errcode) {
+    case SQLITE.BUSY:
+      return (
+        `another Loge process has held ${lockPath} for more than ${Math.round(waitMs / 1000)} s ` +
+        "while it changes the file. Try again once that process is through."
+      );
+    case SQLITE.CANTOPEN:
+      return (
+        `${lockPath} cannot be opened or created (SQLite: ${err.message}). The data folder must exist and be ` +
+        "writable for the user Loge runs as, and the lock must be a file, not a folder; `loge doctor` checks the data folder."
+      );
+    case SQLITE.NOTADB:
+      // No SQLite connection can lock such a file, so no Loge process holds it; stopping them first still keeps the
+      // file from being moved under one that is just opening it.
+      return (
+        `${lockPath} holds something other than Loge's lock (SQLite: ${err.message}); Loge keeps no data in it. ` +
+        "Stop every Loge process that uses this data folder (the panel and any apply or job container), then move the " +
+        "file aside; Loge makes a new one on the next change."
+      );
+    default:
+      return err.errcode === undefined
+        ? `${lockPath} could not be locked (${err.message}).`
+        : `${lockPath} could not be locked (SQLite: ${err.message}, code ${err.errcode}).`;
   }
 }
 

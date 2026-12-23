@@ -23,6 +23,9 @@ newer image; the services follow because their pinned image is part of the spec 
      old one again ("rolled back automatically").
 - **One thing at a time:** from the button until the new controller starts its own Apply, the run lock is held, first by
   the controller, then by the helper. Apply, jobs, `loge apply`, `loge job` and backups refuse meanwhile.
+  `loge apply` saves its result in `state.json` before it lets go of the run lock. When a restore puts the copy of `/data`
+  back, it also holds the lock of `state.json` (`state.json.lock`) while it swaps the files: a write that is under way
+  finishes first, and one that starts later reads the restored file.
 - **After the swap** the new controller sees the plan and runs Apply by itself (visible on the Updates and Apply pages).
   Before a container is recreated because its *image* changed, its named volumes are copied into
   `/data/update/<from>-<time>/volumes/` (the container is stopped first, so databases are consistent; media is never copied).

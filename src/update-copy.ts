@@ -2,12 +2,13 @@
 // manifest of what belongs in it. Nothing is deleted before the copy that replaces it matches its manifest.
 // Everything here is async: a long synchronous copy would stop the heartbeat of the run lock.
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync, promises as fs, readFileSync } from "node:fs";
+import { createReadStream, existsSync, promises as fs, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { versions } from "./catalog.ts";
 import type { ContainerSummary, Docker } from "./docker.ts";
 import { syncDir, writeDurable } from "./fsutil.ts";
 import { HELPER_LABEL } from "./helpers.ts";
+import { withStateLock } from "./secrets.ts";
 import { ensureImage } from "./storage.ts";
 
 interface Sum {
@@ -35,6 +36,11 @@ export const KEPT = new Set(["update", "backup"]);
 const isTransient = (name: string) => /^(run|state\.json)\.lock(\.|$)|\.tmp$/.test(name);
 const entries = async (dir: string) => (await fs.readdir(dir)).filter((e) => !KEPT.has(e) && !isTransient(e));
 const drop = (path: string) => fs.rm(path, { recursive: true, force: true });
+/**
+ * How long a restore waits for the lock of state.json: longer than a single write, nobody waits for an answer. The wait
+ * blocks, and with it the heartbeat of the run lock (every 15 s, stale after 60 s): 15 + 20 s stays well below that.
+ */
+const RESTORE_LOCK_WAIT_MS = 20_000;
 
 async function sumFile(path: string): Promise<Sum> {
   const st = await fs.lstat(path);
@@ -162,8 +168,20 @@ export async function restoreData(dataDir: string, copy: string): Promise<void> 
     for (const [f, s] of Object.entries(want))
       if (got[f]?.sha256 !== s.sha256 || got[f]?.link !== s.link)
         throw new Error(`the copy of the settings is damaged: ${f} is ${got[f] ? "not what was saved" : "missing"}`);
-    for (const e of await entries(dataDir)) await drop(join(dataDir, e));
-    for (const e of await fs.readdir(staged)) await fs.rename(join(staged, e), join(dataDir, e));
+    // The swap holds the lock of state.json (src/secrets.ts), inside the run lock the caller holds: a writer that is
+    // between reading state.json and renaming its temp file over it finishes first, and one that starts later reads
+    // the restored file. Without it such a write (the record of a `loge apply`, made after that run let go of the run
+    // lock) would put the replaced settings back over the restored ones. Synchronous, so no other code of this process
+    // runs while the lock is held; temp files stay where they are, like the lock file.
+    withStateLock(
+      dataDir,
+      () => {
+        for (const e of readdirSync(dataDir).filter((x) => !KEPT.has(x) && !isTransient(x)))
+          rmSync(join(dataDir, e), { recursive: true, force: true });
+        for (const e of readdirSync(staged)) renameSync(join(staged, e), join(dataDir, e));
+      },
+      RESTORE_LOCK_WAIT_MS,
+    );
     syncDir(dataDir);
   } finally {
     await drop(staged);
