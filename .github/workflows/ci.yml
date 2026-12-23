@@ -81,9 +81,9 @@ jobs:
             v="${GITHUB_REF#refs/tags/v}"
             pinned="$(jq -r .loge versions.json)"
             if [ "$v" != "$pinned" ]; then echo "tag v$v, but versions.json says $pinned"; exit 1; fi
-            echo "list=ghcr.io/loge-media/loge:$v" >> "$GITHUB_OUTPUT"
+            echo "list=ghcr.io/loge-media/loge-server:$v" >> "$GITHUB_OUTPUT"
           else
-            echo "list=ghcr.io/loge-media/loge:latest,ghcr.io/loge-media/loge:$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            echo "list=ghcr.io/loge-media/loge-server:latest,ghcr.io/loge-media/loge-server:$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           fi
       - uses: docker/build-push-action@v6
         id: build

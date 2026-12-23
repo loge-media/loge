@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { versions } from "../src/catalog.ts";
 import type { Docker } from "../src/docker.ts";
+import { notesUrl } from "../src/releases.ts";
 import type { Store } from "../src/secrets.ts";
 import {
   checkReleases,
@@ -26,10 +27,20 @@ import {
 } from "../src/update.ts";
 
 describe("image names", () => {
+  it("links release notes to the source repository, also when the package has another name", () => {
+    expect(notesUrl(parseRef("ghcr.io/loge-media/loge-server:0.3.0"), "0.3.0")).toBe(
+      "https://github.com/loge-media/loge/releases/tag/v0.3.0",
+    );
+    expect(notesUrl(parseRef("ghcr.io/someone/fork:0.3.0"), "0.3.0")).toBe(
+      "https://github.com/someone/fork/releases/tag/v0.3.0",
+    );
+    expect(notesUrl(parseRef("registry.lan:5000/loge:0.3.0"), "0.3.0")).toBeUndefined();
+  });
+
   it("splits registry, name and tag like docker does", () => {
-    expect(parseRef("ghcr.io/loge-media/loge:0.2.0")).toEqual({
+    expect(parseRef("ghcr.io/loge-media/loge-server:0.2.0")).toEqual({
       registry: "ghcr.io",
-      name: "loge-media/loge",
+      name: "loge-media/loge-server",
       tag: "0.2.0",
     });
     expect(parseRef("10.0.0.5:5000/loge:1.2.3")).toEqual({ registry: "10.0.0.5:5000", name: "loge", tag: "1.2.3" });
@@ -71,7 +82,7 @@ describe("the new controller container", () => {
       Name: "/loge",
       Image: "sha256:old",
       Config: {
-        Image: "ghcr.io/loge-media/loge:0.2.0",
+        Image: "ghcr.io/loge-media/loge-server:0.2.0",
         Env: ["PATH=/usr/bin", "NODE_ENV=production", "LOGE_PORT=9000", "TZ=Europe/Zurich"],
         Cmd: ["serve"],
         Entrypoint: ["node", "/app/src/main.ts"],
@@ -88,8 +99,8 @@ describe("the new controller container", () => {
       Entrypoint: ["node", "/app/src/main.ts"],
       Labels: { "org.opencontainers.image.version": "0.2.0" },
     };
-    const spec = likeSpec(old, image, "ghcr.io/loge-media/loge:0.3.0");
-    expect(spec.Image).toBe("ghcr.io/loge-media/loge:0.3.0");
+    const spec = likeSpec(old, image, "ghcr.io/loge-media/loge-server:0.3.0");
+    expect(spec.Image).toBe("ghcr.io/loge-media/loge-server:0.3.0");
     expect(spec.Env).toEqual(["LOGE_PORT=9000", "TZ=Europe/Zurich"]);
     expect(spec.Cmd).toBeUndefined();
     expect(spec.Entrypoint).toBeUndefined();

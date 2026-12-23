@@ -24,7 +24,7 @@ newer if you can: older versions let a device on your LAN reach container ports 
 ```sh
 docker run -d --name loge --restart unless-stopped -p 8080:8080 \
   -v /var/run/docker.sock:/var/run/docker.sock -v loge-data:/data \
-  ghcr.io/loge-media/loge:latest
+  ghcr.io/loge-media/loge-server:latest
 docker logs loge          # prints the one-time setup token
 ```
 
@@ -56,11 +56,13 @@ release from that copy (changes made since the update are lost). Only the newest
 not copied (Jellyfin rebuilds it), and "Update" refuses to start when the copies would not fit in the data folder with
 1 GB to spare. If you run Loge with
 Compose, update it there instead. `LOGE_IMAGE` points the release check at another repository (a mirror).
+An install from before 2026-12-23 runs the old, private name `ghcr.io/loge-media/loge`; see
+[docs/updates.md](docs/updates.md#image-name) for the switch.
 A Docker call that gets no answer for 60 s fails with "Docker did not answer …" instead of holding the run lock (pulls may
 stay silent for 10 minutes, helper containers for their own time limit); `DOCKER_TIMEOUT_MS` raises the 60 s on a slow host.
 
 The panel writes `/data/loge.yaml`; secrets stay in `/data/secrets/` (0600). Everything the panel does can also run
-without it: `docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v loge-data:/data ghcr.io/loge-media/loge apply`
+without it: `docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v loge-data:/data ghcr.io/loge-media/loge-server apply`
 reconciles `loge.yaml` once, prints a table and exits (non-zero if a step failed). Running it again is safe. Only one run
 changes containers at a time: while the panel (or a plugin job) runs, `apply` prints who is running and exits with code 3,
 and the panel refuses Apply while a CLI run is going (`/data/run.lock`; a lock without a heartbeat for a minute is taken
@@ -95,7 +97,7 @@ apps on TVs and phones keep using the same address. With access mode "existing p
 service keeps its own port and login, and your proxy is in front.
 
 Forgot your Loge password? Nothing can show it any more, but whoever has Docker on the host can set a new one:
-`docker run --rm -v loge-data:/data ghcr.io/loge-media/loge password` prints it once and signs every browser out.
+`docker run --rm -v loge-data:/data ghcr.io/loge-media/loge-server password` prints it once and signs every browser out.
 
 Other web services on the same host get the panel's cookie from your browser too (cookies do not know ports). The
 cookie alone opens nothing in the panel: its API also wants a token that only the panel's own page holds. It still
@@ -125,12 +127,12 @@ publishes them on the machine's tailnet name instead: `https://<name>.<tailnet>.
 These host ports are fixed for now. If one is already taken, the run names the container that holds it (or tells you how
 to find the program on the host); free the port and run Apply again.
 
-**Something wrong?** `docker run --rm --network loge -v /var/run/docker.sock:/var/run/docker.sock -v loge-data:/data ghcr.io/loge-media/loge doctor`
+**Something wrong?** `docker run --rm --network loge -v /var/run/docker.sock:/var/run/docker.sock -v loge-data:/data ghcr.io/loge-media/loge-server doctor`
 checks Docker, `/data`, every container, the last run (panel or `loge apply`; a run cut off by a restart shows as
 failed) and the jobs, and changes nothing. Paste its output into an issue:
 keys and passwords are left out. Without `--network loge` it still runs, but cannot ask the services whether they answer;
 `--json` prints the same list as JSON, and the exit code is 1 when a check failed.
-`docker run --rm ghcr.io/loge-media/loge --help` lists every command, `version` prints Loge's version.
+`docker run --rm ghcr.io/loge-media/loge-server --help` lists every command, `version` prints Loge's version.
 
 The image has a Docker health check (`GET /api/health` of the panel every 30 s), so `docker ps`, Portainer or an Uptime
 Kuma Docker monitor show the Loge container as `healthy` or `unhealthy`; one-shot runs such as `doctor` or `export` pass it.
@@ -178,7 +180,7 @@ instead of creating its own: the panel's "Existing stack" page (in the wizard it
 the shell
 
 ```sh
-docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v loge-data:/data ghcr.io/loge-media/loge adopt
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v loge-data:/data ghcr.io/loge-media/loge-server adopt
 ```
 
 lists what it finds, whether it can read the API keys, what Loge would add and what it would change in your containers,
@@ -195,10 +197,10 @@ host, or after the volume was lost.
 
 ```sh
 # on the old host: writes ./loge-<version>-<date>-<time>.json.gz
-docker run --rm -v loge-data:/data -v "$PWD":/out ghcr.io/loge-media/loge export --out /out
+docker run --rm -v loge-data:/data -v "$PWD":/out ghcr.io/loge-media/loge-server export --out /out
 
 # on the new host, before Loge runs there (stop it first if it does)
-docker run --rm -v loge-data:/data -v "$PWD":/in ghcr.io/loge-media/loge import /in/loge-<version>-<date>-<time>.json.gz
+docker run --rm -v loge-data:/data -v "$PWD":/in ghcr.io/loge-media/loge-server import /in/loge-<version>-<date>-<time>.json.gz
 ```
 
 Without a shell on the host, "Download backup" on the panel's Updates page gives you the same file (it asks for your

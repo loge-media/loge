@@ -1,5 +1,5 @@
 # Example desired state for the Loge controller (B0). Copy to /opt/loge/loge.yaml on the host and run:
-#   docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v /opt/loge:/data ghcr.io/loge-media/loge
+#   docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v /opt/loge:/data ghcr.io/loge-media/loge-server
 version: 1
 storage:
   media: /srv/media                 # host path; Movies/ and TV/ below it are created
