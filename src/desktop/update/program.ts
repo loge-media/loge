@@ -168,28 +168,26 @@ function stageFolder(setup: string, version: string, to: string, folder: string)
 }
 
 /**
- * The new program, unpacked and checked, ready for the swap; undefined where the system's package manager does that. The
- * package's hash is the signed manifest's already (download.ts).
+ * Unpacks the new program to `to` and checks it; where the system's package manager unpacks, only what the package says it
+ * is. The package's hash was compared with the signed manifest's right before (tool.ts).
  */
-export function stage(i: Install, pkg: string, version: string, work: string): string | undefined {
+export function stage(i: Program, pkg: string, version: string, to: string): void {
   if (i.kind === "deb") {
     const f = (name: string) => run("dpkg-deb", ["-f", pkg, name]).out.trim();
     if (f("Package") !== "loge-desktop" || f("Architecture") !== "amd64" || debVersion(f("Version")) !== version)
       throw new Error("the package is not the one its release names");
-    return undefined;
+    return;
   }
-  mkdirSync(work, { recursive: true, mode: 0o700 });
-  const to = join(work, i.kind === "app" ? "staged.app" : "staged");
+  mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
   remove(to);
   if (i.kind === "app") stageApp(pkg, version, to, i.path);
   else stageFolder(pkg, version, to, i.path);
-  return to;
 }
 
 /** Loge's version of a package's: "1.2.0-beta.1+desktop1" → "1.2.0-beta.1". */
 export const debVersion = (v: string) => v.replace(/\+desktop\d+$/, "");
 
-/** Whether the unpacked program is still the one that was checked, as far as its own version says. */
+/** The version the unpacked program says it is. */
 export function stagedVersion(kind: Program["kind"], staged: string): string | undefined {
   try {
     const app = kind === "app" ? join(staged, "Contents", "Resources", "app") : join(staged, "app");
@@ -227,7 +225,7 @@ function asRoot(...args: string[]): void {
   const r = run("/usr/bin/pkexec", ["--disable-internal-agent", ROOT_HELPER, ...args], 1_800_000);
   if (r.ok) return;
   // pkexec's own: 126 the password dialog was closed, 127 not authorised or nobody there to ask
-  if (r.status === 126 || r.status === 127) throw new NotAllowed("The update was not allowed: it needs your password.");
+  if (r.status === 126 || r.status === 127) throw new NotAllowed("It was not allowed: this needs your password.");
   throw new Error(r.err.split("\n").filter(Boolean).pop() ?? `the installation ended with ${r.status}`);
 }
 
@@ -246,7 +244,6 @@ export function swapIn(j: Journal, offer: string, pkg: Package): void {
     asRoot("install", offer, pkg.file);
     return;
   }
-  if (!j.staged) throw new Error("there is no new program to put in place");
   mkdirSync(dirname(j.previous), { recursive: true, mode: 0o700 });
   move(j.program.path, j.previous);
   try {
@@ -258,21 +255,36 @@ export function swapIn(j: Journal, offer: string, pkg: Package): void {
   if (j.program.kind === "folder") register(j.program, j.to);
 }
 
+/** The version of the installed package; undefined when dpkg was cut short, and not all of its files are that version's. */
+function debInstalled(): string | undefined {
+  const now = run("dpkg-query", ["-s", "loge-desktop"]).out;
+  if (!/^Status: install ok installed$/m.test(now)) return undefined;
+  return debVersion(/^Version: (.+)$/m.exec(now)?.[1] ?? "");
+}
+
+/** Whether the new program is still in its place, whole: the way back has not begun. */
+export function unchanged(j: Journal): boolean {
+  if (j.program.kind === "deb") return debInstalled() === j.to;
+  return existsSync(j.previous) && existsSync(j.program.path);
+}
+
 /** The old program back in its place; does nothing when it is there already. */
 export function swapBack(j: Journal): void {
   if (j.program.kind === "deb") {
-    const now = run("dpkg-query", ["-s", "loge-desktop"]).out;
-    // also when dpkg was cut short: the version is the old one then, but not all of its files
-    const whole = /^Status: install ok installed$/m.test(now);
-    if (!whole || debVersion(/^Version: (.+)$/m.exec(now)?.[1] ?? "") !== j.from) asRoot("rollback");
+    if (debInstalled() !== j.from) asRoot("rollback", j.from);
     return;
   }
   if (!existsSync(j.previous)) return;
   if (existsSync(j.program.path)) {
     remove(j.failed);
     move(j.program.path, j.failed);
-  }
-  move(j.previous, j.program.path);
+    try {
+      move(j.previous, j.program.path);
+    } catch (e) {
+      move(j.failed, j.program.path);
+      throw e;
+    }
+  } else move(j.previous, j.program.path);
   remove(j.failed);
   if (j.program.kind === "folder") register(j.program, j.from);
 }

@@ -8,6 +8,7 @@ import { acquireInstance, instanceHeld, type Status } from "../control.ts";
 import {
   type Approved,
   advance,
+  confirm,
   ended,
   files,
   type Journal,
@@ -17,6 +18,7 @@ import {
   read,
   remove,
   type Trial,
+  wayBack,
   write,
 } from "./journal.ts";
 import { installed, workDir } from "./program.ts";
@@ -89,7 +91,7 @@ export function takeTurn(h: Here): Turn | "trial" | undefined {
   if (j && !ended(j)) {
     if (j.phase === "swapped" && j.to === h.version) return "trial";
     // nothing was changed yet, or somebody has installed a version by hand since
-    if ((j.phase === "preparing" && j.kind === "update") || ![j.from, j.to].includes(h.version)) {
+    if (j.phase === "preparing" || ![j.from, j.to].includes(h.version)) {
       advance(h.dataDir, j, "aborted", "it was cut short");
       // not again by itself: whatever cut it short may do so every time, and Loge would never open
       remove(f.approved);
@@ -115,9 +117,8 @@ function planned(h: Here, a: Approved): Journal | string {
   const now = new Date().toISOString();
   const rest = { at: now, since: now, mode: h.mode, wait: waitFor(h.mode), logs: h.logs };
   if (a.kind === "back") {
-    const last = read<Journal>(f.journal);
-    if (last?.phase !== "confirmed" || last.to !== h.version || last.from !== a.to) return "there is no way back";
-    const { reason: _, ...way } = last;
+    const way = read<Journal>(f.way);
+    if (!way || wayBack(h.dataDir, h.version)?.version !== a.to) return "there is no way back";
     return { ...way, ...rest, kind: "back", phase: "preparing" };
   }
   const ready = read<Ready>(f.ready);
@@ -134,9 +135,11 @@ function planned(h: Here, a: Approved): Journal | string {
     to: a.to,
     target: t,
     program: { kind: i.kind, path: i.path },
-    ...(ready.staged ? { staged: ready.staged } : {}),
-    previous: join(work, `previous${suffix}`),
+    staged: join(work, `staged${suffix}`),
+    // named after the version, for the way back from here may still be open and has its own
+    previous: join(work, `previous-${a.from}${suffix}`),
     failed: join(work, `failed${suffix}`),
+    snapshot: join(f.dir, `before-${a.from}`),
   };
 }
 
@@ -217,8 +220,7 @@ export function record(h: Here & { build: string }): Record {
         );
       const mine = acquireInstance(f.dir);
       if (mine) {
-        advance(h.dataDir, j, "confirmed");
-        remove(f.trial, f.offer);
+        confirm(h.dataDir, j);
         mine.release();
       }
       return undefined;

@@ -32,7 +32,7 @@ import {
   write,
 } from "../src/desktop/update/journal.ts";
 import { publicKey, verifySignature } from "../src/desktop/update/minisign.ts";
-import type { Install } from "../src/desktop/update/program.ts";
+import { type Install, swapBack, unchanged } from "../src/desktop/update/program.ts";
 import { channelOf, compare, readRelease } from "../src/desktop/update/release.ts";
 import { restoreSnapshot, takeSnapshot } from "../src/desktop/update/snapshot.ts";
 import { type Parts, perform } from "../src/desktop/update/tool.ts";
@@ -322,6 +322,10 @@ describe("an update", () => {
   });
   const timing = { goneMs: 2000, signMs: 1500, beatMs: 1500, trialMs: 5000, pollMs: 20 };
   const parts = (over: Partial<Parts> = {}): Partial<Parts> => ({
+    stage: (_i, _pkg, v, to) => {
+      rmSync(to, { recursive: true, force: true });
+      makeProgram(to, v);
+    },
     start: () => {
       const v = versionOf(program);
       started.push(v);
@@ -361,21 +365,19 @@ describe("an update", () => {
       version,
       install,
       source: server.source([key.pub]),
-      stager: async (_s, _i, _p, v, work) => makeProgram(join(work, "staged"), v),
       ...over,
     });
 
   /** Up to the moment the tool starts: found, downloaded, agreed to, and the launcher's journal. */
-  async function agreed(): Promise<void> {
-    release(NEW);
-    const u = updater();
+  async function agreed(from = OLD, to = NEW): Promise<void> {
+    release(to);
+    const u = updater(from);
     await u.check();
     await u.download();
     u.approve(false);
     expect(u.info().phase).toBe("agreed");
     await u.close();
     const a = read<Approved>(files(data).approved) as Approved;
-    const ready = read<{ staged: string }>(files(data).ready);
     const work = join(files(data).dir, "program");
     const now = new Date().toISOString();
     write(files(data).journal, {
@@ -388,12 +390,22 @@ describe("an update", () => {
       target: "windows-x64",
       program: { kind: "folder", path: program },
       logs: join(data, "logs"),
-      staged: ready?.staged,
-      previous: join(work, "previous"),
+      staged: join(work, "staged"),
+      previous: join(work, `previous-${a.from}`),
       failed: join(work, "failed"),
+      snapshot: join(files(data).dir, `before-${a.from}`),
       mode: "background",
       wait: [],
     } satisfies Journal);
+  }
+  /** The user chose the way back in the running version; the launcher's journal for it. */
+  async function wantsBack(from: string): Promise<void> {
+    const u = updater(from);
+    u.back(false);
+    await u.close();
+    const now = new Date().toISOString();
+    const way = read<Journal>(files(data).way) as Journal;
+    write(files(data).journal, { ...way, kind: "back", phase: "preparing", at: now, since: now } satisfies Journal);
   }
   const go = (over: Partial<Parts> = {}) => perform(data, server.source([key.pub]), { parts: parts(over), timing });
   const contents = () => tree(data, ["updates", "cache", "instance.lock"]);
@@ -414,12 +426,7 @@ describe("an update", () => {
     u.back(false);
     await u.close();
     expect(read<Approved>(files(data).approved)).toMatchObject({ kind: "back", from: NEW, to: OLD });
-    write(files(data).journal, {
-      ...(read<Journal>(files(data).journal) as Journal),
-      kind: "back",
-      phase: "preparing",
-      at: new Date().toISOString(),
-    });
+    await wantsBack(NEW);
     expect(await go()).toMatchObject({ kind: "back", phase: "reverted" });
     expect(started).toEqual([NEW, OLD]);
     expect(versionOf(program)).toBe(OLD);
@@ -438,10 +445,11 @@ describe("an update", () => {
     const f = files(data);
     expect(wayBack(data, NEW)?.version).toBe(OLD);
     expect(wayBack(data, NEW, Date.now() + KEEP_MS)).toBeUndefined();
-    const j = read<Journal>(f.journal) as Journal;
-    write(f.journal, { ...j, since: new Date(Date.now() - KEEP_MS).toISOString() });
+    const j = read<Journal>(f.way) as Journal;
+    expect(existsSync(j.snapshot) && existsSync(j.previous)).toBe(true);
+    write(f.way, { ...j, since: new Date(Date.now() - KEEP_MS).toISOString() });
     await updater(NEW).close();
-    expect(existsSync(f.snapshot) || existsSync(j.previous)).toBe(false);
+    expect(existsSync(f.way) || existsSync(j.snapshot) || existsSync(j.previous)).toBe(false);
   });
 
   for (const [what, start] of [
@@ -496,7 +504,6 @@ describe("an update", () => {
       () =>
         writeFileSync(files(data).manifest, readFileSync(files(data).manifest, "utf8").replace("What is", "what is")),
       () => rmSync(files(data).signature),
-      () => makeProgram(join(files(data).dir, "program/staged"), "9.9.9"),
       () => write(files(data).journal, { ...(read<Journal>(files(data).journal) as Journal), to: "1.2.0" }),
     ]) {
       await agreed();
@@ -509,7 +516,184 @@ describe("an update", () => {
       expect(contents()).toEqual(before);
       rmSync(files(data).dir, { recursive: true });
     }
-    expect(started).toEqual([OLD, OLD, OLD, OLD, OLD]);
+    expect(started).toEqual([OLD, OLD, OLD, OLD]);
+  });
+
+  it("the program comes fresh from the checked package, not from what lies unpacked, and names its version", async () => {
+    await agreed();
+    const j = read<Journal>(files(data).journal) as Journal;
+    // the right version by its own word, but damaged
+    makeProgram(j.staged, NEW);
+    writeFileSync(join(j.staged, "app/main.ts"), "damaged");
+    const seen: string[] = [];
+    const stage: Parts["stage"] = (_i, pkg, v, to) => {
+      seen.push(readFileSync(pkg, "utf8"));
+      rmSync(to, { recursive: true, force: true });
+      makeProgram(to, v);
+    };
+    expect(await go({ stage })).toMatchObject({ phase: "confirmed" });
+    expect(seen).toEqual([`package of ${NEW}`]);
+    expect(existsSync(join(program, "app/main.ts"))).toBe(false);
+
+    await agreed(NEW, "1.2.0");
+    const wrong = await go({ stage: (_i, _p, _v, to) => void makeProgram(to, "9.9.9") });
+    expect(wrong).toMatchObject({ phase: "aborted", reason: expect.stringMatching(/does not hold/) });
+    expect(versionOf(program)).toBe(NEW);
+  });
+
+  describe("the way back that is already open", () => {
+    const NEXT = "1.2.0";
+    const no = (what: string) => () => {
+      throw new Error(what);
+    };
+    const cases: [string, () => Promise<Journal | undefined>, Journal["phase"]][] = [
+      ["was not allowed", () => go({ swapIn: no("not allowed") }), "aborted"],
+      ["found no room", () => go({ stage: no("there is not enough room on the disk") }), "aborted"],
+      [
+        "was changed after it was loaded",
+        () => {
+          writeFileSync(join(files(data).offer, `loge-${NEXT}-windows-x64.pkg`), "x");
+          return go();
+        },
+        "aborted",
+      ],
+      [
+        "was cut short before anything changed",
+        async () => {
+          expect(takeTurn(here(NEW))).toBeUndefined();
+          return read<Journal>(files(data).journal);
+        },
+        "aborted",
+      ],
+      [
+        "was cut short in the swap",
+        async () => {
+          const f = files(data);
+          const j = read<Journal>(f.journal) as Journal;
+          await takeSnapshot(data, j.snapshot);
+          write(f.journal, { ...j, phase: "swapping" });
+          const { renameSync } = await import("node:fs");
+          renameSync(program, j.previous);
+          return go();
+        },
+        "reverted",
+      ],
+      [
+        "did not work",
+        () => {
+          onStart = (v) => {
+            if (v !== NEXT) return;
+            writeFileSync(join(data, "loge.yaml"), "of the version that failed");
+            write(files(data).trial, { version: NEXT, build: "b", state: "failed", at: "1", wait: [], reason: "no" });
+          };
+          return go();
+        },
+        "reverted",
+      ],
+    ];
+    for (const [what, end, phase] of cases)
+      it(`stays when the next update ${what}, and still restores program and data`, async () => {
+        const before = contents();
+        await agreed();
+        await go();
+        const middle = contents();
+        await agreed(NEW, NEXT);
+        expect(await end()).toMatchObject({ phase, from: NEW, to: NEXT });
+        expect(versionOf(program)).toBe(NEW);
+        expect(contents()).toEqual(middle);
+
+        const u = updater(NEW);
+        expect(u.info()).toMatchObject({ back: { version: OLD } });
+        await u.close();
+        await wantsBack(NEW);
+        expect(await go()).toMatchObject({ kind: "back", phase: "reverted", from: OLD, to: NEW });
+        expect(versionOf(program)).toBe(OLD);
+        expect(contents()).toEqual(before);
+        expect(existsSync(files(data).way)).toBe(false);
+      });
+
+    it("gives way to the next once that is confirmed", async () => {
+      await agreed();
+      await go();
+      const first = read<Journal>(files(data).way) as Journal;
+      const middle = contents();
+      await agreed(NEW, NEXT);
+      onStart = (v) =>
+        v === NEXT && write(files(data).trial, { version: NEXT, build: "b", state: "ok", at: "1", wait: [] });
+      expect(await go()).toMatchObject({ phase: "confirmed" });
+      expect(existsSync(first.snapshot) || existsSync(first.previous)).toBe(false);
+      expect(wayBack(data, NEXT)?.version).toBe(NEW);
+      await wantsBack(NEXT);
+      await go();
+      expect(versionOf(program)).toBe(NEW);
+      expect(contents()).toEqual(middle);
+    });
+  });
+
+  it("a way back that is refused leaves the version that works, and is not asked for again at every start", async () => {
+    await agreed();
+    await go();
+    started = [];
+    const after = contents();
+    await wantsBack(NEW);
+    let asked = 0;
+    const from = Date.now();
+    const refused = () => {
+      asked++;
+      throw new Error("it was not allowed");
+    };
+    expect(await go({ swapBack: refused })).toMatchObject({
+      kind: "back",
+      phase: "aborted",
+      reason: "it was not allowed",
+    });
+    // at once: it does not wait for the lock it holds itself
+    expect(Date.now() - from).toBeLessThan(timing.goneMs / 2);
+    expect(started).toEqual([NEW]);
+    for (let n = 0; n < 3; n++) expect(takeTurn(here(NEW))).toBeUndefined();
+    expect(asked).toBe(1);
+    expect(versionOf(program)).toBe(NEW);
+    expect(contents()).toEqual(after);
+    const u = updater(NEW);
+    expect(u.info()).toMatchObject({ last: { kind: "back", result: "aborted" }, back: { version: OLD } });
+    await u.close();
+
+    // the computer went down while it asked: once more, then it is over, too
+    await wantsBack(NEW);
+    write(files(data).journal, { ...(read<Journal>(files(data).journal) as Journal), phase: "reverting" });
+    expect(await go({ swapBack: refused })).toMatchObject({ phase: "aborted" });
+    expect(takeTurn(here(NEW))).toBeUndefined();
+
+    await wantsBack(NEW);
+    expect(await go()).toMatchObject({ phase: "reverted" });
+    expect(versionOf(program)).toBe(OLD);
+  });
+
+  it("a way back that stopped half way is no refusal: the next start goes on with it", async () => {
+    const before = contents();
+    await agreed();
+    await go();
+    await wantsBack(NEW);
+    const half = (j: Journal) => {
+      rmSync(j.program.path, { recursive: true });
+      throw new Error("the disk is gone");
+    };
+    await expect(go({ swapBack: half })).rejects.toThrow(/disk/);
+    expect(read<Journal>(files(data).journal)).toMatchObject({ phase: "reverting" });
+    expect(await go()).toMatchObject({ phase: "reverted" });
+    expect(versionOf(program)).toBe(OLD);
+    expect(contents()).toEqual(before);
+  });
+
+  it("the program that is there stays in its place when the old one cannot take it", async () => {
+    await agreed();
+    await go();
+    const way = read<Journal>(files(data).way) as Journal;
+    // a folder cannot be renamed into itself
+    const j = { ...way, previous: way.program.path, program: { ...way.program, path: join(way.program.path, "app") } };
+    expect(() => swapBack({ ...j, failed: join(dir, "failed") })).toThrow();
+    expect(versionOf(program)).toBe(NEW);
+    expect(unchanged(way)).toBe(true);
   });
 
   it("a swap that fails, or is not allowed, leaves everything as it was and opens the old version", async () => {
@@ -534,11 +718,12 @@ describe("an update", () => {
       await agreed();
       const f = files(data);
       const j = read<Journal>(f.journal) as Journal;
-      await takeSnapshot(data, f.snapshot);
+      await takeSnapshot(data, j.snapshot);
+      makeProgram(j.staged, NEW);
       write(f.journal, { ...j, phase: "swapping" });
       const { renameSync } = await import("node:fs");
       if (cut !== "before") renameSync(program, j.previous);
-      if (cut === "after") renameSync(j.staged as string, program);
+      if (cut === "after") renameSync(j.staged, program);
       expect(await go()).toMatchObject({ phase: "reverted" });
       expect(versionOf(program)).toBe(OLD);
       expect(contents()).toEqual(before);
@@ -714,13 +899,7 @@ describe("in the running Loge", () => {
       res.write("pack");
       return true;
     };
-    const stager = async (_s: AbortSignal, _i: Install, _p: string, v: string, work: string) => {
-      mkdirSync(join(work, "staged/app"), { recursive: true });
-      writeFileSync(join(work, "staged/app/versions.json"), JSON.stringify({ loge: v }));
-      return join(work, "staged");
-    };
-    mkdirSync(join(dir, "programs"));
-    const o = { install: { ...install, path: join(dir, "programs", "Loge") }, stager };
+    const o = { install: { ...install, path: join(dir, "programs", "Loge") } };
     const u = make(o);
     await u.check();
     const run = u.download();

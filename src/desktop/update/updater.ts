@@ -9,19 +9,18 @@ import {
   type Approved,
   ended,
   type Journal,
-  KEEP_MS,
   openUpdates,
   type Ready,
   read,
   remove,
   type State,
+  tidy,
   wayBack,
   write,
 } from "./journal.ts";
-import { type Install, stagedVersion, workDir } from "./program.ts";
+import type { Install } from "./program.ts";
 import { type Channel, channelOf, compare, readRelease, type Signed, type Source } from "./release.ts";
 import { freeSpace } from "./snapshot.ts";
-import { stageApart } from "./stager.ts";
 
 export const EVERY_MS = 6 * 3_600_000;
 /** After a check that failed. */
@@ -38,8 +37,6 @@ export interface UpdaterOptions {
   source?: Source;
   log?: (m: string) => void;
   fetcher?: typeof fetch;
-  /** the tests replace it */
-  stager?: typeof stageApart;
 }
 
 export interface Updater {
@@ -65,7 +62,7 @@ export function createUpdater(o: UpdaterOptions): Updater {
   const { install, source } = o;
   const trusted = !!source?.keys.length;
   let offer: Signed | undefined;
-  let busy: "checking" | "downloading" | "preparing" | undefined;
+  let busy: "checking" | "downloading" | undefined;
   let done = 0;
   let problem: string | undefined;
   let stop: AbortController | undefined;
@@ -80,7 +77,12 @@ export function createUpdater(o: UpdaterOptions): Updater {
   const pkgOf = (s: Signed | undefined) => (s && install ? s.package(install.target) : undefined);
   const ready = () => {
     const r = read<Ready>(f.ready);
-    return r && offer?.release.version === r.version && (!r.staged || existsSync(r.staged)) ? r : undefined;
+    return r &&
+      offer?.release.version === r.version &&
+      r.sha256 === pkgOf(offer)?.sha256 &&
+      existsSync(join(f.offer, r.file))
+      ? r
+      : undefined;
   };
   const agreed = () => {
     const a = read<Approved>(f.approved);
@@ -90,23 +92,14 @@ export function createUpdater(o: UpdaterOptions): Updater {
   /** What an earlier start has loaded, asked for its signature again. */
   function recall(): void {
     remove(f.reopen);
-    const j = read<Journal>(f.journal);
-    // the old program and the data from before the last update have been kept long enough
-    if (j && ended(j) && !wayBack(o.dataDir, o.version)) {
-      const age = Date.now() - Date.parse(j.since);
-      if (j.phase !== "reverted" || !(age < KEEP_MS)) remove(f.snapshot, join(f.dir, "replaced"));
-      if (j.program.kind !== "deb") remove(j.previous, j.failed);
-    }
-    if (j && ended(j)) remove(f.tool, f.trial);
+    tidy(o.dataDir, o.version);
     try {
       if (!trusted) throw new Error("no key");
       const s = readRelease(readFileSync(f.manifest), readFileSync(f.signature, "utf8"), source?.keys ?? []);
       const wanted = channel() === "beta" || s.release.channel === "stable";
       if (wanted && compare(s.release.version, o.version) > 0) offer = s;
     } catch {}
-    if (offer) return;
-    const r = read<Ready>(f.ready);
-    remove(f.offer, f.approved, ...(r?.staged ? [r.staged] : []));
+    if (!offer) remove(f.offer, f.approved);
   }
 
   function refuse(): void {
@@ -123,8 +116,7 @@ export function createUpdater(o: UpdaterOptions): Updater {
 
   function keep(found: Found): void {
     if (offer?.release.version === found.release.version && !changed(found)) return;
-    const r = read<Ready>(f.ready);
-    remove(f.offer, f.approved, ...(r?.staged ? [r.staged] : []));
+    remove(f.offer, f.approved);
     mkdirSync(f.offer, { recursive: true, mode: 0o700 });
     writeFileSync(f.manifest, found.bytes, { mode: 0o600 });
     writeFileSync(f.signature, found.signature, { mode: 0o600 });
@@ -164,8 +156,7 @@ export function createUpdater(o: UpdaterOptions): Updater {
       if (found && compare(found.release.version, o.version) > 0) keep(found);
       else if (offer && !agreed()) {
         // the release was taken back, or the channel is another one now
-        const r = read<Ready>(f.ready);
-        remove(f.offer, ...(r?.staged ? [r.staged] : []));
+        remove(f.offer);
         offer = undefined;
       }
     });
@@ -178,8 +169,7 @@ export function createUpdater(o: UpdaterOptions): Updater {
     const { version } = signed.release;
     await next("downloading", async (signal) => {
       done = 0;
-      // the package, and the program unpacked from it
-      const need = pkg.size * (install.kind === "deb" ? 1.2 : 5);
+      const need = pkg.size * 1.2;
       if (freeSpace(f.dir) < need)
         throw new Error(`there is not enough room on the disk: ${Math.ceil(need / 1e6)} MB are needed`);
       const path = join(f.offer, pkg.file);
@@ -190,14 +180,9 @@ export function createUpdater(o: UpdaterOptions): Updater {
         },
         ...(o.fetcher ? { fetcher: o.fetcher } : {}),
       });
-      signal.throwIfAborted();
-      busy = "preparing";
       if (!(await intact(path, pkg, signal))) throw new WrongFile("the package was changed");
-      const staged = await (o.stager ?? stageApart)(signal, install, path, version, workDir(install, f.program));
       signal.throwIfAborted();
-      if (staged && stagedVersion(install.kind, staged) !== version)
-        throw new Error("the package does not hold the version its release names");
-      write(f.ready, { version, file: pkg.file, sha256: pkg.sha256, ...(staged ? { staged } : {}) } satisfies Ready);
+      write(f.ready, { version, file: pkg.file, sha256: pkg.sha256 } satisfies Ready);
       log(`update: Loge ${version} is ready to be installed`);
     });
   }

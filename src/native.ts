@@ -45,7 +45,7 @@ export interface UpdateInfo {
    * new: not checked yet. current: nothing newer. offered: there is one. ready: it is downloaded and checked. agreed: it is
    * installed at the next start.
    */
-  phase: "new" | "current" | "checking" | "offered" | "downloading" | "preparing" | "ready" | "agreed";
+  phase: "new" | "current" | "checking" | "offered" | "downloading" | "ready" | "agreed";
   offer?: {
     version: string;
     channel: "stable" | "beta";

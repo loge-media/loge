@@ -55,7 +55,9 @@ function LastResult(p: { last: NonNullable<Updates["last"]>; onSeen: () => void 
   const { kind, from, to, at, result, reason } = p.last;
   const text =
     result === "aborted"
-      ? `The update to Loge ${to} was not installed: ${reason ?? "it was cut short"}. Nothing was changed.`
+      ? kind === "back"
+        ? `Loge did not go back to ${from}: ${reason ?? "it was cut short"}. Nothing was changed.`
+        : `The update to Loge ${to} was not installed: ${reason ?? "it was cut short"}. Nothing was changed.`
       : result === "reverted"
         ? `Loge ${to} did not work here (${reason ?? "it did not start"}). Loge ${from} is back, with your settings and data as they were before.`
         : kind === "back"
@@ -176,7 +178,7 @@ function LogeUpdatePage() {
                 {u.cannot ?? "This release has no package for this computer."} The package is on the release page;
                 installing it over this Loge keeps your settings and data.
               </Notice>
-            ) : u.phase === "downloading" || u.phase === "preparing" ? (
+            ) : u.phase === "downloading" ? (
               <div id="download-progress">
                 <progress
                   max={u.progress?.total ?? 1}
@@ -187,7 +189,7 @@ function LogeUpdatePage() {
                   <small className="muted">
                     {u.progress
                       ? `${mb(u.progress.done)} of ${mb(u.progress.total)}. You can go on watching.`
-                      : "Checking and unpacking it"}
+                      : "Loading it"}
                   </small>
                   <button type="button" id="cancel" className="ghost" onClick={() => go(() => call(r.cancel.$post()))}>
                     Cancel

@@ -2,10 +2,11 @@
 // through pkexec, which asks for the password (scripts/desktop/files/loge-desktop-root, io.github.loge-media.desktop.policy).
 //
 //   loge-desktop-root install <folder> <package>     the folder holds loge-desktop's manifest, its signature and the package
-//   loge-desktop-root rollback
+//   loge-desktop-root rollback <version>
 //
 // It trusts nothing of the user it works for: everything is copied into a folder only root can open and checked there, with
-// this package's own keys. So whoever may run it can install a newer release of Loge, and nothing else.
+// this package's own keys. So whoever may run it can install a newer release of Loge, and nothing else. What other packages
+// have left unfinished stays as it is: that is for whoever began it.
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -32,10 +33,14 @@ import { compare, MANIFEST, readRelease, SIGNATURE, type Source } from "./releas
 const NAME = "loge-desktop";
 const HOME = "/var/lib/loge-desktop";
 const PREVIOUS = join(HOME, "previous.deb");
+/** the one before that: still wanted when the next version does not work */
+const OLDER = join(HOME, "older.deb");
 
 const out = (cmd: string, args: string[]) => execFileSync(cmd, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 const field = (name: string) => new RegExp(`^${name}: (.+)$`, "m").exec(out("dpkg-query", ["-s", NAME]))?.[1] ?? "";
 const plain = (v: string) => v.replace(/\+desktop\d+$/, "");
+const whole = () => field("Status") === "install ok installed";
+const says = (deb: string, f: string) => out("dpkg-deb", ["-f", deb, f]).trim();
 
 /** A regular file of the user's, no link, copied up to `max` bytes. */
 export function take(from: string, to: string, max: number): void {
@@ -90,31 +95,81 @@ function repack(work: string): string {
 
 const APT = { PATH: process.env.PATH, DEBIAN_FRONTEND: "noninteractive", LC_ALL: "C.UTF-8" };
 
-/** With apt, not dpkg: it brings what the new version needs besides, or changes nothing. */
-function install(deb: string): void {
-  // one that was cut short (the power) stands in the way of every other
-  spawnSync("dpkg", ["--configure", "-a", "--force-confold"], { stdio: "ignore", env: APT });
-  const r = spawnSync(
-    "apt-get",
-    [
-      "install",
-      "-y",
-      "--reinstall",
-      "--no-install-recommends",
-      "--allow-downgrades",
-      "-o",
-      "DPkg::Lock::Timeout=120",
-      deb,
-    ],
-    { encoding: "utf8", env: APT },
-  );
+/** Packages of others that dpkg has not finished with, or is at right now. */
+function unfinished(): string[] {
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: dpkg-query's own
+  return out("dpkg-query", ["-W", "-f", "${db:Status-Abbrev}\t${binary:Package}\n"])
+    .split("\n")
+    .filter((l) => /^(.[HUFWt]|..R)/.test(l))
+    .map((l) => l.split("\t")[1] ?? "")
+    .filter((p) => p.split(":")[0] !== NAME);
+}
+
+const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+function run(cmd: string, args: string[]): { ok: boolean; err: string } {
+  const r = spawnSync(cmd, args, { encoding: "utf8", env: APT });
   process.stderr.write(`${r.stdout}${r.stderr}`);
-  if (r.status !== 0) {
-    const line = r.stderr.split("\n").find((l) => l.startsWith("E:"));
-    throw new Error(`apt could not install the package${line ? `: ${line.slice(2).trim()}` : ""}`);
+  return { ok: r.status === 0, err: r.stderr ?? "" };
+}
+
+/** Brings what the package needs besides, or changes nothing. */
+function apt(deb: string): void {
+  const r = run("apt-get", [
+    "install",
+    "-y",
+    "--reinstall",
+    "--no-install-recommends",
+    "--no-remove",
+    "--allow-downgrades",
+    "-o",
+    "DPkg::Lock::Timeout=120",
+    deb,
+  ]);
+  const line = r.err.split("\n").find((l) => l.startsWith("E:"));
+  if (!r.ok) throw new Error(`apt could not install the package${line ? `: ${line.slice(2).trim()}` : ""}`);
+}
+
+/** This one package and no other. */
+function dpkg(deb: string): void {
+  for (let n = 0; ; n++) {
+    const r = run("dpkg", ["--install", deb]);
+    if (r.ok) return;
+    if (n >= 60 || !/lock/.test(r.err)) throw new Error("dpkg could not install the package");
+    pause(2000);
   }
-  if (field("Status") !== "install ok installed")
-    throw new Error(`apt left the package behind as "${field("Status")}"`);
+}
+
+/**
+ * `back`: the version that ran here before, for which nothing new is needed. That one goes in also while other packages are
+ * unfinished, by dpkg alone, for apt would finish them, too.
+ */
+function install(deb: string, back = false): void {
+  let others = unfinished();
+  // somebody may be installing something this very moment
+  for (let n = 0; others.length && n < 30; n++) {
+    pause(2000);
+    others = unfinished();
+  }
+  if (others.length && !back)
+    throw new Error(`other software on this computer is not completely installed (${others.join(", ")})`);
+  if (others.length) dpkg(deb);
+  else {
+    // Loge's own that was cut short stands in apt's way
+    if (!whole()) run("dpkg", ["--configure", NAME]);
+    try {
+      apt(deb);
+    } catch (e) {
+      if (!back) throw e;
+      dpkg(deb);
+    }
+  }
+  if (!whole()) throw new Error(`the package was left behind as "${field("Status")}"`);
+}
+
+/** Drops the newest kept package: it is the installed one, or of no use. */
+function pop(): void {
+  rmSync(PREVIOUS, { force: true });
+  if (existsSync(OLDER)) renameSync(OLDER, PREVIOUS);
 }
 
 async function main([cmd, dir = "", file = ""]: string[]): Promise<void> {
@@ -123,13 +178,18 @@ async function main([cmd, dir = "", file = ""]: string[]): Promise<void> {
   mkdirSync(HOME, { recursive: true, mode: 0o700 });
   chmodSync(HOME, 0o700);
   for (const f of readdirSync(HOME)) if (f.startsWith("work-")) rmSync(join(HOME, f), { recursive: true, force: true });
+  // cut short between keeping a package and replacing it, or after a way back
+  if (!existsSync(PREVIOUS)) pop();
+  if (existsSync(PREVIOUS) && whole() && says(PREVIOUS, "Version") === field("Version")) pop();
   if (cmd === "rollback") {
-    if (!existsSync(PREVIOUS)) throw new Error("there is no earlier version to go back to");
-    install(PREVIOUS);
+    if (!existsSync(PREVIOUS) || plain(says(PREVIOUS, "Version")) !== dir)
+      throw new Error(`there is no package of ${dir} to go back to`);
+    install(PREVIOUS, true);
+    pop();
     return;
   }
   if (cmd !== "install" || !dir.startsWith("/") || !file || file.includes("/"))
-    throw new Error("usage: loge-desktop-root install <folder> <package> | rollback");
+    throw new Error("usage: loge-desktop-root install <folder> <package> | rollback <version>");
   const { keys } = JSON.parse(readFileSync(new URL("../../../update.json", import.meta.url), "utf8")) as Source;
   const work = mkdtempSync(join(HOME, "work-"));
   try {
@@ -139,22 +199,23 @@ async function main([cmd, dir = "", file = ""]: string[]): Promise<void> {
     const pkg = signed.package("linux-x64");
     const before = field("Version");
     // the way back is made from what is installed
-    if (field("Status") !== "install ok installed")
-      throw new Error("the installed Loge is not whole; install it again");
+    if (!whole()) throw new Error("the installed Loge is not whole; install it again");
     if (!pkg || pkg.file !== file) throw new Error("the signed release does not name this package");
     if (compare(signed.release.version, plain(before)) <= 0)
       throw new Error(`${signed.release.version} is not newer than the installed ${plain(before)}`);
     const deb = join(work, "new.deb");
     take(join(dir, file), deb, pkg.size);
     if (!(await intact(deb, pkg))) throw new Error("the package is not the one its release was signed for");
-    const says = (f: string) => out("dpkg-deb", ["-f", deb, f]).trim();
-    if (says("Package") !== NAME || plain(says("Version")) !== signed.release.version)
+    if (says(deb, "Package") !== NAME || plain(says(deb, "Version")) !== signed.release.version)
       throw new Error("the package is not the one its release names");
-    renameSync(repack(work), PREVIOUS);
+    const mine = repack(work);
+    if (existsSync(PREVIOUS)) renameSync(PREVIOUS, OLDER);
+    renameSync(mine, PREVIOUS);
     try {
       install(deb);
     } catch (e) {
-      if (field("Version") !== before || field("Status") !== "install ok installed") install(PREVIOUS);
+      if (field("Version") !== before || !whole()) install(PREVIOUS, true);
+      pop();
       throw e;
     }
   } finally {

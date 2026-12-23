@@ -1,15 +1,16 @@
 // The files of an update, in <data>/updates. A version writes them and the next one reads them, so their fields only grow.
 //
 //   state.json      what the user chose and the last check (updater.ts, in the running Loge)
-//   offer/          the signed manifest, the package, and ready.json once it is checked and laid out for the swap
+//   offer/          the signed manifest, the package, and ready.json once that is loaded and checked
 //   approved.json   the user agreed: the launcher starts the update when no Loge runs
 //   journal.json    the update that runs or ran last, and how far it is (tool.ts)
 //   trial.json      how the new version does at its first start (trial.ts, in the new launcher)
-//   snapshot/       the data folder before the last update
-//   program/        the new program before the swap, the old one after it
+//   way.json        the way back: the last update that was confirmed. The next one leaves it alone until it is confirmed itself
+//   before-<v>/     the data folder as version <v> left it; with ".replaced", what a return to <v> put aside
+//   program/        the new program right before the swap, the old one after it
 //   tool/           the program that swaps them: Node and this folder, for nothing of the bundle may be in use then
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { writeDurable } from "../../fsutil.ts";
 import type { Channel, Target } from "./release.ts";
 
@@ -30,7 +31,7 @@ export function files(dataDir: string) {
     trial: at("trial.json"),
     /** Loge's own window starts Loge again when this is there, instead of saying that it has stopped */
     reopen: at("reopen"),
-    snapshot: at("snapshot"),
+    way: at("way.json"),
     program: at("program"),
     tool: at("tool"),
   };
@@ -49,8 +50,6 @@ export interface Ready {
   version: string;
   file: string;
   sha256: string;
-  /** the unpacked new program, where the swap is a rename */
-  staged?: string;
 }
 
 export interface Approved {
@@ -78,10 +77,12 @@ export interface Journal {
   program: Program;
   /** the data folder's logs */
   logs: string;
-  staged?: string;
-  /** where the old program goes, and what came back from a failed swap */
+  /** where the new program is unpacked, where the old one goes, and what came back from a failed swap */
+  staged: string;
   previous: string;
   failed: string;
+  /** where the data from before the update goes */
+  snapshot: string;
   mode: Mode;
   /** processes that must be gone first: the launcher and the window that started it */
   wait: number[];
@@ -149,17 +150,49 @@ export const ended = (j: Journal | undefined) =>
 /** How long the way back is kept: the old program and the data from before the update. */
 export const KEEP_MS = 7 * 86_400_000;
 
+/** Where a return to the old version puts the data of the new one. */
+export const aside = (j: Journal) => `${j.snapshot}.replaced`;
+
+/** The new version has proved itself. Only now the way back leads to the one before it, and what an older one needed goes. */
+export function confirm(dataDir: string, j: Journal): Journal {
+  const f = files(dataDir);
+  const older = read<Journal>(f.way);
+  write(f.way, { ...j, phase: "confirmed", since: new Date().toISOString() } satisfies Journal);
+  const done = advance(dataDir, j, "confirmed");
+  remove(f.trial, f.offer);
+  if (older && older.snapshot !== j.snapshot) remove(older.snapshot, older.previous);
+  return done;
+}
+
 /** The way back to the version before the last update, while it is kept. */
 export function wayBack(
   dataDir: string,
   version: string,
   now = Date.now(),
 ): { version: string; until: string } | undefined {
-  const f = files(dataDir);
-  const j = read<Journal>(f.journal);
-  if (j?.kind !== "update" || j.phase !== "confirmed" || j.to !== version) return undefined;
+  const j = read<Journal>(files(dataDir).way);
+  if (j?.to !== version) return undefined;
   const until = Date.parse(j.since) + KEEP_MS;
-  if (!(until > now) || !existsSync(join(f.snapshot, "entries.json"))) return undefined;
+  if (!(until > now) || !existsSync(join(j.snapshot, "entries.json"))) return undefined;
   if (j.program.kind !== "deb" && !existsSync(j.previous)) return undefined;
   return { version: j.from, until: new Date(until).toISOString() };
+}
+
+/** Removes what no way back needs any more. Only while no update runs. */
+export function tidy(dataDir: string, version: string): void {
+  const f = files(dataDir);
+  const j = read<Journal>(f.journal);
+  if (!j || !ended(j)) return;
+  const keep = new Set<string>();
+  const way = wayBack(dataDir, version) ? read<Journal>(f.way) : undefined;
+  if (way) keep.add(way.snapshot).add(way.previous);
+  else remove(f.way);
+  if (j.phase === "reverted" && Date.now() - Date.parse(j.since) < KEEP_MS) keep.add(aside(j));
+  const sweep = (dir: string, ours: RegExp) => {
+    for (const e of existsSync(dir) ? readdirSync(dir) : [])
+      if (ours.test(e) && !keep.has(join(dir, e))) remove(join(dir, e));
+  };
+  sweep(dirname(j.snapshot), /^before-/);
+  if (j.program.kind !== "deb") sweep(dirname(j.previous), /^(previous-|failed|staged)/);
+  remove(f.tool, f.trial);
 }

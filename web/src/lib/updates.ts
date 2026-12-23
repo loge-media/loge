@@ -6,8 +6,7 @@ import { desktop } from "./edition.ts";
 
 export type Updates = InferResponseType<typeof api.desktop.updates.$get, 200>;
 
-export const busy = (u: Updates | undefined) =>
-  !!u && (u.phase === "checking" || u.phase === "downloading" || u.phase === "preparing");
+export const busy = (u: Updates | undefined) => !!u && (u.phase === "checking" || u.phase === "downloading");
 
 export const updatesQuery = queryOptions({
   queryKey: ["desktop-updates"],

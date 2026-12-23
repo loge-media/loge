@@ -6,15 +6,27 @@
 //
 // The journal says what to do, so the same call goes on with an update that was cut short.
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { acquireInstance, ask, type Instance, instanceHeld, type Status } from "../control.ts";
 import { intact } from "./download.ts";
-import { advance, ended, files, type Journal, type Mode, read, remove, type Trial, updatesDir } from "./journal.ts";
+import {
+  advance,
+  aside,
+  confirm,
+  ended,
+  files,
+  type Journal,
+  type Mode,
+  read,
+  remove,
+  type Trial,
+  updatesDir,
+} from "./journal.ts";
 import * as program from "./program.ts";
 import { compare, type Package, readRelease, type Source } from "./release.ts";
-import { dataSize, freeSpace, restoreSnapshot, takeSnapshot } from "./snapshot.ts";
+import { complete, dataSize, freeSpace, restoreSnapshot, sizeOf, takeSnapshot } from "./snapshot.ts";
 
 export interface Timing {
   /** for the launcher, the window and Loge to end */
@@ -37,6 +49,8 @@ export const TIMING: Timing = {
 
 /** What the tests replace. */
 export interface Parts {
+  stage: typeof program.stage;
+  unchanged: typeof program.unchanged;
   swapIn: typeof program.swapIn;
   swapBack: typeof program.swapBack;
   /** the answer turns true when the program could not even start */
@@ -97,6 +111,8 @@ export async function perform(
   const t = { ...TIMING, ...o.timing };
   const log = o.log ?? (() => {});
   const does: Parts = {
+    stage: program.stage,
+    unchanged: program.unchanged,
     swapIn: program.swapIn,
     swapBack: program.swapBack,
     start: startProgram,
@@ -134,22 +150,59 @@ export async function perform(
     if (!j) return;
     if (j.phase !== "reverting") to("reverting", reason);
     does.atLogin(j, true);
-    const trial = read<Trial>(f.trial);
-    await stopLoge(dataDir, trial, t, log);
-    await alone([...j.wait, ...(trial?.wait ?? [])]);
+    if (!lock) {
+      const trial = read<Trial>(f.trial);
+      await stopLoge(dataDir, trial, t, log);
+      await alone([...j.wait, ...(trial?.wait ?? [])]);
+    }
     does.swapBack(j);
     // no copy: the swap was cut short before the new version ran, and the data is as it was
-    if (existsSync(f.snapshot)) restoreSnapshot(dataDir, f.snapshot, join(f.dir, "replaced"));
+    if (existsSync(j.snapshot)) restoreSnapshot(dataDir, j.snapshot, aside(j));
     remove(f.trial, f.approved);
     to("reverted");
+    // the way was gone; one that leads further back, from before an update that failed, stays
+    if (j.kind === "back") remove(f.way);
+    // it did not work here: tried again only when the user loads it again
+    else remove(f.offer);
     does.atLogin(j, false);
     reopen(j.mode);
+  };
+
+  /** Nothing was changed: the version that was there goes on, with its own way back. */
+  const giveUp = (reason: string) => {
+    if (!j) return;
+    log(reason);
+    remove(f.approved);
+    to("aborted", reason);
+    does.atLogin(j, false);
+    // not while the old window or another Loge is still there
+    if (lock) reopen(j.mode);
+  };
+
+  /** Back because the user wants it. The version they have works: when it cannot be replaced, it stays. */
+  const wanted = async () => {
+    if (!j) return;
+    try {
+      if (j.phase === "preparing") {
+        await alone(j.wait);
+        if (!complete(j.snapshot)) throw new Error("the data from before the update is gone");
+      }
+      await back();
+    } catch (e) {
+      // half replaced, or the data is on its way: the next start goes on with it
+      if (ended(j) || !does.unchanged(j)) throw e;
+      giveUp((e as Error).message);
+    }
   };
 
   try {
     if (!j || ended(j)) return j;
     log(`${j.kind} ${j.from} -> ${j.to}: at "${j.phase}"`);
-    if (j.kind === "back" || j.phase === "reverting" || j.phase === "swapping") {
+    if (j.kind === "back") {
+      await wanted();
+      return j;
+    }
+    if (j.phase === "reverting" || j.phase === "swapping") {
       await back(j.phase === "swapping" ? "it was cut short" : undefined);
       return j;
     }
@@ -158,33 +211,32 @@ export async function perform(
         await alone(j.wait);
         const pkg = await checked(dataDir, source, j).catch((e: Error) => {
           // of no use any more: the next check loads it anew
-          remove(f.offer, ...(j?.staged ? [j.staged] : []));
+          remove(f.offer);
           throw e;
         });
+        // of an earlier try from this same version; the way back that is still open has other names
+        remove(j.staged, j.previous, j.failed, j.snapshot, aside(j), f.trial);
+        const work = dirname(j.staged);
         // a new version may change its files beyond what the old one reads
-        const need = dataSize(dataDir) + 200e6;
-        if (freeSpace(f.dir) < need)
-          throw new Error(`there is not enough room on the disk: ${Math.ceil(need / 1e6)} MB are needed`);
-        const fresh = `${f.snapshot}.new`;
-        await takeSnapshot(dataDir, fresh);
-        // from here on the way back leads to this version, no longer to the one before it
-        remove(f.snapshot, j.previous, j.failed, join(f.dir, "replaced"), f.trial);
-        renameSync(fresh, f.snapshot);
+        room(f.dir, dataSize(dataDir) + 200e6 + (work.startsWith(f.dir) ? programSize(j) : 0));
+        if (!work.startsWith(f.dir)) room(dirname(work), programSize(j));
+        // unpacked only now, from the file whose hash was just compared: nothing that lay around becomes the program
+        does.stage(j.program, join(f.offer, pkg.file), j.to, j.staged);
+        if (j.program.kind !== "deb" && program.stagedVersion(j.program.kind, j.staged) !== j.to)
+          throw new Error("the package does not hold the version its release names");
+        await takeSnapshot(dataDir, j.snapshot);
         to("swapping");
         does.atLogin(j, true);
         does.swapIn(j, f.offer, pkg);
       } catch (e) {
         const { message } = e as Error;
-        log(message);
         if ((j as Journal).phase === "swapping") {
+          log(message);
           does.swapBack(j);
-          does.atLogin(j, false);
         }
         // the data is as it was
-        remove(f.snapshot, `${f.snapshot}.new`, f.approved);
-        to("aborted", message);
-        // not while the old window or another Loge is still there
-        if (lock) reopen(j.mode);
+        remove(j.snapshot, j.staged);
+        giveUp(message);
         return j;
       }
       remove(f.approved);
@@ -195,15 +247,21 @@ export async function perform(
     const problem = await watch(f.trial, j, t, dead);
     if (problem) await back(problem);
     else {
-      to("confirmed");
+      j = confirm(dataDir, j);
+      log(`${j.kind} ${j.from} -> ${j.to}: confirmed`);
       does.atLogin(j, false);
-      remove(f.trial, f.offer);
     }
     return j;
   } finally {
     lock?.release();
     only.release();
   }
+}
+
+const programSize = (j: Journal) => (j.program.kind === "deb" ? 0 : 1.2 * sizeOf(j.program.path));
+function room(dir: string, need: number): void {
+  if (freeSpace(dir) < need)
+    throw new Error(`there is not enough room on the disk: ${Math.ceil(need / 1e6)} MB are needed`);
 }
 
 /** The release is asked about once more, right before it is installed: signature, version, hash. */
@@ -214,8 +272,6 @@ async function checked(dataDir: string, source: Source, j: Journal): Promise<Pac
   if (signed.release.version !== j.to || compare(j.to, j.from) <= 0 || !pkg)
     throw new Error("the downloaded release is not the one that was agreed to");
   if (!(await intact(join(f.offer, pkg.file), pkg))) throw new Error("the downloaded package was changed or is gone");
-  if (j.program.kind !== "deb" && (!j.staged || program.stagedVersion(j.program.kind, j.staged) !== j.to))
-    throw new Error("the unpacked new version is gone or not whole");
   return pkg;
 }
 
