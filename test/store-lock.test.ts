@@ -1,11 +1,34 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Store } from "../src/secrets.ts";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "loge-store-lock-"));
+/** Advice to remove or move the lock file; given only where no Loge process can be holding it. */
+const REMOVE = /delete|remove|move .*aside/i;
+/** The error `fn` throws (fails the test when it throws none). */
+const thrown = (fn: () => void): Error => {
+  try {
+    fn();
+  } catch (e) {
+    return e as Error;
+  }
+  throw new Error("expected an error");
+};
+/** File permissions are not checked for root, and Windows has none of this kind. */
+const posixUser = process.platform !== "win32" && process.getuid?.() !== 0;
 const SECRETS = new URL("../src/secrets.ts", import.meta.url).href;
 const FSUTIL = new URL("../src/fsutil.ts", import.meta.url).href;
 const state = (dir: string) => JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as Record<string, unknown>;
@@ -155,9 +178,11 @@ describe("state.json written by several processes at once (#10)", () => {
     const old = new Date(Date.now() - 3_600_000);
     utimesSync(join(dir, "state.json.lock"), old, old);
     // a writer that waits less long than the slow one needs: refused, nothing removed, nothing written
-    expect(() => new Store(dir, { lockWaitMs: 200 }).set("impatient", 1)).toThrow(
-      /another Loge process has been writing .*state\.json for more than 0 s/,
+    const busy = thrown(() => new Store(dir, { lockWaitMs: 200 }).set("impatient", 1));
+    expect(busy.message).toMatch(
+      /state\.json was not changed: another Loge process has held .*state\.json\.lock for more than 0 s/,
     );
+    expect(busy.message).not.toMatch(REMOVE); // the holder is alive: removing its lock would let the next writer in
     expect(existsSync(join(dir, "state.json.lock"))).toBe(true);
     // one that waits long enough gets its turn after the slow write, and both changes are there
     new Store(dir).set("after", 1);
@@ -185,14 +210,57 @@ describe("state.json written by several processes at once (#10)", () => {
     expect(store.get("k")).toBe(1);
   });
 
-  it("says what to do when the lock file is not a lock, and changes nothing", () => {
+  it("says to stop Loge before moving aside a lock file that holds something else, and changes nothing", () => {
     const dir = tmp();
     const store = new Store(dir);
     store.set("k", 1);
     writeFileSync(join(dir, "state.json.lock"), "this is not a database, it is something else entirely".repeat(10));
-    expect(() => store.set("k", 2)).toThrow(/state\.json\.lock cannot be used to lock .*Delete it/);
+    const e = thrown(() => store.set("k", 2));
+    expect(e.message).toMatch(
+      /state\.json\.lock holds something other than Loge's lock \(SQLite: file is not a database\)/,
+    );
+    expect(e.message).toMatch(/Stop every Loge process .*, then move the file aside/);
+    expect(store.get("k")).toBe(1);
+    expect(existsSync(join(dir, "state.json.lock"))).toBe(true);
+  });
+
+  it.runIf(posixUser)("refuses a lock file it may not write, which SQLite would open read-only and not lock", () => {
+    const dir = tmp();
+    const store = new Store(dir);
+    store.set("k", 1);
+    chmodSync(join(dir, "state.json.lock"), 0o400);
+    const e = thrown(() => store.set("k", 2));
+    expect(e.message).toMatch(/state\.json was not changed: Loge may not write .*state\.json\.lock \(EACCES\)/);
+    expect(e.message).toMatch(/`loge doctor` lists what it cannot write/);
+    expect(e.message).not.toMatch(REMOVE);
     expect(store.get("k")).toBe(1);
   });
+
+  it.runIf(posixUser)(
+    "says what to check when the lock cannot be opened or created, without advice to remove it",
+    () => {
+      const folder = tmp();
+      new Store(folder);
+      mkdirSync(join(folder, "state.json.lock")); // a folder where the lock file belongs
+      const a = thrown(() => new Store(folder).set("k", 1));
+      expect(a.message).toMatch(
+        /state\.json\.lock cannot be opened or created \(SQLite: unable to open database file\)/,
+      );
+      expect(a.message).not.toMatch(REMOVE);
+
+      const readOnly = tmp();
+      const store = new Store(readOnly);
+      chmodSync(readOnly, 0o500); // the data folder itself may not be written: no lock file can be made
+      try {
+        const b = thrown(() => store.set("k", 1));
+        expect(b.message).toMatch(/cannot be opened or created .*`loge doctor` checks the data folder/);
+        expect(b.message).not.toMatch(REMOVE);
+      } finally {
+        chmodSync(readOnly, 0o700);
+      }
+      expect(existsSync(join(readOnly, "state.json"))).toBe(false);
+    },
+  );
 
   it("removes a temp file a crashed write left behind, but not one being written right now", () => {
     const dir = tmp();

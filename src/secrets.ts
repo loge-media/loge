@@ -1,14 +1,14 @@
 // Generated secrets live in <dataDir>/secrets (0600 files); controller state in <dataDir>/state.json.
 import { randomBytes, randomInt } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { writeDurable } from "./fsutil.ts";
 
 /** How long `set()` waits for another process's write of state.json before it gives up. */
 const LOCK_WAIT_MS = 5_000;
 
-/** SQLITE_BUSY: another connection holds the lock for longer than the wait. */
-const SQLITE_BUSY = 5;
+/** SQLite's result codes that `locked()` explains; any other is passed on with SQLite's own words. */
+const SQLITE = { BUSY: 5, CANTOPEN: 14, NOTADB: 26 } as const;
 
 export class Store {
   readonly secretsDir: string;
@@ -118,6 +118,18 @@ export class Store {
   private locked<T>(fn: () => T): T {
     const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
     const fresh = !existsSync(this.lockPath);
+    // SQLite opens a file it may not write read-only without saying so, and then BEGIN IMMEDIATE takes no lock at all:
+    // two processes would both go ahead. access() opens no descriptor (see above).
+    if (!fresh)
+      try {
+        accessSync(this.lockPath, constants.W_OK);
+      } catch (e) {
+        throw this.lockError(
+          `Loge may not write ${this.lockPath} (${(e as NodeJS.ErrnoException).code}), so it cannot keep other Loge ` +
+            "processes out while it changes the file. The data folder must belong to the user Loge runs as; " +
+            "`loge doctor` lists what it cannot write.",
+        );
+      }
     let db: InstanceType<typeof DatabaseSync> | undefined;
     try {
       db = new DatabaseSync(this.lockPath, { timeout: this.lockWaitMs });
@@ -129,16 +141,7 @@ export class Store {
       db.exec("BEGIN IMMEDIATE");
     } catch (e) {
       db?.close();
-      const err = e as Error & { errcode?: number };
-      if (err.errcode === SQLITE_BUSY)
-        throw new Error(
-          `another Loge process has been writing ${this.statePath} for more than ${Math.round(this.lockWaitMs / 1000)} s ` +
-            `(it holds ${this.lockPath}), so this change was not saved. Try again.`,
-        );
-      throw new Error(
-        `${this.lockPath} cannot be used to lock ${this.statePath} (${err.message}). ` +
-          "Delete it; Loge makes a new one on the next change.",
-      );
+      throw this.lockError(this.lockProblem(e as Error & { errcode?: number }));
     }
     try {
       return fn();
@@ -148,6 +151,41 @@ export class Store {
       } finally {
         db.close();
       }
+    }
+  }
+
+  private lockError(why: string): Error {
+    return new Error(`${this.statePath} was not changed: ${why}`);
+  }
+
+  /**
+   * What went wrong when taking the lock, and only advice that is safe in that case: the lock file is never to be
+   * removed while a Loge process may hold it, because the next writer would then go ahead next to that process.
+   */
+  private lockProblem(err: Error & { errcode?: number }): string {
+    switch (err.errcode) {
+      case SQLITE.BUSY:
+        return (
+          `another Loge process has held ${this.lockPath} for more than ${Math.round(this.lockWaitMs / 1000)} s ` +
+          "while it changes the file. Try again once that process is through."
+        );
+      case SQLITE.CANTOPEN:
+        return (
+          `${this.lockPath} cannot be opened or created (SQLite: ${err.message}). The data folder must exist and be ` +
+          "writable for the user Loge runs as, and the lock must be a file, not a folder; `loge doctor` checks the data folder."
+        );
+      case SQLITE.NOTADB:
+        // No SQLite connection can lock such a file, so no Loge process holds it; stopping them first still keeps the
+        // file from being moved under one that is just opening it.
+        return (
+          `${this.lockPath} holds something other than Loge's lock (SQLite: ${err.message}); Loge keeps no data in it. ` +
+          "Stop every Loge process that uses this data folder (the panel and any apply or job container), then move the " +
+          "file aside; Loge makes a new one on the next change."
+        );
+      default:
+        return err.errcode === undefined
+          ? `${this.lockPath} could not be locked (${err.message}).`
+          : `${this.lockPath} could not be locked (SQLite: ${err.message}, code ${err.errcode}).`;
     }
   }
 }
