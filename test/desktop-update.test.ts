@@ -326,6 +326,7 @@ describe("an update", () => {
       const v = versionOf(program);
       started.push(v);
       onStart(v);
+      return () => false;
     },
     ...over,
   });
@@ -425,7 +426,9 @@ describe("an update", () => {
     expect(contents()).toEqual(before);
     const old = updater();
     expect(old.info()).toMatchObject({ last: { kind: "back", result: "done" } });
-    expect(old.info().refused).toBeUndefined();
+    // offered, but not loaded by itself again
+    await old.check();
+    expect(old.info()).toMatchObject({ phase: "offered", refused: expect.stringMatching(/you went back/) });
     await old.close();
   });
 
@@ -466,6 +469,24 @@ describe("an update", () => {
       expect(u.info()).toMatchObject({ phase: "offered", refused: expect.stringMatching(/./) });
       await u.close();
     });
+
+  it("does not wait for a new version whose launcher ends with an error", async () => {
+    await agreed();
+    onStart = () => {};
+    const from = Date.now();
+    const j = await perform(data, server.source([key.pub]), {
+      parts: parts({
+        start: () => {
+          started.push(versionOf(program));
+          return () => true;
+        },
+      }),
+      timing: { ...timing, signMs: 60_000 },
+    });
+    expect(j).toMatchObject({ phase: "reverted", reason: "it did not start" });
+    expect(Date.now() - from).toBeLessThan(10_000);
+    expect(versionOf(program)).toBe(OLD);
+  });
 
   it("changes nothing when the release or its package was tampered with after it was agreed to", async () => {
     const before = contents();

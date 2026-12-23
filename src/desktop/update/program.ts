@@ -261,8 +261,10 @@ export function swapIn(j: Journal, offer: string, pkg: Package): void {
 /** The old program back in its place; does nothing when it is there already. */
 export function swapBack(j: Journal): void {
   if (j.program.kind === "deb") {
-    const now = debVersion(/^Version: (.+)$/m.exec(run("dpkg-query", ["-s", "loge-desktop"]).out)?.[1] ?? "");
-    if (now !== j.from) asRoot("rollback");
+    const now = run("dpkg-query", ["-s", "loge-desktop"]).out;
+    // also when dpkg was cut short: the version is the old one then, but not all of its files
+    const whole = /^Status: install ok installed$/m.test(now);
+    if (!whole || debVersion(/^Version: (.+)$/m.exec(now)?.[1] ?? "") !== j.from) asRoot("rollback");
     return;
   }
   if (!existsSync(j.previous)) return;

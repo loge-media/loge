@@ -111,8 +111,14 @@ export function createUpdater(o: UpdaterOptions): Updater {
 
   function refuse(): void {
     const j = read<Journal>(f.journal);
-    if (j?.kind !== "update" || j.phase !== "reverted" || j.from !== o.version || j.at === state().refused?.at) return;
-    save({ refused: { version: j.to, reason: j.reason ?? "it did not work", at: j.at } });
+    if (j?.phase !== "reverted" || j.from !== o.version || j.at === state().refused?.at) return;
+    save({
+      refused: {
+        version: j.to,
+        reason: j.reason ?? (j.kind === "back" ? "you went back to the version before it" : "it did not work"),
+        at: j.at,
+      },
+    });
   }
 
   function keep(found: Found): void {

@@ -39,7 +39,8 @@ export const TIMING: Timing = {
 export interface Parts {
   swapIn: typeof program.swapIn;
   swapBack: typeof program.swapBack;
-  start: (j: Journal, mode: Mode) => void;
+  /** the answer turns true when the program could not even start */
+  start: (j: Journal, mode: Mode) => () => boolean;
   atLogin: (j: Journal, on: boolean) => void;
 }
 
@@ -58,11 +59,18 @@ async function gone(pids: number[], ms: number, pollMs: number): Promise<boolean
   return true;
 }
 
-export function startProgram(j: Journal, mode: Mode): void {
+export function startProgram(j: Journal, mode: Mode): () => boolean {
   const { cmd, args } = program.starter(j.program, mode, process.env.LOGE_DESKTOP_DATA);
   const child = spawn(cmd, args, { detached: true, windowsHide: mode !== "window", stdio: "ignore" });
-  child.once("error", () => {}); // no sign of life will come, and the trial fails
+  let failed = false;
+  child.once("error", () => {
+    failed = true;
+  });
+  child.once("exit", (code) => {
+    failed = !!code;
+  });
   child.unref();
+  return () => failed;
 }
 
 /** Windows cannot swap in one step: should the power fail in between, the next sign-in goes on with it. */
@@ -98,6 +106,7 @@ export async function perform(
   const only = acquireInstance(f.dir);
   if (!only) return undefined; // another one is at it
   let lock: Instance | undefined;
+  let dead = () => false;
   let j = read<Journal>(f.journal);
   const to = (phase: Journal["phase"], reason?: string) => {
     j = advance(dataDir, j as Journal, phase, reason);
@@ -117,7 +126,7 @@ export async function perform(
   const reopen = (mode: Mode) => {
     lock?.release();
     lock = undefined;
-    does.start(j as Journal, mode);
+    return does.start(j as Journal, mode);
   };
 
   /** The new program out, the old one and the data from before in; until it worked, the journal says so. */
@@ -180,10 +189,10 @@ export async function perform(
       }
       remove(f.approved);
       to("swapped");
-      reopen(j.mode);
-    } else if (!instanceHeld(dataDir) && !read<Trial>(f.trial)) reopen(j.mode);
+      dead = reopen(j.mode);
+    } else if (!instanceHeld(dataDir) && !read<Trial>(f.trial)) dead = reopen(j.mode);
 
-    const problem = await watch(f.trial, j, t);
+    const problem = await watch(f.trial, j, t, dead);
     if (problem) await back(problem);
     else {
       to("confirmed");
@@ -211,7 +220,7 @@ async function checked(dataDir: string, source: Source, j: Journal): Promise<Pac
 }
 
 /** Undefined once the new version has proved itself, otherwise what is wrong with it. */
-async function watch(path: string, j: Journal, t: Timing): Promise<string | undefined> {
+async function watch(path: string, j: Journal, t: Timing, dead: () => boolean): Promise<string | undefined> {
   const since = Date.now();
   for (let seen = since, last = ""; ; await sleep(t.pollMs)) {
     const trial = read<Trial>(path);
@@ -223,6 +232,7 @@ async function watch(path: string, j: Journal, t: Timing): Promise<string | unde
         seen = Date.now();
       }
     }
+    if (!last && dead()) return "it did not start";
     if (Date.now() - seen > (last ? t.beatMs : t.signMs)) return last ? "it stopped answering" : "it did not start";
     if (Date.now() - since > t.trialMs) return "it was not ready in time";
   }

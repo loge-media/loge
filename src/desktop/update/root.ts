@@ -16,6 +16,7 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readdirSync,
   readFileSync,
   readSync,
   renameSync,
@@ -72,7 +73,7 @@ function repack(work: string): string {
   execFileSync("tar", ["-C", "/", "--no-recursion", "-cf", join(work, "tree.tar"), "-T", join(work, "list")]);
   execFileSync("tar", ["-C", tree, "-xpf", join(work, "tree.tar")]);
   rmSync(join(work, "tree.tar"));
-  const control = out("dpkg-query", ["-s", NAME]).replace(/^(Status|Conffiles):.*\n(?: .*\n)*/gm, "");
+  const control = out("dpkg-query", ["-s", NAME]).replace(/^(Status|Conffiles|Config-Version):.*\n(?: .*\n)*/gm, "");
   writeFileSync(join(tree, "DEBIAN", "control"), `${control.trimEnd()}\n`);
   for (const s of ["preinst", "postinst", "prerm", "postrm", "md5sums"]) {
     const info = `/var/lib/dpkg/info/${NAME}.${s}`;
@@ -87,18 +88,33 @@ function repack(work: string): string {
   return deb;
 }
 
+const APT = { PATH: process.env.PATH, DEBIAN_FRONTEND: "noninteractive", LC_ALL: "C.UTF-8" };
+
 /** With apt, not dpkg: it brings what the new version needs besides, or changes nothing. */
 function install(deb: string): void {
+  // one that was cut short (the power) stands in the way of every other
+  spawnSync("dpkg", ["--configure", "-a", "--force-confold"], { stdio: "ignore", env: APT });
   const r = spawnSync(
     "apt-get",
-    ["install", "-y", "--no-install-recommends", "--allow-downgrades", "-o", "DPkg::Lock::Timeout=120", deb],
-    { encoding: "utf8", env: { PATH: process.env.PATH, DEBIAN_FRONTEND: "noninteractive", LC_ALL: "C.UTF-8" } },
+    [
+      "install",
+      "-y",
+      "--reinstall",
+      "--no-install-recommends",
+      "--allow-downgrades",
+      "-o",
+      "DPkg::Lock::Timeout=120",
+      deb,
+    ],
+    { encoding: "utf8", env: APT },
   );
   process.stderr.write(`${r.stdout}${r.stderr}`);
   if (r.status !== 0) {
     const line = r.stderr.split("\n").find((l) => l.startsWith("E:"));
     throw new Error(`apt could not install the package${line ? `: ${line.slice(2).trim()}` : ""}`);
   }
+  if (field("Status") !== "install ok installed")
+    throw new Error(`apt left the package behind as "${field("Status")}"`);
 }
 
 async function main([cmd, dir = "", file = ""]: string[]): Promise<void> {
@@ -106,6 +122,7 @@ async function main([cmd, dir = "", file = ""]: string[]): Promise<void> {
   process.umask(0o022);
   mkdirSync(HOME, { recursive: true, mode: 0o700 });
   chmodSync(HOME, 0o700);
+  for (const f of readdirSync(HOME)) if (f.startsWith("work-")) rmSync(join(HOME, f), { recursive: true, force: true });
   if (cmd === "rollback") {
     if (!existsSync(PREVIOUS)) throw new Error("there is no earlier version to go back to");
     install(PREVIOUS);
@@ -121,6 +138,9 @@ async function main([cmd, dir = "", file = ""]: string[]): Promise<void> {
     const signed = readRelease(readFileSync(join(work, MANIFEST)), readFileSync(join(work, SIGNATURE), "utf8"), keys);
     const pkg = signed.package("linux-x64");
     const before = field("Version");
+    // the way back is made from what is installed
+    if (field("Status") !== "install ok installed")
+      throw new Error("the installed Loge is not whole; install it again");
     if (!pkg || pkg.file !== file) throw new Error("the signed release does not name this package");
     if (compare(signed.release.version, plain(before)) <= 0)
       throw new Error(`${signed.release.version} is not newer than the installed ${plain(before)}`);
