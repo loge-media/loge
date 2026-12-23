@@ -1,5 +1,6 @@
 // Loge Desktop's updates (src/desktop/update): whose releases it takes, the download, and the swap with its way back, on
 // folders in place of the program and the data. Real packages: docs/desktop.md, "Checks".
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -398,6 +399,12 @@ describe("an update", () => {
       wait: [],
     } satisfies Journal);
   }
+  /** The journal is not of a tool that was started this very moment. */
+  const longAgo = () =>
+    write(files(data).journal, {
+      ...(read<Journal>(files(data).journal) as Journal),
+      since: "2026-01-01T00:00:00.000Z",
+    });
   /** The user chose the way back in the running version; the launcher's journal for it. */
   async function wantsBack(from: string): Promise<void> {
     const u = updater(from);
@@ -560,6 +567,7 @@ describe("an update", () => {
       [
         "was cut short before anything changed",
         async () => {
+          longAgo();
           expect(takeTurn(here(NEW))).toBeUndefined();
           return read<Journal>(files(data).journal);
         },
@@ -785,9 +793,24 @@ describe("an update", () => {
 
     it("one that was cut short before anything changed is not tried again by itself", async () => {
       await agreed();
+      longAgo();
       expect(takeTurn(here())).toBeUndefined();
       expect(read<Journal>(files(data).journal)).toMatchObject({ phase: "aborted" });
       expect(existsSync(files(data).approved)).toBe(false);
+    });
+
+    it("opened twice, it waits for the tool that is just starting instead of giving the update up", async () => {
+      await agreed();
+      const control = resolve("src/desktop/control.ts");
+      const tool = spawn(process.execPath, [
+        "--input-type=module",
+        "-e",
+        `const { acquireInstance } = await import(${JSON.stringify(control)});
+         setTimeout(() => { acquireInstance(${JSON.stringify(files(data).dir)}); setInterval(() => {}, 1000); }, 700);`,
+      ]);
+      expect(takeTurn(here())).toEqual({ version: NEW });
+      expect(read<Journal>(files(data).journal)).toMatchObject({ phase: "preparing" });
+      tool.kill();
     });
   });
 });

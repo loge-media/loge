@@ -19,16 +19,14 @@ it passed `desktop:smoke` there (75 checks). The Linux and Windows jobs have nev
 | `ghcr.io/loge-media/loge-server:<v>` (not a file) | `ci.yml`, called by the release | `scripts/smoke.sh`, `scripts/smoke-nas.sh` | none (BuildKit provenance attached) |
 | `SHA256SUMS` | `release.ts assemble` | every file above and the two below | |
 | `loge-release.json` | `release.ts assemble` | `release.ts verify` | |
+| `loge-release.json.minisig` | a person, before publishing | `release.ts signature` | Loge's update key |
 | `RELEASE_NOTES.md` | `release.ts assemble` | | |
 
 GitHub's build provenance (Sigstore) is attested for every file of the draft, `gh attestation verify <file> --repo
-loge-media/loge`, but only while the repository is public: attestations of a private one need GitHub Enterprise Cloud.
-The step is skipped otherwise, and the notes and `"attested"` in the manifest say whether there is one.
+loge-media/loge`. A private copy of the repository would need GitHub Enterprise Cloud for that: the step is skipped there, and the notes and `"attested"` in the manifest say whether there is one.
 
-**The repository is private today.** Its release files can then only be downloaded by someone signed in with access to
-it: a website cannot link them. Before a public release, either make the repository public, or host the files elsewhere
-and set the repository variable `LOGE_RELEASE_BASE_URL` (for example `https://downloads.example/loge`). The manifest
-then links `<base>/download/v<v>/<file>` and `<base>/latest/download/loge-release.json`; copying the files there in that
+To host the files elsewhere, set the repository variable `LOGE_RELEASE_BASE_URL` (for example
+`https://downloads.example/loge`). The manifest then links `<base>/download/v<v>/<file>` and `<base>/latest/download/loge-release.json`; copying the files there in that
 layout is not part of the workflow.
 
 The file names carry Loge's version and the platform and nothing a link would have to escape. The packages themselves
@@ -50,7 +48,7 @@ version ─┬─ ci (check → smoke → image; pushes :<v> only for a tag)
 
 - **Tag `vX.Y.Z`** (`versions.json` must say `X.Y.Z`, `version` fails otherwise): everything, image pushed, draft made.
   A version with a suffix (`1.0.0-beta.1`) is a pre-release: the draft is marked so, and Loge's own update check, which
-  takes `X.Y.Z` tags only, does not offer it. Running the workflow again for the same tag updates the draft, and refuses
+  takes `X.Y.Z` tags only, does not offer it; Loge Desktop does where beta versions were chosen. Running the workflow again for the same tag updates the draft, and refuses
   once the release is published.
 - **By hand** (Actions → release → Run workflow): a dry run, on whatever branch or tag is chosen. Only a pushed tag
   publishes (`version` and the draft job both check the event). Nothing is pushed or released; the release folder is the
@@ -74,12 +72,37 @@ Nothing is signed by a certificate today. The pipeline says so instead of failin
 |---|---|---|---|
 | Windows | unsigned | SmartScreen: "Windows protected your PC" → "More info → Run anyway" | a code signing identity (Azure Trusted Signing or an EV certificate); `signtool` or `osslsigncode` on the installer and `Loge.exe`, before `describe` |
 | macOS | ad hoc | Gatekeeper blocks it; System Settings → Privacy & Security → "Open Anyway" | Developer ID (99 USD a year); every Mach-O signed again with the hardened runtime (Node and .NET need the JIT entitlement); notarisation and stapling of the `.dmg` |
-| Linux | unsigned | nothing; there is no repository, so no automatic updates | an apt repository with a signed `Release` file |
+| Linux | unsigned | nothing; the package belongs to no repository | an apt repository with a signed `Release` file |
 | Docker | unsigned | nothing | cosign (keyless with GitHub's OIDC) |
 
 Run with `require-signed` to make a release fail while a desktop package is not signed with a certificate (ad hoc does
 not count). Today that always fails; it is meant for the first release after signing exists. The image is not part of
 the check: it is pulled by digest.
+
+### The updates' signature
+
+Loge Desktop installs only what this signature covers ([desktop.md](desktop.md#updates)). It is separate from the
+certificates above: it tells Loge that a release is Loge's, not Windows or macOS.
+
+**There is no key yet**, so `keys` in `scripts/desktop/update.json` is empty and updates are off. Once, by the person who
+releases, on a computer of their own: `minisign -G -p loge.pub -s loge.key` with a password. The second line of `loge.pub` goes into
+`keys`; `loge.key` and its password go nowhere near the repository or GitHub, and are kept twice: without them no
+installed Loge can be updated any more. Only versions built with the key update themselves; older ones need one
+installation by hand. For a new key, ship a release with both first.
+
+For each release, on the draft, before "Publish":
+
+```sh
+gh release download vX.Y.Z -D release-X.Y.Z
+pnpm release:verify release-X.Y.Z                                     # what is signed is what was built
+minisign -S -s loge.key -m release-X.Y.Z/loge-release.json -t "loge X.Y.Z"
+node scripts/release/release.ts signature release-X.Y.Z                # would an installed Loge take it?
+gh release upload vX.Y.Z release-X.Y.Z/loge-release.json.minisig
+```
+
+The signature comes from a person and not from the workflow, so that access to the repository is not enough to reach
+installed computers. A run again for the same tag makes a new manifest and removes the old signature: sign it again. A
+published release without a signature is not offered. The notes a user reads in Loge are `changes` in the manifest, signed with it.
 
 Platform limits stand in the manifest per package (`requires`) and as `unavailable` entries: Linux ARM64, Intel Macs,
 Windows on ARM and an ARM64 server image do not exist yet (`scripts/release/manifest.ts`, `NOT_BUILT`). Further limits
@@ -186,11 +209,8 @@ it at a few points; check them when the branches meet, before a tag:
 
 - The Linux and Windows jobs have not run on GitHub. Most likely to need work: Windows' `Ctrl+Break` handling of the smoke
   test inside a runner's console, and the duration of the Windows installer (LZMA, some 9 minutes).
-- The repository is private: no public download links and no attestations until it is public or
-  `LOGE_RELEASE_BASE_URL` points at a public copy.
 - A draft is made even when every desktop job failed, as long as the checks and the image passed: it then holds the
   source and names the image. Its notes say what is missing.
-- No signing, see above. No apt repository, so no updates for the desktop packages; Loge's update check is for the
-  server image only.
+- No certificates and no update key, see above. No apt repository.
 - The server image is linux/amd64 only.
 - `package.json`'s `version` (0.1.0) is not used; `versions.json` is the version.

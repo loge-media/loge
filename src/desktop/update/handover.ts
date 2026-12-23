@@ -72,6 +72,17 @@ export interface Here {
 /** The launcher, and the window it answers to; a terminal it was typed into stays. */
 const waitFor = (mode: Mode) => [process.pid, ...(mode === "window" ? [process.ppid] : [])];
 
+/** A tool that was started a moment ago may not have its lock yet: Loge was opened twice. Waits for it. */
+function toolComes(dir: string, j: Journal): boolean {
+  for (;;) {
+    if (instanceHeld(dir)) return true;
+    const age = Date.now() - Date.parse(j.since);
+    if (!(age >= 0 && age < TOOL_STARTS_MS)) return false;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  }
+}
+const TOOL_STARTS_MS = 15_000;
+
 /**
  * Before Loge starts. A turn: the update goes on without this launcher, which must end now. "trial": this is the new
  * version's first start.
@@ -92,9 +103,13 @@ export function takeTurn(h: Here): Turn | "trial" | undefined {
     if (j.phase === "swapped" && j.to === h.version) return "trial";
     // nothing was changed yet, or somebody has installed a version by hand since
     if (j.phase === "preparing" || ![j.from, j.to].includes(h.version)) {
+      const mine = toolComes(f.dir, j) ? undefined : acquireInstance(f.dir);
+      // the tool has begun meanwhile
+      if (!mine) return takeTurn(h);
       advance(h.dataDir, j, "aborted", "it was cut short");
       // not again by itself: whatever cut it short may do so every time, and Loge would never open
       remove(f.approved);
+      mine.release();
       return undefined;
     }
     return begin(h.dataDir, { ...j, mode: h.mode, wait: waitFor(h.mode) }, h.node, h.mode === "window");

@@ -322,6 +322,10 @@ jobs:
           if state="$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2>view.err)"; then
             # a run again for the same tag: only a draft may change
             [ "$state" = true ] || { echo "$TAG is published already; nothing is changed"; exit 1; }
+            # made by a person for the manifest that is replaced now (docs/release.md): it must be made again
+            if gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep -qx loge-release.json.minisig; then
+              gh release delete-asset "$TAG" loge-release.json.minisig -R "$GITHUB_REPOSITORY" --yes
+            fi
             gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber release/*
             gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes-file release/RELEASE_NOTES.md
           elif ! grep -q "release not found" view.err; then
