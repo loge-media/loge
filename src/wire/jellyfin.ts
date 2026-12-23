@@ -285,13 +285,13 @@ async function scan(ctx: Ctx): Promise<boolean> {
   return false;
 }
 
+/** Through `json()` like every other call: its timeout, no redirects, and the usual `DELETE /path → status` message. */
 async function removeLibrary(ctx: Ctx, name: string): Promise<void> {
   const q = new URLSearchParams({ name, refreshLibrary: "false" });
-  const r = await http(`${ctx.url("jellyfin")}/Library/VirtualFolders?${q}`, {
+  await json(`${ctx.url("jellyfin")}/Library/VirtualFolders?${q}`, {
     method: "DELETE",
     headers: jfHeaders(await apiKey(ctx)),
   });
-  if (r.status < 200 || r.status >= 300) throw new Error(`removing library ${name}: HTTP ${r.status}`);
 }
 
 /** Set from before a stream library is added until the scan for it is through: an Apply that failed between goes on there. */
