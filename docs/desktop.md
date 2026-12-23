@@ -264,6 +264,7 @@ the files are listed in `journal.ts`).
 - **Cut short** (power, killed): the journal says how far it was. Before the swap it is given up; in the middle of the swap the
   old version comes back at the next start (Windows: at the next sign-in, too, because its launcher may be the part that is
   missing); after the swap the new version proves itself at its next start.
+- **Opened several times** meanwhile: one launcher prepares the tool, the others wait for it and end.
 - **The older way back** stays until the next update is confirmed. An update that was refused, found no room, was cut short
   or did not work leaves it as it was.
 - **A way back that is refused** (the password dialog closed) ends there; the version that works opens again. Only when
@@ -376,7 +377,8 @@ As with the server edition, Loge names and ships no content sources.
 
 **All**
 - Updates are off until a signing key exists ([release.md](release.md#the-updates-signature)).
-  Tried with real packages and a throwaway key: Linux in a Debian container with polkit and apt, Windows on one VM over ssh,
+  Tried with real packages and a throwaway key: Linux in a Debian container with polkit and apt, Windows on one VM over ssh
+  (also installed the normal way by an account without administrator rights),
   both with updates that work, that do not (Jellyfin broken, launcher broken), changed packages, a cut at each step and
   both ways back. Not tried: anything on macOS (its part has not even been compiled), the password dialog itself on
   Linux, and on Windows the window closing and opening again around an update.
