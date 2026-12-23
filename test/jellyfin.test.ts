@@ -204,11 +204,17 @@ describe("removing a stream library that is no longer wanted (#16)", () => {
       { Name: "Movies", Locations: ["/media/Movies"] },
       { Name: "Shows", Locations: ["/media/TV"] },
       { Name: "Movies (Stream)", Locations: ["/config/gelato/movies"] },
+      { Name: "Shows (Stream)", Locations: ["/config/gelato/series"] },
     ];
+    const keyChecks: string[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
         const u = new URL(String(url));
+        if (u.pathname === "/System/Info") {
+          keyChecks.push(u.pathname);
+          return new Response("{}");
+        }
         if (init?.method === "DELETE") {
           deletes.push({ url: u, init });
           return deleteStatus === 204
@@ -227,13 +233,17 @@ describe("removing a stream library that is no longer wanted (#16)", () => {
       },
       secrets: { has: () => true, get: () => "key" },
     } as unknown as Ctx;
-    return { c, deletes };
+    return { c, deletes, keyChecks };
   };
 
   it("sends a DELETE with a timeout and without following redirects", async () => {
-    const { c, deletes } = setup(204);
-    expect(await libraries(c)).toMatchObject({ status: "done", detail: "removed Movies (Stream)" });
-    expect(deletes).toHaveLength(1);
+    const { c, deletes, keyChecks } = setup(204);
+    expect(await libraries(c)).toMatchObject({
+      status: "done",
+      detail: "removed Movies (Stream), removed Shows (Stream)",
+    });
+    expect(deletes).toHaveLength(2);
+    expect(keyChecks).toHaveLength(1); // the API key is checked once for the whole step
     expect(deletes[0]?.url.pathname).toBe("/Library/VirtualFolders");
     expect(deletes[0]?.url.searchParams.get("name")).toBe("Movies (Stream)");
     expect(deletes[0]?.init?.redirect).toBe("manual");
