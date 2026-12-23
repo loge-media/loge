@@ -143,11 +143,18 @@ function world(opts: { tar?: (cmd: string, vol: string) => string | undefined; v
     },
     rename: async (id: string, n: string) => void calls.push(`rename ${id} ${n}`),
     tag: async () => {},
+    hasVolume: async (v: string) => vols.has(v),
     logs: async () => "boom",
     hasImage: async () => true,
     /** `tar` on the texts; a command that `opts.tar` fails leaves a half volume behind, like the real one */
     runOnce: async (_i: string, cmd: string[], binds: string[]) => {
       const line = cmd[2] ?? "";
+      if (line.includes("ls -A")) {
+        const v = binds[0]?.split(":")[0] ?? "";
+        if (!vols.has(v)) throw new Error(`looking created ${v}`);
+        const failed = opts.tar?.(line, v);
+        return { code: failed ? 1 : 0, output: failed ?? `entries:${vols.get(v) ? "app.db" : ""}\n` };
+      }
       const vol = binds.find((b) => b.includes(":/v"))?.split(":")[0] ?? "";
       const file = join(dir, /\/b\/(\S+)/.exec(line)?.[1] ?? "");
       const fails = opts.tar?.(line, vol);
@@ -272,6 +279,26 @@ describe("copies of a service's volumes (#39)", () => {
     expect(get(`update/${BACKUP}/volumes/${RADARR}.tar`)).toBe("radarr 1");
   });
 
+  it("without a container: copies what holds data once, starts nothing, and lets a new service pass", async () => {
+    const { w, snap } = await start({ vols: { [RADARR]: "radarr 1", [JELLYFIN]: "" } });
+    await snap(svc(RADARR, JELLYFIN, "loge-new-config"));
+    expect(w.calls).toEqual([`save ${RADARR}`]);
+    expect(Object.keys((await checkCopy(at(BACKUP))).volumes)).toEqual([RADARR]);
+    w.vols.set(RADARR, "newer");
+    await snap(svc(RADARR));
+    expect(get(`update/${BACKUP}/volumes/${RADARR}.tar`)).toBe("radarr 1");
+    expect([...w.vols.keys()]).toEqual([RADARR, JELLYFIN]);
+  });
+
+  it("without a container: stops when the copy fails or the volume cannot be read", async () => {
+    for (const cmd of ["tar -cf", "ls -A"]) {
+      const { w, snap } = await start({ tar: (c) => (c.includes(cmd) ? "I/O error" : undefined) });
+      await expect(snap(svc(RADARR))).rejects.toThrow("I/O error");
+      expect(w.calls.filter((c) => /^(start|stop)/.test(c))).toEqual([]);
+      expect((await checkCopy(at(BACKUP))).volumes).toEqual({});
+    }
+  });
+
   it("a finished file that is not in the manifest is copied again: the service never got its new image", async () => {
     const { snap } = await start();
     put(`update/${BACKUP}/volumes/${RADARR}.tar`, "cut short before it counted");
@@ -306,6 +333,9 @@ describe("copies of a service's volumes (#39)", () => {
       async () => undefined,
     );
     await expect(blind?.(svc(RADARR), "radarr")).rejects.toThrow("cannot be copied from here");
+    await expect(blind?.(svc(RADARR))).resolves.toBeUndefined(); // a new service without data
+    w.vols.set(RADARR, "radarr 1");
+    await expect(blind?.(svc(RADARR))).rejects.toThrow("cannot be copied from here");
     rmSync(at(BACKUP), { recursive: true });
     expect(await snap()).toBeUndefined(); // backup gone
     finishPlan(dir, planOf({ kind: "rollback", from: NEWER, to: ME }), "done");

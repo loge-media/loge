@@ -60,8 +60,19 @@ A Docker call that gets no answer for 60 s fails with "Docker did not answer …
 stay silent for 10 minutes, helper containers for their own time limit); `DOCKER_TIMEOUT_MS` raises the 60 s on a slow host.
 
 The panel writes `/data/loge.yaml`; secrets stay in `/data/secrets/` (0600). Everything the panel does can also run
-without it: `docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v loge-data:/data ghcr.io/loge-media/loge apply`
-reconciles `loge.yaml` once, prints a table and exits (non-zero if a step failed). Running it again is safe. Only one run
+without it:
+
+```sh
+docker run --rm --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" apply
+```
+
+reconciles `loge.yaml` once, prints a table and exits (non-zero if a step failed). Running it again is safe. The command
+takes the image and the folders of your Loge container (named `loge` here), running or stopped. Do not use an image
+without a version there: it can be another release, and `apply` is not a way to update. It copies nothing first, so it
+stops without changing anything when the installed release is another one. Images from before this check do not stop.
+Without a panel, name the release each time, from the first run on:
+`docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v loge-data:/data ghcr.io/loge-media/loge:X.Y.Z apply`
+([docs/updates.md](docs/updates.md#loge-apply-and-the-installed-release)). Only one run
 changes containers at a time: while the panel (or a plugin job) runs, `apply` prints who is running and exits with code 3,
 and the panel refuses Apply while a CLI run is going (`/data/run.lock`; a lock without a heartbeat for a minute is taken
 over). Helper containers an interrupted run left behind are removed at the next start or run.
@@ -95,7 +106,7 @@ apps on TVs and phones keep using the same address. With access mode "existing p
 service keeps its own port and login, and your proxy is in front.
 
 Forgot your Loge password? Nothing can show it any more, but whoever has Docker on the host can set a new one:
-`docker run --rm -v loge-data:/data ghcr.io/loge-media/loge password` prints it once and signs every browser out.
+`docker run --rm --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" password` prints it once and signs every browser out.
 
 Other web services on the same host get the panel's cookie from your browser too (cookies do not know ports). The
 cookie alone opens nothing in the panel: its API also wants a token that only the panel's own page holds. It still
@@ -125,7 +136,7 @@ publishes them on the machine's tailnet name instead: `https://<name>.<tailnet>.
 These host ports are fixed for now. If one is already taken, the run names the container that holds it (or tells you how
 to find the program on the host); free the port and run Apply again.
 
-**Something wrong?** `docker run --rm --network loge -v /var/run/docker.sock:/var/run/docker.sock -v loge-data:/data ghcr.io/loge-media/loge doctor`
+**Something wrong?** `docker run --rm --network loge --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" doctor`
 checks Docker, `/data`, every container, the last run (panel or `loge apply`; a run cut off by a restart shows as
 failed) and the jobs, and changes nothing. Paste its output into an issue:
 keys and passwords are left out. Without `--network loge` it still runs, but cannot ask the services whether they answer;
@@ -195,7 +206,7 @@ host, or after the volume was lost.
 
 ```sh
 # on the old host: writes ./loge-<version>-<date>-<time>.json.gz
-docker run --rm -v loge-data:/data -v "$PWD":/out ghcr.io/loge-media/loge export --out /out
+docker run --rm --volumes-from loge -v "$PWD":/out "$(docker inspect -f '{{.Image}}' loge)" export --out /out
 
 # on the new host, before Loge runs there (stop it first if it does)
 docker run --rm -v loge-data:/data -v "$PWD":/in ghcr.io/loge-media/loge import /in/loge-<version>-<date>-<time>.json.gz

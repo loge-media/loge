@@ -265,6 +265,12 @@ export class Docker {
     return "created";
   }
 
+  async hasVolume(name: string): Promise<boolean> {
+    const res = await this.raw("GET", `/volumes/${encodeURIComponent(name)}`);
+    if (res.status !== 200 && res.status !== 404) throw new Error(`volume ${name}: Docker answered ${res.status}`);
+    return res.status === 200;
+  }
+
   listVolumes(label: string): Promise<{ Name: string; Labels: Record<string, string> | null }[]> {
     const filters = encodeURIComponent(JSON.stringify({ label: [label] }));
     return this.call<{ Volumes: { Name: string; Labels: Record<string, string> | null }[] | null }>(

@@ -178,6 +178,20 @@ export async function dropCopy(copy: string): Promise<void> {
   await drop(gone);
 }
 
+/** Those of these volumes that exist and are not empty. Looks only: a volume that is not there is not created. */
+export async function withData(docker: Docker, vols: string[]): Promise<string[]> {
+  const out: string[] = [];
+  const helper = versions.images.helper as string;
+  for (const v of vols) {
+    if (!(await docker.hasVolume(v))) continue;
+    await ensureImage(docker, helper);
+    const r = await docker.runOnce(helper, ["sh", "-c", 'x="$(ls -A /v)" && echo "entries:$x"'], [`${v}:/v:ro`]);
+    if (r.code !== 0) throw new Error(`cannot look into volume ${v}: ${r.output.trim()}`);
+    if (r.output.trim() !== "entries:") out.push(v);
+  }
+  return out;
+}
+
 /** The volumes of a copy: `source` is what is mounted at /data, for the helper that runs tar. */
 export class VolumeCopies {
   private readonly docker: Docker;

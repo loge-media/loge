@@ -41,7 +41,12 @@ function fakeDocker() {
   return { docker: docker as unknown as Docker, calls, containers };
 }
 
-const ctxOf = (docker: Docker) => ({ docker, log: () => {} }) as unknown as Ctx;
+const ctxOf = (docker: Docker, state = new Map<string, unknown>()) =>
+  ({
+    docker,
+    log: () => {},
+    store: { get: (k: string) => state.get(k), set: (k: string, v: unknown) => void state.set(k, v) },
+  }) as unknown as Ctx;
 
 describe("reconcile after a failed preseed", () => {
   it("removes the new container, so the next run creates and preseeds it again", async () => {
@@ -110,7 +115,7 @@ describe("an update whose image could not be pulled (#39)", () => {
     await reconcile(ctxOf(docker), [svc], async () => {});
     calls.length = 0;
     const next: Service = { ...svc, spec: { image: "example/app:2" } };
-    const copy = async (_s: Service, id: string) => void calls.push(`copy ${id}`);
+    const copy = async (_s: Service, id?: string) => void calls.push(`copy ${id}`);
     Object.assign(docker, {
       hasImage: async () => false,
       pull: async () => {
@@ -123,6 +128,66 @@ describe("an update whose image could not be pulled (#39)", () => {
     Object.assign(docker, { hasImage: async () => true });
     await reconcile(ctxOf(docker), [next], async () => {}, copy);
     expect(calls.slice(0, 2)).toEqual(["copy id1", "remove id1"]);
+  });
+});
+
+describe("an update of a service whose container is missing (#39)", () => {
+  const state = new Map<string, unknown>();
+  const vol = { ...svc, ownVolumes: "1:1", spec: { ...svc.spec, mounts: ["loge-app-config:/config"] } };
+  const next: Service = { ...vol, spec: { ...vol.spec, image: "example/app:2" } };
+  const setup = async () => {
+    state.clear();
+    const f = fakeDocker();
+    Object.assign(f.docker, {
+      ensureVolume: async (v: string) => void f.calls.push(`volume ${v}`),
+      runOnce: async () => {
+        f.calls.push("chown");
+        return { code: 0, output: "" };
+      },
+    });
+    await reconcile(ctxOf(f.docker, state), [vol], async () => {});
+    // a changed setting: the old container goes, the new one cannot be prepared
+    const changed = { ...vol, spec: { ...vol.spec, env: { A: "1" } } } as Service;
+    const r = await reconcile(ctxOf(f.docker, state), [changed], async () => {
+      throw new Error("putArchive failed");
+    });
+    expect(r.results[0]?.status).toBe("failed");
+    expect(f.containers).toEqual([]);
+    f.calls.length = 0;
+    const hook = async (_s: Service, id?: string) => void f.calls.push(`copy ${id}`);
+    return { ...f, hook };
+  };
+
+  it("copies its volumes before anything touches them", async () => {
+    const { docker, calls, hook } = await setup();
+    const seed = async () => void calls.push("seed");
+    await reconcile(ctxOf(docker, state), [next], seed, hook);
+    expect(calls).toEqual(["copy undefined", "volume loge-app-config", "chown", "create id3", "seed", "start id3"]);
+  });
+
+  it("changes nothing when the copy fails, and copies on the next Apply", async () => {
+    const { docker, calls, hook } = await setup();
+    const r = await reconcile(
+      ctxOf(docker, state),
+      [next],
+      async () => {},
+      async () => {
+        throw new Error("no space left");
+      },
+    );
+    expect(r.results[0]).toMatchObject({ status: "failed", detail: "no space left" });
+    expect(calls).toEqual([]);
+    await reconcile(ctxOf(docker, state), [next], async () => {}, hook);
+    expect(calls[0]).toBe("copy undefined");
+  });
+
+  it("does not copy when the image is the one it last ran on; does when that is not known", async () => {
+    const same = await setup();
+    await reconcile(ctxOf(same.docker, state), [vol], async () => {}, same.hook);
+    expect(same.calls).not.toContain("copy undefined");
+    const unknown = await setup();
+    await reconcile(ctxOf(unknown.docker), [vol], async () => {}, unknown.hook);
+    expect(unknown.calls[0]).toBe("copy undefined");
   });
 });
 

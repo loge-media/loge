@@ -259,6 +259,19 @@ describe("room for the update's copies", () => {
     await expect(updateSpaceCheck(fakeDf(sizes), d, [], () => 0.5 * GiB)).rejects.toThrow("(settings) to");
   });
 
+  it("counts the data of a changed service whose container is missing", async () => {
+    const d = dataDir();
+    const Volumes = [
+      { Name: "loge-radarr-config", Labels: { "loge.service": "radarr" }, UsageData: { Size: 5 * GiB } },
+      { Name: "loge-sonarr-config", Labels: { "loge.service": "sonarr" }, UsageData: { Size: 50 * GiB } },
+    ];
+    const docker = { call: async () => ({ Volumes, Containers: [] }) } as unknown as Docker;
+    await expect(updateSpaceCheck(docker, d, changes, () => 5 * GiB)).rejects.toThrow(
+      "5.0 GB (settings and the volumes",
+    );
+    await expect(updateSpaceCheck(docker, d, changes, () => 6.5 * GiB)).resolves.toBeUndefined();
+  });
+
   it("does not block the update when the sizes cannot be read", async () => {
     const d = dataDir();
     const log = vi.fn();

@@ -29,6 +29,7 @@ import {
   sealCopy,
   updDir,
   VolumeCopies,
+  withData,
 } from "./update-copy.ts";
 
 export * from "./releases.ts";
@@ -139,6 +140,9 @@ export function settlePlan(dataDir: string, res: { changed: number; failed: numb
 }
 export const stepsFailed = (plan: Plan, n: number) =>
   `Loge ${plan.to} runs, but ${n} step${n === 1 ? "" : "s"} failed. Apply again to finish; what is done stays done.`;
+
+/** The release the last update or rollback brought in; undefined when there was none. */
+export const installedRelease = (dataDir: string): string | undefined => history(dataDir).find(installed)?.to;
 
 export interface RollbackTarget {
   version: string;
@@ -566,7 +570,7 @@ const gb = (bytes: number) => `${(bytes / 2 ** 30).toFixed(bytes < 10 * 2 ** 30 
 const SPARE = 2 ** 30;
 
 interface DiskUsage {
-  Volumes?: { Name: string; UsageData?: { Size: number } | null }[] | null;
+  Volumes?: { Name: string; Labels?: Record<string, string> | null; UsageData?: { Size: number } | null }[] | null;
   Containers?:
     | (Pick<ContainerSummary, "Image" | "Labels"> & { Mounts?: { Type: string; Name?: string }[] | null })[]
     | null;
@@ -613,6 +617,14 @@ export async function updateSpaceCheck(
       }
       if (vols.length) services.add(svc);
     }
+    // and the data of a service whose container is missing
+    for (const v of df.Volumes ?? []) {
+      const svc = v.Labels?.["loge.service"];
+      if (!svc || counted.has(v.Name) || !copiedVolumes([v.Name]).length) continue;
+      if (!(only ? only.includes(v.Name) : keys.has(svc))) continue;
+      volumes += Math.max(0, v.UsageData?.Size ?? 0);
+      services.add(svc);
+    }
   } catch (e) {
     log(`update: cannot tell how much the volume copies need (${(e as Error).message}); not checking the free space`);
     return;
@@ -632,7 +644,8 @@ export async function updateSpaceCheck(
 
 /**
  * Before a container gets a new image after an update: stop it and copy its named volumes. All of a service's volumes or
- * none; when it fails, the service runs on with its old image and the step fails with the reason.
+ * none; when it fails, the service runs on with its old image and the step fails with the reason. A service can also have
+ * data and no container (`id` undefined): an Apply before the update removed it and could not create the next one.
  */
 export function snapshotter(
   docker: Docker,
@@ -640,22 +653,24 @@ export function snapshotter(
   dataDir: string,
   backup: string,
   log: (m: string) => void,
-): (svc: Service, containerId: string) => Promise<void> {
+): (svc: Service, containerId?: string) => Promise<void> {
   const copies = new VolumeCopies(docker, dataSource, dataDir, log);
   return async (svc, id) => {
     const all = copiedVolumes(volumesOf(svc));
     if (!all.length) return;
     // one that is there is from before the first new image; copying again could save what a new version changed
     const there = (await checkCopy(join(updDir(dataDir), backup), true)).volumes;
-    const vols = all.filter((v) => !there[v]);
+    const missing = all.filter((v) => !there[v]);
+    // without a container only what holds data: a service that is new in this release has nothing to go back to
+    const vols = id ? missing : await withData(docker, missing);
     if (!vols.length) return;
     await copies.ready();
     try {
-      await docker.stop(id);
+      if (id) await docker.stop(id);
       log(`copy ${vols.join(", ")} before ${svc.id} gets its new image`);
       await copies.save(backup, vols);
     } catch (e) {
-      await docker.start(id).catch((x: Error) => log(`${svc.id} could not be started again: ${x.message}`));
+      if (id) await docker.start(id).catch((x: Error) => log(`${svc.id} could not be started again: ${x.message}`));
       throw e;
     }
   };
@@ -679,8 +694,9 @@ export async function updateSnapshot(
   if (!backup) return undefined;
   const source = (await whoami(docker, dataDir))?.dataSource;
   if (source) return snapshotter(docker, source, dataDir, backup, log);
-  return async (svc) => {
-    if (copiedVolumes(volumesOf(svc)).length)
+  return async (svc, id) => {
+    const vols = copiedVolumes(volumesOf(svc));
+    if (id ? vols.length : (await withData(docker, vols)).length)
       throw new Error("its data cannot be copied from here; run Apply in Loge's container");
   };
 }

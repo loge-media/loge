@@ -16,6 +16,7 @@ import { type Config, loadConfig } from "../config.ts";
 import { Docker } from "../docker.ts";
 import { run } from "../engine.ts";
 import { cleanupHelpers } from "../helpers.ts";
+import { recordRelease } from "../installed.ts";
 import { startJobs } from "../jobs.ts";
 import { lockHolder } from "../lock.ts";
 import type { NativeHost } from "../native.ts";
@@ -213,6 +214,11 @@ export async function serve(dataDir: string): Promise<void> {
   // helpers an interrupted run left behind (a stuck port check would hold ports 80/443)
   await cleanupHelpers(docker, (m) => console.log(m));
   await recoverSwap(docker, dataDir);
+  try {
+    recordRelease(new Store(dataDir));
+  } catch (e) {
+    console.error(`release not recorded: ${(e as Error).message}`);
+  }
   // Join the loge network (alias loge-panel): the panel reaches services by name, Caddy reaches the panel.
   await attachSelf({ docker }).catch((e: Error) => console.error(`network: ${e.message}`));
   const { app, auth, runner, store } = await createApp(dataDir, docker);

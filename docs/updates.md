@@ -28,6 +28,9 @@ newer image; the services follow because their pinned image is part of the spec 
   `/data/update/<from>-<time>/volumes/` (the container is stopped first, so databases are consistent; media is never copied).
   If a copy fails, the service runs on with its old image and the step fails. Any later Apply, also `loge apply`, copies
   what is still missing while the rollback is offered, and never copies a volume twice.
+  A service whose container is missing (an earlier Apply removed it and could not create the next one) is copied too,
+  before anything touches its volumes, unless `state.json` says it already ran on the new image. Volumes that do not
+  exist or are empty are passed over, so a service that is new in a release starts without a copy.
 - **Failed steps** are tried again twice, 20 s apart (a service with a new image may answer late). If some still fail, the
   update counts as failed: the page says how many, the rollback stays offered, and "Apply again" (or any other Apply)
   finishes it. The update then turns to done.
@@ -47,6 +50,27 @@ newer image; the services follow because their pinned image is part of the spec 
   the older data. If even that fails, the services concerned stay stopped, every Apply is refused, and Loge tries again at
   its next start or with "Roll back". A rollback needs room for one more copy of these volumes.
   Changes made since the update (new requests, watched state) are lost, the panel says so. Only the last backup is kept.
+
+## `loge apply` and the installed release
+
+An image brings its own pins, so `loge apply` from another release would change the services without the copies above. It
+therefore looks, under the run lock and before it changes anything, which release is installed:
+
+1. A container that runs Loge's panel on the same `/data` decides (a running one before a stopped one). The same image,
+   or a panel that answers with the same version, is fine. Another version, no answer, or a stopped container of another
+   image: `apply` stops with exit code 1.
+2. Without such a container the release counts that `state.json` recorded (each start of the panel and the first
+   `loge apply` do), else the last finished update. Another one: `apply` stops.
+3. No Loge services and no data of theirs: a first install, which goes ahead and is recorded.
+4. Services or data, but nothing that tells the release (installed by a release without this check, and no panel): `apply`
+   runs, but no service that has a container or data gets another image. A run without failures records the release.
+
+To go on after a refusal, use the image of the installed release (the README's command takes it from the container), and
+the "Updates" tab to change the release.
+
+What this cannot stop: images and binaries from before this check, which know nothing of it; and replacing Loge's own
+container by hand or with Compose. The new container is then the installed release, and its Apply changes the services
+without a new copy. Make one yourself first.
 
 ## When the helper dies
 
