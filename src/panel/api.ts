@@ -18,7 +18,7 @@ import type { Docker } from "../docker.ts";
 import { makeCtx, run } from "../engine.ts";
 import { LockedError, lockHolder } from "../lock.ts";
 import { streamProbe } from "../probe.ts";
-import { swapping, updateSnapshot } from "../update.ts";
+import { swapping } from "../update.ts";
 import { Desired, SECTIONS } from "./desired.ts";
 import { desktopRoutes, SERVER_ONLY } from "./desktopRoutes.ts";
 import { operationRoutes } from "./operationRoutes.ts";
@@ -151,12 +151,7 @@ export function buildApi(d: Deps) {
         kind,
         async (log) => {
           const owner = `panel ${kind}`;
-          const res = native
-            ? await native.run(c, log, owner)
-            : await run(dataDir, c, log, false, {
-                owner,
-                beforeImageChange: await updateSnapshot(d.docker, dataDir, log),
-              });
+          const res = native ? await native.run(c, log, owner) : await run(dataDir, c, log, false, { owner });
           if (kind !== "test") return res;
           // Final test: this run must have changed nothing, and with streaming a probe title must play.
           const checks: Check[] = [

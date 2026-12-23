@@ -24,6 +24,7 @@ import {
   updateSpaceCheck,
   writePlan,
 } from "../src/update.ts";
+import { backupData } from "../src/update-copy.ts";
 
 describe("image names", () => {
   it("splits registry, name and tag like docker does", () => {
@@ -149,6 +150,8 @@ describe("update plan", () => {
     expect(rollbackTarget(dir)).toBeUndefined(); // no backup folder
     mkdirSync(join(dir, "update", "0.0.1-x", "data"), { recursive: true });
     writeFileSync(join(dir, "update", "0.0.1-x", "data", "loge.yaml"), "x");
+    expect(rollbackTarget(dir)).toBeUndefined(); // nothing shows that it is complete
+    writeFileSync(join(dir, "update", "0.0.1-x", "manifest.json"), "{}");
     expect(rollbackTarget(dir)).toMatchObject({ version: "0.0.1", image: "r/loge:0.0.1" });
     expect(history(dir)).toHaveLength(1);
     expect(history(dir)[0]).not.toHaveProperty("log");
@@ -278,7 +281,7 @@ describe("room for the update's copies", () => {
       stop: vi.fn(async () => {}),
       runOnce: vi.fn(async (_img: string, cmd: string[], b: string[]) => {
         binds.push(b);
-        writeFileSync(join(d, (cmd[2] ?? "").replace("/b/", "")), "tar");
+        writeFileSync(join(d, /\/b\/(\S+)/.exec(cmd[2] ?? "")?.[1] ?? ""), "tar");
         return { code: 0, output: "" };
       }),
       call: vi.fn(async () => ({})),
@@ -289,6 +292,7 @@ describe("room for the update's copies", () => {
       plugin: "core",
       spec: { image: "j:1", mounts: ["loge-jellyfin-config:/config", "loge-jellyfin-cache:/cache", "/m:/media"] },
     };
+    await backupData(d, join(d, "update", "b1"));
     await snapshotter(docker, "loge-data", d, "b1", () => {})(svc, "cid");
     expect(binds.map((b) => b[0])).toEqual(["loge-jellyfin-config:/v:ro"]);
   });

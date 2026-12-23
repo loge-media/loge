@@ -20,7 +20,7 @@ import { recordCliRun } from "./panel/runner.ts";
 import { jobs } from "./plugins/index.ts";
 import { report } from "./report.ts";
 import { Store } from "./secrets.ts";
-import { swap, updateSnapshot } from "./update.ts";
+import { swap } from "./update.ts";
 
 // set by main() once the command line parsed; help, version and a usage error return before
 let values: CliValues;
@@ -37,10 +37,7 @@ async function apply(): Promise<number> {
   const log = (m: string) => console.log(`[${((Date.now() - t0) / 1000).toFixed(0).padStart(4)}s] ${m}`);
   let r: Awaited<ReturnType<typeof run>>;
   try {
-    r = await run(dataDir, loadConfig(configPath), log, values["skip-wire"], {
-      owner: "cli apply",
-      beforeImageChange: await updateSnapshot(new Docker(), dataDir, log),
-    });
+    r = await run(dataDir, loadConfig(configPath), log, values["skip-wire"], { owner: "cli apply" });
   } catch (e) {
     if (!(e instanceof LockedError)) throw e;
     console.error(e.message);

@@ -13,6 +13,7 @@ import { preseed, services } from "./plugins/index.ts";
 import { releaseServe } from "./plugins/tailnet.ts";
 import { attachSelf, prepareStorage, reconcile, waitHealthy } from "./reconcile.ts";
 import { Store } from "./secrets.ts";
+import { applyProblem, settlePlan, updateSnapshot } from "./update.ts";
 import { wire } from "./wire/index.ts";
 
 export interface RunResult {
@@ -65,12 +66,18 @@ export async function run(
   config: Config,
   log: (m: string) => void,
   skipWire = false,
-  opts: { beforeImageChange?: (svc: Service, id: string) => Promise<void>; owner?: string } = {},
+  opts: { owner?: string } = {},
 ): Promise<RunResult> {
   // other processes (CLI apply, a job, another panel) must not change the same containers meanwhile
   const lock = acquireRunLock(dataDir, opts.owner ?? "apply", log);
   try {
-    return await runLocked(dataDir, config, log, skipWire, opts);
+    // both under the lock: before it, an update may just be handing over
+    const problem = applyProblem(dataDir);
+    if (problem) throw new Error(problem);
+    const beforeImageChange = await updateSnapshot(new Docker(), dataDir, log);
+    const res = await runLocked(dataDir, config, log, skipWire, { beforeImageChange });
+    if (!skipWire) settlePlan(dataDir, res);
+    return res;
   } finally {
     lock.release();
   }

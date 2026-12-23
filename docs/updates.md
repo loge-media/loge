@@ -26,19 +26,56 @@ newer image; the services follow because their pinned image is part of the spec 
 - **After the swap** the new controller sees the plan and runs Apply by itself (visible on the Updates and Apply pages).
   Before a container is recreated because its *image* changed, its named volumes are copied into
   `/data/update/<from>-<time>/volumes/` (the container is stopped first, so databases are consistent; media is never copied).
-  A copy counts once it is complete. If one fails, the service runs on with its old image and the step fails. Any later
-  Apply, also `loge apply`, copies what is still missing while the rollback is offered, and never copies a volume twice.
-- **The helper dies** (killed, out of memory, power cut): before it stopped the controller, that one closes the update as
-  failed. With the new controller already running, that one finishes the update itself. A rollback cut short gives the
-  running release its settings back at its next start. One gap is left: the helper dies after renaming the old controller
-  and before creating the new one. Then nothing runs; `docker rename loge-previous loge && docker start loge` brings the
-  old one back. If it dies while the controller is only stopped, `docker start loge` is enough.
-- **Roll back** (button, while the last update's backup exists): the same helper swap to the previous image, which first
-  restores `/data` and the copied volumes; the old controller then runs Apply and puts the services back on its pins.
-  Every volume copy is read through before the first volume is emptied, and the settings being replaced are kept in
-  `/data/update/now` until the older release answers; if the rollback fails they come back. A volume that could not be
-  unpacked keeps its service stopped, and the rollback stays offered.
+  If a copy fails, the service runs on with its old image and the step fails. Any later Apply, also `loge apply`, copies
+  what is still missing while the rollback is offered, and never copies a volume twice.
+- **Failed steps** are tried again twice, 20 s apart (a service with a new image may answer late). If some still fail, the
+  update counts as failed: the page says how many, the rollback stays offered, and "Apply again" (or any other Apply)
+  finishes it. The update then turns to done.
+- **What a copy holds** is listed in its `manifest.json`: every file of the settings and every volume, with size and
+  SHA-256. A volume is listed once all volumes of its service are complete, before the service gets its new image. A
+  missing, emptied or changed file is found before anything is stopped or deleted. The new release writes the manifest for
+  a copy an older release's helper made, as its first step. A backup without a manifest is not offered as a rollback. If a
+  copy is damaged, a service that would need it keeps its image; deleting that folder below `/data/update/` gives up the
+  way back and lets the next Apply go on.
+- **Roll back** (button, while the last update's backup exists, however many attempts failed since). The helper
+  1. reads the whole backup and compares it with its manifest, before it stops anything;
+  2. stops Loge and the services concerned, and copies the present settings and volumes to `/data/update/now`;
+  3. restores the settings and volumes of the backup and starts the previous image, which then runs Apply and puts the
+     services back on its pins.
+
+  If a step fails, settings and volumes go back to what `now` holds before any service starts: a newer image never starts on
+  the older data. If even that fails, the services concerned stay stopped, every Apply is refused, and Loge tries again at
+  its next start or with "Roll back". A rollback needs room for one more copy of these volumes.
   Changes made since the update (new requests, watched state) are lost, the panel says so. Only the last backup is kept.
+
+## When the helper dies
+
+Killed, out of memory, or a power cut. Look first, delete nothing:
+
+```
+docker ps -a --filter name=loge --format '{{.Names}}  {{.Status}}  {{.Image}}'
+```
+
+- **`loge-updater` is `Up`:** it is still at work, wait. Copying large volumes takes a while.
+- **`loge` runs:** nothing to do. The release that runs finishes the update, or closes it as failed.
+- **`loge` is stopped (`Exited`), there is no `loge-previous`:** `docker start loge`.
+- **There is `loge-previous` but no `loge`:** `docker rename loge-previous loge && docker start loge`.
+- **`loge` says `Created` and there is `loge-previous`:** the new container was made but never started. Move it aside, do not
+  remove it:
+
+  ```
+  docker rename loge loge-unstarted && docker rename loge-previous loge && docker start loge
+  ```
+
+  `loge-unstarted` holds no data of its own. Once Loge works again, and `docker ps -a` still shows it as `Created`, it can
+  go with `docker rm loge-unstarted` (without `-f` and `-v`).
+
+Loge then puts its settings back at its start, and after a cut short rollback also the services' data, before it starts
+them. With large volumes the panel takes a while to appear; `docker logs loge` shows what it does. After that everything is
+as before the attempt: to go on, press "Update" or **"Roll back" once more**.
+
+## Files
+
 - `plan.json` and `history.json` (the last ten updates) are written through a temp file and a rename. One that does not
   parse anyway is moved aside as `<name>.broken-<time>` with a log line, so the Updates tab and the next start keep
   working (the history then starts empty, and "Roll back" stays hidden until the next update).

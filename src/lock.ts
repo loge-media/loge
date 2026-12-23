@@ -60,6 +60,12 @@ const unknownHolder = (mtime: number): LockInfo => {
   return { owner: "another run", host: "?", pid: 0, since: t, beat: t, token: "" };
 };
 
+export interface RunLock {
+  release(): void;
+  /** Throws when another process took the lock over (this one was suspended for longer than STALE_MS). */
+  check(): void;
+}
+
 /** Remove a stale lock, but only the one we saw (another process may have taken it over meanwhile). */
 function removeStale(path: string, seen: string, now: number): void {
   const guard = `${path}.takeover`;
@@ -87,7 +93,7 @@ export function acquireRunLock(
   owner: string,
   log: (m: string) => void = () => {},
   now: () => number = Date.now,
-): { release(): void } {
+): RunLock {
   const path = lockPath(dataDir);
   const token = randomUUID();
   const since = new Date(now()).toISOString();
@@ -138,7 +144,10 @@ export function acquireRunLock(
     } catch {}
   };
   held.add(release);
-  return { release };
+  const check = () => {
+    if (!ours()) throw new Error("another run took over the run lock");
+  };
+  return { release, check };
 }
 
 /**

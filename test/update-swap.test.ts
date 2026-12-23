@@ -1,5 +1,16 @@
 // The swap to another release and what happens when a part of it fails: the copies, the run lock, a helper that dies.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -9,15 +20,15 @@ import { versions } from "../src/catalog.ts";
 import type { Docker } from "../src/docker.ts";
 import { acquireRunLock, LockedError, lockHolder } from "../src/lock.ts";
 import {
-  backupData,
+  applyProblem,
   finishPlan,
   history,
   type Plan,
   pendingPlan,
   readPlan,
-  recoverRollback,
-  restoreData,
+  recoverSwap,
   rollbackTarget,
+  settlePlan,
   snapshotter,
   startSwap,
   swap,
@@ -25,6 +36,7 @@ import {
   updateSnapshot,
   writePlan,
 } from "../src/update.ts";
+import { backupData, checkCopy, restoreData } from "../src/update-copy.ts";
 
 vi.mock("../src/releases.ts", async (original) => ({
   ...(await original<typeof import("../src/releases.ts")>()),
@@ -76,12 +88,18 @@ const until = async (ok: () => boolean) => {
 };
 const running = { State: { Running: true, Status: "running" } };
 
-/** Docker with the controller "loge" and one service using a volume; every action is recorded. */
-function world(opts: { run?: (cmd: string) => { code: number; output: string }; port?: number } = {}) {
+const RADARR = "loge-radarr-config";
+const JELLYFIN = "loge-jellyfin-config";
+/** Docker with the controller "loge" and services on volumes whose content is a text; every action is recorded. */
+function world(opts: { tar?: (cmd: string, vol: string) => string | undefined; vols?: Record<string, string> } = {}) {
   const calls: string[] = [];
+  const vols = new Map(Object.entries(opts.vols ?? {}));
   const names = new Map([["loge", "old"]]);
-  const controller = () => ({
-    Id: "old",
+  const up = new Set(["old", "radarr", "jellyfin"]);
+  const leftovers = new Set<string>();
+  const userOf = (v: string) => (v === RADARR ? "radarr" : v === JELLYFIN ? "jellyfin" : undefined);
+  const controller = (id = "old") => ({
+    Id: id,
     Image: "sha256:me",
     RestartCount: 0,
     Config: { Env: [] },
@@ -91,8 +109,16 @@ function world(opts: { run?: (cmd: string) => { code: number; output: string }; 
   });
   const docker = {
     call: async (method: string, path: string) => {
+      if (path === "/system/df") return { Volumes: [], Containers: [] };
       if (path.startsWith("/images/")) return { Config: {} };
-      if (path.startsWith("/containers/json")) return [{ Id: "radarr", State: "running" }];
+      if (path.startsWith("/containers/json")) {
+        const v = /"volume":\["([^"]+)"/.exec(decodeURIComponent(path))?.[1] ?? "";
+        const u = userOf(v);
+        return [
+          ...(u ? [{ Id: u, State: up.has(u) ? "running" : "exited", Labels: {} }] : []),
+          ...[...leftovers].map((Id) => ({ Id, State: "running", Labels: { "loge.helper": "true" } })),
+        ];
+      }
       if (path.startsWith("/containers/create")) {
         const name = path.split("name=")[1] ?? "";
         calls.push(`create ${name}`);
@@ -103,98 +129,226 @@ function world(opts: { run?: (cmd: string) => { code: number; output: string }; 
       throw new Error(`${method} ${path}`);
     },
     inspect: async (n: string) => (names.has(n) ? controller() : undefined) as unknown,
-    stop: async (id: string) => void calls.push(`stop ${id}`),
-    start: async (id: string) => void calls.push(`start ${id}`),
-    remove: async (id: string) => void calls.push(`remove ${id}`),
+    stop: async (id: string) => {
+      up.delete(id);
+      calls.push(`stop ${id}`);
+    },
+    start: async (id: string) => {
+      up.add(id);
+      calls.push(`start ${id}`);
+    },
+    remove: async (id: string) => {
+      leftovers.delete(id);
+      calls.push(`remove ${id}`);
+    },
     rename: async (id: string, n: string) => void calls.push(`rename ${id} ${n}`),
     tag: async () => {},
     logs: async () => "boom",
     hasImage: async () => true,
-    runOnce: async (_i: string, cmd: string[]) => {
-      calls.push(`run ${cmd.join(" ")}`);
-      return opts.run?.(cmd.join(" ")) ?? { code: 0, output: "" };
+    /** `tar` on the texts; a command that `opts.tar` fails leaves a half volume behind, like the real one */
+    runOnce: async (_i: string, cmd: string[], binds: string[]) => {
+      const line = cmd[2] ?? "";
+      const vol = binds.find((b) => b.includes(":/v"))?.split(":")[0] ?? "";
+      const file = join(dir, /\/b\/(\S+)/.exec(line)?.[1] ?? "");
+      const fails = opts.tar?.(line, vol);
+      const save = line.startsWith("tar -cf");
+      calls.push(`${save ? "save" : "restore"} ${vol}`);
+      if (save) writeFileSync(file, fails ? "half" : (vols.get(vol) ?? ""));
+      else vols.set(vol, fails ? "half" : readFileSync(file, "utf8"));
+      return { code: fails ? 1 : 0, output: fails ?? "" };
     },
   };
-  return { docker: docker as unknown as Docker, raw: docker, calls };
+  return { docker: docker as unknown as Docker, raw: docker, calls, vols, up, leftovers };
 }
 const FAST = { startMs: 0, lockMs: 50 };
+const at = (copy: string) => join(dir, "update", copy);
+const svc = (...vols: string[]) => ({
+  id: "radarr",
+  plugin: "core",
+  spec: { image: "r:2", mounts: vols.map((v, i) => `${v}:/m${i}`) },
+});
+const OLD = { [RADARR]: "radarr 1", [JELLYFIN]: "jellyfin 1" };
+const NEW = { [RADARR]: "radarr 2", [JELLYFIN]: "jellyfin 2" };
+
+/** After an update to this release: its backup with both volumes, newer settings and newer data in place. */
+async function updated(opts: Parameters<typeof world>[0] = {}) {
+  put("loge.yaml", "old settings");
+  await backupData(dir, at(BACKUP));
+  const before = world({ vols: OLD });
+  await snapshotter(before.docker, "loge-data", dir, BACKUP, () => {})(svc(RADARR, JELLYFIN), "radarr");
+  put("loge.yaml", "new settings");
+  finishPlan(dir, planOf({ from: "0.0.1", to: ME, swapped: true }), "done");
+  return world({ vols: NEW, ...opts });
+}
+const rollback = (over: Partial<Plan> = {}) =>
+  writePlan(dir, planOf({ kind: "rollback", from: ME, to: "0.0.1", ...over }));
+const asBefore = (w: ReturnType<typeof world>) => {
+  expect(get("loge.yaml")).toBe("new settings");
+  expect(Object.fromEntries(w.vols)).toEqual(NEW);
+};
+
+describe("a copy and its manifest", () => {
+  it("keeps content, modes and links, and leaves locks and half-written files alone", async () => {
+    put("loge.yaml", "old");
+    put("secrets/a", "1");
+    chmodSync(join(dir, "secrets"), 0o700);
+    chmodSync(join(dir, "secrets/a"), 0o600);
+    symlinkSync("a", join(dir, "secrets/link"));
+    for (const f of ["run.lock", "state.json.lock", "state.json.12.ab.tmp"]) put(f, "mine");
+    put("backup/export.gz", "keep");
+    await backupData(dir, at(BACKUP));
+    expect(readdirSync(join(at(BACKUP), "data")).sort()).toEqual(["loge.yaml", "secrets"]);
+    put("loge.yaml", "new");
+    put("later", "x");
+    await restoreData(dir, at(BACKUP));
+    expect(get("loge.yaml")).toBe("old");
+    expect(get("secrets/link")).toBe("1");
+    expect(statSync(join(dir, "secrets")).mode & 0o777).toBe(0o700);
+    expect(statSync(join(dir, "secrets/a")).mode & 0o777).toBe(0o600);
+    expect(has("later")).toBe(false);
+    expect(get("run.lock")).toBe("mine");
+    expect(get("backup/export.gz")).toBe("keep");
+    expect(readdirSync(join(dir, "update"))).toEqual([BACKUP]);
+  });
+
+  it("an emptied or damaged copy of the settings replaces nothing", async () => {
+    put("loge.yaml", "old");
+    await backupData(dir, at(BACKUP));
+    put("loge.yaml", "new");
+    put(`update/${BACKUP}/data/loge.yaml`, "odd");
+    await expect(restoreData(dir, at(BACKUP))).rejects.toThrow("damaged: loge.yaml is not what was saved");
+    rmSync(join(at(BACKUP), "data", "loge.yaml"));
+    await expect(restoreData(dir, at(BACKUP))).rejects.toThrow("loge.yaml is missing");
+    expect(get("loge.yaml")).toBe("new");
+  });
+
+  it("the heartbeat goes on while a large file is copied", async () => {
+    put("panel.db", "x".repeat(64 * 2 ** 20));
+    let beats = 0;
+    const t = setInterval(() => beats++, 2);
+    await backupData(dir, at(BACKUP));
+    clearInterval(t);
+    expect(beats).toBeGreaterThan(5);
+  });
+});
 
 describe("copies of a service's volumes (#39)", () => {
-  const svc = (...vols: string[]) => ({
-    id: "radarr",
-    plugin: "core",
-    spec: { image: "r:2", mounts: vols.map((v, i) => `${v}:/m${i}`) },
-  });
-  const vols = join("update", BACKUP, "volumes");
-  /** `tar` that writes something, then ends with this code */
-  const tar =
-    (code: (n: number) => number, n = 0) =>
-    (cmd: string) => {
-      const f = /\/b\/(\S+)/.exec(cmd)?.[1] ?? "";
-      writeFileSync(join(dir, f), "half");
-      return { code: code(n++), output: "no space left" };
-    };
+  const files = () => readdirSync(join(at(BACKUP), "volumes")).sort();
+  const start = async (opts: Parameters<typeof world>[0] = {}) => {
+    put("loge.yaml", "x");
+    await backupData(dir, at(BACKUP));
+    const w = world({ vols: OLD, ...opts });
+    return { w, snap: snapshotter(w.docker, "loge-data", dir, BACKUP, () => {}) };
+  };
 
-  it("a failed copy starts the service again and leaves nothing that looks like a copy", async () => {
-    const w = world({ run: tar((n) => (n === 0 ? 0 : 1)) });
-    const snap = snapshotter(w.docker, "loge-data", dir, BACKUP, () => {});
-    await expect(snap(svc("loge-a", "loge-b"), "cid")).rejects.toThrow("copy loge-b: no space left");
-    expect(w.calls[0]).toBe("stop cid");
-    expect(w.calls.at(-1)).toBe("start cid");
-    expect(readdirSync(join(dir, vols))).toEqual([]);
+  it("a failed copy starts the service again and leaves nothing that counts as a copy", async () => {
+    const { w, snap } = await start({ tar: (_c, v) => (v === JELLYFIN ? "no space left" : undefined) });
+    await expect(snap(svc(RADARR, JELLYFIN), "radarr")).rejects.toThrow(`copy ${JELLYFIN}: no space left`);
+    expect(w.calls[0]).toBe("stop radarr");
+    expect(w.calls.at(-1)).toBe("start radarr");
+    expect(files()).toEqual([]);
+    expect((await checkCopy(at(BACKUP))).volumes).toEqual({});
   });
 
   it("does not stop the service when the helper image cannot be pulled", async () => {
-    const w = world();
+    const { w, snap } = await start();
     Object.assign(w.raw, {
       hasImage: async () => false,
       pull: async () => {
         throw new Error("registry down");
       },
     });
-    await expect(snapshotter(w.docker, "loge-data", dir, BACKUP, () => {})(svc("loge-a"), "cid")).rejects.toThrow();
+    await expect(snap(svc(RADARR), "radarr")).rejects.toThrow();
     expect(w.calls).toEqual([]);
   });
 
   it("copies once: a second run keeps the data from before the update", async () => {
-    const w = world({ run: tar(() => 0) });
-    const snap = snapshotter(w.docker, "loge-data", dir, BACKUP, () => {});
-    await snap(svc("loge-a"), "cid");
-    expect(readdirSync(join(dir, vols))).toEqual(["loge-a.tar"]);
+    const { w, snap } = await start();
+    await snap(svc(RADARR), "radarr");
+    w.vols.set(RADARR, "newer");
     const n = w.calls.length;
-    await snap(svc("loge-a"), "cid");
+    await snap(svc(RADARR), "radarr");
     expect(w.calls).toHaveLength(n);
+    expect(get(`update/${BACKUP}/volumes/${RADARR}.tar`)).toBe("radarr 1");
+  });
+
+  it("a finished file that is not in the manifest is copied again: the service never got its new image", async () => {
+    const { snap } = await start();
+    put(`update/${BACKUP}/volumes/${RADARR}.tar`, "cut short before it counted");
+    await snap(svc(RADARR), "radarr");
+    expect(get(`update/${BACKUP}/volumes/${RADARR}.tar`)).toBe("radarr 1");
+  });
+
+  it("a copy that went missing is not made again from newer data, and the image stays", async () => {
+    const { w, snap } = await start();
+    await snap(svc(RADARR), "radarr");
+    rmSync(join(at(BACKUP), "volumes", `${RADARR}.tar`));
+    w.calls.length = 0;
+    await expect(snap(svc(RADARR), "radarr")).rejects.toThrow(`the data of ${RADARR} is missing`);
+    expect(w.calls).toEqual([]);
   });
 
   it("every Apply copies while there is a way back, and none without one", async () => {
     const w = world();
     const snap = () => updateSnapshot(w.docker, dir, () => {});
     expect(await snap()).toBeUndefined(); // never updated
-    put(`update/${BACKUP}/data/loge.yaml`, "x");
+    put(`update/${BACKUP}/data/loge.yaml`, "x"); // by the helper of an older release
     const plan = planOf({ from: "0.0.1", to: ME, status: "applying" });
     writePlan(dir, plan);
     expect(await snap()).toBeTypeOf("function"); // `loge apply` before the panel's own run
     finishPlan(dir, plan, "done");
     expect(await snap()).toBeTypeOf("function");
-    expect(
-      await updateSnapshot(
-        w.docker,
-        dir,
-        () => {},
-        async () => undefined,
-      ),
-    ).toBeUndefined();
-    rmSync(join(dir, "update", BACKUP), { recursive: true });
+    // where /data is not known, an image change is refused instead of going without a copy
+    const blind = await updateSnapshot(
+      w.docker,
+      dir,
+      () => {},
+      async () => undefined,
+    );
+    await expect(blind?.(svc(RADARR), "radarr")).rejects.toThrow("cannot be copied from here");
+    rmSync(at(BACKUP), { recursive: true });
     expect(await snap()).toBeUndefined(); // backup gone
-    put(`update/${BACKUP}/data/loge.yaml`, "x");
     finishPlan(dir, planOf({ kind: "rollback", from: NEWER, to: ME }), "done");
     expect(await snap()).toBeUndefined(); // rolled back
   });
 
-  it("an update whose Apply failed after the swap can still be rolled back", () => {
-    put(`update/${BACKUP}/data/loge.yaml`, "x");
-    finishPlan(dir, planOf({ from: "0.0.1", to: ME, swapped: true }), "failed", "loge.yaml: bad");
+  it("does not take an older helper's copy that lacks what /data has", async () => {
+    put("loge.yaml", "x");
+    put(`update/${BACKUP}/data/other`, "x");
+    writePlan(dir, planOf({ from: "0.0.1", to: ME, status: "applying" }));
+    await expect(updateSnapshot(world().docker, dir, () => {})).rejects.toThrow("has no loge.yaml");
+  });
+});
+
+describe("the way back stays (history)", () => {
+  it("an update whose Apply failed after the swap can still be rolled back, and is done after a good Apply", async () => {
+    put("loge.yaml", "x");
+    await backupData(dir, at(BACKUP));
+    finishPlan(dir, planOf({ from: "0.0.1", to: ME, swapped: true }), "failed", "3 steps failed");
     expect(rollbackTarget(dir)).toMatchObject({ version: "0.0.1", backup: BACKUP });
+    settlePlan(dir, { changed: 1, failed: 2 });
+    expect(readPlan(dir)).toMatchObject({ status: "failed", result: { failed: 2 } });
+    settlePlan(dir, { changed: 1, failed: 0 });
+    expect(readPlan(dir)).toMatchObject({ status: "done", result: { failed: 0 } });
+    expect(readPlan(dir)?.detail).toBeUndefined();
+    expect(history(dir)).toHaveLength(1);
+    expect(history(dir)[0]?.status).toBe("done");
+    expect(rollbackTarget(dir)).toMatchObject({ version: "0.0.1", backup: BACKUP });
+  });
+
+  it("a good Apply does not touch an attempt that never swapped", () => {
+    finishPlan(dir, planOf({ from: "0.0.1", to: ME }), "failed", "no");
+    settlePlan(dir, { changed: 0, failed: 0 });
+    expect(readPlan(dir)?.status).toBe("failed");
+  });
+
+  it("a dozen failed attempts do not push out the last good update and its copies", async () => {
+    const w = await updated();
+    for (let i = 0; i < 12; i++) finishPlan(dir, planOf({ at: `t${i}`, backup: `gone${i}` }), "failed");
+    expect(history(dir)).toHaveLength(10);
+    expect(history(dir)[0]?.at).toBe("t11");
+    expect(rollbackTarget(dir)?.backup).toBe(BACKUP);
+    expect(await updateSnapshot(w.docker, dir, () => {})).toBeTypeOf("function");
   });
 });
 
@@ -255,25 +409,23 @@ describe("one thing at a time during a swap (#48)", () => {
     expect(lockHolder(dir)).toBeUndefined();
   });
 
-  it("the copy leaves locks and half-written files out, and a restore leaves them alone", () => {
-    put("loge.yaml", "old");
-    put("secrets/a", "1");
-    put("run.lock", "mine");
-    put("state.json.lock", "x");
-    put("state.json.12.ab.tmp", "x");
-    put("backup/export.gz", "keep");
-    const to = join(dir, "update", BACKUP);
-    backupData(dir, to);
-    expect(readdirSync(join(to, "data")).sort()).toEqual(["loge.yaml", "secrets"]);
-    put("loge.yaml", "new");
-    put("later", "x");
-    restoreData(dir, to);
-    expect(get("loge.yaml")).toBe("old");
-    expect(get("secrets/a")).toBe("1");
-    expect(has("later")).toBe(false);
-    expect(get("run.lock")).toBe("mine");
-    expect(get("backup/export.gz")).toBe("keep");
-    expect(readdirSync(join(dir, "update"))).toEqual([BACKUP]);
+  it("Apply is refused in every process while the plan says so", () => {
+    expect(applyProblem(dir)).toBeUndefined();
+    writePlan(dir, planOf());
+    expect(applyProblem(dir)).toContain("in progress");
+    writePlan(dir, planOf({ status: "applying" }));
+    expect(applyProblem(dir)).toContain("is taking over");
+    writePlan(dir, planOf({ from: "0.0.1", to: ME, status: "applying" }));
+    expect(applyProblem(dir)).toBeUndefined();
+  });
+
+  it("a rollback is refused at once when its backup is incomplete", async () => {
+    const w = await updated();
+    rmSync(join(at(BACKUP), "volumes", `${RADARR}.tar`));
+    const go = startSwap(w.docker, dir, "rollback", { version: "0.0.1", image: "x", backup: BACKUP }, () => {}, 5);
+    await expect(go).rejects.toThrow(`the data of ${RADARR} is missing`);
+    expect(w.calls).toEqual([]);
+    expect(lockHolder(dir)).toBeUndefined();
   });
 });
 
@@ -302,12 +454,20 @@ describe("the helper's swap", () => {
     // left by the controller the helper stops
     acquireRunLock(dir, "panel update");
     writePlan(dir, planOf({ container: "localhost" }));
+    // an Apply that gets the lock the moment it is free must already find the plan it copies for
+    const seen: (string | undefined)[] = [];
+    const spy = setInterval(() => {
+      if (!lockHolder(dir)) seen.push(readPlan(dir)?.status);
+    }, 0);
     const holders: (string | undefined)[] = [];
     await answer(w, NEWER, () => holders.push(lockHolder(dir)?.owner));
     expect(await swap(w.docker, dir, 5000, FAST)).toBe(0);
+    clearInterval(spy);
+    expect(seen.filter((x) => x === "swapping")).toEqual([]);
     expect(holders).toEqual(["update helper"]);
     expect(lockHolder(dir)).toBeUndefined();
     expect(readPlan(dir)).toMatchObject({ status: "applying", swapped: true });
+    await checkCopy(at(BACKUP));
     expect(get(`update/${BACKUP}/data/loge.yaml`)).toBe("mine");
     expect(w.calls.at(-1)).toBe("remove old");
   });
@@ -341,34 +501,119 @@ describe("the helper's swap", () => {
     lock.release();
   });
 
-  const rollback = () => {
-    put("loge.yaml", "new release");
-    put(`update/${BACKUP}/data/loge.yaml`, "old release");
-    put(`update/${BACKUP}/volumes/loge-radarr-config.tar`, "tar");
-    writePlan(dir, planOf({ kind: "rollback", from: ME, to: "0.0.1" }));
-  };
-
-  it("rollback: an unreadable copy is found before anything is emptied", async () => {
-    const w = world({
-      run: (c) => ({ code: /cat .*loge-radarr-config\.tar \| tar -tf -/.test(c) ? 1 : 0, output: "short read" }),
-    });
-    rollback();
-    expect(await swap(w.docker, dir, 100, FAST)).toBe(1);
-    expect(w.calls.some((c) => c.includes("rm -rf"))).toBe(false);
-    expect(w.calls).not.toContain("stop radarr");
-    expect(get("loge.yaml")).toBe("new release");
-    expect(has(`update/${BACKUP}/volumes/loge-radarr-config.tar`)).toBe(true);
-    expect(has("update/now")).toBe(false);
+  it("rollback: settings and volumes are the old ones, and the copy of now is gone", async () => {
+    const w = await updated();
+    rollback({ container: "localhost" });
+    await answer(w, "0.0.1", () => {});
+    expect(await swap(w.docker, dir, 5000, FAST)).toBe(0);
+    expect(get("loge.yaml")).toBe("old settings");
+    expect(Object.fromEntries(w.vols)).toEqual(OLD);
+    expect(readdirSync(join(dir, "update")).sort()).toEqual([BACKUP, "history.json", "plan.json"]);
   });
 
-  it("rollback: a volume that could not be restored keeps its service stopped and says so", async () => {
-    const w = world({ run: (c) => ({ code: c.includes("rm -rf") ? 1 : 0, output: "disk full" }) });
+  for (const [what, harm] of [
+    ["is missing", () => rmSync(join(at(BACKUP), "volumes", `${RADARR}.tar`))],
+    ["is a valid but empty archive", () => writeFileSync(join(at(BACKUP), "volumes", `${RADARR}.tar`), "")],
+    ["has other bytes of the same length", () => put(`update/${BACKUP}/volumes/${RADARR}.tar`, "radarr X")],
+    ["has no settings", () => rmSync(join(at(BACKUP), "data", "loge.yaml"))],
+    ["has no manifest", () => rmSync(join(at(BACKUP), "manifest.json"))],
+    ["has a damaged manifest", () => put(`update/${BACKUP}/manifest.json`, "{")],
+  ] as const)
+    it(`rollback: a backup that ${what} is refused before anything stops`, async () => {
+      const w = await updated();
+      harm();
+      rollback();
+      expect(await swap(w.docker, dir, 100, FAST)).toBe(1);
+      expect(w.calls).toEqual([]);
+      asBefore(w);
+      expect(history(dir)[0]).toMatchObject({
+        status: "failed",
+        detail: expect.stringContaining("nothing was changed"),
+      });
+    });
+
+  it("rollback: nothing is emptied when the present data cannot be copied first", async () => {
+    const w = await updated({ tar: (c) => (c.startsWith("tar -cf") ? "disk full" : undefined) });
     rollback();
     expect(await swap(w.docker, dir, 100, FAST)).toBe(1);
-    expect(get("loge.yaml")).toBe("new release");
-    expect(w.calls).toContain("stop radarr");
-    expect(w.calls).not.toContain("start radarr");
-    expect(history(dir)[0]?.detail).toContain("loge-radarr-config is incomplete");
+    asBefore(w);
+    expect(w.calls.some((c) => c.startsWith("restore"))).toBe(false);
+    expect([...w.up].sort()).toEqual(["jellyfin", "old", "radarr"]);
+    expect(has("update/now.part")).toBe(false);
+  });
+
+  it("rollback: when it fails half-way, newer images start on their own newer data again, not on the older", async () => {
+    let n = 0;
+    const w = await updated({ tar: (c) => (c.startsWith("rm") && ++n === 2 ? "disk full" : undefined) });
+    const seen: string[] = [];
+    const start = w.raw.start;
+    w.raw.start = async (id: string) => {
+      if (id === "radarr" || id === "jellyfin") seen.push(w.vols.get(`loge-${id}-config`) ?? "");
+      return start(id);
+    };
+    rollback();
+    expect(await swap(w.docker, dir, 100, FAST)).toBe(1);
+    asBefore(w);
+    expect(seen.sort()).toEqual(["jellyfin 2", "radarr 2"]);
+    expect(w.calls.at(-1)).toBe("start old");
+    expect(has("update/now")).toBe(false);
+    expect(rollbackTarget(dir)?.backup).toBe(BACKUP);
+  });
+
+  it("rollback: an older release that does not start gives everything back", async () => {
+    const w = await updated();
+    const start = w.raw.start;
+    w.raw.start = async (id: string) => {
+      if (id === "new") throw new Error("exec format error");
+      return start(id);
+    };
+    rollback();
+    expect(await swap(w.docker, dir, 100, FAST)).toBe(1);
+    asBefore(w);
+    expect(history(dir)[0]?.detail).toContain("exec format error");
+  });
+
+  it("rollback: what cannot be put back stays stopped, no Apply starts it, and the next start puts it back", async () => {
+    let broken = true;
+    const w = await updated({ tar: (c) => (c.startsWith("rm") && broken ? "disk full" : undefined) });
+    rollback();
+    expect(await swap(w.docker, dir, 100, FAST)).toBe(1);
+    expect(w.up.has("old")).toBe(true);
+    expect(w.up.has("radarr")).toBe(false);
+    expect(applyProblem(dir)).toBeDefined();
+    // still broken when the old controller starts: it runs, the newer images do not
+    await recoverSwap(w.docker, dir, 5);
+    expect(readPlan(dir)?.detail).toContain("could not be put back");
+    expect(applyProblem(dir)).toContain("cut short");
+    expect(w.up.has("radarr")).toBe(false);
+    broken = false;
+    await recoverSwap(w.docker, dir, 5);
+    asBefore(w);
+    expect(applyProblem(dir)).toBeUndefined();
+    expect(w.up.has("radarr")).toBe(true);
+  });
+
+  it("rollback again after one cut short keeps the only copy of the newer data", async () => {
+    let broken = true;
+    const w = await updated({ tar: (c) => (c.startsWith("rm") && broken ? "disk full" : undefined) });
+    rollback();
+    await swap(w.docker, dir, 100, FAST);
+    await recoverSwap(w.docker, dir, 5);
+    const to = { version: "0.0.1", image: "x", backup: BACKUP };
+    await expect(startSwap(w.docker, dir, "update", { version: NEWER, image: "x" })).rejects.toThrow("cut short");
+    const inspect = w.raw.inspect;
+    w.raw.inspect = async () => undefined;
+    await startSwap(w.docker, dir, "rollback", to, () => {}, 10_000);
+    w.raw.inspect = inspect;
+    broken = false;
+    const start = w.raw.start;
+    w.raw.start = async (id: string) => {
+      if (id === "new") throw new Error("no");
+      return start(id);
+    };
+    expect(await swap(w.docker, dir, 100, FAST)).toBe(1);
+    asBefore(w);
+    expect(w.up.has("radarr")).toBe(true);
   });
 });
 
@@ -440,16 +685,49 @@ describe("a helper that died (#52)", () => {
     );
   });
 
-  it("a rollback cut short gives this release its settings back, once the helper is gone", async () => {
-    put("loge.yaml", "older release");
-    put("update/now/data/loge.yaml", "this release");
-    writePlan(dir, planOf({ kind: "rollback", to: "0.0.1", log: ["12:00:00 restore volume loge-radarr-config"] }));
-    const w = gone({ "loge-updater": running });
-    expect(await recoverRollback(w.docker, dir)).toBe(false);
-    expect(await recoverRollback(gone().docker, dir)).toBe(true);
-    expect(get("loge.yaml")).toBe("this release");
+  it("a rollback cut short gives this release its settings and data back at the next start", async () => {
+    const w = await updated();
+    rollback();
+    // the helper dies while it unpacks the second volume
+    const run = w.raw.runOnce;
+    let n = 0;
+    w.raw.runOnce = async (i: string, c: string[], b: string[]) => {
+      if (c[2]?.startsWith("rm") && ++n === 2) {
+        w.vols.set(JELLYFIN, "half");
+        w.leftovers.add("tar-of-the-dead-helper");
+        return new Promise(() => {});
+      }
+      return run(i, c, b);
+    };
+    void swap(w.docker, dir, 100, FAST);
+    await until(() => n === 2);
+    w.raw.runOnce = run;
+    expect(applyProblem(dir)).toContain("in progress");
+    let helper = true;
+    w.raw.inspect = async (name: string) => (name === "loge-updater" && helper ? running : undefined);
+    const recovering = recoverSwap(w.docker, dir, 5);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(get("loge.yaml")).toBe("old settings"); // not while the helper is at work
+    helper = false;
+    await recovering;
+    asBefore(w);
+    expect(w.calls).toContain("remove tar-of-the-dead-helper");
+    expect(w.up.has("radarr") && w.up.has("jellyfin")).toBe(true);
     expect(has("update/now")).toBe(false);
-    await pendingPlan(gone().docker, dir, 5);
-    expect(readPlan(dir)?.detail).toContain("roll back again");
+    expect(readPlan(dir)).toMatchObject({ status: "failed", detail: expect.stringContaining("runs on as before") });
+    expect(lockHolder(dir)).toBeUndefined();
+    put("loge.yaml", "newer still");
+    await recoverSwap(w.docker, dir, 5); // once only
+    expect(get("loge.yaml")).toBe("newer still");
+  });
+
+  it("an update cut short takes back what the new release did to the settings", async () => {
+    put("loge.yaml", "mine");
+    await backupData(dir, at(BACKUP));
+    put("loge.yaml", "migrated");
+    writePlan(dir, planOf());
+    await recoverSwap(gone().docker, dir, 5);
+    expect(get("loge.yaml")).toBe("mine");
+    expect(readPlan(dir)?.status).toBe("failed");
   });
 });
