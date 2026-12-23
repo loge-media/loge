@@ -1,5 +1,5 @@
 // Generated secrets live in <dataDir>/secrets (0600 files); controller state in <dataDir>/state.json.
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { writeDurable } from "./fsutil.ts";
@@ -98,9 +98,15 @@ export function readFileSecret(path: string): string | undefined {
 }
 
 export const hex = (bytes: number) => randomBytes(bytes).toString("hex");
+/**
+ * `len` characters, each drawn evenly from `alphabet`. `randomInt` rejects the values a plain `byte % length` would
+ * favour, so no character comes up more often than another, whatever the alphabet's length.
+ */
+export function randomString(alphabet: string, len: number): string {
+  return Array.from({ length: len }, () => alphabet[randomInt(alphabet.length)]).join("");
+}
+
 /** Readable password without ambiguous characters. */
 export function password(len = 20): string {
-  const abc = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  const b = randomBytes(len);
-  return Array.from(b, (x) => abc[x % abc.length]).join("");
+  return randomString("abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789", len);
 }
