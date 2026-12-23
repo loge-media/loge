@@ -24,7 +24,7 @@ newer if you can: older versions let a device on your LAN reach container ports 
 ```sh
 docker run -d --name loge --restart unless-stopped -p 8080:8080 \
   -v /var/run/docker.sock:/var/run/docker.sock -v loge-data:/data \
-  ghcr.io/loge-media/loge:latest
+  ghcr.io/loge-media/loge-server:latest
 docker logs loge          # prints the one-time setup token
 ```
 
@@ -56,6 +56,8 @@ release from that copy (changes made since the update are lost). Only the newest
 not copied (Jellyfin rebuilds it), and "Update" refuses to start when the copies would not fit in the data folder with
 1 GB to spare. If you run Loge with
 Compose, update it there instead. `LOGE_IMAGE` points the release check at another repository (a mirror).
+An install from before 2026-12-23 runs the old, private name `ghcr.io/loge-media/loge`; see
+[docs/updates.md](docs/updates.md#image-name) for the switch.
 A Docker call that gets no answer for 60 s fails with "Docker did not answer …" instead of holding the run lock (pulls may
 stay silent for 10 minutes, helper containers for their own time limit); `DOCKER_TIMEOUT_MS` raises the 60 s on a slow host.
 
@@ -71,7 +73,7 @@ takes the image and the folders of your Loge container (named `loge` here), runn
 without a version there: it can be another release, and `apply` is not a way to update. It copies nothing first, so it
 stops without changing anything when the installed release is another one. Images from before this check do not stop.
 Without a panel, name the release each time, from the first run on:
-`docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v loge-data:/data ghcr.io/loge-media/loge:X.Y.Z apply`
+`docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v loge-data:/data ghcr.io/loge-media/loge-server:X.Y.Z apply`
 ([docs/updates.md](docs/updates.md#loge-apply-and-the-installed-release)). Only one run
 changes containers at a time: while the panel (or a plugin job) runs, `apply` prints who is running and exits with code 3,
 and the panel refuses Apply while a CLI run is going (`/data/run.lock`; a lock without a heartbeat for a minute is taken
@@ -141,7 +143,7 @@ checks Docker, `/data`, every container, the last run (panel or `loge apply`; a 
 failed) and the jobs, and changes nothing. Paste its output into an issue:
 keys and passwords are left out. Without `--network loge` it still runs, but cannot ask the services whether they answer;
 `--json` prints the same list as JSON, and the exit code is 1 when a check failed.
-`docker run --rm ghcr.io/loge-media/loge --help` lists every command, `version` prints Loge's version.
+`docker run --rm ghcr.io/loge-media/loge-server --help` lists every command, `version` prints Loge's version.
 
 The image has a Docker health check (`GET /api/health` of the panel every 30 s), so `docker ps`, Portainer or an Uptime
 Kuma Docker monitor show the Loge container as `healthy` or `unhealthy`; one-shot runs such as `doctor` or `export` pass it.
@@ -189,7 +191,7 @@ instead of creating its own: the panel's "Existing stack" page (in the wizard it
 the shell
 
 ```sh
-docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v loge-data:/data ghcr.io/loge-media/loge adopt
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v loge-data:/data ghcr.io/loge-media/loge-server adopt
 ```
 
 lists what it finds, whether it can read the API keys, what Loge would add and what it would change in your containers,
@@ -209,7 +211,7 @@ host, or after the volume was lost.
 docker run --rm --volumes-from loge -v "$PWD":/out "$(docker inspect -f '{{.Image}}' loge)" export --out /out
 
 # on the new host, before Loge runs there (stop it first if it does)
-docker run --rm -v loge-data:/data -v "$PWD":/in ghcr.io/loge-media/loge import /in/loge-<version>-<date>-<time>.json.gz
+docker run --rm -v loge-data:/data -v "$PWD":/in ghcr.io/loge-media/loge-server import /in/loge-<version>-<date>-<time>.json.gz
 ```
 
 Without a shell on the host, "Download backup" on the panel's Updates page gives you the same file (it asks for your

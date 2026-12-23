@@ -16,7 +16,7 @@ it passed `desktop:smoke` there (75 checks). The Linux and Windows jobs have nev
 | `Loge-<v>-macos-arm64.dmg` | `pnpm desktop:build --target macos-arm64` on macos-15 (Apple Silicon) | `desktop:smoke` against the app copied out of the image | ad hoc, not notarised |
 | `Loge-Setup-<v>-windows-x64.exe` | `Loge.exe` and `loge-helper.exe` compiled on windows-2022, the rest on ubuntu-24.04 | installed silently on windows-2022, `desktop:smoke` against the installed folder | none |
 | `loge-<v>-source.tar.gz` | `git archive` of the tagged commit | | |
-| `ghcr.io/loge-media/loge:<v>` (not a file) | `ci.yml`, called by the release | `scripts/smoke.sh`, `scripts/smoke-nas.sh` | none (BuildKit provenance attached) |
+| `ghcr.io/loge-media/loge-server:<v>` (not a file) | `ci.yml`, called by the release | `scripts/smoke.sh`, `scripts/smoke-nas.sh` | none (BuildKit provenance attached) |
 | `SHA256SUMS` | `release.ts assemble` | every file above and the two below | |
 | `loge-release.json` | `release.ts assemble` | `release.ts verify` | |
 | `RELEASE_NOTES.md` | `release.ts assemble` | | |
@@ -118,8 +118,8 @@ Gelato inside Jellyfin is no longer on the list: it may ship under GPL-3.0 with 
       "size": 262000000, "sha256": "…", "packageVersion": "0.2.2+desktop1", "requires": "…", "install": "…",
       "signing": { "status": "unsigned", "detail": "…" }, "smoke": "passed", "builtOn": "GitHub Actions ubuntu-24.04",
       "gelato": "left out" },
-    { "id": "server-docker", "edition": "server", "format": "oci-image", "image": "ghcr.io/loge-media/loge:0.2.2",
-      "digest": "sha256:…", "pull": "ghcr.io/loge-media/loge@sha256:…", "platforms": ["linux/amd64"], "signing": { … } },
+    { "id": "server-docker", "edition": "server", "format": "oci-image", "image": "ghcr.io/loge-media/loge-server:0.2.2",
+      "digest": "sha256:…", "pull": "ghcr.io/loge-media/loge-server@sha256:…", "platforms": ["linux/amd64"], "signing": { … } },
     { "id": "source", "edition": "source", "format": "tar.gz", "file": "loge-0.2.2-source.tar.gz", "url": "…", "size": 0, "sha256": "…" }
   ],
   "unavailable": [ { "id": "desktop-macos-arm64", "label": "macOS (Apple Silicon), .dmg", "reason": "…" } ],

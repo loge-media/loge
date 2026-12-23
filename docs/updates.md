@@ -2,7 +2,7 @@
 
 How Loge moves to another release and back. Cited from `src/update.ts`.
 
-A release is an image tag `X.Y.Z` of Loge's own image (`ghcr.io/loge-media/loge:0.3.0`), built by CI from a git tag `vX.Y.Z`.
+A release is an image tag `X.Y.Z` of Loge's own image (`ghcr.io/loge-media/loge-server:0.3.0`), built by CI from a git tag `vX.Y.Z`.
 Its `versions.json` is the tested set: Loge's version and the pinned image of every service. Updating Loge means running a
 newer image; the services follow because their pinned image is part of the spec hash.
 
@@ -105,5 +105,21 @@ as before the attempt: to go on, press "Update" or **"Roll back" once more**.
   working (the history then starts empty, and "Roll back" stays hidden until the next update).
 - **CI:** a tag `vX.Y.Z` builds and pushes `:X.Y.Z` and fails if `versions.json` says another version; `master` keeps
   pushing `:latest` and the commit sha.
+
+## Image name
+
+Since 2026-12-23 the image is `ghcr.io/loge-media/loge-server`. Before that, CI pushed `ghcr.io/loge-media/loge`, a
+private package that stays private and gets no new images. The release check reads the tags of the name Loge runs from,
+so an install on the old name sees no newer release. Nothing changes for it by itself. To move it:
+
+1. Export the configuration first (`loge export`, see the README).
+2. Recreate the controller container with the same options (name, ports, the `/data` volume, environment, restart policy)
+   and the **same image it runs now**, plus `-e LOGE_IMAGE=ghcr.io/loge-media/loge-server`. With Compose: add the
+   variable and run `docker compose up -d`. The version does not change, so Apply has nothing to do.
+3. The Updates tab now checks the new name. "Update" moves to the next release with the copy of `/data` and the volumes
+   and with "Roll back", as above. The variable is kept on the new container and does no harm there.
+
+If the version the install runs is already tagged under the new name, step 2 can use `ghcr.io/loge-media/loge-server:X.Y.Z`
+instead, without the variable. Don't start a *newer* release by hand: that skips the copy that "Update" makes.
 
 Not in B2.2: release notes in the panel (a link to the GitHub release only), automatic updates, signed images (B3).

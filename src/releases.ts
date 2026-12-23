@@ -114,7 +114,7 @@ export type ImageConfig = Pick<Inspect["Config"], "Env" | "Cmd" | "Entrypoint" |
 
 export interface Me {
   name: string;
-  /** image as started (`ghcr.io/loge-media/loge:0.2.0`) */
+  /** image as started (`ghcr.io/loge-media/loge-server:0.2.0`) */
   image: string;
   imageId: string;
   /** host side of the /data mount (volume name or path), for helpers that write into it */
@@ -213,8 +213,14 @@ async function readVersions(docker: Docker, image: string): Promise<Versions | u
   }
 }
 
-function notesUrl(r: ImageRef, version: string): string | undefined {
-  return r.registry === "ghcr.io" ? `https://github.com/${r.name}/releases/tag/v${version}` : undefined;
+/** Image packages on ghcr.io whose source and releases are in a GitHub repository of another name. */
+const SOURCE_REPO: Record<string, string> = { "loge-media/loge-server": "loge-media/loge" };
+
+/** The GitHub release page of `version`, for images on ghcr.io (where the package name says the repository). */
+export function notesUrl(r: ImageRef, version: string): string | undefined {
+  return r.registry === "ghcr.io"
+    ? `https://github.com/${SOURCE_REPO[r.name] ?? r.name}/releases/tag/v${version}`
+    : undefined;
 }
 
 /** Ask the registry for newer releases; a new one is pulled once and described. Kept in state for the panel. */

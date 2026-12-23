@@ -224,8 +224,8 @@ describe("assemble", () => {
   it("an image is listed by digest, only when it was pushed; required signing is about the desktop packages", async () => {
     await assembleRelease({ ...args(await stage()), dockerDigest: `sha256:${"a".repeat(64)}` });
     expect(manifest().packages.find((p) => p.id === "server-docker")).toMatchObject({
-      image: `ghcr.io/loge-media/loge:${V}`,
-      pull: `ghcr.io/loge-media/loge@sha256:${"a".repeat(64)}`,
+      image: `ghcr.io/loge-media/loge-server:${V}`,
+      pull: `ghcr.io/loge-media/loge-server@sha256:${"a".repeat(64)}`,
       platforms: ["linux/amd64"],
     });
     await expect(assembleRelease({ ...args(await stage()), dockerDigest: "latest" })).rejects.toThrow(/digest/);

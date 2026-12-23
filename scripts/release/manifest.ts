@@ -20,7 +20,8 @@ export const MANIFEST = "loge-release.json";
 export const SUMS = "SHA256SUMS";
 export const NOTES = "RELEASE_NOTES.md";
 export const REPO = "loge-media/loge";
-export const IMAGE = `ghcr.io/${REPO}`;
+/** The server image. Its package has its own name; the source and the releases stay in REPO. */
+export const IMAGE = "ghcr.io/loge-media/loge-server";
 export const DEFAULT_BASE = `https://github.com/${REPO}/releases`;
 /** Loge's own versions: 1.2.3, or 1.2.3-beta.1 for a pre-release. */
 export const VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/;
