@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { api, call, errText, type RunSummary } from "../../lib/api.ts";
+import { api, call, configQuery, errText, type RunSummary } from "../../lib/api.ts";
 import { Field, Notice, Spinner, Text } from "../../ui/form.tsx";
 import { PageHead } from "../../ui/page.tsx";
 import { Results, RunLog } from "../../ui/run.tsx";
@@ -86,6 +86,7 @@ function BackupCard() {
 }
 
 function UpdatesPage() {
+  const vpn = !!useQuery(configQuery).data?.config.sources?.vpn;
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const st = useQuery({
@@ -269,6 +270,12 @@ function UpdatesPage() {
             Settings, accounts and the data of the services that got a new version go back to how they were before the
             update on {when(d.rollback.since)}. Changes made since then (new requests, watched state) are lost.
           </p>
+          {vpn ? (
+            <Notice kind="warn">
+              A VPN set up after that update is gone, too, and torrents use your own connection again. Pause them in
+              qBittorrent first if you do not want that.
+            </Notice>
+          ) : null}
           {back.error ? <Notice kind="error">{errText(back.error)}</Notice> : null}
           <div className="actions">
             <button

@@ -1,11 +1,13 @@
 // Downloads: Prowlarr → Sonarr/Radarr → rdt-client (debrid) or qBittorrent, FlareSolverr, Recyclarr (TRaSH profiles).
 import { need, type Service, vol } from "../catalog.ts";
-import { downloadClient, storageLayout } from "../config.ts";
+import { downloadClient, storageLayout, usesVpn } from "../config.ts";
+import { fronted } from "../front.ts";
 import * as arr from "../wire/arr.ts";
 import { downloadHealth } from "../wire/arrhealth.ts";
 import * as dl from "../wire/downloads.ts";
 import * as jf from "../wire/jellyfin.ts";
 import * as rc from "../wire/recyclarr.ts";
+import { preseedVpn, throughVpn, vpnJob, vpnService } from "../wire/vpn.ts";
 import { arrApps, META } from "./meta.ts";
 import type { Plugin, Step } from "./types.ts";
 
@@ -56,6 +58,7 @@ export const downloads: Plugin = {
             port: 8081,
             hostPort: 8081,
             health: "/",
+            ...(usesVpn(c) ? { via: "vpn" } : {}),
             spec: {
               image: need("qbittorrent"),
               env: { ...lsio, WEBUI_PORT: "8081", TORRENTING_PORT: "6881" },
@@ -74,6 +77,8 @@ export const downloads: Plugin = {
         health: "/",
         spec: { image: need("flaresolverr"), env: { TZ: c.timezone, LOG_LEVEL: "info" } },
       },
+      // before qBittorrent, which lives in its network; behind Caddy it publishes nothing on the host (src/front.ts)
+      ...(client.via ? [vpnService(c, s, [{ id: client.id, ports: fronted(c) ? {} : { "8081": "8081/tcp" } }])] : []),
       client,
       {
         id: "recyclarr",
@@ -94,12 +99,21 @@ export const downloads: Plugin = {
   },
   preseed: async (ctx, svc, id) => {
     if (svc.id === "qbittorrent") await dl.preseedQbit(ctx, id);
+    if (svc.id === "vpn") await preseedVpn(ctx, id);
   },
   steps: (c) => {
     const apps = arrApps(c.content);
     return [
       { service: "rdtclient", id: "rdtSetup", step: "admin + debrid + paths", needs: ["rdtclient"], run: dl.rdtclient },
       { service: "qbittorrent", id: "login", step: "login", needs: ["qbittorrent"], run: dl.qbittorrent },
+      { service: "qbittorrent", id: "tunnel", step: "network", needs: ["qbittorrent"], run: dl.qbittorrentNetwork },
+      {
+        service: "vpn",
+        id: "tunnel",
+        step: "downloads go through it",
+        needs: ["vpn", "qbittorrent"],
+        run: (c) => throughVpn(c),
+      },
       { service: "prowlarr", id: "login", step: "login", needs: ["prowlarr"], run: (c) => arr.login(c, "prowlarr") },
       {
         service: "prowlarr",
@@ -153,6 +167,18 @@ export const downloads: Plugin = {
       needs: ["prowlarr", ...arrApps(c.content)],
       run: downloadHealth,
     },
+    ...(usesVpn(c)
+      ? [
+          {
+            id: "vpn",
+            title: "Check that downloads go through the VPN",
+            everyMinutes: 5,
+            needs: ["vpn", "qbittorrent"],
+            timeoutMinutes: 5,
+            run: vpnJob,
+          },
+        ]
+      : []),
   ],
   links: [
     { service: "prowlarr", title: "Prowlarr" },

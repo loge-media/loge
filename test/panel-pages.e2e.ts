@@ -488,17 +488,126 @@ it("applies the sources on their own page in the wizard, on a phone, with every 
   await page.close();
 });
 
-it("says that torrents upload, wherever Loge would download without a debrid account", async () => {
-  const { page } = await open(320);
+it("asks how torrents download without a debrid account, and leads to a VPN's login, on a phone too", async () => {
+  const { page, api } = await open(320);
+  api["GET /api/catalog/indexers"] = [
+    {
+      name: "fixture",
+      title: "Fixture",
+      description: "",
+      language: "en-US",
+      privacy: "public",
+      protocol: "torrent",
+      fields: [],
+      installed: false,
+      fit: true,
+    },
+  ];
   await page.goto(`${url}/sources`);
-  await page.locator('input[name="hasdebrid"][value="no"]').check();
+  // an install from before the question downloads over its own connection, and the page says what that means
   await page
     .locator("#torrentupload")
     .getByText(/others can see your IP address/)
     .waitFor();
   expect(await overflow(page)).toBe(0);
   await page.locator('input[name="hasdebrid"][value="new"]').check();
+  expect(await page.locator("#vpn").count()).toBe(0);
+  await page.locator('input[name="hasdebrid"][value="no"]').check();
+  await page.locator('input[name="vpn"][value="vpn"]').check();
   expect(await page.locator("#torrentupload").count()).toBe(0);
+  const save = page.locator("#save");
+  expect(await save.isDisabled()).toBe(true);
+  await page.locator("#needvpn").getByText("Pick your VPN provider.").waitFor();
+
+  for (const id of await page
+    .locator("#vpnprovider option")
+    .evaluateAll((l) => l.map((o) => (o as unknown as { value: string }).value))) {
+    if (!id) continue;
+    await page.locator("#vpnprovider").selectOption(id);
+    await page.locator("#vpnsteps > li").nth(1).waitFor();
+    expect(await overflow(page), id).toBe(0);
+    expect(await save.isDisabled(), id).toBe(true);
+  }
+
+  // a login never goes to another provider than the one it was typed for
+  await page.locator("#vpnprovider").selectOption("nordvpn");
+  await page.locator("#vpnuser").fill("fixture-user");
+  await page.locator("#vpnpass").fill("fixture-pass");
+  expect(await save.isDisabled()).toBe(false);
+  await page.locator("#vpnprovider").selectOption("surfshark");
+  expect(await page.locator("#vpnuser").inputValue()).toBe("");
+  expect(await save.isDisabled()).toBe(true);
+
+  // a file: the wrong one is named, the right one is sent
+  const key = Buffer.alloc(32, 7).toString("base64");
+  const conf = (text: string) => ({ name: "fixture.conf", mimeType: "text/plain", buffer: Buffer.from(text) });
+  const file = `[Interface]\nPrivateKey = ${key}\nAddress = 10.0.0.2/32\n[Peer]\nPublicKey = ${key}\n`;
+  await page.locator("#vpnprovider").selectOption("mullvad");
+  await page.locator("#vpnfile").setInputFiles(conf("not a login"));
+  await page
+    .locator("#vpnproblem")
+    .getByText(/not a WireGuard file/)
+    .waitFor();
+  expect(await save.isDisabled()).toBe(true);
+  await page.locator("#vpnfile").setInputFiles(conf(file));
+  await page.getByText("fixture.conf").waitFor();
+  expect(await page.locator("#vpnproblem").count()).toBe(0);
+  await page.locator("#vpncountry").selectOption("CH");
+  expect(await overflow(page)).toBe(0);
+  const sent = page.waitForRequest((r) => r.method() === "PUT" && r.url().endsWith("/api/config"));
+  await save.click();
+  expect((await sent).postDataJSON()).toMatchObject({
+    sources: { vpn: { provider: "mullvad", country: "CH" } },
+    secrets: { vpnLogin: { file } },
+  });
+
+  // saved: the login stays, unless another provider is picked
+  const config = api["GET /api/config"] as { config: Record<string, unknown> };
+  api["GET /api/config"] = {
+    ...config,
+    config: { ...config.config, sources: { vpn: { provider: "mullvad", country: "CH" } } },
+    secrets: { vpn: "mullvad" },
+  };
+  await page.goto(`${url}/sources`);
+  await page.getByText("Saved. Leave this empty to keep it.").waitFor();
+  await expect.poll(() => save.isDisabled()).toBe(false);
+  await page.locator("#vpnprovider").selectOption("protonvpn");
+  expect(await save.isDisabled()).toBe(true);
+  await page.close();
+});
+
+it("offers no VPN where the user's own apps download, and keeps one that is not asked about", async () => {
+  const { page, api } = await open(900);
+  const config = api["GET /api/config"] as { config: Record<string, unknown> };
+  const vpn = { provider: "mullvad", country: "CH" };
+  const adopt = { sonarr: {}, radarr: {}, prowlarr: {} };
+  api["GET /api/config"] = {
+    ...config,
+    config: { ...config.config, adopt, sources: { vpn } },
+    secrets: { vpn: "mullvad" },
+  };
+  api["GET /api/catalog/indexers"] = [
+    {
+      name: "fixture",
+      title: "Fixture",
+      description: "",
+      language: "en-US",
+      privacy: "public",
+      protocol: "torrent",
+      fields: [],
+      installed: false,
+      fit: true,
+    },
+  ];
+  await page.goto(`${url}/sources`);
+  await page
+    .locator("#torrentupload")
+    .getByText(/Your own download app/)
+    .waitFor();
+  expect(await page.locator("#vpn").count()).toBe(0);
+  const sent = page.waitForRequest((r) => r.method() === "PUT" && r.url().endsWith("/api/config"));
+  await page.locator("#save").click();
+  expect((await sent).postDataJSON().sources.vpn).toEqual(vpn);
   await page.close();
 });
 

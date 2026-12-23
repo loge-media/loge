@@ -7,8 +7,8 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { adoptedHealth, endpoints, kindOf, TITLES } from "./adopt.ts";
 import { NETWORK, type Service, specHash, versions } from "./catalog.ts";
-import { type Config, loadConfig, RUNS_IN_UTC, redactMountError, timeZoneProblem } from "./config.ts";
-import { Secrets } from "./ctx.ts";
+import { type Config, loadConfig, RUNS_IN_UTC, redactMountError, timeZoneProblem, usesVpn } from "./config.ts";
+import { Secrets, VPN_LOGIN } from "./ctx.ts";
 import { AREAS, type Area, type DoctorCheck, type Fix, fixLabel } from "./diagnosis.ts";
 import { type ContainerSummary, Docker, oldDockerNote } from "./docker.ts";
 import { FRONT } from "./front.ts";
@@ -256,7 +256,7 @@ async function collect(
   }
   if (config) {
     checks.push(await storageCheck(config, lastReadable ? last : undefined, all ? docker : undefined, now));
-    const src = sourcesCheck(config);
+    const src = sourcesCheck(config, vpnSaved(config, store));
     if (src) checks.push(src);
     checks.push(appsLoginCheck(config, store));
     checks.push(playbackCheck(config, lastReadable ? last : undefined, now));
@@ -438,7 +438,7 @@ function describe(c: Config): string {
     `storage${share}: media ${c.storage.media}, downloads ${c.storage.downloads}, as uid ${c.storage.uid}:${c.storage.gid}`,
     `access ${c.access.mode}`,
     `transcoding ${c.hardware.transcode}`,
-    `sources: ${d ? `debrid account (key file ${existsSync(d.keyFile) ? "present" : "missing"})` : "no debrid account"}, ${c.sources.indexers.length} indexers, ${c.sources.streamAddons.length} stream add-ons`,
+    `sources: ${d ? `debrid account (key file ${existsSync(d.keyFile) ? "present" : "missing"})` : "no debrid account"}${usesVpn(c) ? `, downloads through a VPN (${c.sources.vpn?.provider})` : ""}, ${c.sources.indexers.length} indexers, ${c.sources.streamAddons.length} stream add-ons`,
   ].join("; ");
 }
 
@@ -706,7 +706,15 @@ async function storageCheck(
 }
 
 /** Whether there is something to find and play: a source for every way Loge gets films and series. Counts, no names. */
-function sourcesCheck(config: Config): DoctorCheck | undefined {
+const vpnSaved = (config: Config, store: Store): boolean => {
+  try {
+    return !!new Secrets(store, config).vpnLogin();
+  } catch {
+    return false; // the file cannot be read
+  }
+};
+
+function sourcesCheck(config: Config, vpnLogin: boolean): DoctorCheck | undefined {
   const streaming = config.plugins.includes("streaming");
   const downloads = config.plugins.includes("downloads");
   if (!config.content.length || (!streaming && !downloads)) return undefined;
@@ -716,6 +724,7 @@ function sourcesCheck(config: Config): DoctorCheck | undefined {
   const bad: string[] = [];
   if (s.debrid && !existsSync(s.debrid.keyFile))
     bad.push("the debrid account's key file is missing: enter the key again");
+  if (usesVpn(config) && !vpnLogin) bad.push("the VPN's login is missing, so nothing is downloaded: enter it again");
   if (streaming && !s.streamAddons.length)
     bad.push("streaming is on, but no stream add-on is set up, so nothing would play");
   if (downloads && !ownIndexers && !s.indexers.length)
@@ -724,6 +733,7 @@ function sourcesCheck(config: Config): DoctorCheck | undefined {
     downloads ? (ownIndexers ? "indexers in your own Sonarr or Radarr" : `${s.indexers.length} indexers`) : "",
     streaming ? `${s.streamAddons.length} stream add-ons` : "",
     s.debrid ? "a debrid account" : "no debrid account",
+    usesVpn(config) ? "downloads through a VPN" : "",
   ]
     .filter(Boolean)
     .join(", ");
@@ -809,8 +819,10 @@ const openPort = (svc: Service) => (FRONT[svc.id] && FRONT[svc.id] !== "session"
 
 /** The host ports a service publishes (as containerSpec binds them). */
 const hostPorts = (svc: Service) => [
-  ...(svc.hostPort && svc.port ? [svc.hostPort] : []),
-  ...Object.keys(svc.ports ?? {}).map((p) => Number(p.slice(p.lastIndexOf(":") + 1))),
+  ...(svc.hostPort && svc.port && !svc.via ? [svc.hostPort] : []),
+  ...[svc.ports ?? {}, ...(svc.carries ?? []).map((c) => c.ports)]
+    .flatMap((ports) => Object.keys(ports))
+    .map((p) => Number(p.slice(p.lastIndexOf(":") + 1))),
 ];
 
 const gb = (bytes: number) => `${(bytes / 2 ** 30).toFixed(bytes < 10 * 2 ** 30 ? 1 : 0)} GB`;
@@ -837,6 +849,12 @@ function secretValues(dataDir: string, config: Config | undefined): string[] {
   const dir = join(dataDir, "secrets");
   try {
     for (const f of readdirSync(dir)) take(join(dir, f));
+    // several values in one file, some of them on several lines ("PrivateKey = …" in a WireGuard file)
+    const { provider: _, ...login } = JSON.parse(readFileSync(join(dir, VPN_LOGIN), "utf8")) as Record<string, string>;
+    for (const line of Object.values(login).join("\n").split("\n")) {
+      const value = (login.file ? line.slice(line.indexOf("=") + 1) : line).trim();
+      if (value.length >= 6 && !/^(-----|\[)/.test(value)) out.add(value);
+    }
   } catch {}
   take(config?.sources.debrid?.keyFile);
   take(config?.admin.passwordFile);

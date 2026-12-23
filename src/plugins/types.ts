@@ -39,7 +39,8 @@ export type StepId =
   | "subtitleConnection"
   | "subtitleMode"
   | "subtitleSetup"
-  | "transcoding";
+  | "transcoding"
+  | "tunnel";
 
 export interface Step {
   id: StepId;

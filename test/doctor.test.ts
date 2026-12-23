@@ -355,6 +355,44 @@ describe("loge doctor", () => {
     expect(find(await run(s.dir, s.containers), "Last run")?.detail).toBe("no Apply or Test has been recorded yet");
   });
 
+  it("never prints a part of the VPN's login, and says when it is missing", async () => {
+    const s = setup(["core", "downloads"]);
+    const key = Buffer.alloc(32, 7).toString("base64");
+    writeFileSync(
+      join(s.dir, "loge.yaml"),
+      stringify({
+        version: 1,
+        storage: { media: "/srv/media", downloads: "/srv/media/downloads" },
+        mode: "download",
+        plugins: ["core", "downloads"],
+        sources: { vpn: { provider: "other", country: "CH" }, indexers: ["example-indexer"] },
+        admin: { passwordFile: join(s.dir, "secrets", "admin.pass") },
+      }),
+    );
+    expect(find(await run(s.dir, []), "Sources")).toMatchObject({
+      ok: false,
+      detail: expect.stringMatching(/VPN's login/),
+    });
+
+    s.store.setSecret(
+      "vpn.json",
+      JSON.stringify({
+        provider: "other",
+        file: `[Interface]\nPrivateKey = ${key}\nAddress = 10.0.0.2/32\n[Peer]\nPublicKey = ${key}\nEndpoint = 192.0.2.10:51820\n`,
+      }),
+    );
+    const detail = `bad key ${key} at 192.0.2.10:51820`;
+    s.store.set(
+      "panel.lastRun",
+      lastRun({ failed: 1, results: [{ service: "vpn", step: "container", status: "failed", detail }] }),
+    );
+    const checks = await run(s.dir, []);
+    expect(find(checks, "Sources")).toMatchObject({ ok: true, detail: expect.stringMatching(/through a VPN/) });
+    expect(JSON.stringify(checks)).toMatch(/bad key/);
+    expect(JSON.stringify(checks)).not.toContain(key);
+    expect(JSON.stringify(checks)).not.toContain("192.0.2.10");
+  });
+
   it("never prints a debrid key, a generated secret or an apikey= value", async () => {
     const s = setup();
     const radarrKey = readFileSync(join(s.dir, "secrets", "radarr.apikey"), "utf8").trim();

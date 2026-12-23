@@ -8,6 +8,7 @@ import { z } from "zod";
 import { writeDurable } from "./fsutil.ts";
 import { parseCidr } from "./player/net.ts";
 import { arrApps, CONTENT_IDS, PLUGIN_IDS, pluginProblems } from "./plugins/meta.ts";
+import { COUNTRY_IDS, VPN_PROVIDERS } from "./vpnProviders.ts";
 
 /**
  * A path on the host. Windows paths only where Loge runs on Windows, which is Loge Desktop: its folders are in the user's
@@ -178,6 +179,16 @@ export const configSchema = z.object({
         .object({
           provider: z.string().min(1),
           keyFile: hostPath().default("/data/secrets/debrid.key"),
+        })
+        .optional(),
+      /**
+       * Torrents (no debrid account) are downloaded through this VPN and nothing else (src/wire/vpn.ts). The login is in
+       * secrets/vpn.json; the panel writes it.
+       */
+      vpn: z
+        .object({
+          provider: z.enum(VPN_PROVIDERS.map((p) => p.id)),
+          country: z.enum(COUNTRY_IDS).default("NL"),
         })
         .optional(),
       indexers: z.array(indexer).default([]),
@@ -428,6 +439,10 @@ export function saveConfig(path: string, c: Config): void {
 export function downloadClient(c: Config): "rdtclient" | "qbittorrent" {
   return c.sources.debrid ? "rdtclient" : "qbittorrent";
 }
+
+/** Whether torrents are downloaded, and through a VPN. With a debrid account a saved VPN has nothing to do. */
+export const usesVpn = (c: Config): boolean =>
+  c.plugins.includes("downloads") && !downloadsAdopted(c) && downloadClient(c) === "qbittorrent" && !!c.sources.vpn;
 
 /**
  * Where downloads live inside the containers. If downloads sit below the media root, one mount covers both so the *arr
