@@ -43,6 +43,9 @@ import { type Parts, perform } from "../src/desktop/update/tool.ts";
 import { createUpdater, type Updater } from "../src/desktop/update/updater.ts";
 import { minisign, releaseServer, testKey, testRelease } from "./fakes/release.ts";
 
+// takeSnapshot ends with the system's sync: on a busy CI runner one test of this file took over 5 s for it (2026-12-24)
+vi.setConfig({ testTimeout: 30_000 });
+
 const key = testKey();
 let dir: string;
 let server: Awaited<ReturnType<typeof releaseServer>>;
