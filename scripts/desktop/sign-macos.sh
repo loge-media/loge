@@ -46,9 +46,10 @@ app=$(cd "$app" && pwd)
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 # made above, by nobody else: a try that fails leaves nothing that looks like a result
-trap '[ $? = 0 ] || rm -rf "$out"' EXIT
+mounted=
+trap 'code=$?; [ -z "$mounted" ] || hdiutil detach -quiet -force "$work/mounted" || true; [ $code = 0 ] || rm -rf "$out"' EXIT
 work=$out/.work
-mkdir -p "$work/image" "$work/one"
+mkdir -p "$work/image" "$work/mounted"
 echo "1/5 copying Loge $version"
 ditto "$app" "$work/image/Loge.app"
 copy=$work/image/Loge.app
@@ -70,49 +71,52 @@ find "$copy/Contents" -type f -print0 | while IFS= read -r -d '' f; do
 done >"$programs"
 [ -s "$programs" ] || fail "no programs found"
 # These two make machine code while they run. Nothing else gets a right, and neither gets another one.
-wants() { case ${1#"$copy/Contents/Resources/runtime/"} in node | jellyfin/jellyfin) return 0 ;; *) return 1 ;; esac; }
+wants() { case ${1#"$copy/Contents/Resources/runtime/"} in node | jellyfin-server/jellyfin) return 0 ;; *) return 1 ;; esac; }
 while IFS= read -r f; do
   [ "$f" != "$copy/Contents/MacOS/Loge" ] || continue
   rights=()
   if wants "$f"; then rights=(--entitlements "$jit"); fi
-  # alone in a folder: codesign takes jellyfin/jellyfin for a bundle with all the files around it
-  one=$work/one/$(basename "$f")
-  mv "$f" "$one"
-  codesign --force --options runtime "${sign[@]}" ${rights[@]+"${rights[@]}"} "$one" 2>"$work/err" || fail "$(cat "$work/err")"
-  mv "$one" "$f"
+  codesign --force --options runtime "${sign[@]}" ${rights[@]+"${rights[@]}"} "$f" 2>"$work/err" || fail "$(cat "$work/err")"
 done <"$programs"
 # last, for it seals everything else
 codesign --force --options runtime "${sign[@]}" "$copy" 2>"$work/err" || fail "$(cat "$work/err")"
 
 echo "3/5 checking the signatures"
-codesign --verify --deep --strict "$copy" || fail "the app's signature does not hold"
-team=
-while IFS= read -r f; do
-  name=${f#"$copy/Contents/"}
-  one=$f
-  if [ "$name" != MacOS/Loge ]; then
-    one=$work/one/$(basename "$f")
-    cp -c "$f" "$one"
-  fi
-  codesign --verify --strict --all-architectures "$one" || fail "$name: the signature does not hold"
-  codesign -dvvv "$one" 2>"$work/info"
-  grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]+\(([a-z-]+,)*runtime' "$work/info" || fail "$name: no hardened runtime"
-  t=$(sed -n 's/^TeamIdentifier=//p' "$work/info")
-  [ -n "$t" ] || fail "$name: no team"
-  [ "$t" = "${team:=$t}" ] || fail "$name: signed by team $t, the others by $team"
-  if [ -z "$test" ]; then
-    [ "$t" != "not set" ] || fail "$name: no team"
-    grep -q '^Authority=Developer ID Application: ' "$work/info" || fail "$name: not signed with a Developer ID"
-    grep -q '^Timestamp=' "$work/info" || fail "$name: no time stamp from Apple"
-  fi
-  codesign -d --entitlements - --xml "$one" >"$work/rights" 2>/dev/null || fail "$name: its rights cannot be read"
-  got=$(grep -o '<key>[^<]*</key>' "$work/rights" | sed 's/<[^>]*>//g' | sort | tr '\n' ' ' || true)
-  want=
-  if wants "$f"; then want=$expected; fi
-  [ "$got" = "$want" ] || fail "$name: has the rights '$got' instead of '$want'"
-  rm -f "$work/one/"*
-done <"$programs"
-echo "    $(wc -l <"$programs" | tr -d ' ') programs, hardened runtime, team $team"
+# Every program where it lies in the app, never a copy of it alone: codesign, and Apple's notary service with it, reads the
+# folders around a file, too. A file that is fine alone can be "invalid" at its place.
+check() {
+  local app=$1 team='' f name t got want kind
+  codesign --verify --deep --strict "$app" 2>"$work/err" || fail "the app's signature does not hold: $(cat "$work/err")"
+  while IFS= read -r f; do
+    name=${f#"$copy/"}
+    f=$app/$name
+    codesign --verify --strict --all-architectures "$f" 2>"$work/err" ||
+      fail "$name: the signature does not hold: $(cat "$work/err")"
+    codesign -dvvv "$f" 2>"$work/info" || fail "$name: the signature cannot be read"
+    kind=$(sed -n 's/^Format=//p' "$work/info")
+    if [ "$name" = Contents/MacOS/Loge ]; then
+      [[ $kind = 'app bundle with Mach-O '* ]] || fail "$name: is '$kind' and not the app's program"
+    else
+      [[ $kind = 'Mach-O '* ]] || fail "$name: codesign takes its folder for a bundle ('$kind'); is the folder named like the program?"
+    fi
+    grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]+\(([a-z-]+,)*runtime' "$work/info" || fail "$name: no hardened runtime"
+    t=$(sed -n 's/^TeamIdentifier=//p' "$work/info")
+    [ -n "$t" ] || fail "$name: no team"
+    [ "$t" = "${team:=$t}" ] || fail "$name: signed by team $t, the others by $team"
+    if [ -z "$test" ]; then
+      [ "$t" != "not set" ] || fail "$name: no team"
+      grep -q '^Authority=Developer ID Application: ' "$work/info" || fail "$name: not signed with a Developer ID"
+      grep -q '^Timestamp=' "$work/info" || fail "$name: no time stamp from Apple"
+    fi
+    codesign -d --entitlements - --xml "$f" >"$work/rights" 2>/dev/null || fail "$name: its rights cannot be read"
+    got=$(grep -o '<key>[^<]*</key>' "$work/rights" | sed 's/<[^>]*>//g' | sort | tr '\n' ' ' || true)
+    want=
+    if wants "$copy/$name"; then want=$expected; fi
+    [ "$got" = "$want" ] || fail "$name: has the rights '$got' instead of '$want'"
+  done <"$programs"
+  echo "    $(wc -l <"$programs" | tr -d ' ') programs at their places, hardened runtime, team $team"
+}
+check "$copy"
 
 echo "4/5 starting the programs"
 r=$copy/Contents/Resources/runtime
@@ -132,7 +136,7 @@ try '^node runs$' "$r/node" -e '
   "$(find "$r/aiostreams" -name better_sqlite3.node | head -1)" \
   "$(find "$r/aiostreams" -name yencode.node | head -1)" \
   "$(find "$r/aiostreams" -path '*darwin-arm64*' -name bcrypt.node | head -1)"
-try '^Jellyfin.Server [0-9]' "$r/jellyfin/jellyfin" --version
+try '^Jellyfin.Server [0-9]' "$r/jellyfin-server/jellyfin" --version
 try '^ffmpeg version' "$r/ffmpeg/ffmpeg" -hide_banner -version
 try '^ffprobe version' "$r/ffmpeg/ffprobe" -hide_banner -version
 try '^Loge is not running$' env LOGE_DESKTOP_DATA="$work/data" "$copy/Contents/MacOS/Loge" status
@@ -145,6 +149,12 @@ hdiutil create -quiet -volname Loge -srcfolder "$work/image" -format ULMO "$work
 codesign --force "${sign[@]}" "$work/$name" 2>"$work/err" || fail "$(cat "$work/err")"
 codesign --verify --strict "$work/$name" || fail "the disk image's signature does not hold"
 hdiutil verify -quiet "$work/$name" || fail "the disk image is damaged"
+# and once more what is really in the image
+hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$work/mounted" "$work/$name" || fail "the disk image does not open"
+mounted=1
+check "$work/mounted/Loge.app"
+hdiutil detach -quiet "$work/mounted" || hdiutil detach -quiet -force "$work/mounted" || fail "the disk image stays mounted at $work/mounted"
+mounted=
 mv "$work/$name" "$out/$name"
 mv "$copy" "$out/Loge.app"
 rm -rf "$work"

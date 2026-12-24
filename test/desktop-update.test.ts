@@ -1009,7 +1009,8 @@ describe("an update", () => {
         for (let i = 0; i < 50 && instanceHeld(f.dir); i++) await new Promise((r) => setTimeout(r, 100));
         rmSync(f.state, { force: true });
       }
-    });
+      // twelve programs started, on a machine that may be busy
+    }, 30_000);
 
     it("leaves the decision to the tool while that lives", async () => {
       await agreed();

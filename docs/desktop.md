@@ -223,7 +223,7 @@ a path longer than 190 characters (the install folder adds some 60 to Windows' o
 ## Updates
 
 Loge Desktop replaces itself, on all three systems, with releases that Loge's own key has signed
-([release.md](release.md#the-updates-signature)). **Off until there is a key:** `scripts/desktop/update.json` has none, and a
+([release.md](release.md#the-updates-signature)). The public key is in `scripts/desktop/update.json`; a
 build without one asks nobody, offers nothing and says where new versions are.
 
 What the user sees (settings → Updates, `web/src/routes/_app/loge-update.tsx`):
@@ -381,5 +381,5 @@ As with the server edition, Loge names and ships no content sources.
   there with the window closing and opening again, too. On all three: updates that work, that do not (Jellyfin broken,
   launcher broken), changed packages, a cut at different steps, Loge opened several times at once, and both ways back.
   Not tried: the password dialog itself on Linux, on Windows the window closing and opening again around an update, on macOS an app
-  that came from a browser (quarantine), one signed with a Developer ID, and App Management refusing the swap.
+  that came from a browser (quarantine), an update to or from one signed with a Developer ID, and App Management refusing the swap.
 - Real debrid services and public add-ons are the user's; the automated tests do not touch them.

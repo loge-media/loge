@@ -91,8 +91,9 @@ scripts/desktop/sign-macos.sh --app Loge.app --out signed --identity 40DIGITS
 
 It works on a copy, and signs every program in it, the inner ones first, each with the hardened runtime and Apple's time stamp. Only
 Node and Jellyfin get a right, `allow-jit`: they make machine code while they run. Rights that the makers had put on
-(Node's `get-task-allow`, for one, which Apple refuses) go. Then it checks each signature, team and right, starts each
-program, and packs and signs the image. `--test` in place of `--identity` does the same without a certificate.
+(Node's `get-task-allow`, for one, which Apple refuses) go. Then it checks each signature, team and right at the
+program's place in the app, starts each program, packs and signs the image, and checks again what is in it. Alone in another
+folder a program can pass and still be refused by Apple: a folder named like the program in it counts as a bundle. `--test` in place of `--identity` does the same without a certificate.
 macOS asks whether `codesign` may use the key: "Always Allow", or it asks for each of the 30 programs.
 
 Then to Apple, which looks through it and has to say yes before Gatekeeper lets it pass:
@@ -102,15 +103,40 @@ xcrun notarytool store-credentials loge-notary                         # once: A
 scripts/desktop/notarize-macos.sh signed/Loge_X.Y.Z+desktop1_arm64.dmg loge-notary
 ```
 
-This uploads the image, after a question, and attaches the answer to it. That changes the file: its SHA-256, the
-manifest and [the updates' signature](#the-updates-signature) come after it, with `release.ts describe --app signed/Loge.app`.
+This uploads the image, after a question, names what Apple found, and attaches the answer to the image. That changes the file, so
+the release has to be put together again, with **all** its packages: `assemble` makes the manifest, checksums and notes from
+what lies in `--in`, and a platform missing there is missing in the release.
+
+```sh
+gh run download RUN -D run                                             # of the release's run: desktop-*/ and release-X.Y.Z/
+rm -r run/desktop-macos-arm64
+node scripts/release/release.ts describe --target macos-arm64 --package signed/Loge_X.Y.Z+desktop1_arm64.dmg \
+  --app signed/Loge.app --gelato left-out --smoke passed --built-on "GitHub Actions macos-15, signed by hand" \
+  --out run/desktop-macos-arm64
+mkdir in && mv run/desktop-* in/
+node scripts/release/release.ts assemble --in in --out release-X.Y.Z --version X.Y.Z --commit SHA_OF_THE_TAG \
+  --source run/release-X.Y.Z/loge-X.Y.Z-source.tar.gz --docker-digest sha256:DIGEST_FROM_THE_OLD_MANIFEST
+gh release upload vX.Y.Z release-X.Y.Z/* --clobber
+gh release edit vX.Y.Z --notes-file release-X.Y.Z/RELEASE_NOTES.md
+```
+
+- `--app` is the signed app itself: the kind of signature is read from it. `--smoke passed` only after `desktop:smoke` passed with it;
+  `--gelato` as the run had it. A platform that the run left out needs its `--missing ID=REASON`, or `--job TARGET=failure`.
+- Leave out `--attested`. The attestations of the run are for the files the run made: neither the exchanged image nor the
+  new manifest, checksums and notes are covered, and `gh attestation verify` refuses them. The other packages stay covered.
+- [The updates' signature](#the-updates-signature) comes last, over the new manifest.
+
+Good to know:
+
 
 - The same fingerprint listed twice is one certificate that is there twice. The digits name it; if `codesign` calls it "ambiguous" all
   the same, nothing was signed. Do not delete one before it is clear which has the key.
 - From the first version with a Developer ID on, an installed Loge takes only updates signed by the same team.
 - Tried on one Mac with `--test`: `desktop:smoke`, an update from an ad hoc Loge to this one, and the way back.
-- Not tried yet: a real certificate, and with it the rule that a program loads only libraries of its own team (`--test` has to
-  switch that off), Apple's answer, and Gatekeeper with a downloaded image.
+- Tried with a real certificate (2026-12-24): signing and starting every program, also under the rule that a program loads only
+  libraries of its own team, which `--test` has to switch off. Apple refused that first image for one program,
+  `jellyfin/jellyfin`; since then the folder is `runtime/jellyfin-server` and the programs are checked at their places.
+- Not tried yet: Apple's yes, Gatekeeper with a downloaded image, an update from an ad hoc Loge to one with a Developer ID and back.
 
 ### The updates' signature
 
@@ -257,6 +283,6 @@ it at a few points; check them when the branches meet, before a tag:
   test inside a runner's console, and the duration of the Windows installer (LZMA, some 9 minutes).
 - A draft is made even when every desktop job failed, as long as the checks and the image passed: it then holds the
   source and names the image. Its notes say what is missing.
-- No certificates and no update key, see above. No apt repository.
+- The workflow signs with no certificate, see above. No apt repository.
 - The server image is linux/amd64 only.
 - `package.json`'s `version` (0.1.0) is not used; `versions.json` is the version.

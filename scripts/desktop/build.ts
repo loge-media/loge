@@ -532,8 +532,8 @@ function dmg(app: string): string {
   // the large parts come from their makers and not over ssh; sync() then puts right whatever differs
   onMac(`r=image/Loge.app/Contents/Resources/runtime
 if ! [ -d "$r" ]; then
-  mkdir -p "$r/jellyfin" "$r/ffmpeg"
-  ${unpack(components.jellyfin)} -C "$r/jellyfin" --strip-components=1
+  mkdir -p "$r/jellyfin-server" "$r/ffmpeg"
+  ${unpack(components.jellyfin)} -C "$r/jellyfin-server" --strip-components=1
   ${unpack(components.ffmpeg)} -C "$r/ffmpeg"
   ${unpack(components.node)} -C "$r" --strip-components=2 '*/bin/node'
 fi`);
@@ -665,9 +665,11 @@ async function main(): Promise<void> {
   say("runtime: node, jellyfin, ffmpeg, aiostreams");
   if (win) sh("cp", ["-p", join(nodeDist, "node.exe"), join(runtime, "node.exe")]);
   else sh("cp", ["-p", join(nodeDist, "bin", "node"), join(runtime, "node")]);
-  untar(jellyfin as string, join(runtime, "jellyfin"), 1);
+  // Not "jellyfin": codesign takes a folder named like the program in it for a bundle, and its signature is then invalid
+  // at that place, however good the file is.
+  untar(jellyfin as string, join(runtime, "jellyfin-server"), 1);
   // Jellyfin for Windows comes with an ffmpeg of its own; the pinned one is the same for every system
-  for (const f of ["ffmpeg.exe", "ffprobe.exe"]) rmSync(join(runtime, "jellyfin", f), { force: true });
+  for (const f of ["ffmpeg.exe", "ffprobe.exe"]) rmSync(join(runtime, "jellyfin-server", f), { force: true });
   untar(ffmpeg as string, join(runtime, "ffmpeg"), 0);
   if (components.icu)
     sh("unzip", [
@@ -675,11 +677,11 @@ async function main(): Promise<void> {
       await fetched(components.icu),
       "runtimes/linux-x64/native/*",
       "-d",
-      join(runtime, "jellyfin"),
+      join(runtime, "jellyfin-server"),
     ]);
   sh("cp", ["-a", aio, join(runtime, "aiostreams")]);
   for (const [name, text] of Object.entries(signinFiles))
-    writeFileSync(join(runtime, "jellyfin", "jellyfin-web", name), text);
+    writeFileSync(join(runtime, "jellyfin-server", "jellyfin-web", name), text);
   if (names.includes("gelato")) sh("unzip", ["-qjo", await fetched(components.gelato), "-d", join(runtime, "gelato")]);
 
   say("app: panel, player and server");

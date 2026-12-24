@@ -25,7 +25,7 @@ export function bundle(root = process.env.LOGE_DESKTOP_RUNTIME ?? RUNTIME, platf
   const exe = platform === "win32" ? ".exe" : "";
   const b = {
     node: join(root, `node${exe}`),
-    jellyfin: join(root, "jellyfin"),
+    jellyfin: join(root, "jellyfin-server"),
     ffmpeg: join(root, "ffmpeg", `ffmpeg${exe}`),
     ffprobe: join(root, "ffmpeg", `ffprobe${exe}`),
     aiostreams: join(root, "aiostreams"),

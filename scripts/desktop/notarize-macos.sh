@@ -24,7 +24,16 @@ id=$(plutil -extract id raw -o - "$result" 2>/dev/null) || fail "$(cat "$result"
 status=$(plutil -extract status raw -o - "$result" 2>/dev/null || echo unknown)
 # also for one that was accepted: warnings of today are refusals of tomorrow
 xcrun notarytool log "$id" --keychain-profile "$profile" "$dmg.notary.json" || true
-[ "$status" = Accepted ] || fail "Apple says $status (submission $id); the reasons are in $dmg.notary.json"
+# Apple's reasons in words, the file first
+i=0
+while m=$(plutil -extract "issues.$i.message" raw -o - "$dmg.notary.json" 2>/dev/null); do
+  [ $i != 0 ] || echo "What Apple found:"
+  s=$(plutil -extract "issues.$i.severity" raw -o - "$dmg.notary.json" 2>/dev/null || echo note)
+  p=$(plutil -extract "issues.$i.path" raw -o - "$dmg.notary.json" 2>/dev/null || echo "the disk image")
+  echo "  $s: ${p#*.dmg/}: $m"
+  i=$((i + 1))
+done
+[ "$status" = Accepted ] || fail "Apple says $status (submission $id); all of its answer is in $dmg.notary.json"
 xcrun stapler staple "$dmg"
 xcrun stapler validate "$dmg"
 spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"

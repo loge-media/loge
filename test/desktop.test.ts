@@ -48,7 +48,7 @@ const PORTS = { panel: 28080, jellyfin: 28096, aiostreams: 28300, player: 28090,
 function fakeBundle(gelato: string | undefined, platform: NodeJS.Platform = process.platform) {
   const root = tmp();
   const exe = platform === "win32" ? ".exe" : "";
-  for (const d of ["jellyfin", "ffmpeg", "aiostreams"]) mkdirSync(join(root, d));
+  for (const d of ["jellyfin-server", "ffmpeg", "aiostreams"]) mkdirSync(join(root, d));
   for (const f of ["node", "ffmpeg/ffmpeg", "ffmpeg/ffprobe"]) writeFileSync(join(root, f + exe), "");
   if (gelato) {
     mkdirSync(join(root, "gelato"));
@@ -268,6 +268,16 @@ describe("what the services are started with", () => {
     jellyfin.prepare?.();
     expect(readFileSync(xml, "utf8")).toContain("<string>127.0.0.1</string>");
     expect(readFileSync(xml, "utf8")).toContain("<EnableRemoteAccess>false</EnableRemoteAccess>");
+  });
+
+  it("runs Jellyfin from a folder with another name than the program", () => {
+    // on a Mac codesign takes jellyfin/jellyfin for a bundle, and Apple refuses the signature at that place
+    const { jellyfin } = start();
+    const folder = basename(jellyfin.cwd);
+    expect(folder).not.toBe(basename(jellyfin.command, ".exe"));
+    const text = (f: string) => readFileSync(new URL(`../scripts/desktop/${f}`, import.meta.url), "utf8");
+    expect(text("build.ts")).toContain(`join(runtime, "${folder}"), 1)`);
+    expect(text("sign-macos.sh")).toContain(`node | ${folder}/jellyfin)`);
   });
 
   it("gives AIOStreams no path that a space would break", () => {
