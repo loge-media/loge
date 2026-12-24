@@ -256,7 +256,8 @@ the files are listed in `journal.ts`).
 
 1. Loge ends in order. The tool takes the locks of the data folder and of the update.
 2. Signature, version, hash; room on the disk; unpack the new program; copy the data (without caches and logs).
-3. Swap: on macOS and Windows a rename of the program's folder; on Linux `pkexec` asks for the password, and a root part
+3. Swap: on macOS the two apps change places in one step (`Loge exchange`, so that there is no moment without `Loge.app`), on
+   Windows a rename of the program's folder; on Linux `pkexec` asks for the password, and a root part
    (`root.ts`) checks everything again with the installed package's keys, in a folder only root can open, before `apt-get` installs it.
 4. The new version starts and has to prove itself: panel, Jellyfin and player run, AIOStreams runs or is alive (see below).
 5. If it does not, the old program and the old data come back and the old version opens.
@@ -285,7 +286,7 @@ the files are listed in `journal.ts`).
   older or a changed one.
 - Another program of the same user can change that user's own files, Loge's app included, as with every installation for one user.
   On Linux the installed program is root's.
-- Installing takes Loge away for a while: some 20 seconds on Linux, up to three minutes on Windows (a
+- Installing takes Loge away for a while: some 20 seconds on Linux, about a minute on a Mac, up to three minutes on Windows (a
   small VM), where unpacking 40,000 files takes longest. Loge opens again by itself.
 
 ## Licences
@@ -376,10 +377,10 @@ As with the server edition, Loge names and ships no content sources.
   hardware transcoding (off; VideoToolbox would be the way).
 
 **All**
-- Updates are off until a signing key exists ([release.md](release.md#the-updates-signature)).
-  Tried with real packages and a throwaway key: Linux in a Debian container with polkit and apt, Windows on one VM over ssh
-  (also installed the normal way by an account without administrator rights),
-  both with updates that work, that do not (Jellyfin broken, launcher broken), changed packages, a cut at each step and
-  both ways back. Not tried: anything on macOS (its part has not even been compiled), the password dialog itself on
-  Linux, and on Windows the window closing and opening again around an update.
+- Updates were tried with real packages and a throwaway key: Linux in a Debian container with polkit and apt, Windows on one
+  VM over ssh (also installed the normal way by an account without administrator rights), macOS on one Mac (M3, macOS 26),
+  there with the window closing and opening again, too. On all three: updates that work, that do not (Jellyfin broken,
+  launcher broken), changed packages, a cut at different steps, Loge opened several times at once, and both ways back.
+  Not tried: the password dialog itself on Linux, on Windows the window closing and opening again around an update, on macOS an app
+  that came from a browser (quarantine), one signed with a Developer ID, and App Management refusing the swap.
 - Real debrid services and public add-ons are the user's; the automated tests do not touch them.
