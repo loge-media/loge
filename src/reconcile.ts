@@ -10,6 +10,7 @@ import {
   checkStorage,
   dropStaleNasVolumes,
   ensureImage as ensureImageOf,
+  missingFolder,
   STORAGE_KNOWN_KEY,
   sharedRootWarning,
   storageKey,
@@ -139,7 +140,7 @@ export async function reconcile(
     } catch (e) {
       const msg = (e as Error).message;
       const hint = portConflict(msg) ? portHint(msg, await ctx.docker.listContainers().catch(() => [])) : "";
-      results.push({ service: svc.id, step: "container", status: "failed", detail: hint + msg });
+      results.push({ service: svc.id, step: "container", status: "failed", detail: missingFolder(msg) ?? hint + msg });
     }
   }
 

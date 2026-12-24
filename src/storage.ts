@@ -417,8 +417,21 @@ export function mountHint(error: string): string {
   return "";
 }
 
+/**
+ * Docker's error for a folder on this host that does not exist and that this Docker does not create (Synology's does
+ * not), in words: what is missing and what to do. Undefined for any other error.
+ */
+export function missingFolder(error: string): string | undefined {
+  const m =
+    /Bind mount failed: '([^']+)' does not exists?/i.exec(error) ??
+    /bind source path does not exist: (\S+)/i.exec(error);
+  if (!m) return undefined;
+  const docker = (error.match(/(?:Bind mount failed|invalid mount config|bind source path)[^\n]*/i)?.[0] ?? "").trim();
+  return `The folder ${m[1]} does not exist on this host. Create it first (on a Synology: in File Station, inside a shared folder such as /volume1/Media), or choose a folder that exists, then try again. (Docker: ${docker})`;
+}
+
 function fail(lines: StorageCheck["lines"], error: string): StorageCheck {
-  const msg = mountHint(error) + redactMountError(error);
+  const msg = missingFolder(error) ?? mountHint(error) + redactMountError(error);
   lines.push({ ok: false, text: msg });
   return { ok: false, lines, error: msg };
 }

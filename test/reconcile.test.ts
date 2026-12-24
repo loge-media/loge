@@ -109,6 +109,20 @@ describe("reconcile after a failed preseed", () => {
   });
 });
 
+describe("a container whose folder on this host is missing", () => {
+  it("fails with what is missing instead of Docker's start error", async () => {
+    const { docker } = fakeDocker();
+    Object.assign(docker, {
+      start: async (id: string) => {
+        throw new Error(`POST /containers/${id}/start: 500 Bind mount failed: '/srv/media' does not exist`);
+      },
+    });
+    const r = await reconcile(ctxOf(docker), [svc], async () => {});
+    expect(r.results[0]).toMatchObject({ status: "failed" });
+    expect(r.results[0]?.detail).toMatch(/^The folder \/srv\/media does not exist on this host/);
+  });
+});
+
 describe("a plugin that was switched off", () => {
   it("stops its container also while it is crashing and restarting, and leaves a stopped one alone", async () => {
     const { docker, containers, calls } = fakeDocker();
