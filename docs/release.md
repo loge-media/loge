@@ -108,6 +108,7 @@ manifest and [the updates' signature](#the-updates-signature) come after it, wit
 - The same fingerprint listed twice is one certificate that is there twice. The digits name it; if `codesign` calls it "ambiguous" all
   the same, nothing was signed. Do not delete one before it is clear which has the key.
 - From the first version with a Developer ID on, an installed Loge takes only updates signed by the same team.
+- Tried on one Mac with `--test`: `desktop:smoke`, an update from an ad hoc Loge to this one, and the way back.
 - Not tried yet: a real certificate, and with it the rule that a program loads only libraries of its own team (`--test` has to
   switch that off), Apple's answer, and Gatekeeper with a downloaded image.
 
