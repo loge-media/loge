@@ -8,7 +8,7 @@
 //       One platform's package under its release name, with meta.json: checksum, signature, test.
 //   node scripts/release/release.ts assemble --in DIR --out DIR [--version V] [--commit SHA] [--base URL] [--source FILE]
 //                                            [--docker-digest sha256:…] [--job TARGET=RESULT]… [--missing ID=REASON]…
-//                                            [--require-signed] [--attested] [--dry-run]
+//                                            [--require-signed] [--require-all] [--attested] [--dry-run]
 //       The release folder: the packages found under --in, SHA256SUMS, loge-release.json, RELEASE_NOTES.md; then verify.
 //   node scripts/release/release.ts verify DIR
 //   node scripts/release/release.ts signature DIR [--keys FILE]
@@ -142,6 +142,14 @@ export async function describe(d: Describe): Promise<PackageMeta> {
     // -dvv: with one "v" less it does not say who signed. codesign writes what it found to standard error, and fails for an unsigned app
     const r = spawnSync("codesign", ["-dvv", d.app], { encoding: "utf8" });
     signing = codesignStatus(`${r.stdout}${r.stderr}`);
+    // Apple's ticket is stapled to the disk image, not to the app in it
+    if (signing.status === "signed") {
+      const stapled = spawnSync("xcrun", ["stapler", "validate", to], { encoding: "utf8" }).status === 0;
+      signing = {
+        ...signing,
+        detail: `${signing.detail}, ${stapled ? "notarised (ticket stapled)" : "not notarised"}`,
+      };
+    }
   } else if (d.signing === "ad-hoc")
     // what build.ts does (codesign --sign -), taken from the caller because this computer cannot look inside a .dmg
     signing = { status: "ad-hoc", detail: "ad hoc signature (as built by scripts/desktop/build.ts), not notarised" };
@@ -201,6 +209,8 @@ export interface AssembleArgs {
   in: string;
   /** Targets whose job succeeded: their package must be there. */
   succeeded?: string[];
+  /** Every desktop target must have its package (a tag, docs/release.md "A release without a package"). */
+  requireAll?: boolean;
   out: string;
   version: string;
   commit: string;
@@ -220,6 +230,11 @@ export async function assembleRelease(a: AssembleArgs): Promise<void> {
   const metas = findMetas(a.in);
   const lost = (a.succeeded ?? []).filter((t) => !metas.some((m) => m.meta.target === t));
   if (lost.length) throw new Error(`the job succeeded, but its package is not under ${a.in}: ${lost.join(", ")}`);
+  const absent = TARGETS.filter((t) => !metas.some((m) => m.meta.target === t));
+  if (a.requireAll && absent.length)
+    throw new Error(
+      `a release needs every desktop package; missing: ${absent.map((t) => `${t} (${a.missing[t] ?? "not built"})`).join(", ")}`,
+    );
   const changes = a.changes ?? changesFor(a.version);
   const { manifest, files } = await assemble({
     version: a.version,
@@ -386,7 +401,12 @@ async function main(): Promise<void> {
   if (cmd === "version") {
     const { values } = parseArgs({
       args: argv,
-      options: { ref: { type: "string" }, event: { type: "string" }, platforms: { type: "string" } },
+      options: {
+        ref: { type: "string" },
+        event: { type: "string" },
+        platforms: { type: "string" },
+        "sign-macos": { type: "string" },
+      },
     });
     const v = versionFor(
       values.ref ?? process.env.GITHUB_REF ?? "",
@@ -394,7 +414,9 @@ async function main(): Promise<void> {
       pinned(),
     );
     const platforms = platformsFor(values.platforms || TARGETS.join(","));
-    const lines = Object.entries({ ...v, platforms }).map(([k, x]) => `${k}=${x}`);
+    // a tag is signed whenever it can be; a dry run only when asked (docs/release.md, "Trying the signature")
+    const sign = v.publish || values["sign-macos"] === "true";
+    const lines = Object.entries({ ...v, platforms, sign }).map(([k, x]) => `${k}=${x}`);
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${lines.join("\n")}\n`);
     say(lines.join("\n"));
   } else if (cmd === "describe") {
@@ -443,6 +465,7 @@ async function main(): Promise<void> {
         job: { type: "string", multiple: true, default: [] },
         missing: { type: "string", multiple: true, default: [] },
         "require-signed": { type: "boolean", default: false },
+        "require-all": { type: "boolean", default: false },
         attested: { type: "boolean", default: false },
         "dry-run": { type: "boolean", default: false },
       },
@@ -460,6 +483,7 @@ async function main(): Promise<void> {
       missing: reasons(values.job, values.missing),
       succeeded: values.job.filter((j) => j.endsWith("=success")).map((j) => j.slice(0, j.indexOf("="))),
       requireSigned: values["require-signed"],
+      requireAll: values["require-all"],
       attested: values.attested,
       dryRun: values["dry-run"],
     });

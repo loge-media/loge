@@ -1,5 +1,6 @@
 // The release: version rules, what a package's signature is read as, the manifest and checksums, and that the workflow
 // keeps to the scripts. Synthetic packages only; the real builds are in .github/workflows/release.yml.
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,6 +28,7 @@ import {
   replaceable,
   versionFor,
 } from "../scripts/release/release.ts";
+import { draftProblems, keyProblem, summary } from "../scripts/release/sign-draft.ts";
 import { publicKey } from "../src/desktop/update/minisign.ts";
 import { readRelease, type Source } from "../src/desktop/update/release.ts";
 import { minisign, testKey } from "./fakes/release.ts";
@@ -98,6 +100,30 @@ describe("version", () => {
     expect(platformsFor("linux-x64, macos-arm64 ,linux-x64")).toBe("linux-x64,macos-arm64");
     expect(platformsFor("")).toBe("");
     expect(() => platformsFor("linux-x64,macos-x64")).toThrow(/no such desktop target: macos-x64/);
+  });
+  it("a tag signs the Mac app whenever it can; a dry run only when asked", () => {
+    const sign = (ref: string, event: string, ask?: string) => {
+      const r = spawnSync(
+        process.execPath,
+        [
+          "scripts/release/release.ts",
+          "version",
+          "--ref",
+          ref,
+          "--event",
+          event,
+          ...(ask ? ["--sign-macos", ask] : []),
+        ],
+        { encoding: "utf8", env: { ...process.env, GITHUB_OUTPUT: "" } },
+      );
+      expect(r.status, r.stderr).toBe(0);
+      return /^sign=(.*)$/m.exec(r.stdout)?.[1];
+    };
+    const pinned = JSON.parse(readFileSync("versions.json", "utf8")).loge;
+    expect(sign(`refs/tags/v${pinned}`, "push")).toBe("true");
+    expect(sign("refs/heads/x", "workflow_dispatch")).toBe("false");
+    expect(sign("refs/heads/x", "workflow_dispatch", "false")).toBe("false");
+    expect(sign("refs/heads/x", "workflow_dispatch", "true")).toBe("true");
   });
 });
 
@@ -325,6 +351,38 @@ describe("assemble", () => {
     await expect(assembleRelease(args(t))).rejects.toThrow(/built as 0.9.0/);
   });
 
+  it("sign-draft signs only a release of the tag's commit, never a dry run, and the key stays outside", async () => {
+    const dir = join(work, "release");
+    await assembleRelease({ ...args(await stage()), dryRun: false });
+    expect(await draftProblems(dir, `v${V}`, "0123456789abcdef")).toEqual([]);
+    expect(await draftProblems(dir, `v${V}`, "fedcba9876543210")).toEqual([
+      `${MANIFEST} was built from 0123456789abcdef, the tag v${V} is fedcba9876543210`,
+    ]);
+    expect(await draftProblems(dir, "v9.9.9", "0123456789abcdef")).toEqual([`${MANIFEST} is of v${V}, not of v9.9.9`]);
+    const lines = summary(JSON.parse(readFileSync(join(dir, MANIFEST), "utf8")));
+    expect(lines.join("\n")).toContain(`loge-desktop_${V}_linux-x64.deb: unsigned`);
+    expect(lines.join("\n")).toMatch(/not in it: macOS/);
+    writeFileSync(join(dir, "extra.bin"), "x");
+    expect((await draftProblems(dir, `v${V}`, "0123456789abcdef")).join()).toMatch(/extra.bin: not in SHA256SUMS/);
+    await assembleRelease({ ...args(await stage()), out: join(work, "dry") });
+    expect(await draftProblems(join(work, "dry"), `v${V}`, "0123456789abcdef")).toEqual([
+      `${MANIFEST} is of a dry run: its files were never meant to be published`,
+    ]);
+    const key = file("loge-ed25519.key", "secret");
+    expect(keyProblem(key, join(work, "elsewhere"))).toBeUndefined();
+    expect(keyProblem(key, work)).toMatch(/repository's folder/);
+    expect(keyProblem(join(work, "none.key"), join(work, "elsewhere"))).toMatch(/no key file/);
+  });
+
+  it("sign-draft refuses to run in CI", () => {
+    const r = spawnSync(process.execPath, ["scripts/release/sign-draft.ts", `v${V}`, "--key", "x"], {
+      encoding: "utf8",
+      env: { ...process.env, CI: "true" },
+    });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/never for CI/);
+  });
+
   it("signed with minisign it is an update for Loge Desktop: signature, keys and readability are checked", async () => {
     const dir = join(work, "release");
     const key = testKey();
@@ -364,6 +422,12 @@ describe("assemble", () => {
     );
   });
 
+  it("a release that needs every desktop package refuses one without the Mac, and says why", async () => {
+    await expect(assembleRelease({ ...args(await stage()), requireAll: true })).rejects.toThrow(
+      /needs every desktop package; missing: macos-arm64 \(its build or test failed/,
+    );
+  });
+
   it("the Mac's signature comes from codesign or is stated, never assumed", async () => {
     const common = { version: V, gelato: "bundled", smoke: "not run", builtOn: "test" } as const;
     const out = join(work, "mac");
@@ -382,11 +446,21 @@ case $1 in -dvv*) echo "Authority=Developer ID Application: Someone (ABCDE12345)
 `,
       { mode: 0o755 },
     );
+    // Apple's ticket: stapled when the test says so
+    writeFileSync(join(bin, "xcrun"), `#!/bin/sh\n[ "$1 $2" = "stapler validate" ] && [ -n "$STAPLED" ]\n`, {
+      mode: 0o755,
+    });
     vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
     try {
-      expect(
-        await describePackage({ ...common, target: "macos-arm64", pkg: dmg, out, app: "Loge.app", signing: "signed" }),
-      ).toMatchObject({ signing: { status: "signed", detail: "Developer ID Application (ABCDE12345)" } });
+      const signed = () =>
+        describePackage({ ...common, target: "macos-arm64", pkg: dmg, out, app: "Loge.app", signing: "signed" });
+      expect(await signed()).toMatchObject({
+        signing: { status: "signed", detail: "Developer ID Application (ABCDE12345), not notarised" },
+      });
+      vi.stubEnv("STAPLED", "1");
+      expect(await signed()).toMatchObject({
+        signing: { status: "signed", detail: "Developer ID Application (ABCDE12345), notarised (ticket stapled)" },
+      });
     } finally {
       vi.unstubAllEnvs();
     }
@@ -398,7 +472,14 @@ case $1 in -dvv*) echo "Authority=Developer ID Application: Someone (ABCDE12345)
 });
 
 describe("workflows", () => {
-  type Job = { needs?: string | string[]; if?: string; steps?: { run?: string; with?: Record<string, string> }[] };
+  type Step = {
+    uses?: string;
+    run?: string;
+    if?: string;
+    env?: Record<string, string>;
+    with?: Record<string, unknown>;
+  };
+  type Job = { needs?: string | string[]; if?: string; steps?: Step[] };
   const release = parse(readFileSync(".github/workflows/release.yml", "utf8")) as { jobs: Record<string, Job> };
   const ci = parse(readFileSync(".github/workflows/ci.yml", "utf8")) as {
     on: Record<string, unknown>;
@@ -410,13 +491,114 @@ describe("workflows", () => {
     const assemble = release.jobs.assemble as Job;
     for (const t of TARGETS) {
       const uploads = Object.values(release.jobs).filter((j) => text(j).includes(`"name":"desktop-${t}"`));
-      expect(uploads, t).toHaveLength(1);
-      const job = uploads[0] as Job;
-      expect(text(job)).toContain(`describe --target ${t}`);
-      expect(text(job)).toMatch(/smoke/);
-      expect(text(job)).toContain("--smoke passed");
+      // the Mac: ad hoc from its build job, or signed from macos-sign, never both in one run
+      expect(uploads, t).toHaveLength(t === "macos-arm64" ? 2 : 1);
+      for (const job of uploads) {
+        expect(text(job)).toContain(`describe --target ${t}`);
+        expect(text(job)).toMatch(/smoke/);
+        expect(text(job)).toContain("--smoke passed");
+      }
       expect(text(assemble)).toContain(`--job \\"${t}=`);
     }
+  });
+
+  type FullJob = Job & {
+    permissions?: Record<string, string>;
+    environment?: string;
+    env?: Record<string, string>;
+    uses?: string;
+  };
+  const raw = (f: string) => readFileSync(`.github/workflows/${f}`, "utf8");
+  const workflows = { "release.yml": raw("release.yml"), "ci.yml": raw("ci.yml") };
+
+  it("every job says which rights it has, and nothing has more by default", () => {
+    for (const [f, body] of Object.entries(workflows)) {
+      const w = parse(body) as { permissions?: unknown; jobs: Record<string, FullJob> };
+      expect(w.permissions, f).toEqual({});
+      for (const [n, j] of Object.entries(w.jobs)) {
+        expect(j.permissions, `${f} ${n}`).toBeDefined();
+        const writes = Object.entries(j.permissions ?? {})
+          .filter(([, v]) => v === "write")
+          .map(([k]) => k);
+        const allowed: Record<string, string[]> = {
+          "release.yml ci": ["packages"],
+          "ci.yml image": ["packages"],
+          "release.yml draft": ["contents", "id-token", "attestations"],
+          "release.yml cleanup": ["actions"],
+        };
+        expect(writes, `${f} ${n}`).toEqual(allowed[`${f} ${n}`] ?? []);
+      }
+    }
+  });
+
+  it("third-party code is pinned to a commit, and checkouts keep no token", () => {
+    for (const [f, body] of Object.entries(workflows)) {
+      const uses = [...body.matchAll(/uses:\s*([^\s#]+)/g)].map((m) => m[1] as string);
+      for (const u of uses.filter((u) => !u.startsWith("./"))) expect(u, `${f}: ${u}`).toMatch(/@[0-9a-f]{40}$/);
+      const checkouts = body.split("actions/checkout@").length - 1;
+      expect(body.match(/persist-credentials: false/g)?.length, f).toBe(checkouts);
+    }
+  });
+
+  it("only macos-sign sees secrets, from the environment release, and forgets them whatever happens", () => {
+    for (const [f, body] of Object.entries(workflows)) {
+      const w = parse(body) as { jobs: Record<string, FullJob> };
+      for (const [n, j] of Object.entries(w.jobs)) {
+        const t = JSON.stringify(j);
+        if (f === "release.yml" && n === "macos-sign") continue;
+        // GITHUB_TOKEN only
+        expect(t.match(/secrets\.[A-Z_]+/g) ?? [], `${f} ${n}`).toEqual(
+          (t.match(/secrets\.GITHUB_TOKEN/g) ?? []) as string[],
+        );
+      }
+    }
+    const sign = release.jobs["macos-sign"] as FullJob;
+    expect(sign.environment).toBe("release");
+    expect(Object.keys(sign.permissions ?? {})).toEqual(["contents"]);
+    const last = (sign.steps ?? []).find((s) => s.run?.includes("delete-keychain"));
+    expect(last?.if).toBe("always()");
+    expect(last?.run).toContain("notary.p8");
+    // the holder's name is masked before codesign or spctl can print it
+    const keychain = (sign.steps ?? []).find((s) => s.run?.includes("create-keychain"))?.run ?? "";
+    expect(keychain.indexOf("::add-mask::$name")).toBeGreaterThan(0);
+    expect(keychain.indexOf("::add-mask::$name")).toBeLessThan(keychain.indexOf('echo "signing as team'));
+    expect(keychain).toMatch(/security import .*>\/dev\/null 2>&1/);
+    expect(text(sign)).toContain("notary.json");
+  });
+
+  it("the release path restores no cache, so nothing a pull request cached reaches a release", () => {
+    for (const [n, j] of Object.entries(release.jobs as Record<string, FullJob>))
+      for (const s of j.steps ?? []) {
+        expect(s.with?.cache, `${n} ${s.uses}`).toBeUndefined();
+        expect(s.uses ?? "", n).not.toMatch(/actions\/cache/);
+      }
+    const image = ci.jobs.image as FullJob;
+    const build = (image.steps ?? []).find((s) => s.uses?.startsWith("docker/build-push-action"));
+    expect(String(build?.with?.["no-cache"])).toContain("inputs.publish == true");
+    expect(String(build?.with?.["cache-from"])).toContain("inputs.publish != true");
+  });
+
+  it("a tag needs every desktop package unless a repository variable allows less", () => {
+    const run = text(release.jobs.assemble as Job);
+    expect(run).toContain("--require-all");
+    expect(run).toContain("vars.LOGE_RELEASE_ALLOW_PARTIAL");
+  });
+
+  it("cleanup deletes every package artifact of the run, whatever happened, and checks", () => {
+    const c = release.jobs.cleanup as FullJob;
+    expect(c.if).toBe("always()");
+    expect(c.permissions).toEqual({ actions: "write" });
+    const run = c.steps?.[0]?.run ?? "";
+    expect(run).toContain("-X DELETE");
+    expect(run).toContain('startswith("described-")');
+    expect(run).toContain("still there");
+    // it waits for every job that uploads
+    const uploaders = Object.entries(release.jobs).filter(([, j]) => text(j).includes("upload-artifact"));
+    const waits = (n: string, seen = new Set<string>()): Set<string> => {
+      for (const d of [(release.jobs[n] as Job).needs ?? []].flat()) if (!seen.has(d)) waits(d, seen.add(d));
+      return seen;
+    };
+    for (const [n] of uploaders) expect(waits("cleanup").has(n), n).toBe(true);
   });
 
   it("nothing is published without a tag and passing checks, and then only as a draft", () => {
