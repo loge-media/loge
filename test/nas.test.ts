@@ -248,7 +248,59 @@ describe("finding the version that mounts", () => {
     const f = fakeDocker(() => undefined);
     const l = await listNas(f.docker, smbCfg(), "Filme/", ["3.0"]);
     expect(l.path).toBe("/Filme");
-    expect(f.log.find((x) => x.startsWith("list"))).toMatch(/^list \/nas\/Filme loge-probe-[0-9a-f]{8}:\/nas:ro$/);
+    expect(f.log.find((x) => x.startsWith("list"))).toMatch(
+      /^list \/nas\/Filme loge-probe-[0-9a-f]{8}-[0-9a-f]{6}:\/nas:ro$/,
+    );
+  });
+});
+
+describe("overlapping probes", () => {
+  it("never remove each other's volume, and each lists a volume that mounts the share", async () => {
+    const f = fakeDocker(() => undefined);
+    const seen: { volume: string; opts?: Record<string, string> }[] = [];
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const runOnce = f.docker.runOnce.bind(f.docker);
+    Object.assign(f.docker, {
+      runOnce: async (img: string, cmd: string[], mounts: string[], ...rest: unknown[]) => {
+        const volume = mounts[0]?.split(":")[0] ?? "";
+        seen.push({ volume, opts: f.volumes.get(volume) });
+        if (seen.length === 1) await held; // the first listing is still mounting when the second comes in
+        return (runOnce as (...a: unknown[]) => Promise<unknown>)(img, cmd, mounts, ...rest);
+      },
+    });
+    // a double click: same share, same version
+    const a = listNas(f.docker, smbCfg(), "/", ["3.0"]);
+    const b = listNas(f.docker, smbCfg(), "/Filme", ["3.0"]);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(seen).toHaveLength(1);
+    release();
+    await Promise.all([a, b]);
+    expect(seen).toHaveLength(2);
+    expect(seen[0]?.volume).not.toBe(seen[1]?.volume);
+    for (const s of seen) expect(s.opts?.o).toMatch(/vers=3\.0/); // made by ensureVolume, not an empty local one
+    const removed = f.log.filter((x) => x.startsWith("remove")).map((x) => x.slice(7));
+    expect(removed).toEqual(seen.map((s) => s.volume)); // each by its own request, after its listing
+    expect(f.volumes.size).toBe(0);
+  });
+
+  it("leave a young probe volume of another process alone and drop old leftovers", async () => {
+    const { dropLeftoverProbes, PROBE_MAX_MS } = await import("../src/storage.ts");
+    const now = Date.now();
+    const removed: string[] = [];
+    const docker = {
+      listVolumes: async () => [
+        { Name: "loge-probe-young", Labels: {}, CreatedAt: new Date(now - 5000).toISOString() },
+        { Name: "loge-probe-old", Labels: {}, CreatedAt: new Date(now - PROBE_MAX_MS - 1000).toISOString() },
+        { Name: "loge-probe-undated", Labels: {} },
+      ],
+      removeVolume: async (n: string) => {
+        removed.push(n);
+        return true;
+      },
+    } as unknown as Docker;
+    await dropLeftoverProbes(docker, now);
+    expect(removed).toEqual(["loge-probe-old", "loge-probe-undated"]);
   });
 });
 
@@ -354,7 +406,7 @@ describe("storage test on a folder that is not on the share yet", () => {
     expect(r.ok).toBe(true);
     expect(r.lines.map((l) => l.text)).toContain("created /test, /test/downloads on the share");
     const mk = f.runs.find((x) => x.cmd[2]?.startsWith("for d;"));
-    expect(mk?.mounts[0]).toMatch(/^loge-probe-[0-9a-f]{8}:\/nas$/);
+    expect(mk?.mounts[0]).toMatch(/^loge-probe-[0-9a-f]{8}-[0-9a-f]{6}:\/nas$/);
     expect(mk?.user).toBe("1000:1000");
     expect([...f.volumes.keys()].some((v) => v.startsWith("loge-probe-"))).toBe(false);
   });
