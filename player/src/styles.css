@@ -516,6 +516,16 @@
     color: var(--lg-ink);
   }
 
+  .lg-news {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin-left: 6px;
+    border-radius: 50%;
+    background: #ffc371;
+    vertical-align: 1px;
+  }
+
   .lg-window-edge {
     display: none;
   }

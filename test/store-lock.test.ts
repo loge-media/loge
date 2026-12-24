@@ -122,8 +122,8 @@ describe("state.json written by several processes at once (#10)", () => {
     const dir = tmp();
     const victim = writer(dir, "v", 100_000);
     const others = [writer(dir, "a", 200), writer(dir, "b", 200)];
-    // wait until the victim has written some, then kill it, at whatever point of a write it is
-    for (let i = 0; i < 400 && !(existsSync(join(dir, "state.json")) && indices(state(dir), "v").length > 20); i++)
+    // wait until the victim has written some, then kill it, at whatever point of a write it is; on a busy machine the others may be ahead for a while
+    for (let i = 0; i < 4000 && !(existsSync(join(dir, "state.json")) && indices(state(dir), "v").length > 20); i++)
       await new Promise((r) => setTimeout(r, 5));
     victim.kill("SIGKILL");
     expect((await victim.done).code).toBe(null);

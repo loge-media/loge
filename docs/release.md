@@ -19,16 +19,14 @@ it passed `desktop:smoke` there (75 checks). The Linux and Windows jobs have nev
 | `ghcr.io/loge-media/loge-server:<v>` (not a file) | `ci.yml`, called by the release | `scripts/smoke.sh`, `scripts/smoke-nas.sh` | none (BuildKit provenance attached) |
 | `SHA256SUMS` | `release.ts assemble` | every file above and the two below | |
 | `loge-release.json` | `release.ts assemble` | `release.ts verify` | |
+| `loge-release.json.minisig` | a person, before publishing | `release.ts signature` | Loge's update key |
 | `RELEASE_NOTES.md` | `release.ts assemble` | | |
 
 GitHub's build provenance (Sigstore) is attested for every file of the draft, `gh attestation verify <file> --repo
-loge-media/loge`, but only while the repository is public: attestations of a private one need GitHub Enterprise Cloud.
-The step is skipped otherwise, and the notes and `"attested"` in the manifest say whether there is one.
+loge-media/loge`. A private copy of the repository would need GitHub Enterprise Cloud for that: the step is skipped there, and the notes and `"attested"` in the manifest say whether there is one.
 
-**The repository is private today.** Its release files can then only be downloaded by someone signed in with access to
-it: a website cannot link them. Before a public release, either make the repository public, or host the files elsewhere
-and set the repository variable `LOGE_RELEASE_BASE_URL` (for example `https://downloads.example/loge`). The manifest
-then links `<base>/download/v<v>/<file>` and `<base>/latest/download/loge-release.json`; copying the files there in that
+To host the files elsewhere, set the repository variable `LOGE_RELEASE_BASE_URL` (for example
+`https://downloads.example/loge`). The manifest then links `<base>/download/v<v>/<file>` and `<base>/latest/download/loge-release.json`; copying the files there in that
 layout is not part of the workflow.
 
 The file names carry Loge's version and the platform and nothing a link would have to escape. The packages themselves
@@ -50,7 +48,7 @@ version ─┬─ ci (check → smoke → image; pushes :<v> only for a tag)
 
 - **Tag `vX.Y.Z`** (`versions.json` must say `X.Y.Z`, `version` fails otherwise): everything, image pushed, draft made.
   A version with a suffix (`1.0.0-beta.1`) is a pre-release: the draft is marked so, and Loge's own update check, which
-  takes `X.Y.Z` tags only, does not offer it. Running the workflow again for the same tag updates the draft, and refuses
+  takes `X.Y.Z` tags only, does not offer it; Loge Desktop does where beta versions were chosen. Running the workflow again for the same tag updates the draft, and refuses
   once the release is published.
 - **By hand** (Actions → release → Run workflow): a dry run, on whatever branch or tag is chosen. Only a pushed tag
   publishes (`version` and the draft job both check the event). Nothing is pushed or released; the release folder is the
@@ -68,18 +66,117 @@ tag is pushed only by the run that also builds the desktop packages. Master and 
 
 Nothing is signed by a certificate today. The pipeline says so instead of failing: `signing.status` in the manifest
 (`signed`, `ad-hoc`, `unsigned`, read from the file where this is possible: Authenticode on Windows, dpkg-sig on the
-`.deb`, `codesign -dv` on the Mac), and a section "Signatures" in the notes with what a user will see.
+`.deb`, `codesign -dvv` on the Mac), and a section "Signatures" in the notes with what a user will see.
 
 | Platform | Today | What a user sees | What signing needs |
 |---|---|---|---|
 | Windows | unsigned | SmartScreen: "Windows protected your PC" → "More info → Run anyway" | a code signing identity (Azure Trusted Signing or an EV certificate); `signtool` or `osslsigncode` on the installer and `Loge.exe`, before `describe` |
-| macOS | ad hoc | Gatekeeper blocks it; System Settings → Privacy & Security → "Open Anyway" | Developer ID (99 USD a year); every Mach-O signed again with the hardened runtime (Node and .NET need the JIT entitlement); notarisation and stapling of the `.dmg` |
-| Linux | unsigned | nothing; there is no repository, so no automatic updates | an apt repository with a signed `Release` file |
+| macOS | ad hoc | Gatekeeper blocks it; System Settings → Privacy & Security → "Open Anyway" | a Developer ID (99 USD a year) and the two steps [below](#signing-the-mac-app) |
+| Linux | unsigned | nothing; the package belongs to no repository | an apt repository with a signed `Release` file |
 | Docker | unsigned | nothing | cosign (keyless with GitHub's OIDC) |
 
 Run with `require-signed` to make a release fail while a desktop package is not signed with a certificate (ad hoc does
 not count). Today that always fails; it is meant for the first release after signing exists. The image is not part of
 the check: it is pulled by digest.
+
+### Signing the Mac app
+
+By hand and only when wanted; `build.ts` and the workflow go on signing ad hoc. On the Mac whose login keychain has the
+"Developer ID Application" certificate with its key, in its own Terminal (over ssh the keychain is locked):
+
+```sh
+security find-identity -v -p codesigning                               # the 40 digits in front of the name
+scripts/desktop/sign-macos.sh --app Loge.app --out signed --identity 40DIGITS
+```
+
+It works on a copy, and signs every program in it, the inner ones first, each with the hardened runtime and Apple's time stamp. Only
+Node and Jellyfin get a right, `allow-jit`: they make machine code while they run. Rights that the makers had put on
+(Node's `get-task-allow`, for one, which Apple refuses) go. Then it checks each signature, team and right at the
+program's place in the app, starts each program, packs and signs the image, and checks again what is in it. Alone in another
+folder a program can pass and still be refused by Apple: a folder named like the program in it counts as a bundle. `--test` in place of `--identity` does the same without a certificate.
+macOS asks whether `codesign` may use the key: "Always Allow", or it asks for each of the 30 programs.
+
+Then to Apple, which looks through it and has to say yes before Gatekeeper lets it pass:
+
+```sh
+xcrun notarytool store-credentials loge-notary                         # once: Apple ID, team, an app-specific password
+scripts/desktop/notarize-macos.sh signed/Loge_X.Y.Z+desktop1_arm64.dmg loge-notary
+```
+
+This uploads the image, after a question, names what Apple found, and attaches the answer to the image. That changes the file, so
+the release has to be put together again, with **all** its packages: `assemble` makes the manifest, checksums and notes from
+what lies in `--in`, and a platform missing there is missing in the release. On the same Mac, in a checkout of the tag:
+
+```sh
+gh run download RUN -D run                                             # of the release's run: desktop-*/ and release-X.Y.Z/
+rm -r run/desktop-macos-arm64
+node scripts/release/release.ts describe --target macos-arm64 --package signed/Loge_X.Y.Z+desktop1_arm64.dmg \
+  --app signed/Loge.app --gelato left-out --smoke passed --built-on "GitHub Actions macos-15, signed by hand" \
+  --out run/desktop-macos-arm64
+mkdir in && mv run/desktop-* in/
+node scripts/release/release.ts assemble --in in --out release-X.Y.Z --version X.Y.Z --commit SHA_OF_THE_TAG \
+  --source run/release-X.Y.Z/loge-X.Y.Z-source.tar.gz --docker-digest sha256:DIGEST_FROM_THE_OLD_MANIFEST
+gh release upload vX.Y.Z release-X.Y.Z/* --clobber
+gh release edit vX.Y.Z --notes-file release-X.Y.Z/RELEASE_NOTES.md
+```
+
+- `--app` is the signed app itself: the kind of signature is read from it. `--smoke passed` only after `desktop:smoke` passed with it;
+  `--gelato` as the run had it. A platform that the run left out needs its `--missing ID=REASON`, or `--job TARGET=failure`.
+- Leave out `--attested`. The attestations of the run are for the files the run made: neither the exchanged image nor the
+  new manifest, checksums and notes are covered, and `gh attestation verify` refuses them. The other packages stay covered.
+- [The updates' signature](#the-updates-signature) comes last, over the new manifest.
+
+Good to know:
+
+
+- The same fingerprint listed twice is one certificate that is there twice. The digits name it; if `codesign` calls it "ambiguous" all
+  the same, nothing was signed. Do not delete one before it is clear which has the key.
+- From the first version with a Developer ID on, an installed Loge takes only updates signed by the same team.
+- Tried on one Mac with `--test`: `desktop:smoke`, an update from an ad hoc Loge to this one, and the way back.
+- Tried with a real certificate (2026-12-24): signing and starting every program, also under the rule that a program loads only
+  libraries of its own team, which `--test` has to switch off. Apple refused that first image for one program,
+  `jellyfin/jellyfin`; since then the folder is `runtime/jellyfin-server` and the programs are checked at their places.
+- Tried with the image Apple accepted (2026-12-24): Gatekeeper with the quarantine of a download, an update from an ad hoc Loge to it
+  and back by hand, and one to a signed version that does not work, with the way back by itself. macOS allowed each swap without asking.
+- The ticket is on the image, not on the app in it. An update needs none, for what Loge downloads has no quarantine.
+
+### The updates' signature
+
+Loge Desktop installs only what this signature covers ([desktop.md](desktop.md#updates)). It is separate from the
+certificates above: it tells Loge that a release is Loge's, not Windows or macOS.
+
+Loge knows the public keys in `keys` of `scripts/desktop/update.json`; a build takes them along. It checks Ed25519
+signatures only. The person who releases keeps the secret key, `loge-ed25519.key`, and its password on a computer of their
+own. Both go nowhere near the repository or GitHub, and are kept twice: without them no installed Loge can be updated any
+more. Only versions built with the key update themselves; older ones need one installation by hand.
+
+A key pair is made once, with minisign 2 and a password, in a folder without older keys:
+
+```sh
+minisign -G -E -p loge-ed25519.pub -s loge-ed25519.key
+```
+
+- `-E` is needed: since minisign 2, `-G` alone makes an SLH-DSA key, which Loge refuses.
+- When one of the two files exists, minisign stops. Never add `-f`: it would replace that key for good.
+- The second line of `loge-ed25519.pub` belongs in `keys`. It starts with `RW`; `U0` would be an SLH-DSA key.
+- For a change to a new key, ship a release with both in `keys` first.
+
+For each release, on the draft, before "Publish":
+
+```sh
+gh release download vX.Y.Z -D release-X.Y.Z
+pnpm release:verify release-X.Y.Z                                     # what is signed is what was built
+minisign -S -s loge-ed25519.key -m release-X.Y.Z/loge-release.json -t "loge X.Y.Z"
+node scripts/release/release.ts signature release-X.Y.Z                # would an installed Loge take it?
+gh release upload vX.Y.Z release-X.Y.Z/loge-release.json.minisig
+```
+
+`-s` names the key and with it the kind of signature; minisign does not take `-E` as well. An Ed25519 key writes
+`loge-release.json.minisig`. A `.minisig2` file comes from an SLH-DSA key: delete it and sign with the right key.
+
+The signature comes from a person and not from the workflow, so that access to the repository is not enough to reach
+installed computers. A run again for the same tag makes a new manifest and removes the old signature: sign it again. A
+published release without a signature is not offered. The notes a user reads in Loge are `changes` in the manifest, signed with it.
 
 Platform limits stand in the manifest per package (`requires`) and as `unavailable` entries: Linux ARM64, Intel Macs,
 Windows on ARM and an ARM64 server image do not exist yet (`scripts/release/manifest.ts`, `NOT_BUILT`). Further limits
@@ -186,11 +283,8 @@ it at a few points; check them when the branches meet, before a tag:
 
 - The Linux and Windows jobs have not run on GitHub. Most likely to need work: Windows' `Ctrl+Break` handling of the smoke
   test inside a runner's console, and the duration of the Windows installer (LZMA, some 9 minutes).
-- The repository is private: no public download links and no attestations until it is public or
-  `LOGE_RELEASE_BASE_URL` points at a public copy.
 - A draft is made even when every desktop job failed, as long as the checks and the image passed: it then holds the
   source and names the image. Its notes say what is missing.
-- No signing, see above. No apt repository, so no updates for the desktop packages; Loge's update check is for the
-  server image only.
+- The workflow signs with no certificate, see above. No apt repository.
 - The server image is linux/amd64 only.
 - `package.json`'s `version` (0.1.0) is not used; `versions.json` is the version.

@@ -1,0 +1,8 @@
+#!/bin/sh
+# What an update of Loge Desktop needs root for (app/src/desktop/update/root.ts). Started by pkexec, which asks for the
+# password first (/usr/share/polkit-1/actions/io.github.loge-media.desktop.policy).
+root=/opt/loge-desktop
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+unset NODE_OPTIONS NODE_PATH
+cd /
+NODE_ENV=production exec "$root/runtime/node" "$root/app/src/desktop/update/root.ts" "$@"

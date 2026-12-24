@@ -6,6 +6,7 @@ import { createFileRoute, useLocation, useNavigate } from "@tanstack/react-route
 import { useEffect, useState } from "react";
 import { api, apiToken, call, errText, stateQuery } from "../lib/api.ts";
 import { inWindow } from "../lib/edition.ts";
+import { tellPlayer, updatesQuery } from "../lib/updates.ts";
 import { useWatch, wasAsked } from "../lib/watch.ts";
 import { Notice, Spinner } from "../ui/form.tsx";
 import { Gate, Shell } from "../ui/shell.tsx";
@@ -64,6 +65,8 @@ function Open() {
         const s = await qc.fetchQuery(stateQuery);
         if (!asked.watch || !s.user || !s.setupDone) return gone || (await nav({ to: "/", replace: true }));
         if (!asked.mine) return setAsk(true);
+        // nice to know, and no reason to wait or to fail
+        void qc.fetchQuery(updatesQuery).then(tellPlayer, () => {});
         for (const end = Date.now() + WAIT_MS; !gone; await sleep(1000)) {
           const r = await call(api.desktop.watch.$post());
           if (gone) return;

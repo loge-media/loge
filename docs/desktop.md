@@ -14,7 +14,7 @@ the user and runs the same wiring steps and the same panel.
 | Services | containers (`src/reconcile.ts`) | child processes (`src/desktop/supervisor.ts`): own process group, restart after a crash, log rotation |
 | Wiring | `src/wire/` | same steps; differences go through `ctx.native` (`src/native.ts`) |
 | Player | `loge player` in a container, Jellyfin's web app next to it | same player as a process, in Loge's own window on macOS and Windows; no requests, no profiles, no sign-out |
-| Panel | port 8080, password | 127.0.0.1, signed in by the launcher; the pages for storage, access, hardware, existing stack and updates are left out |
+| Panel | port 8080, password | 127.0.0.1, signed in by the launcher; the pages for storage, access, hardware and the existing stack are left out, updates have a page of their own ([Updates](#updates)) |
 | Run result | `src/engine.ts` | `src/desktop/host.ts`, same result format: a second Apply reports zero changes |
 
 There is no new streaming engine.
@@ -184,8 +184,8 @@ in the cache is trusted. The build fails when a program needs a newer glibc than
 
 The `.deb` came first because it installs with a double click, resolves the four system libraries (fontconfig, OpenSSL,
 libstdc++, libgcc) and brings the menu entry. AppImage needs FUSE 2, which current Ubuntu does not install; Flatpak would
-need its own rules for child processes. The package's version is not a release process: it is unsigned and has no
-repository, so **there are no automatic updates**. A newer `.deb` over the old one keeps the data; the next start of Loge replaces
+need its own rules for child processes. The package has no repository; Loge looks for
+newer ones itself ([Updates](#updates)). A newer `.deb` over the old one by hand keeps the data, too; the next start of Loge replaces
 the running one and wires again (each build has an id, also under the same version).
 
 ### macOS
@@ -197,8 +197,7 @@ program needs a newer macOS than 13.5 (the bundled Node's minimum) or a library 
 
 - `Loge.app`, about 660 MB; `Loge_<version>+desktop1_arm64.dmg`, about 250 MB.
 - The signature is "ad hoc". A Mac that downloaded the image blocks the app until the user allows it in System Settings → Privacy &
-  Security. For others it needs a Developer ID (99 USD a year), every program in it signed again with the hardened runtime (Node and .NET
-  need the JIT entitlement), and notarisation.
+  Security. For others it needs a Developer ID and notarisation: [release.md](release.md#signing-the-mac-app).
 - Intel Macs: every component exists for them; the pins and a test are missing.
 
 ### Windows
@@ -220,6 +219,78 @@ a path longer than 190 characters (the install folder adds some 60 to Windows' o
 - `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe` is the C# 5 compiler of .NET Framework 4.8, which Windows 10
   and 11 have; it is deprecated but part of every release. WebView2's runtime is part of Windows 11 and of Windows 10 since
   2021; where it is missing, the window says so and opens Microsoft's page.
+
+## Updates
+
+Loge Desktop replaces itself, on all three systems, with releases that Loge's own key has signed
+([release.md](release.md#the-updates-signature)). The public key is in `scripts/desktop/update.json`; a
+build without one asks nobody, offers nothing and says where new versions are.
+
+What the user sees (settings → Updates, `web/src/routes/_app/loge-update.tsx`):
+
+- A check some seconds after the start and every 6 hours, or "Check now". Finished versions; beta versions only when chosen.
+- The version with its changes; it is downloaded in the background (can be turned off) and never installed without a click:
+  "Restart and install", or "Install at the next start".
+- How the last one ended, and for 7 days the way back to the version before, with the settings and data from that moment.
+
+### What is trusted
+
+`loge-release.json` is signed with [minisign](https://jedisct1.github.io/minisign/) (Ed25519 over BLAKE2b-512). The signature
+covers version, channel, and per platform the package's name, address, size and SHA-256. Loge checks it with Node's OpenSSL
+against the keys in its own bundle (`app/update.json`; several, for the change to a new one). No signature, one by another
+key, a dry run, a version that is not newer, a channel that does not fit the version, or an address without https: no
+offer, or no installation. Signature and hash are checked after the download and once more right before the
+installation, and the new program is unpacked only then, from the file that was just checked: an unpacked folder that
+lay there is never used. There is no way around it, and no installation "without check".
+
+What the system checks stays as it is: on a Mac the new app must pass `codesign --verify --strict`, and once the installed app is
+signed with a Developer ID, by the same team; the Windows installer must have the same publisher once `Loge.exe` is signed. Loge
+removes no quarantine and changes no setting of the system.
+
+### How it goes
+
+The running Loge only downloads and notes the consent. The launcher starts the update when no Loge runs: a tool of its own,
+copied to `updates/tool` in the data folder, because nothing of the program may be in use (`src/desktop/update/tool.ts`;
+the files are listed in `journal.ts`).
+
+1. Loge ends in order. The tool takes the locks of the data folder and of the update.
+2. Signature, version, hash; room on the disk; unpack the new program; copy the data (without caches and logs).
+3. Swap: on macOS the two apps change places in one step (`Loge exchange`, so that there is no moment without `Loge.app`), on
+   Windows a rename of the program's folder; on Linux `pkexec` asks for the password, and a root part
+   (`root.ts`) checks everything again with the installed package's keys, in a folder only root can open, before `apt-get` installs it.
+4. The new version starts and has to prove itself: panel, Jellyfin and player run, AIOStreams runs or is alive (see below).
+5. If it does not, the old program and the old data come back and the old version opens.
+
+- **Cut short** (power, killed): the journal says how far it was. Before the swap it is given up; in the middle of the swap the
+  old version comes back at the next start (Windows: at the next sign-in, too, because its launcher may be the part that is
+  missing); after the swap the new version proves itself at its next start.
+- **The window closed, or killed, while the new version proves itself:** that goes on without it, and Loge opens again when the old
+  version is back. A window that seems to stay is waited for once and does not keep the old version away.
+- **Opened several times** meanwhile: one launcher prepares the tool, the others wait for it and end.
+- **The older way back** stays until the next update is confirmed. An update that was refused, found no room, was cut short
+  or did not work leaves it as it was.
+- **A way back that is refused** (the password dialog closed) ends there; the version that works opens again. Only when
+  the program was replaced in part does the next start go on with it.
+- **A version that did not work** and whose way back needs a password on Linux: Loge asks at each start until it is given, for the
+  data may be the new version's already.
+- **macOS that does not let the old version come back** (App Management): a dialog says so and where to allow it. Nothing opens
+  until then; the next start after that brings the old program and its data back.
+- **Linux, other packages:** Loge repairs its own package only. While other packages are unfinished an update does not start
+  (apt would finish them, too) and says which; a way back then goes through `dpkg` for Loge's package alone.
+- **Programs Loge cannot replace** (a folder that was not installed, an app the account may not change, a package without
+  `pkexec`): it says so and links the package.
+
+### Limits
+
+- AIOStreams can load for minutes at its first start. A new version whose AIOStreams is still "starting" after 90 seconds,
+  with everything else running, counts as good. One that never gets further is not noticed by the update; the way back
+  by hand remains.
+- The list of releases comes from GitHub over https. Whoever could change it can hide a new version, but not offer an
+  older or a changed one.
+- Another program of the same user can change that user's own files, Loge's app included, as with every installation for one user.
+  On Linux the installed program is root's.
+- Installing takes Loge away for a while: some 20 seconds on Linux, about a minute on a Mac, up to three minutes on Windows (a
+  small VM), where unpacking 40,000 files takes longest. Loge opens again by itself.
 
 ## Licences
 
@@ -263,6 +334,11 @@ As with the server edition, Loge names and ships no content sources.
   Jellyfin; the same pages as the Windows and the Mac window see them: keys, moving the window, the space for the Mac's
   buttons at three widths, signing in again.
 - `test/desktop-player.test.ts`: a real `loge player` on loopback: settings, hand-off, host names, what "Watch" waits for.
+- `test/desktop-update.test.ts`: signatures (also one of the real minisign program), downloads, the swap, both ways back, every
+  place where it can be cut short, with folders in place of the program.
+- Updates with real packages: build two versions with a throwaway key (`desktop:build --update FILE --as-version V`, `FILE` as
+  `scripts/desktop/update.json` with `http://127.0.0.1:PORT` addresses, the only ones allowed without https), sign their
+  manifest with `minisign`, serve the folder. Never with a real installation's data folder.
 - `pnpm desktop:smoke`: the built bundle with the real services and a made-up add-on that serves a generated film:
   setup, second Apply, the player (sign-in, suggestions, search, play, another audio track, subtitles, going on watching), direct play, transcoding, one service restarted, crashes, port conflict, restart, stop during
   the start, a moved data folder, quit. Runs on Linux, on a Mac (`node scripts/desktop/smoke.ts /path/to/Loge.app`) and on
@@ -300,9 +376,16 @@ As with the server edition, Loge names and ships no content sources.
   jumping, the other audio track, subtitles, the film's and the window's full screen, going on watching, Jellyfin's page
   and the way back. Made-up events cannot move a window: dragging it by the bar needs a hand.
 - The window's web data (cookies) is per app, not per data folder: two Loge with different data folders at once share it.
-- Not tried: a downloaded image with Gatekeeper's quarantine, macOS 13 and 14, the window on macOS 15, sleep, the firewall,
+- A notarised image with the quarantine of a download (2026-12-24): macOS asks once whether to open the app and says that Apple
+  found nothing; after "Open" everything runs from its place, and it does not ask again. Not tried without a network.
+- Not tried: macOS 13 and 14, the window on macOS 15, sleep, the firewall,
   hardware transcoding (off; VideoToolbox would be the way).
 
 **All**
-- Updates: a signed package repository, or a check in the panel that offers the new package.
+- Updates were tried with real packages and a throwaway key: Linux in a Debian container with polkit and apt, Windows on one
+  VM over ssh (also installed the normal way by an account without administrator rights), macOS on one Mac (M3, macOS 26),
+  there with the window closing and opening again, too. On all three: updates that work, that do not (Jellyfin broken,
+  launcher broken), changed packages, a cut at different steps, Loge opened several times at once, and both ways back.
+  Not tried: the password dialog itself on Linux, on Windows the window closing and opening again around an update, and on macOS
+  App Management refusing the swap.
 - Real debrid services and public add-ons are the user's; the automated tests do not touch them.

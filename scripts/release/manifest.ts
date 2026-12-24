@@ -13,10 +13,16 @@ import {
   statSync,
 } from "node:fs";
 import { join } from "node:path";
+import { readRelease } from "../../src/desktop/update/release.ts";
 import { releaseName, sourceName, TARGETS, type Target } from "../desktop/names.ts";
 
 export const SCHEMA = 1;
 export const MANIFEST = "loge-release.json";
+/**
+ * minisign's signature of the manifest, and with it of every package's hash: Loge Desktop installs an update only when one
+ * of its keys made it (scripts/desktop/update.json). A person makes it for the finished draft (docs/release.md).
+ */
+export const SIGNATURE = `${MANIFEST}.minisig`;
 export const SUMS = "SHA256SUMS";
 export const NOTES = "RELEASE_NOTES.md";
 export const REPO = "loge-media/loge";
@@ -68,7 +74,7 @@ export const PLATFORMS: Record<Target, Platform> = {
     requires: "Debian 12, Ubuntu 22.04 or newer (glibc 2.34), x86-64; a browser",
     install: "Double-click the .deb, or `sudo apt install ./loge-desktop_<version>_linux-x64.deb`. Menu entry “Loge”.",
     unsigned:
-      "The .deb is not signed and comes from no package repository: apt checks nothing but the checksum you check yourself, and there are no automatic updates.",
+      "The .deb is not signed and comes from no package repository: apt checks nothing but the checksum you check yourself, Loge itself checks the signature of its updates.",
   },
   "macos-arm64": {
     os: "macos",
@@ -181,6 +187,8 @@ export interface Manifest {
   attested: boolean;
   commit: string;
   created: string;
+  /** What changed, Markdown: Loge Desktop shows it before an update. */
+  changes: string;
   links: { release: string; manifest: string; latestManifest: string; checksums: string; notes: string };
   packages: Package[];
   unavailable: { id: string; label: string; reason: string }[];
@@ -251,7 +259,7 @@ export function debSignature(path: string): Signing {
     : { status: "unsigned", detail: "no package signature, no repository" };
 }
 
-/** The status of a Mac app from `codesign -dv` (its standard error). */
+/** The status of a Mac app from `codesign -dvv` (its standard error). */
 export function codesignStatus(text: string): Signing {
   if (/Signature=adhoc/.test(text))
     return { status: "ad-hoc", detail: "ad hoc signature, no Developer ID, not notarised" };
@@ -278,6 +286,7 @@ export interface AssembleInput {
   /** GitHub's build provenance will be attested for every file: only then do the notes say how to check it. */
   attested?: boolean;
   created?: string;
+  changes?: string;
 }
 
 export interface Assembled {
@@ -405,6 +414,7 @@ export async function assemble(input: AssembleInput): Promise<Assembled> {
     attested: input.attested ?? false,
     commit: input.commit,
     created: input.created ?? new Date().toISOString(),
+    changes: (input.changes ?? "").trim(),
     links: {
       release: `${base}/tag/${tag}`,
       manifest: url(MANIFEST),
@@ -432,7 +442,9 @@ export function notes(m: Manifest, changes: string): string {
     `# Loge ${m.version}`,
     "",
     m.dryRun ? "> **Dry run.** Nothing of this was published; the links do not exist.\n" : "",
-    m.channel === "beta" ? "> **Pre-release.** For testing; Loge's own update check does not offer it.\n" : "",
+    m.channel === "beta"
+      ? "> **Pre-release.** For testing. Loge Desktop offers it only to those who chose beta versions, the server's update check to nobody.\n"
+      : "",
     "## Changes",
     "",
     changes.trim() || "- (no changes listed)",
@@ -510,7 +522,8 @@ export async function verify(dir: string): Promise<string[]> {
     listed.set(m[2], m[1]);
   }
   for (const f of present) {
-    if (f === SUMS) continue;
+    // the signature comes last, over a manifest that is not changed again
+    if (f === SUMS || f === SIGNATURE) continue;
     if (/[^A-Za-z0-9._-]/.test(f)) bad.push(`${f}: a character a download link would have to escape`);
     const want = listed.get(f);
     if (!want) bad.push(`${f}: not in ${SUMS}`);
@@ -539,6 +552,21 @@ export async function verify(dir: string): Promise<string[]> {
   for (const u of m.unavailable) if (ids.has(u.id)) bad.push(`${MANIFEST}: ${u.id} is both there and unavailable`);
   const named = new Set(m.packages.flatMap((p) => ("file" in p ? [p.file] : [])));
   for (const f of present)
-    if (![MANIFEST, SUMS, NOTES].includes(f) && !named.has(f)) bad.push(`${f}: in the release, not in ${MANIFEST}`);
+    if (![MANIFEST, SIGNATURE, SUMS, NOTES].includes(f) && !named.has(f))
+      bad.push(`${f}: in the release, not in ${MANIFEST}`);
   return bad;
+}
+
+/** Whether Loge Desktop would take this release: signed with one of the keys it ships, and readable for its updater. */
+export function signatureProblem(dir: string, keys: readonly string[]): string | undefined {
+  if (!keys.length) return "scripts/desktop/update.json has no key: no Loge Desktop can take this release as an update";
+  if (!existsSync(join(dir, SIGNATURE))) return `${SIGNATURE} is missing: sign the manifest (docs/release.md)`;
+  try {
+    const m = readRelease(readFileSync(join(dir, MANIFEST)), readFileSync(join(dir, SIGNATURE), "utf8"), keys);
+    if (!TARGETS.some((t) => m.package(t))) return "no Loge Desktop package in it";
+    for (const t of TARGETS) m.package(t);
+    return undefined;
+  } catch (e) {
+    return (e as Error).message;
+  }
 }

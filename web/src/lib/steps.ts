@@ -17,18 +17,21 @@ export type StepPath =
   | "/test";
 
 interface Item {
-  to: StepPath | "/services" | "/updates" | "/doctor";
+  to: StepPath | "/services" | "/updates" | "/loge-update" | "/doctor";
   label: string;
   /** only when the user watches films, series or anime */
   video?: boolean;
   /** not in Loge Desktop, which has no storage, network access or containers to set up */
   server?: boolean;
+  /** only in Loge Desktop */
+  desktop?: boolean;
   /** in the wizard part of that step's page, not a step of its own */
   within?: StepPath;
 }
 
 /** Whether a page exists for this configuration in this edition. */
-const shown = (s: Item, c: Partial<Cfg> | undefined) => (!s.video || watchesVideo(c)) && !(desktop && s.server);
+const shown = (s: Item, c: Partial<Cfg> | undefined) =>
+  (!s.video || watchesVideo(c)) && !(desktop ? s.server : s.desktop);
 
 const STEPS: (Item & { to: StepPath })[] = [
   { to: "/start", label: "What for" },
@@ -55,6 +58,7 @@ const MAIN: Item[] = [
   { to: "/sources", label: "Sources", video: true },
   { to: "/start", label: desktop ? "Setup" : "Settings" },
   { to: "/updates", label: "Updates", server: true },
+  { to: "/loge-update", label: "Updates", desktop: true },
   { to: "/doctor", label: "Doctor", server: true }, // its checks are about Docker, folders and containers
 ];
 

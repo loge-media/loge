@@ -1,0 +1,4 @@
+#!/bin/sh
+# The version before the last update, kept for the way back (app/src/desktop/update/root.ts), goes with the package.
+set -e
+case "$1" in remove | purge) rm -rf /var/lib/loge-desktop ;; esac

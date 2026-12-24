@@ -8,6 +8,7 @@ RequestExecutionLevel user
 ManifestDPIAware true
 
 !include "MUI2.nsh"
+!include "FileFunc.nsh"
 
 Name "Loge"
 OutFile "${OUTFILE}"
@@ -60,12 +61,32 @@ VIAddVersionKey /LANG=0 "FileVersion" "${VERSION}"
 !macroend
 
 Section "Loge"
+  ; "/S /EXTRACT /D=folder": only the files, into a folder that is not there yet. Loge's update unpacks this way
+  ; right before it swaps the folders (src/desktop/update/program.ts); start menu and registry stay as they are.
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/EXTRACT" $R1
+  IfErrors install
+  IfFileExists "$INSTDIR\*.*" 0 files
+    SetErrorLevel 3
+    Quit
+  install:
+  StrCpy $R1 "install"
   !insertmacro QuitLoge
   ; what an older version had and this one has not must not stay
   !insertmacro RemoveProgram
+  files:
   SetOutPath "$INSTDIR"
+  ClearErrors
   File /r "${SOURCE}\*.*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+  StrCmp $R1 "install" shortcuts
+  ; "Quit" by itself counts as cancelled: 2
+  SetErrorLevel 0
+  IfErrors 0 +2
+    SetErrorLevel 4
+  Quit
+  shortcuts:
   CreateShortcut "$SMPROGRAMS\Loge.lnk" "$INSTDIR\Loge.exe"
   CreateShortcut "$DESKTOP\Loge.lnk" "$INSTDIR\Loge.exe"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "Loge"

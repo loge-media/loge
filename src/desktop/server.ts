@@ -1,7 +1,9 @@
 // The running Loge Desktop: one background process with the panel, the jobs and the two services as its children.
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { userInfo } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { serve as nodeServe } from "@hono/node-server";
 import { versions } from "../catalog.ts";
 import { loadConfig } from "../config.ts";
@@ -20,7 +22,12 @@ import { peerUser } from "./proc.ts";
 import { serviceSpecs } from "./services.ts";
 import { createSessions } from "./session.ts";
 import { Supervisor } from "./supervisor.ts";
+import { bundleRoot, source } from "./update/handover.ts";
+import { installed } from "./update/program.ts";
+import { target } from "./update/release.ts";
+import { createUpdater } from "./update/updater.ts";
 
+const MAIN = fileURLToPath(new URL("./main.ts", import.meta.url));
 const log = (m: string) => console.log(`${new Date().toISOString()} ${m}`);
 
 /** Runs until it is told to stop; resolves with false at once when another Loge has this data folder. */
@@ -91,6 +98,26 @@ export async function runDesktop(): Promise<boolean> {
   const config = ensureConfig(d.data);
   for (const s of serviceSpecs(b, d, ports, new Secrets(store, config))) supervisor.add(s);
 
+  const from = source();
+  const system = target();
+  const updates = createUpdater({
+    dataDir: d.data,
+    version: versions.loge,
+    log,
+    ...(system ? { install: installed(bundleRoot(), system, d.data) } : {}),
+    ...(from ? { source: from } : {}),
+  });
+  const reopen = (window: boolean) => {
+    // its window starts Loge again by itself (`reopen` in WindowStart); without one a launcher does, once this has ended
+    if (!window)
+      spawn(process.execPath, ["--disable-warning=ExperimentalWarning", MAIN, "restart", "--no-browser"], {
+        cwd: d.data,
+        detached: true,
+        windowsHide: true,
+        stdio: "ignore",
+      }).unref();
+    else quit();
+  };
   const panelHost = `${HOST}:${ports.panel}`;
   let sessions: ReturnType<typeof createSessions> | undefined;
   let host: ReturnType<typeof createHost> | undefined;
@@ -98,7 +125,7 @@ export async function runDesktop(): Promise<boolean> {
     desktop: {
       native: (auth, st) => {
         sessions = createSessions({ auth, store: st, user: DESKTOP_USER });
-        host = createHost({ dirs: d, store: st, ports, supervisor, quit, redeem: sessions.redeem });
+        host = createHost({ dirs: d, store: st, ports, supervisor, quit, redeem: sessions.redeem, reopen, updates });
         return host;
       },
       open: (auth, native, current) => buildOpen({ auth, native, config: current, ports }),
@@ -126,8 +153,10 @@ export async function runDesktop(): Promise<boolean> {
     log(`panel: ${e.message}`);
     quit();
   });
+  updates.start();
   closeAll = async () => {
     server.close();
+    await updates.close();
     // open pages keep their event streams; they must not hold up the end
     if ("closeAllConnections" in server) server.closeAllConnections();
   };

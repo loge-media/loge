@@ -53,6 +53,8 @@ export function createHost(o: {
   supervisor: Supervisor;
   quit: () => void;
   redeem: NativeHost["redeem"];
+  reopen: NativeHost["reopen"];
+  updates: NativeHost["updates"];
 }): NativeHost & { claim(config: Config): Promise<void> } {
   const { dirs, store, ports, supervisor } = o;
   const known = (id: string): ServiceId => {
@@ -203,6 +205,8 @@ export function createHost(o: {
     restart,
     redeem: o.redeem,
     quit: o.quit,
+    reopen: o.reopen,
+    updates: o.updates,
   };
 }
 

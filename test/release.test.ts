@@ -3,7 +3,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { buildName, releaseName, TARGETS } from "../scripts/desktop/names.ts";
 import {
@@ -14,7 +14,9 @@ import {
   NOT_BUILT,
   NOTES,
   peSignature,
+  SIGNATURE,
   SUMS,
+  signatureProblem,
   verify,
 } from "../scripts/release/manifest.ts";
 import {
@@ -25,6 +27,9 @@ import {
   replaceable,
   versionFor,
 } from "../scripts/release/release.ts";
+import { publicKey } from "../src/desktop/update/minisign.ts";
+import { readRelease, type Source } from "../src/desktop/update/release.ts";
+import { minisign, testKey } from "./fakes/release.ts";
 
 const V = "0.9.1";
 
@@ -314,6 +319,37 @@ describe("assemble", () => {
     await expect(assembleRelease(args(t))).rejects.toThrow(/built as 0.9.0/);
   });
 
+  it("signed with minisign it is an update for Loge Desktop: signature, keys and readability are checked", async () => {
+    const dir = join(work, "release");
+    const key = testKey();
+    await assembleRelease({ ...args(await stage()), dryRun: false });
+    expect(signatureProblem(dir, [])).toMatch(/has no key/);
+    expect(signatureProblem(dir, [key.pub])).toMatch(/is missing/);
+    const bytes = readFileSync(join(dir, MANIFEST));
+    writeFileSync(join(dir, SIGNATURE), minisign(bytes, key));
+    expect(signatureProblem(dir, [key.pub])).toBeUndefined();
+    expect(await verify(dir)).toEqual([]);
+    expect(signatureProblem(dir, [testKey().pub])).toMatch(/does not know/);
+    // what the updater reads is what the release says
+    const r = readRelease(bytes, minisign(bytes, key), [key.pub]);
+    expect(r.release).toMatchObject({ version: V, channel: "stable", changes: "- something changed" });
+    expect(r.package("linux-x64")).toMatchObject({ file: `loge-desktop_${V}_linux-x64.deb` });
+    expect(r.package("macos-arm64")).toBeUndefined();
+    writeFileSync(join(dir, MANIFEST), bytes.toString().replace("something", "anything"));
+    expect(signatureProblem(dir, [key.pub])).toMatch(/does not fit/);
+    // a dry run is never one, signed or not
+    await assembleRelease({ ...args(await stage()), out: join(work, "dry") });
+    const dry = readFileSync(join(work, "dry", MANIFEST));
+    writeFileSync(join(work, "dry", SIGNATURE), minisign(dry, key));
+    expect(signatureProblem(join(work, "dry"), [key.pub])).toMatch(/dry run/);
+  });
+
+  it("the keys in update.json parse, and its addresses are https", () => {
+    const s = JSON.parse(readFileSync("scripts/desktop/update.json", "utf8")) as Source;
+    for (const k of s.keys) expect(publicKey(k).id).toMatch(/^[0-9A-F]{16}$/);
+    for (const u of [s.releases, s.list]) expect(new URL(u).protocol).toBe("https:");
+  });
+
   it("a job that succeeded must have left its package; unsigned fails when signing is required", async () => {
     const s = await stage();
     await expect(assembleRelease({ ...args(s), succeeded: ["macos-arm64"] })).rejects.toThrow(/macos-arm64/);
@@ -329,6 +365,25 @@ describe("assemble", () => {
     await expect(describePackage({ ...common, target: "macos-arm64", pkg: dmg, out })).rejects.toThrow(/--signing/);
     const meta = await describePackage({ ...common, target: "macos-arm64", pkg: dmg, out, signing: "ad-hoc" });
     expect(meta).toMatchObject({ file: `Loge-${V}-macos-arm64.dmg`, signing: { status: "ad-hoc" } });
+    // like codesign: who signed is only said from the second "v" on
+    const bin = join(work, "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(
+      join(bin, "codesign"),
+      `#!/bin/sh
+echo "TeamIdentifier=ABCDE12345" >&2
+case $1 in -dvv*) echo "Authority=Developer ID Application: Someone (ABCDE12345)" >&2 ;; esac
+`,
+      { mode: 0o755 },
+    );
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+    try {
+      expect(
+        await describePackage({ ...common, target: "macos-arm64", pkg: dmg, out, app: "Loge.app", signing: "signed" }),
+      ).toMatchObject({ signing: { status: "signed", detail: "Developer ID Application: Someone (ABCDE12345)" } });
+    } finally {
+      vi.unstubAllEnvs();
+    }
     // a claim the file contradicts
     await expect(
       describePackage({ ...common, target: "windows-x64", pkg: file("w.exe", pe(false)), out, signing: "signed" }),

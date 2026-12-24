@@ -79,6 +79,7 @@ export const en = {
   "handoff.missing": "This sign-in link is incomplete.",
   "mode.watch": "Watch",
   "mode.settings": "Settings",
+  "mode.news": "(news about updates)",
   "desktop.signedOut": "Loge could not sign you in",
   "desktop.signedOutBody": "The player and Loge's settings don't agree on who you are. Try again, or restart Loge.",
   "handoff.toLogin": "Sign in with a password",

@@ -26,6 +26,64 @@ export interface NativeService {
   health: string;
 }
 
+/** Loge Desktop's own updates (src/desktop/update/updater.ts), as the panel shows them. */
+export interface UpdateInfo {
+  version: string;
+  channel: "stable" | "beta";
+  /** new versions are downloaded without being asked; installing one always asks */
+  auto: boolean;
+  /** false: this build knows no key to check a release with, so it looks for none */
+  trusted: boolean;
+  /** why Loge cannot replace itself here */
+  cannot?: string;
+  /** where all releases are */
+  page: string;
+  checked?: string;
+  /** why the last check or download failed */
+  problem?: string;
+  /**
+   * new: not checked yet. current: nothing newer. offered: there is one. ready: it is downloaded and checked. agreed: it is
+   * installed at the next start.
+   */
+  phase: "new" | "current" | "checking" | "offered" | "downloading" | "ready" | "agreed";
+  offer?: {
+    version: string;
+    channel: "stable" | "beta";
+    created: string;
+    /** Markdown */
+    changes: string;
+    page: string;
+    /** unset: the release has no package for this system */
+    size?: number;
+  };
+  progress?: { done: number; total: number };
+  /** why this very version was taken back when it was tried */
+  refused?: string;
+  /** how the last update ended, until the user has seen it */
+  last?: {
+    kind: "update" | "back";
+    from: string;
+    to: string;
+    at: string;
+    result: "done" | "reverted" | "aborted";
+    reason?: string;
+  };
+  /** the version before the last update, while it can come back */
+  back?: { version: string; until: string };
+}
+
+export interface NativeUpdates {
+  info(): UpdateInfo;
+  check(): Promise<void>;
+  set(s: { channel?: "stable" | "beta"; auto?: boolean }): void;
+  download(): Promise<void>;
+  cancel(): void;
+  approve(reopen: boolean): void;
+  back(reopen: boolean): void;
+  later(): void;
+  dismiss(): void;
+}
+
 /** What the panel asks of the desktop edition instead of Docker. */
 export interface NativeHost {
   run(config: Config, log: (m: string) => void, owner: string): Promise<RunResult>;
@@ -39,6 +97,9 @@ export interface NativeHost {
   redeem(ticket: string, request: Headers): Promise<Headers | undefined>;
   /** stop the services, then Loge itself */
   quit(): void;
+  /** stop everything, then start again; `window`: Loge's own window is there and does that */
+  reopen(window: boolean): void;
+  updates: NativeUpdates;
   /**
    * The way to the player for this user's browser: its address, with a one-time code unless the browser's cookies hold a
    * session already, or what it still waits for. Rejects when it cannot start.

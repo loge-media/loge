@@ -78,6 +78,8 @@ describe("Loge Desktop's player", () => {
       supervisor: { status: (id: string) => states[id] } as unknown as Supervisor,
       quit: () => {},
       redeem: async () => undefined,
+      reopen: () => {},
+      updates: {} as never,
     });
     player = await runPlayer({
       LOGE_PLAYER_HOST: HOST,
