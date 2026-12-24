@@ -66,7 +66,7 @@ tag is pushed only by the run that also builds the desktop packages. Master and 
 
 Nothing is signed by a certificate today. The pipeline says so instead of failing: `signing.status` in the manifest
 (`signed`, `ad-hoc`, `unsigned`, read from the file where this is possible: Authenticode on Windows, dpkg-sig on the
-`.deb`, `codesign -dv` on the Mac), and a section "Signatures" in the notes with what a user will see.
+`.deb`, `codesign -dvv` on the Mac), and a section "Signatures" in the notes with what a user will see.
 
 | Platform | Today | What a user sees | What signing needs |
 |---|---|---|---|
