@@ -149,16 +149,20 @@ export async function reconcile(
     wanted.flatMap((w) => volumesOf(w)),
   );
 
-  // Containers labelled by Loge that are no longer wanted (plugin turned off) are stopped, never deleted with data.
+  // Containers labelled by Loge that are no longer wanted (plugin turned off) are stopped, never deleted with data. One
+  // that keeps crashing is "restarting" between its tries, and its restart policy would bring it back: stopped too.
   for (const c of existing) {
     const svc = c.Labels["loge.service"];
-    if (svc && !wanted.some((w) => w.id === svc) && c.State === "running") {
+    if (svc && !wanted.some((w) => w.id === svc) && STOPPABLE.has(c.State)) {
       await ctx.docker.stop(c.Id);
       results.push({ service: svc, step: "container", status: "done", detail: "stopped (plugin off)" });
     }
   }
   return { results, ids };
 }
+
+/** States of a container that is up, or will be again by its restart policy. */
+const STOPPABLE = new Set(["running", "restarting"]);
 
 /** The host port of Docker's "port is already allocated" / "address already in use" start error, if it is one. */
 function portConflict(error: string): number | undefined {

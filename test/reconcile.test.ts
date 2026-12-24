@@ -109,6 +109,24 @@ describe("reconcile after a failed preseed", () => {
   });
 });
 
+describe("a plugin that was switched off", () => {
+  it("stops its container also while it is crashing and restarting, and leaves a stopped one alone", async () => {
+    const { docker, containers, calls } = fakeDocker();
+    const stopped: string[] = [];
+    Object.assign(docker, { stop: async (id: string) => void stopped.push(id) });
+    const off = (Id: string, State: string) =>
+      ({ Id, Names: [`/loge-${Id}`], Labels: { "loge.service": Id }, State }) as unknown as ContainerSummary;
+    containers.push(off("books", "restarting"), off("subs", "running"), off("old", "exited"));
+    const r = await reconcile(ctxOf(docker), [], async () => {});
+    expect(stopped).toEqual(["books", "subs"]);
+    expect(r.results).toEqual([
+      { service: "books", step: "container", status: "done", detail: "stopped (plugin off)" },
+      { service: "subs", step: "container", status: "done", detail: "stopped (plugin off)" },
+    ]);
+    expect(calls).toEqual([]); // nothing removed
+  });
+});
+
 describe("an update whose image could not be pulled (#39)", () => {
   it("copies the volumes on the later Apply, before the old container goes", async () => {
     const { docker, calls } = fakeDocker();
