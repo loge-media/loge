@@ -11,6 +11,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -19,7 +20,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { acquireInstance, type Status } from "../src/desktop/control.ts";
 import { download } from "../src/desktop/update/download.ts";
 import { newest } from "../src/desktop/update/feed.ts";
@@ -35,8 +36,8 @@ import {
   write,
 } from "../src/desktop/update/journal.ts";
 import { publicKey, verifySignature } from "../src/desktop/update/minisign.ts";
-import { type Install, swapBack, unchanged } from "../src/desktop/update/program.ts";
-import { channelOf, compare, readRelease } from "../src/desktop/update/release.ts";
+import { type Install, swapBack, swapIn, unchanged } from "../src/desktop/update/program.ts";
+import { channelOf, compare, type Package, readRelease } from "../src/desktop/update/release.ts";
 import { restoreSnapshot, takeSnapshot } from "../src/desktop/update/snapshot.ts";
 import { type Parts, perform } from "../src/desktop/update/tool.ts";
 import { createUpdater, type Updater } from "../src/desktop/update/updater.ts";
@@ -722,6 +723,107 @@ describe("an update", () => {
     await u.close();
   });
 
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "what an update that was cut short left and cannot be removed yet does not keep the next one away",
+    async () => {
+      await agreed();
+      await go({
+        stage: () => {
+          throw new Error("cut short");
+        },
+      });
+      const f = files(data);
+      expect(read<Journal>(f.journal)).toMatchObject({ phase: "aborted" });
+      // on a Mac a disk image that is still mounted: "Resource busy"
+      const stuck = join(f.dir, "program/staged.app.image");
+      mkdirSync(stuck, { recursive: true });
+      writeFileSync(join(stuck, "x"), "");
+      chmodSync(stuck, 0o500);
+      try {
+        const u = updater();
+        await u.check();
+        expect(u.info()).toMatchObject({ phase: "ready" });
+        await u.close();
+      } finally {
+        chmodSync(stuck, 0o700);
+      }
+      const u = updater();
+      await u.check();
+      await u.close();
+      expect(existsSync(stuck)).toBe(false);
+    },
+  );
+
+  describe("on a Mac, where two apps change places in one step", () => {
+    const app = (name: string) => join(dir, name);
+    const make = (p: string, version: string) => makeProgram(join(p, "Contents/Resources"), version);
+    const has = (p: string) => (existsSync(p) ? versionOf(join(p, "Contents/Resources")) : undefined);
+    /** like renamex_np: there is no moment without the app, so a cut comes before it or after it */
+    const both = (cut = false) =>
+      vi.fn((a: string, b: string) => {
+        renameSync(a, app("x"));
+        renameSync(b, a);
+        renameSync(app("x"), b);
+        if (cut) throw new Error("power cut");
+        return true;
+      });
+    const pkg = {} as Package;
+    let j: Journal;
+    beforeEach(() => {
+      j = {
+        from: OLD,
+        to: NEW,
+        program: { kind: "app", path: make(app("Loge.app"), OLD) && app("Loge.app") },
+        staged: app("work/staged.app"),
+        previous: app("work/previous.app"),
+        failed: app("work/failed.app"),
+      } as Journal;
+      make(j.staged, NEW);
+    });
+    const left = () => readdirSync(app("work"));
+
+    it("in and back", () => {
+      const x = both();
+      swapIn(j, "", pkg, x);
+      expect([has(j.program.path), has(j.previous), has(j.staged)]).toEqual([NEW, OLD, undefined]);
+      expect(unchanged(j)).toBe(true);
+      swapBack(j, x);
+      expect(x).toHaveBeenCalledTimes(2);
+      expect(has(j.program.path)).toBe(OLD);
+      expect(left()).toEqual([]);
+      swapBack(j, x);
+      expect(has(j.program.path)).toBe(OLD);
+    });
+
+    it("cut short right after the step in, the old app comes back", () => {
+      expect(() => swapIn(j, "", pkg, both(true))).toThrow("power cut");
+      expect([has(j.program.path), has(j.staged)]).toEqual([NEW, OLD]);
+      swapBack(j, both());
+      expect(has(j.program.path)).toBe(OLD);
+      expect(left()).toEqual([]);
+    });
+
+    it("cut short right after the step back, it stays with the old app", () => {
+      swapIn(j, "", pkg, both());
+      expect(() => swapBack(j, both(true))).toThrow("power cut");
+      expect([has(j.program.path), has(j.previous)]).toEqual([OLD, NEW]);
+      // the way back has begun, so it is not given up as a refused one
+      expect(unchanged(j)).toBe(false);
+      swapBack(j, both());
+      expect(has(j.program.path)).toBe(OLD);
+      expect(left()).toEqual([]);
+    });
+
+    it("a disk that cannot do it gets the two renames", () => {
+      const no = () => false;
+      swapIn(j, "", pkg, no);
+      expect([has(j.program.path), has(j.previous)]).toEqual([NEW, OLD]);
+      swapBack(j, no);
+      expect(has(j.program.path)).toBe(OLD);
+      expect(left()).toEqual([]);
+    });
+  });
+
   it("goes back after a power cut in the middle of the swap, wherever it was", async () => {
     for (const cut of ["before", "between", "after"]) {
       const before = contents();
@@ -778,6 +880,23 @@ describe("an update", () => {
       expect(r.finish(undefined)).toBeUndefined();
       expect(read<Journal>(f.journal)?.phase).toBe("confirmed");
       expect(takeTurn(here(NEW))).toBeUndefined();
+    });
+
+    it("opened twice without the tool, both prove the new version and neither fails over the other", async () => {
+      await agreed();
+      const f = files(data);
+      write(f.journal, { ...(read<Journal>(f.journal) as Journal), phase: "swapped" });
+      const script = `const { record } = await import(${JSON.stringify(resolve("src/desktop/update/handover.ts"))});
+        const r = record(JSON.parse(process.argv[1]));
+        for (let i = 0; i < 150; i++) r.beat(i);
+        r.finish(undefined);`;
+      const one = () =>
+        promisify(execFile)(process.execPath, ["--input-type=module", "-e", script, JSON.stringify(here(NEW))]);
+      await Promise.all([one(), one(), one()]);
+      expect(read<Journal>(f.journal)?.phase).toBe("confirmed");
+      // one that is slower and finds something wrong does not take back what is settled
+      expect(record(here(NEW)).finish("it broke")).toBeUndefined();
+      expect(read<Journal>(f.journal)?.phase).toBe("confirmed");
     });
 
     it("leaves the decision to the tool while that lives", async () => {

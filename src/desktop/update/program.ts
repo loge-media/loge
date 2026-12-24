@@ -3,7 +3,8 @@
 import { spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import { type Journal, type Mode, type Program, remove } from "./journal.ts";
+import { fileURLToPath } from "node:url";
+import { eject, type Journal, type Mode, type Program, remove } from "./journal.ts";
 import type { Package, Target } from "./release.ts";
 
 export interface Install extends Program {
@@ -115,8 +116,7 @@ function team(app: string): string | undefined {
 function stageApp(dmg: string, version: string, to: string, app: string): void {
   const mount = `${to}.image`;
   // left by a try that was cut short
-  if (existsSync(mount)) run("/usr/bin/hdiutil", ["detach", "-force", mount]);
-  remove(mount);
+  eject(mount);
   mkdirSync(mount, { recursive: true, mode: 0o700 });
   const a = run(
     "/usr/bin/hdiutil",
@@ -133,8 +133,7 @@ function stageApp(dmg: string, version: string, to: string, app: string): void {
     const c = run("/usr/bin/ditto", [next, to], 600_000);
     if (!c.ok) throw new Error(`the app could not be copied: ${c.err}`);
   } finally {
-    run("/usr/bin/hdiutil", ["detach", "-force", mount]);
-    remove(mount);
+    eject(mount);
   }
   const must = team(app);
   const rule = must ? [`-R=anchor apple generic and certificate leaf[subject.OU] = "${must}"`] : [];
@@ -202,6 +201,9 @@ export function stagedVersion(kind: Program["kind"], staged: string): string | u
 /** Rejected by the user or by the rules of this computer; nothing was changed. */
 export class NotAllowed extends Error {}
 
+const MAC_REFUSED =
+  "macOS did not let Loge replace its app. Allow it in System Settings → Privacy & Security → App Management, or replace the app yourself.";
+
 const wait = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 /** Windows lets go of a folder a moment after the last program in it has ended; a virus scanner takes longer. */
@@ -212,13 +214,23 @@ function move(from: string, to: string, tries = process.platform === "win32" ? 1
       return;
     } catch (e) {
       const { code } = e as NodeJS.ErrnoException;
-      if (code === "EPERM" && process.platform === "darwin")
-        throw new NotAllowed(
-          "macOS did not let Loge replace its app. Allow it in System Settings → Privacy & Security → App Management, or replace the app yourself.",
-        );
+      if (code === "EPERM" && process.platform === "darwin") throw new NotAllowed(MAC_REFUSED);
       if (n >= tries || !["EPERM", "EACCES", "EBUSY"].includes(code ?? "")) throw e;
       wait(500);
     }
+}
+
+/**
+ * Two apps change places in one step (macOS), by the copy of Contents/MacOS/Loge next to the tool. With two renames the app
+ * would be missing between them, and after a power cut just then nobody would be there to bring it back. False: not
+ * possible here (a disk of another kind), and nothing was changed.
+ */
+export function exchange(a: string, b: string): boolean {
+  const hand = fileURLToPath(new URL("../../../Loge", import.meta.url));
+  if (!existsSync(hand)) return false;
+  const r = run(hand, ["exchange", a, b]);
+  if (r.status === 77) throw new NotAllowed(MAC_REFUSED);
+  return r.ok;
 }
 
 function asRoot(...args: string[]): void {
@@ -239,12 +251,16 @@ function register(program: Program, version: string): void {
     run(reg, ["add", UNINSTALL, "/v", "DisplayVersion", "/t", "REG_SZ", "/d", version, "/f"]);
 }
 
-export function swapIn(j: Journal, offer: string, pkg: Package): void {
+export function swapIn(j: Journal, offer: string, pkg: Package, both = exchange): void {
   if (j.program.kind === "deb") {
     asRoot("install", offer, pkg.file);
     return;
   }
   mkdirSync(dirname(j.previous), { recursive: true, mode: 0o700 });
+  if (j.program.kind === "app" && both(j.program.path, j.staged)) {
+    move(j.staged, j.previous);
+    return;
+  }
   move(j.program.path, j.previous);
   try {
     move(j.staged, j.program.path);
@@ -262,29 +278,44 @@ function debInstalled(): string | undefined {
   return debVersion(/^Version: (.+)$/m.exec(now)?.[1] ?? "");
 }
 
+/** The old app is in its place again; the new one may still lie where the old one was. */
+const isBack = (j: Journal) => j.program.kind === "app" && stagedVersion("app", j.program.path) === j.from;
+
 /** Whether the new program is still in its place, whole: the way back has not begun. */
 export function unchanged(j: Journal): boolean {
   if (j.program.kind === "deb") return debInstalled() === j.to;
+  if (isBack(j)) return false;
   return existsSync(j.previous) && existsSync(j.program.path);
 }
 
 /** The old program back in its place; does nothing when it is there already. */
-export function swapBack(j: Journal): void {
+export function swapBack(j: Journal, both = exchange): void {
   if (j.program.kind === "deb") {
     if (debInstalled() !== j.from) asRoot("rollback", j.from);
     return;
   }
-  if (!existsSync(j.previous)) return;
+  if (isBack(j)) {
+    // cut short right after the exchange: what lies there is the new one
+    remove(j.failed, j.previous);
+    return;
+  }
+  // cut short on the way in, right after the exchange
+  const old = !existsSync(j.previous) && stagedVersion(j.program.kind, j.staged) === j.from ? j.staged : j.previous;
+  if (!existsSync(old)) return;
+  if (j.program.kind === "app" && existsSync(j.program.path) && both(j.program.path, old)) {
+    remove(old, j.failed);
+    return;
+  }
   if (existsSync(j.program.path)) {
     remove(j.failed);
     move(j.program.path, j.failed);
     try {
-      move(j.previous, j.program.path);
+      move(old, j.program.path);
     } catch (e) {
       move(j.failed, j.program.path);
       throw e;
     }
-  } else move(j.previous, j.program.path);
+  } else move(old, j.program.path);
   remove(j.failed);
   if (j.program.kind === "folder") register(j.program, j.from);
 }

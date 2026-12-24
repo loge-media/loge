@@ -10,6 +10,8 @@
 //   program/        the new program right before the swap, the old one after it
 //   launch/         the lock of the launcher that prepares the tool (handover.ts)
 //   tool/           the program that swaps them: Node and this folder, for nothing of the bundle may be in use then
+
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeDurable } from "../../fsutil.ts";
@@ -128,8 +130,8 @@ export function read<T>(path: string): T | undefined {
   }
 }
 
-export function write(path: string, value: unknown): void {
-  writeDurable(path, `${JSON.stringify(value, null, 2)}\n`, 0o600);
+export function write(path: string, value: unknown, tmp?: string): void {
+  writeDurable(path, `${JSON.stringify(value, null, 2)}\n`, 0o600, tmp);
 }
 
 export function openUpdates(dataDir: string) {
@@ -182,6 +184,13 @@ export function wayBack(
   return { version: j.from, until: new Date(until).toISOString() };
 }
 
+/** Takes a disk image (macOS) out again, whose update was cut short: its folder cannot be removed before. */
+export function eject(mount: string): void {
+  if (existsSync(mount))
+    spawnSync("/usr/bin/hdiutil", ["detach", "-force", mount], { stdio: "ignore", timeout: 60_000 });
+  remove(mount);
+}
+
 /** Removes what no way back needs any more. Only while no update runs. */
 export function tidy(dataDir: string, version: string): void {
   const f = files(dataDir);
@@ -194,9 +203,13 @@ export function tidy(dataDir: string, version: string): void {
   if (j.phase === "reverted" && Date.now() - Date.parse(j.since) < KEEP_MS) keep.add(aside(j));
   const sweep = (dir: string, ours: RegExp) => {
     for (const e of existsSync(dir) ? readdirSync(dir) : [])
-      if (ours.test(e) && !keep.has(join(dir, e))) remove(join(dir, e));
+      if (ours.test(e) && !keep.has(join(dir, e)))
+        try {
+          if (e.endsWith(".image")) eject(join(dir, e));
+          else remove(join(dir, e));
+        } catch {} // in use: at the next start
   };
-  sweep(dirname(j.snapshot), /^before-/);
+  sweep(dirname(j.snapshot), /^(before-|trial\.json\.)/);
   if (j.program.kind !== "deb") sweep(dirname(j.previous), /^(previous-|failed|staged)/);
   remove(f.tool, f.trial);
 }

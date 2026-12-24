@@ -2,13 +2,14 @@
 // panel and the player in WebKit, the engine Safari uses, and ends Loge when it quits. Their pages draw the bar at the top
 // of the window themselves, Watch | Settings included (web/src/lib/window-bar.ts); the window only puts its three buttons
 // on it. With arguments (`Loge start|stop|status …`) it is the command line instead and
-// becomes the Node in the app.
+// becomes the Node in the app. A copy of it is also the update's hand (`Loge exchange A B`, src/desktop/update/program.ts).
 //
 // A program and not a script, because macOS decides by the main program's architecture whether an app needs Rosetta.
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
 #include <libgen.h>
 #include <mach-o/dyld.h>
+#include <stdio.h>
 
 static char contents[PATH_MAX];
 
@@ -439,7 +440,16 @@ static void outside(NSURL *u) {
 }
 @end
 
+/** Two apps change places in one step: at no moment is there none. Node has only the rename that needs two. */
+static int exchange(const char *a, const char *b) {
+  if (!renamex_np(a, b, RENAME_SWAP)) return 0;
+  int why = errno;
+  perror("exchange");
+  return why == EPERM ? 77 : 75;
+}
+
 int main(int argc, char **argv) {
+  if (argc == 4 && !strcmp(argv[1], "exchange")) return exchange(argv[2], argv[3]);
   char raw[PATH_MAX], self[PATH_MAX];
   uint32_t size = sizeof raw;
   if (_NSGetExecutablePath(raw, &size) || !realpath(raw, self)) return 70;

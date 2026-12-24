@@ -84,21 +84,34 @@ the check: it is pulled by digest.
 Loge Desktop installs only what this signature covers ([desktop.md](desktop.md#updates)). It is separate from the
 certificates above: it tells Loge that a release is Loge's, not Windows or macOS.
 
-**There is no key yet**, so `keys` in `scripts/desktop/update.json` is empty and updates are off. Once, by the person who
-releases, on a computer of their own: `minisign -G -p loge.pub -s loge.key` with a password. The second line of `loge.pub` goes into
-`keys`; `loge.key` and its password go nowhere near the repository or GitHub, and are kept twice: without them no
-installed Loge can be updated any more. Only versions built with the key update themselves; older ones need one
-installation by hand. For a new key, ship a release with both first.
+Loge knows the public keys in `keys` of `scripts/desktop/update.json`; a build takes them along. It checks Ed25519
+signatures only. The person who releases keeps the secret key, `loge-ed25519.key`, and its password on a computer of their
+own. Both go nowhere near the repository or GitHub, and are kept twice: without them no installed Loge can be updated any
+more. Only versions built with the key update themselves; older ones need one installation by hand.
+
+A key pair is made once, with minisign 2 and a password, in a folder without older keys:
+
+```sh
+minisign -G -E -p loge-ed25519.pub -s loge-ed25519.key
+```
+
+- `-E` is needed: since minisign 2, `-G` alone makes an SLH-DSA key, which Loge refuses.
+- When one of the two files exists, minisign stops. Never add `-f`: it would replace that key for good.
+- The second line of `loge-ed25519.pub` belongs in `keys`. It starts with `RW`; `U0` would be an SLH-DSA key.
+- For a change to a new key, ship a release with both in `keys` first.
 
 For each release, on the draft, before "Publish":
 
 ```sh
 gh release download vX.Y.Z -D release-X.Y.Z
 pnpm release:verify release-X.Y.Z                                     # what is signed is what was built
-minisign -S -s loge.key -m release-X.Y.Z/loge-release.json -t "loge X.Y.Z"
+minisign -S -s loge-ed25519.key -m release-X.Y.Z/loge-release.json -t "loge X.Y.Z"
 node scripts/release/release.ts signature release-X.Y.Z                # would an installed Loge take it?
 gh release upload vX.Y.Z release-X.Y.Z/loge-release.json.minisig
 ```
+
+`-s` names the key and with it the kind of signature; minisign does not take `-E` as well. An Ed25519 key writes
+`loge-release.json.minisig`. A `.minisig2` file comes from an SLH-DSA key: delete it and sign with the right key.
 
 The signature comes from a person and not from the workflow, so that access to the repository is not enough to reach
 installed computers. A run again for the same tag makes a new manifest and removes the old signature: sign it again. A

@@ -1,7 +1,7 @@
 // The launcher's part of an update (src/desktop/main.ts): starts the one the user agreed to when no Loge runs, picks up one
 // that was cut short, and lets a new version prove itself at its first start.
 import { spawn } from "node:child_process";
-import { constants, copyFileSync, cpSync, mkdirSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { acquireInstance, type Instance, instanceHeld, type Status } from "../control.ts";
@@ -48,6 +48,9 @@ function layTool(dataDir: string, node: string): string[] {
   writeFileSync(join(tool, "package.json"), '{ "type": "module" }\n');
   const own = join(tool, basename(node));
   copyFileSync(node, own, constants.COPYFILE_FICLONE);
+  const hand = join(bundleRoot(), "..", "MacOS", "Loge");
+  if (process.platform === "darwin" && existsSync(hand))
+    copyFileSync(hand, join(tool, "Loge"), constants.COPYFILE_FICLONE);
   return [own, "--disable-warning=ExperimentalWarning", join(tool, "src", "desktop", "update", "tool.ts"), dataDir];
 }
 
@@ -249,16 +252,21 @@ export interface Record {
 export function record(h: Here & { build: string }): Record {
   const f = openUpdates(h.dataDir);
   let pid: number | undefined;
+  // Loge opened twice, and no tool there that would let only one of them prove it: both write the same file
   const say = (state: Trial["state"], reason?: string) =>
-    write(f.trial, {
-      version: h.version,
-      build: h.build,
-      state,
-      at: new Date().toISOString(),
-      ...(pid ? { pid } : {}),
-      wait: waitFor(h.mode),
-      ...(reason ? { reason } : {}),
-    } satisfies Trial);
+    write(
+      f.trial,
+      {
+        version: h.version,
+        build: h.build,
+        state,
+        at: new Date().toISOString(),
+        ...(pid ? { pid } : {}),
+        wait: waitFor(h.mode),
+        ...(reason ? { reason } : {}),
+      } satisfies Trial,
+      `${f.trial}.${process.pid}`,
+    );
   return {
     beat: (p) => {
       pid = p ?? pid;
@@ -267,8 +275,10 @@ export function record(h: Here & { build: string }): Record {
     finish: (problem) => {
       say(problem ? "failed" : "ok", problem);
       const j = read<Journal>(f.journal);
-      if (!j) return undefined;
-      if (instanceHeld(f.dir)) return problem ? { version: j.from } : undefined;
+      // the other one was first
+      if (!j || ended(j)) return undefined;
+      if (instanceHeld(f.dir) || (j.phase === "reverting" && toolComes(f)))
+        return problem ? { version: j.from } : undefined;
       // the tool is gone, with a restart of the computer in between
       if (problem)
         return begin(

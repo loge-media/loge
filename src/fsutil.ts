@@ -44,9 +44,11 @@ function replace(from: string, to: string): void {
     }
 }
 
-/** Replace `path` with `data` in one step: a reader (or a crash) sees the old file or the whole new one, never a part. */
-export function writeDurable(path: string, data: Buffer | string, mode: number): void {
-  const tmp = `${path}.tmp`;
+/**
+ * Replace `path` with `data` in one step: a reader (or a crash) sees the old file or the whole new one, never a part.
+ * Several processes that write the same file at once need a `tmp` each.
+ */
+export function writeDurable(path: string, data: Buffer | string, mode: number, tmp = `${path}.tmp`): void {
   rmSync(tmp, { force: true }); // left by a crash; `wx` would refuse it
   try {
     writeNew(tmp, data, mode);
