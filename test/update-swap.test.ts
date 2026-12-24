@@ -201,7 +201,8 @@ describe("a copy and its manifest", () => {
     chmodSync(join(dir, "secrets"), 0o700);
     chmodSync(join(dir, "secrets/a"), 0o600);
     symlinkSync("a", join(dir, "secrets/link"));
-    for (const f of ["run.lock", "state.json.lock", "state.json.12.ab.tmp"]) put(f, "mine");
+    for (const f of ["run.lock", "state.json.12.ab.tmp"]) put(f, "mine");
+    put("state.json.lock", ""); // a real one: the restore takes it (src/secrets.ts), so it must be a lock
     put("backup/export.gz", "keep");
     await backupData(dir, at(BACKUP));
     expect(readdirSync(join(at(BACKUP), "data")).sort()).toEqual(["loge.yaml", "secrets"]);
@@ -214,6 +215,8 @@ describe("a copy and its manifest", () => {
     expect(statSync(join(dir, "secrets/a")).mode & 0o777).toBe(0o600);
     expect(has("later")).toBe(false);
     expect(get("run.lock")).toBe("mine");
+    expect(get("state.json.12.ab.tmp")).toBe("mine");
+    expect(has("state.json.lock")).toBe(true);
     expect(get("backup/export.gz")).toBe("keep");
     expect(readdirSync(join(dir, "update"))).toEqual([BACKUP]);
   });

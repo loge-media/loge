@@ -379,7 +379,8 @@ function dataCheck(dataDir: string, freeBytes: (path: string) => number | undefi
       detail: `${dataDir} does not exist: pass Loge's data volume in (-v loge-data:/data)`,
     };
   const locked: string[] = [];
-  for (const p of [dataDir, join(dataDir, "secrets"), join(dataDir, "loge.yaml"), join(dataDir, "state.json")]) {
+  const files = ["secrets", "loge.yaml", "state.json", "state.json.lock"].map((n) => join(dataDir, n));
+  for (const p of [dataDir, ...files]) {
     try {
       if (!existsSync(p)) continue;
       accessSync(p, statSync(p).isDirectory() ? constants.W_OK | constants.X_OK : constants.W_OK);
