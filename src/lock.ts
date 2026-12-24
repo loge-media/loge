@@ -160,8 +160,14 @@ export function dropDeadLock(dataDir: string, owners: readonly string[]): void {
   if (owner && owners.includes(owner)) rmSync(path, { force: true });
 }
 
-/** Locks of this process; `docker stop` ends the panel through process.exit, which leaves none behind. */
+/**
+ * Locks of this process; `docker stop` and Ctrl-C end it through process.exit (src/signals.ts, and the panel's own
+ * handler), which leaves none behind.
+ */
 const held = new Set<() => void>();
+
+/** Whether this process holds the run lock right now. */
+export const holdsRunLock = (): boolean => held.size > 0;
 process.on("exit", () => {
   for (const r of [...held]) r();
 });

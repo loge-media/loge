@@ -1,5 +1,5 @@
 // loge serve (default): setup panel + controller. loge apply: one reconcile run of loge.yaml (B0 behaviour), exit code
-// (3: another run holds the lock).
+// (3: another run holds the lock). Ctrl-C or `docker stop` ends a command with 130 or 143 and releases the run lock.
 // loge doctor: read-only checks to paste into an issue (src/doctor.ts); --json prints them as a list.
 // loge job <id>: run one plugin job now. loge swap: the update helper (started by the panel, see src/update.ts).
 // loge export / loge import FILE: the settings in /data as one backup file and back (src/backup.ts).
@@ -20,6 +20,7 @@ import { recordCliRun } from "./panel/runner.ts";
 import { jobs } from "./plugins/index.ts";
 import { report } from "./report.ts";
 import { Store } from "./secrets.ts";
+import { exitOnSignals } from "./signals.ts";
 import { swap } from "./update.ts";
 
 // set by main() once the command line parsed; help, version and a usage error return before
@@ -107,6 +108,9 @@ async function main(): Promise<number> {
   }
   ({ values, positionals } = cli);
   const cmd = cli.cmd;
+  // serve and player install their own handlers below. swap, the update helper, keeps Node's default as before: the
+  // update plan (src/update.ts) handles an interrupted swap.
+  if (cmd !== "serve" && cmd !== "player" && cmd !== "swap") exitOnSignals();
   if (cmd === "apply") return apply();
   if (cmd === "doctor") return runDoctor(values.data, { configPath: values.config, json: values.json });
   if (cmd === "job") return job(positionals[1]);

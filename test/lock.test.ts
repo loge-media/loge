@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -46,6 +47,32 @@ describe("run lock", () => {
     expect(lockHolder(dir, Date.now() + STALE_MS + 5000)).toBeUndefined();
     l.release();
   });
+
+  for (const [sig, code] of [
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+  ] as const)
+    it(`is released right away when ${sig} ends a CLI command`, async () => {
+      const dir = tmp();
+      const fixture = join(import.meta.dirname, "fakes", "lock-signal.ts");
+      const p = spawn(process.execPath, [fixture, dir], { stdio: ["ignore", "pipe", "pipe"] });
+      let out = "";
+      let err = "";
+      p.stderr.on("data", (b: Buffer) => (err += b.toString()));
+      await new Promise<void>((resolve, reject) => {
+        p.stdout.on("data", (b: Buffer) => {
+          out += b.toString();
+          if (out.includes("ready")) resolve();
+        });
+        p.on("exit", () => reject(new Error(`fixture ended early: ${err}`)));
+      });
+      expect(lockHolder(dir)?.owner).toBe("cli apply");
+      const exited = new Promise<number | null>((r) => p.on("exit", (c) => r(c)));
+      p.kill(sig);
+      expect(await exited).toBe(code);
+      expect(existsSync(join(dir, "run.lock"))).toBe(false);
+      expect(err).toContain("interrupted: run lock released");
+    });
 
   it("leaves a lock alone that someone else took over", () => {
     const dir = tmp();

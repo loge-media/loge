@@ -9,7 +9,17 @@ import { join, posix } from "node:path";
 import { versions } from "./catalog.ts";
 import { type Config, nasVolume, redactMountError } from "./config.ts";
 import type { Docker } from "./docker.ts";
-import { type DirListing, ensureImage, LIST_SCRIPT, mountHint, parseListing } from "./storage.ts";
+import {
+  type DirListing,
+  dropLeftoverProbes,
+  ensureImage,
+  LIST_SCRIPT,
+  mountHint,
+  oneProbeAtATime,
+  PROBE_LABELS,
+  parseListing,
+  probeVolumeName,
+} from "./storage.ts";
 
 /** Versions tried in this order when Loge looks for one that mounts (newest first). */
 export const SMB_VERSIONS = ["3.1.1", "3.0", "2.1", "2.0"];
@@ -263,19 +273,27 @@ export interface NasListing extends DirListing {
   failed: { version: string; error: string }[];
 }
 
-const PROBE_LABEL = "loge.probe=true";
-
 /**
  * Mount the share in a throwaway volume (read-only, as the real one would be mounted, but for `version` in turn) and list
  * the folders at `path` inside it. Stops at the first version that mounts, or when the reason is not the version (wrong
  * login, no such SMB share).
  */
-export async function listNas(
+export function listNas(
   docker: Docker,
   c: Config,
   path: string,
   tryVersions: string[],
   timeoutMs = 30_000,
+): Promise<NasListing> {
+  return oneProbeAtATime(() => probeNas(docker, c, path, tryVersions, timeoutMs));
+}
+
+async function probeNas(
+  docker: Docker,
+  c: Config,
+  path: string,
+  tryVersions: string[],
+  timeoutMs: number,
 ): Promise<NasListing> {
   const nas = c.storage.nas;
   if (!nas) throw new Error("no NAS configured");
@@ -283,14 +301,13 @@ export async function listNas(
   const p = posix.normalize(`/${path}`).replace(/\/+$/, "") || "/";
   const helper = versions.images.helper as string;
   await ensureImage(docker, helper);
-  // a probe volume holds the password in its options: drop any an interrupted request left behind
-  for (const v of await docker.listVolumes(PROBE_LABEL)) await docker.removeVolume(v.Name);
+  await dropLeftoverProbes(docker);
   const failed: NasListing["failed"] = [];
   for (const version of tryVersions) {
     const cfg = { ...c, storage: { ...c.storage, nas: { ...nas, version } } } as Config;
     const vol = nasVolume(cfg, "/", "media");
-    const name = vol.name.replace(/^loge-nas-media-/, "loge-probe-");
-    await docker.ensureVolume(name, { "loge.managed": "true", "loge.probe": "true" }, vol.driverOpts);
+    const name = probeVolumeName(vol.name);
+    await docker.ensureVolume(name, PROBE_LABELS, vol.driverOpts);
     try {
       const r = await docker.runOnce(
         helper,

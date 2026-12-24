@@ -1,5 +1,6 @@
 // Storage: NAS volumes, folders, and the write test as the chosen uid:gid (the most common setup error). Also the file
 // browser for host paths, through a helper that mounts / read-only and runs a fixed command.
+import { randomBytes } from "node:crypto";
 import { posix } from "node:path";
 import { versions } from "./catalog.ts";
 import { type Config, downloadsAdopted, nasVolume, redactMountError, storageLayout } from "./config.ts";
@@ -312,9 +313,13 @@ export async function createNasFolders(docker: Docker, c: Config): Promise<strin
     ),
   ];
   if (!subs.length) return [];
+  return oneProbeAtATime(() => makeNasFolders(docker, c, subs));
+}
+
+async function makeNasFolders(docker: Docker, c: Config, subs: string[]): Promise<string[]> {
   const root = nasVolume(c, "/", "media");
-  const name = root.name.replace(/^loge-nas-media-/, "loge-probe-");
-  await docker.ensureVolume(name, { "loge.managed": "true", "loge.probe": "true" }, root.driverOpts);
+  const name = probeVolumeName(root.name);
+  await docker.ensureVolume(name, PROBE_LABELS, root.driverOpts);
   try {
     const r = await docker.runOnce(
       helper(),
@@ -332,6 +337,40 @@ export async function createNasFolders(docker: Docker, c: Config): Promise<strin
     await docker.removeVolume(name);
   }
   return subs;
+}
+
+// ------------------------------------------------------------------ throwaway volumes that mount the NAS
+
+export const PROBE_LABELS = { "loge.managed": "true", "loge.probe": "true" };
+/** Longer than any probe runs (listNas: four versions of 30 s; the folders on the share: 60 s), with a margin. */
+export const PROBE_MAX_MS = 5 * 60_000;
+
+/**
+ * A probe volume of its own for each use. Two probes that shared a name could remove each other's volume, and Docker
+ * then gives the second one's container a new, empty local volume of that name: an empty share that "mounted".
+ */
+export const probeVolumeName = (nasVolumeName: string): string =>
+  `${nasVolumeName.replace(/^loge-nas-media-/, "loge-probe-")}-${randomBytes(3).toString("hex")}`;
+
+let probes: Promise<unknown> = Promise.resolve();
+/** The panel's NAS probes one after the other: a double click in the folder picker must not mount the share twice. */
+export function oneProbeAtATime<T>(f: () => Promise<T>): Promise<T> {
+  const r = probes.then(f);
+  probes = r.catch(() => {});
+  return r;
+}
+
+/**
+ * Remove the probe volumes an interrupted probe left behind (they hold the NAS password in their options). Only those
+ * older than PROBE_MAX_MS: a younger one may belong to a run in another process (`loge apply` creates folders on the
+ * share too). One still in use stays (Docker answers 409) and goes next time.
+ */
+export async function dropLeftoverProbes(docker: Docker, now = Date.now()): Promise<void> {
+  for (const v of await docker.listVolumes("loge.probe=true")) {
+    const made = v.CreatedAt ? Date.parse(v.CreatedAt) : Number.NaN;
+    if (now - made < PROBE_MAX_MS) continue;
+    await docker.removeVolume(v.Name);
+  }
 }
 
 /** What a failed NAS mount usually means, in words. */

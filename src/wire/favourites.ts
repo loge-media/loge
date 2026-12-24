@@ -1,5 +1,6 @@
 // Keep favourites (hybrid mode): a film someone marks as favourite in Jellyfin is added to Radarr and kept on disk; once
-// the file is in the library, the stream entry of the same film is merged into it. Un-favouriting changes nothing.
+// the file is in the library, the stream entry of the same film is merged into it. A favourite that is a file in Jellyfin
+// already (the user's own library, or one copied in by hand) is not downloaded again. Un-favouriting changes nothing.
 import { isAdopted, storageLayout } from "../config.ts";
 import { type Ctx, done, type Outcome, ok } from "../ctx.ts";
 import { json } from "../http.ts";
@@ -41,6 +42,8 @@ export async function sync(ctx: Ctx): Promise<Outcome> {
   const notes: string[] = [];
 
   // 1. A local file and a stream entry of the same film: keep the file, carry favourite/played over, drop the entry.
+  // Only the first user's view; the films found there as files count as on disk for step 2.
+  const onDisk = new Set<number>();
   const first = users[0];
   if (first) {
     const byTmdb = new Map<number, Item[]>();
@@ -48,9 +51,10 @@ export async function sync(ctx: Ctx): Promise<Outcome> {
       const t = tmdbOf(i);
       if (t) byTmdb.set(t, [...(byTmdb.get(t) ?? []), i]);
     }
-    for (const group of byTmdb.values()) {
+    for (const [tmdb, group] of byTmdb) {
       const local = group.find(isLocal);
       if (!local) continue;
+      onDisk.add(tmdb);
       for (const st of group.filter(isStream)) {
         for (const u of users) {
           const ud = (await json<Item>(`${J}/Users/${u.Id}/Items/${st.Id}`, { headers: h })).UserData ?? {};
@@ -63,8 +67,8 @@ export async function sync(ctx: Ctx): Promise<Outcome> {
     }
   }
 
-  // 2. Favourite films of every user that Radarr does not have yet, except of the profiles that may not add titles
-  // without asking.
+  // 2. Favourite films of every user that Radarr does not have yet and that are not on disk, except of the profiles that
+  // may not add titles without asking.
   const favs = new Map<number, Item>();
   const skip = notKept(ctx);
   for (const u of users.filter((x) => !skip.has(x.Id)))
@@ -74,7 +78,9 @@ export async function sync(ctx: Ctx): Promise<Outcome> {
     }
   const r = arrClient(ctx, "radarr");
   const have = new Set((await r.get<{ tmdbId: number }[]>("/movie")).map((m) => m.tmdbId));
-  const todo = [...favs].filter(([t]) => !have.has(t));
+  const missing = [...favs].filter(([t]) => !have.has(t));
+  const todo = missing.filter(([t]) => !onDisk.has(t));
+  const local = missing.length - todo.length;
   if (todo.length) {
     const profileName = qualityPreset(ctx.config.presets.quality).radarr.name;
     const own = !isAdopted(ctx.config, "radarr");
@@ -108,5 +114,6 @@ export async function sync(ctx: Ctx): Promise<Outcome> {
     }
     if (failed.length) throw new Error(`${notes.length ? `${notes.join(", ")}; ` : ""}failed ${failed.join("; ")}`);
   }
-  return notes.length ? done(notes.join(", ")) : ok(`${favs.size} favourite film(s), all kept`);
+  const already = local ? ` (${local} already on disk)` : "";
+  return notes.length ? done(notes.join(", ") + already) : ok(`${favs.size} favourite film(s), all kept${already}`);
 }
