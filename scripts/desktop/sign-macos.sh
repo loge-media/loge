@@ -4,6 +4,8 @@
 #   sign-macos.sh --app Loge.app --out NEW_FOLDER --identity SHA1   the 40 digits from: security find-identity -v -p codesigning
 #   sign-macos.sh --app Loge.app --out NEW_FOLDER --test            the same way without any certificate, to try it
 #
+#   --keychain FILE   take the certificate from this keychain only (release.yml: a keychain of the job, deleted after it)
+#
 # Only a copy is changed. Nothing is uploaded; with --identity Apple's time server gets a hash for each signature.
 # build.ts does not call this: it signs "ad hoc" as ever.
 set -euo pipefail
@@ -14,12 +16,13 @@ jit=$here/files/macos/jit.entitlements
 [ -f "$jit" ] || jit=$here/jit.entitlements
 fail() { echo "not signed: $*" >&2; exit 1; }
 
-app='' out='' identity='' test=''
+app='' out='' identity='' test='' keychain=''
 while [ $# -gt 0 ]; do
   case $1 in
     --app) app=${2:-}; shift 2 || fail "--app needs a value" ;;
     --out) out=${2:-}; shift 2 || fail "--out needs a value" ;;
     --identity) identity=${2:-}; shift 2 || fail "--identity needs a value" ;;
+    --keychain) keychain=${2:-}; shift 2 || fail "--keychain needs a value" ;;
     --test) test=1; shift ;;
     *) fail "unknown option $1" ;;
   esac
@@ -31,14 +34,20 @@ app=${app%/}
 [ -n "$out" ] || fail "--out is missing"
 [ ! -e "$out" ] || fail "$out exists already; name a new folder"
 if [ -n "$test" ]; then
-  [ -z "$identity" ] || fail "--test and --identity exclude each other"
+  [ -z "$identity$keychain" ] || fail "--test takes neither --identity nor --keychain"
   sign=(--sign - --timestamp=none)
 else
   [[ $identity =~ ^[0-9A-Fa-f]{40}$ ]] || fail "--identity needs the 40 hexadecimal digits of the certificate, not its name"
   identity=$(tr a-f A-F <<<"$identity")
-  grep -q " $identity \"Developer ID Application: " <<<"$(security find-identity -v -p codesigning)" ||
+  from=()
+  if [ -n "$keychain" ]; then
+    [ -f "$keychain" ] || fail "--keychain: no file $keychain"
+    from=("$keychain")
+  fi
+  grep -q " $identity \"Developer ID Application: " <<<"$(security find-identity -v -p codesigning ${from[@]+"${from[@]}"})" ||
     fail "no valid Developer ID Application certificate $identity with its key in the keychain"
   sign=(--sign "$identity" --timestamp)
+  [ -z "$keychain" ] || sign+=(--keychain "$keychain")
 fi
 
 version=$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")
