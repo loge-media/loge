@@ -36,7 +36,7 @@ import {
   write,
 } from "../src/desktop/update/journal.ts";
 import { publicKey, verifySignature } from "../src/desktop/update/minisign.ts";
-import { type Install, swapBack, swapIn, unchanged } from "../src/desktop/update/program.ts";
+import { type Install, NotAllowed, swapBack, swapIn, unchanged } from "../src/desktop/update/program.ts";
 import { channelOf, compare, type Package, readRelease } from "../src/desktop/update/release.ts";
 import { restoreSnapshot, takeSnapshot } from "../src/desktop/update/snapshot.ts";
 import { type Parts, perform } from "../src/desktop/update/tool.ts";
@@ -639,6 +639,28 @@ describe("an update", () => {
       expect(versionOf(program)).toBe(NEW);
       expect(contents()).toEqual(middle);
     });
+  });
+
+  it("says why no Loge opens when the old version may not come back, and brings it back once it may", async () => {
+    await agreed();
+    const j = read<Journal>(files(data).journal) as Journal;
+    const said: string[] = [];
+    const refused: Partial<Parts> = {
+      swapBack: () => {
+        throw new NotAllowed("macOS said no.");
+      },
+      say: (m) => said.push(m),
+    };
+    write(files(data).journal, { ...j, mode: "window" });
+    onStart = (v) => v === NEW && trial("failed", "jellyfin does not run with it");
+    await expect(go(refused)).rejects.toThrow("macOS said no.");
+    expect(read<Journal>(files(data).journal)).toMatchObject({ phase: "reverting" });
+    // opened again without allowing it
+    await expect(go(refused)).rejects.toThrow("macOS said no.");
+    expect(said).toEqual(Array(2).fill(`Loge ${NEW} does not work here. macOS said no. Then open Loge again.`));
+    expect(await go({ say: (m) => said.push(m) })).toMatchObject({ phase: "reverted" });
+    expect(versionOf(program)).toBe(OLD);
+    expect(said).toHaveLength(2);
   });
 
   it("a way back that is refused leaves the version that works, and is not asked for again at every start", async () => {

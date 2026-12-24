@@ -59,6 +59,8 @@ export interface Parts {
   /** the answer turns true when the program could not even start */
   start: (j: Journal, mode: Mode) => () => boolean;
   atLogin: (j: Journal, on: boolean) => void;
+  /** to the user, while no Loge is there to show it */
+  say: (message: string) => void;
 }
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -104,6 +106,15 @@ function atLogin(j: Journal, on: boolean): void {
   program.run(reg, ["add", ...key, "/t", "REG_SZ", "/d", command, "/f"]);
 }
 
+/** macOS only: on Linux it is the user who closes the password dialog, and Windows has no such refusal. */
+function say(message: string): void {
+  if (process.platform !== "darwin") return;
+  // the message as an argument, never as part of the script
+  const script = 'on run argv\ndisplay dialog (item 1 of argv) with title "Loge" buttons {"OK"}\nend run';
+  // not waited for: the next start must find this process gone
+  spawn("/usr/bin/osascript", ["-e", script, message], { detached: true, stdio: "ignore" }).unref();
+}
+
 /** Runs the update in the journal to one of its ends. */
 export async function perform(
   dataDir: string,
@@ -120,6 +131,7 @@ export async function perform(
     swapBack: program.swapBack,
     start: startProgram,
     atLogin,
+    say,
     ...o.parts,
   };
   const only = acquireInstance(f.dir);
@@ -158,7 +170,15 @@ export async function perform(
       await stopLoge(dataDir, trial, t, log);
       await alone([...j.wait, ...(trial?.wait ?? [])]);
     }
-    does.swapBack(j);
+    try {
+      does.swapBack(j);
+    } catch (e) {
+      // The new version does not work and the old one may not come back: nothing opens until the user allows it. Not for a way
+      // back they chose: there the version that works stays, and says so itself.
+      if (e instanceof program.NotAllowed && j.kind === "update" && j.mode !== "background")
+        does.say(`Loge ${j.to} does not work here. ${e.message} Then open Loge again.`);
+      throw e;
+    }
     // no copy: the swap was cut short before the new version ran, and the data is as it was
     if (existsSync(j.snapshot)) restoreSnapshot(dataDir, j.snapshot, aside(j));
     remove(f.trial, f.approved);

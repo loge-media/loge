@@ -105,7 +105,7 @@ scripts/desktop/notarize-macos.sh signed/Loge_X.Y.Z+desktop1_arm64.dmg loge-nota
 
 This uploads the image, after a question, names what Apple found, and attaches the answer to the image. That changes the file, so
 the release has to be put together again, with **all** its packages: `assemble` makes the manifest, checksums and notes from
-what lies in `--in`, and a platform missing there is missing in the release.
+what lies in `--in`, and a platform missing there is missing in the release. On the same Mac, in a checkout of the tag:
 
 ```sh
 gh run download RUN -D run                                             # of the release's run: desktop-*/ and release-X.Y.Z/
