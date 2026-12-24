@@ -36,18 +36,21 @@ async function apply(): Promise<number> {
     return 2;
   }
   const log = (m: string) => console.log(`[${((Date.now() - t0) / 1000).toFixed(0).padStart(4)}s] ${m}`);
+  // recorded before the run lock goes: an update that takes the lock next must not find this write half-way
+  const record = (res: Awaited<ReturnType<typeof run>>) => {
+    try {
+      recordCliRun(new Store(dataDir), res);
+    } catch (e) {
+      console.error(`could not record this run in state.json: ${(e as Error).message}`);
+    }
+  };
   let r: Awaited<ReturnType<typeof run>>;
   try {
-    r = await run(dataDir, loadConfig(configPath), log, values["skip-wire"], { owner: "cli apply", cli: true });
+    r = await run(dataDir, loadConfig(configPath), log, values["skip-wire"], { owner: "cli apply", cli: true, record });
   } catch (e) {
     if (!(e instanceof LockedError)) throw e;
     console.error(e.message);
     return 3;
-  }
-  try {
-    recordCliRun(new Store(dataDir), r);
-  } catch (e) {
-    console.error(`could not record this run in state.json: ${(e as Error).message}`);
   }
   return report(r.results, r.seconds) ? 1 : 0;
 }

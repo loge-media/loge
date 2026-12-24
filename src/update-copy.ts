@@ -2,12 +2,21 @@
 // manifest of what belongs in it. Nothing is deleted before the copy that replaces it matches its manifest.
 // Everything here is async: a long synchronous copy would stop the heartbeat of the run lock.
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync, promises as fs, readFileSync } from "node:fs";
+import {
+  createReadStream,
+  existsSync,
+  promises as fs,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+} from "node:fs";
 import { join } from "node:path";
 import { versions } from "./catalog.ts";
 import type { ContainerSummary, Docker } from "./docker.ts";
 import { syncDir, writeDurable } from "./fsutil.ts";
 import { HELPER_LABEL } from "./helpers.ts";
+import { withStateLock } from "./secrets.ts";
 import { ensureImage } from "./storage.ts";
 
 interface Sum {
@@ -35,6 +44,11 @@ export const KEPT = new Set(["update", "backup"]);
 const isTransient = (name: string) => /^(run|state\.json)\.lock(\.|$)|\.tmp$/.test(name);
 const entries = async (dir: string) => (await fs.readdir(dir)).filter((e) => !KEPT.has(e) && !isTransient(e));
 const drop = (path: string) => fs.rm(path, { recursive: true, force: true });
+/**
+ * How long a restore waits for the lock of state.json: longer than a single write, nobody waits for an answer. The wait
+ * blocks, and with it the heartbeat of the run lock (every 15 s, stale after 60 s): 15 + 20 s stays well below that.
+ */
+const RESTORE_LOCK_WAIT_MS = 20_000;
 
 async function sumFile(path: string): Promise<Sum> {
   const st = await fs.lstat(path);
@@ -155,18 +169,67 @@ export async function restoreData(dataDir: string, copy: string): Promise<void> 
   const want = readManifest(copy).data;
   if (!Object.keys(want).length) throw new Error("the copy of the settings is empty");
   const staged = join(updDir(dataDir), "restoring");
+  const aside = join(updDir(dataDir), "replaced");
+  // left by a restore that was cut short; the caller's copy of how things were before it is what counts
   await drop(staged);
+  await drop(aside);
+  let swapped = false;
   try {
     await copyEntries(join(copy, "data"), staged);
     const got = await sumTree(staged);
     for (const [f, s] of Object.entries(want))
       if (got[f]?.sha256 !== s.sha256 || got[f]?.link !== s.link)
         throw new Error(`the copy of the settings is damaged: ${f} is ${got[f] ? "not what was saved" : "missing"}`);
-    for (const e of await entries(dataDir)) await drop(join(dataDir, e));
-    for (const e of await fs.readdir(staged)) await fs.rename(join(staged, e), join(dataDir, e));
+    // The swap holds the lock of state.json (src/secrets.ts), inside the run lock the caller holds: a writer that is
+    // between reading state.json and renaming its temp file over it finishes first, and one that starts later reads
+    // the restored file. Without it such a write (the record of a `loge apply`, made after that run let go of the run
+    // lock) would put the replaced settings back over the restored ones. Temp files stay where they are, like the lock
+    // file.
+    // Synchronous, so no other code of this process runs while the lock is held, and with it no heartbeat of the run
+    // lock: inside, nothing but renames within one file system, whatever the size of the folders. Removing what was
+    // replaced, which can take long on a slow disk, comes after, asynchronously.
+    withStateLock(dataDir, () => swap(dataDir, staged, aside), RESTORE_LOCK_WAIT_MS);
+    swapped = true;
     syncDir(dataDir);
   } finally {
     await drop(staged);
+  }
+  if (swapped) await drop(aside);
+}
+
+/**
+ * Move the current settings aside and the staged ones into their place. If a rename fails half-way, the settings that
+ * were there go back, so the data folder is never left with a mix; what cannot go back stays in `aside`.
+ */
+function swap(dataDir: string, staged: string, aside: string): void {
+  mkdirSync(aside, { recursive: true, mode: 0o700 });
+  const moved: string[] = [];
+  const placed: string[] = [];
+  try {
+    for (const e of readdirSync(dataDir).filter((x) => !KEPT.has(x) && !isTransient(x))) {
+      renameSync(join(dataDir, e), join(aside, e));
+      moved.push(e);
+    }
+    for (const e of readdirSync(staged)) {
+      renameSync(join(staged, e), join(dataDir, e));
+      placed.push(e);
+    }
+  } catch (e) {
+    const left: string[] = [];
+    for (const n of placed)
+      try {
+        renameSync(join(dataDir, n), join(staged, n));
+      } catch {
+        left.push(n);
+      }
+    for (const n of moved)
+      try {
+        renameSync(join(aside, n), join(dataDir, n));
+      } catch {
+        left.push(n);
+      }
+    const more = left.length ? `; not put back: ${left.join(", ")} (the replaced ones are in ${aside})` : "";
+    throw new Error(`the settings could not be swapped in (${(e as Error).message})${more}`);
   }
 }
 
