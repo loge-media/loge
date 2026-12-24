@@ -46,7 +46,7 @@ warning below 15 %).
 
 Optional plugins are switched on under "Mode & presets": Requests (Seerr), Subtitles (Bazarr, with downloads), Audiobooks
 and podcasts (Audiobookshelf) and, in hybrid mode, Keep favourites (a film marked as favourite in Jellyfin is downloaded and
-kept). Switching one off stops its containers and keeps their data.
+kept, unless Jellyfin has it as a file already). Switching one off stops its containers and keeps their data.
 
 **Updates:** each Loge release (image tag `X.Y.Z`) pins a tested version of every service. The "Updates" tab checks once a
 day for a newer release and lists what it changes; "Update" restarts Loge on the new image through a short-lived helper
