@@ -143,7 +143,7 @@ describe("Caddy in front (LAN and own domain)", () => {
     for (const [port, target] of [
       [6500, "rdtclient:6500"],
       [3000, "aiostreams:3000"],
-      [13378, "audiobookshelf:80"],
+      [13378, "audiobookshelf:13378"],
     ])
       expect(f).toContain(
         [
@@ -177,7 +177,7 @@ describe("Caddy in front (LAN and own domain)", () => {
         "}",
       ].join("\n"),
     );
-    expect(f).toContain("books.example.org {\n\tencode zstd gzip\n\treverse_proxy audiobookshelf:80 {");
+    expect(f).toContain("books.example.org {\n\tencode zstd gzip\n\treverse_proxy audiobookshelf:13378 {");
   });
 });
 

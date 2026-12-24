@@ -5,6 +5,14 @@ import * as abs from "../wire/audiobookshelf.ts";
 import { META } from "./meta.ts";
 import type { Plugin } from "./types.ts";
 
+/**
+ * Audiobookshelf listens here inside its container (its image says 80). It runs as the storage user, and binding a port
+ * below 1024 as a user other than root needs `net.ipv4.ip_unprivileged_port_start=0`, which Docker sets per container
+ * only on kernels from 4.11 on. On older ones (a Synology DS920+ has 4.4) it ends with "listen EACCES … :80". The same
+ * number as its LAN port, which Caddy serves; the container itself publishes nothing.
+ */
+export const AUDIOBOOKSHELF_PORT = 13378;
+
 export const audiobooks: Plugin = {
   id: "audiobooks",
   ...META.audiobooks,
@@ -14,14 +22,14 @@ export const audiobooks: Plugin = {
       {
         id: "audiobookshelf",
         plugin: "audiobooks",
-        port: 80,
+        port: AUDIOBOOKSHELF_PORT,
         hostPort: 13378,
         health: "/healthcheck",
         ownVolumes: ids,
         spec: {
           image: need("audiobookshelf"),
           user: ids,
-          env: { TZ: c.timezone },
+          env: { TZ: c.timezone, PORT: String(AUDIOBOOKSHELF_PORT) },
           mounts: [
             `${vol("audiobookshelf")}:/config`,
             `${vol("audiobookshelf", "metadata")}:/metadata`,
@@ -42,5 +50,5 @@ export const audiobooks: Plugin = {
     },
   ],
   links: [{ service: "audiobookshelf", title: "Audiobookshelf", hint: "apps: Audiobookshelf for Android/iOS" }],
-  hosts: [{ service: "audiobookshelf", key: "audiobooks", target: "audiobookshelf:80" }],
+  hosts: [{ service: "audiobookshelf", key: "audiobooks", target: `audiobookshelf:${AUDIOBOOKSHELF_PORT}` }],
 };
