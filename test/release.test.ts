@@ -147,12 +147,18 @@ describe("signatures", () => {
   });
   it("reads codesign's answer", () => {
     expect(codesignStatus("Executable=/x\nSignature=adhoc\nTeamIdentifier=not set").status).toBe("ad-hoc");
+    // the team, never the holder's name: the manifest is public
+    const signed = { status: "signed", detail: "Developer ID Application (ABCDE12345)" };
     expect(codesignStatus("Authority=Developer ID Application: Someone (ABCDE12345)\nAuthority=Apple Root CA")).toEqual(
-      {
-        status: "signed",
-        detail: "Developer ID Application: Someone (ABCDE12345)",
-      },
+      signed,
     );
+    expect(
+      codesignStatus("Authority=Developer ID Application: Some (Body) Else (ABCDE12345)\nTeamIdentifier=ABCDE12345"),
+    ).toEqual(signed);
+    expect(JSON.stringify(codesignStatus("Authority=Developer ID Application: Someone (ABCDE12345)"))).not.toMatch(
+      /Someone/,
+    );
+    expect(() => codesignStatus("Authority=Developer ID Application: Someone\nTeamIdentifier=not set")).toThrow(/team/);
     expect(codesignStatus("/x: code object is not signed at all").status).toBe("unsigned");
     expect(() => codesignStatus("something else")).toThrow();
   });
@@ -380,7 +386,7 @@ case $1 in -dvv*) echo "Authority=Developer ID Application: Someone (ABCDE12345)
     try {
       expect(
         await describePackage({ ...common, target: "macos-arm64", pkg: dmg, out, app: "Loge.app", signing: "signed" }),
-      ).toMatchObject({ signing: { status: "signed", detail: "Developer ID Application: Someone (ABCDE12345)" } });
+      ).toMatchObject({ signing: { status: "signed", detail: "Developer ID Application (ABCDE12345)" } });
     } finally {
       vi.unstubAllEnvs();
     }
