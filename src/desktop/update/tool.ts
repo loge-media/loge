@@ -14,15 +14,18 @@ import { intact } from "./download.ts";
 import {
   advance,
   aside,
+  clear,
   confirm,
   ended,
   files,
   type Journal,
   type Mode,
+  REPLACED,
   read,
   remove,
   type Trial,
   updatesDir,
+  vacant,
 } from "./journal.ts";
 import * as program from "./program.ts";
 import { compare, type Package, readRelease, type Source } from "./release.ts";
@@ -163,7 +166,7 @@ export async function perform(
     // the way was gone; one that leads further back, from before an update that failed, stays
     if (j.kind === "back") remove(f.way);
     // it did not work here: tried again only when the user loads it again
-    else remove(f.offer);
+    else clear(f.offer);
     does.atLogin(j, false);
     reopen(j.mode);
   };
@@ -211,11 +214,19 @@ export async function perform(
         await alone(j.wait);
         const pkg = await checked(dataDir, source, j).catch((e: Error) => {
           // of no use any more: the next check loads it anew
-          remove(f.offer);
+          clear(f.offer);
           throw e;
         });
-        // of an earlier try from this same version; the way back that is still open has other names
-        remove(j.staged, j.previous, j.failed, j.snapshot, aside(j), f.trial);
+        // An earlier try from this same version may have left something; the way back that is still open has other names.
+        // "Replaced" goes with the copy of the data: an old one would pass for a return that is done.
+        j = {
+          ...j,
+          staged: vacant(j.staged),
+          previous: vacant(j.previous),
+          failed: vacant(j.failed),
+          snapshot: vacant(j.snapshot, REPLACED),
+        };
+        remove(f.trial);
         const work = dirname(j.staged);
         // a new version may change its files beyond what the old one reads
         room(f.dir, dataSize(dataDir) + 200e6 + (work.startsWith(f.dir) ? programSize(j) : 0));
@@ -235,7 +246,7 @@ export async function perform(
           does.swapBack(j);
         }
         // the data is as it was
-        remove(j.snapshot, j.staged);
+        clear(j.snapshot, j.staged);
         giveUp(message);
         return j;
       }

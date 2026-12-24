@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { eject, type Journal, type Mode, type Program, remove } from "./journal.ts";
+import { clear, eject, type Journal, type Mode, type Program, remove, vacant } from "./journal.ts";
 import type { Package, Target } from "./release.ts";
 
 export interface Install extends Program {
@@ -294,29 +294,30 @@ export function swapBack(j: Journal, both = exchange): void {
     if (debInstalled() !== j.from) asRoot("rollback", j.from);
     return;
   }
+  // From where the old program is back, nothing may fail any more: the data has to follow it, at once or at the next start.
   if (isBack(j)) {
     // cut short right after the exchange: what lies there is the new one
-    remove(j.failed, j.previous);
+    clear(j.failed, j.previous);
     return;
   }
   // cut short on the way in, right after the exchange
   const old = !existsSync(j.previous) && stagedVersion(j.program.kind, j.staged) === j.from ? j.staged : j.previous;
   if (!existsSync(old)) return;
   if (j.program.kind === "app" && existsSync(j.program.path) && both(j.program.path, old)) {
-    remove(old, j.failed);
+    clear(old, j.failed);
     return;
   }
+  const failed = vacant(j.failed);
   if (existsSync(j.program.path)) {
-    remove(j.failed);
-    move(j.program.path, j.failed);
+    move(j.program.path, failed);
     try {
       move(old, j.program.path);
     } catch (e) {
-      move(j.failed, j.program.path);
+      move(failed, j.program.path);
       throw e;
     }
   } else move(old, j.program.path);
-  remove(j.failed);
+  clear(failed);
   if (j.program.kind === "folder") register(j.program, j.from);
 }
 

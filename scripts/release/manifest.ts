@@ -259,7 +259,7 @@ export function debSignature(path: string): Signing {
     : { status: "unsigned", detail: "no package signature, no repository" };
 }
 
-/** The status of a Mac app from `codesign -dv` (its standard error). */
+/** The status of a Mac app from `codesign -dvv` (its standard error). */
 export function codesignStatus(text: string): Signing {
   if (/Signature=adhoc/.test(text))
     return { status: "ad-hoc", detail: "ad hoc signature, no Developer ID, not notarised" };

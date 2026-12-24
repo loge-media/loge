@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { constants, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, statfsSync } from "node:fs";
 import { cp } from "node:fs/promises";
 import { join } from "node:path";
-import { read, remove, write } from "./journal.ts";
+import { clear, read, remove, write } from "./journal.ts";
 
 /** What a version does not need back: made anew, a record of what happened, or this folder itself. */
 const LEFT_OUT = new Set([
@@ -65,7 +65,7 @@ export const complete = (snapshot: string) => existsSync(join(snapshot, LIST));
  */
 export function restoreSnapshot(dataDir: string, snapshot: string, aside: string): void {
   if (existsSync(join(aside, DONE))) {
-    remove(snapshot);
+    clear(snapshot);
     return;
   }
   const names = read<string[]>(join(snapshot, LIST));
@@ -81,5 +81,5 @@ export function restoreSnapshot(dataDir: string, snapshot: string, aside: string
     if (back) renameSync(old, now);
   }
   write(join(aside, DONE), { at: new Date().toISOString() });
-  remove(snapshot);
+  clear(snapshot);
 }

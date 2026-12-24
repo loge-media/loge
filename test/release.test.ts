@@ -3,7 +3,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { buildName, releaseName, TARGETS } from "../scripts/desktop/names.ts";
 import {
@@ -365,6 +365,25 @@ describe("assemble", () => {
     await expect(describePackage({ ...common, target: "macos-arm64", pkg: dmg, out })).rejects.toThrow(/--signing/);
     const meta = await describePackage({ ...common, target: "macos-arm64", pkg: dmg, out, signing: "ad-hoc" });
     expect(meta).toMatchObject({ file: `Loge-${V}-macos-arm64.dmg`, signing: { status: "ad-hoc" } });
+    // like codesign: who signed is only said from the second "v" on
+    const bin = join(work, "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(
+      join(bin, "codesign"),
+      `#!/bin/sh
+echo "TeamIdentifier=ABCDE12345" >&2
+case $1 in -dvv*) echo "Authority=Developer ID Application: Someone (ABCDE12345)" >&2 ;; esac
+`,
+      { mode: 0o755 },
+    );
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+    try {
+      expect(
+        await describePackage({ ...common, target: "macos-arm64", pkg: dmg, out, app: "Loge.app", signing: "signed" }),
+      ).toMatchObject({ signing: { status: "signed", detail: "Developer ID Application: Someone (ABCDE12345)" } });
+    } finally {
+      vi.unstubAllEnvs();
+    }
     // a claim the file contradicts
     await expect(
       describePackage({ ...common, target: "windows-x64", pkg: file("w.exe", pe(false)), out, signing: "signed" }),

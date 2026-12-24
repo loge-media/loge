@@ -144,6 +144,28 @@ export const remove = (...paths: string[]) => {
   for (const p of paths) if (existsSync(p)) rmSync(p, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 };
 
+/**
+ * The same for what is only in the way. What cannot be removed (in use, somebody else's, not allowed) must not keep an
+ * update from its end, nor Loge from starting: it stays until tidy() gets it.
+ */
+export const clear = (...paths: string[]) => {
+  for (const p of paths)
+    try {
+      rmSync(p, { recursive: true, force: true });
+    } catch {}
+};
+
+/** `path`, or the first name after it that is free, for something may lie there that cannot be removed. */
+export function vacant(path: string, ...withIt: string[]): string {
+  const [, name = path, end = ""] = /^(.*?)(\.app)?$/s.exec(path) ?? [];
+  for (let n = 1; ; n++) {
+    const p = n === 1 ? path : `${name}-${n}${end}`;
+    const all = [p, ...withIt.map((s) => `${p}${s}`)];
+    clear(...all);
+    if (!all.some((a) => existsSync(a))) return p;
+  }
+}
+
 export function advance(dataDir: string, j: Journal, phase: Phase, reason?: string): Journal {
   const next = { ...j, phase, since: new Date().toISOString(), ...(reason ? { reason } : {}) };
   write(files(dataDir).journal, next);
@@ -157,7 +179,8 @@ export const ended = (j: Journal | undefined) =>
 export const KEEP_MS = 7 * 86_400_000;
 
 /** Where a return to the old version puts the data of the new one. */
-export const aside = (j: Journal) => `${j.snapshot}.replaced`;
+export const REPLACED = ".replaced";
+export const aside = (j: Journal) => `${j.snapshot}${REPLACED}`;
 
 /** The new version has proved itself. Only now the way back leads to the one before it, and what an older one needed goes. */
 export function confirm(dataDir: string, j: Journal): Journal {
@@ -165,8 +188,8 @@ export function confirm(dataDir: string, j: Journal): Journal {
   const older = read<Journal>(f.way);
   write(f.way, { ...j, phase: "confirmed", since: new Date().toISOString() } satisfies Journal);
   const done = advance(dataDir, j, "confirmed");
-  remove(f.trial, f.offer);
-  if (older && older.snapshot !== j.snapshot) remove(older.snapshot, older.previous);
+  clear(f.trial, f.offer);
+  if (older && older.snapshot !== j.snapshot) clear(older.snapshot, older.previous);
   return done;
 }
 
@@ -188,7 +211,7 @@ export function wayBack(
 export function eject(mount: string): void {
   if (existsSync(mount))
     spawnSync("/usr/bin/hdiutil", ["detach", "-force", mount], { stdio: "ignore", timeout: 60_000 });
-  remove(mount);
+  clear(mount);
 }
 
 /** Removes what no way back needs any more. Only while no update runs. */
@@ -203,13 +226,12 @@ export function tidy(dataDir: string, version: string): void {
   if (j.phase === "reverted" && Date.now() - Date.parse(j.since) < KEEP_MS) keep.add(aside(j));
   const sweep = (dir: string, ours: RegExp) => {
     for (const e of existsSync(dir) ? readdirSync(dir) : [])
-      if (ours.test(e) && !keep.has(join(dir, e)))
-        try {
-          if (e.endsWith(".image")) eject(join(dir, e));
-          else remove(join(dir, e));
-        } catch {} // in use: at the next start
+      if (ours.test(e) && !keep.has(join(dir, e))) {
+        if (e.endsWith(".image")) eject(join(dir, e));
+        else clear(join(dir, e));
+      }
   };
   sweep(dirname(j.snapshot), /^(before-|trial\.json\.)/);
   if (j.program.kind !== "deb") sweep(dirname(j.previous), /^(previous-|failed|staged)/);
-  remove(f.tool, f.trial);
+  clear(f.tool, f.trial);
 }

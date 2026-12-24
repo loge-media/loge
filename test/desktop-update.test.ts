@@ -21,7 +21,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { acquireInstance, type Status } from "../src/desktop/control.ts";
+import { acquireInstance, instanceHeld, type Status } from "../src/desktop/control.ts";
 import { download } from "../src/desktop/update/download.ts";
 import { newest } from "../src/desktop/update/feed.ts";
 import { type Here, proves, record, takeTurn } from "../src/desktop/update/handover.ts";
@@ -814,6 +814,85 @@ describe("an update", () => {
       expect(left()).toEqual([]);
     });
 
+    const root = process.platform === "win32" || process.getuid?.() === 0;
+    const lock = (path: string, on: boolean) => chmodSync(join(path, "Contents/Resources/app"), on ? 0o500 : 0o700);
+    for (const [how, swap] of [
+      ["in one step", both()],
+      ["with two renames", () => false],
+    ] as const)
+      it.skipIf(root)(`the old version opens with its data when the new app cannot be removed, ${how}`, async () => {
+        const before = contents();
+        const place = j.program.path;
+        const at = () => has(place) as string;
+        // the update twice: what the first one left must not keep the second one from its end
+        for (let round = 0; round < 2; round++) {
+          await agreed();
+          const f = files(data);
+          const old = read<Journal>(f.journal) as Journal;
+          write(f.journal, {
+            ...old,
+            program: j.program,
+            staged: `${old.staged}.app`,
+            previous: `${old.previous}.app`,
+            failed: `${old.failed}.app`,
+          });
+          started = [];
+          const over: Partial<Parts> = {
+            stage: (_i, _pkg, v, to) => void make(to, v),
+            swapIn: (x, offer, p) => swapIn(x, offer, p, swap),
+            swapBack: (x) => swapBack(x, swap),
+            unchanged,
+            start: () => {
+              started.push(at());
+              if (at() === NEW) {
+                writeFileSync(join(data, "loge.yaml"), "new: true\n");
+                lock(place, true);
+                trial("failed", "it broke");
+              }
+              return () => false;
+            },
+          };
+          expect(await go(over)).toMatchObject({ phase: "reverted", reason: "it broke" });
+          expect(started).toEqual([NEW, OLD]);
+          expect(at()).toBe(OLD);
+          expect(contents()).toEqual(before);
+          // the next start: nothing is left to do, and tidying up does not stand in its way
+          expect(takeTurn(here())).toBeUndefined();
+          const u = updater();
+          await u.check();
+          expect(u.info()).toMatchObject({ last: { result: "reverted" }, phase: "offered" });
+          await u.close();
+          rmSync(f.state, { force: true });
+        }
+        const work = join(files(data).dir, "program");
+        const stuck = readdirSync(work);
+        expect(stuck.length).toBeGreaterThan(0);
+        for (const e of stuck) lock(join(work, e), false);
+        await updater().close();
+        expect(readdirSync(work)).toEqual([]);
+      });
+
+    it.skipIf(root)(
+      "a way back that was cut short before the data goes on although the new app cannot go",
+      async () => {
+        await agreed();
+        const f = files(data);
+        const before = contents();
+        const x = { ...(read<Journal>(f.journal) as Journal), ...j, phase: "reverting" } as Journal;
+        await takeSnapshot(data, x.snapshot);
+        writeFileSync(join(data, "loge.yaml"), "new: true\n");
+        swapIn(x, "", pkg, both());
+        lock(x.program.path, true);
+        expect(() => swapBack(x, both(true))).toThrow("power cut");
+        write(f.journal, x);
+        expect(await go({ swapBack: (y) => swapBack(y, both()), start: () => () => false })).toMatchObject({
+          phase: "reverted",
+        });
+        expect(contents()).toEqual(before);
+        lock(x.previous, false);
+      },
+    );
+
     it("a disk that cannot do it gets the two renames", () => {
       const no = () => false;
       swapIn(j, "", pkg, no);
@@ -897,6 +976,39 @@ describe("an update", () => {
       // one that is slower and finds something wrong does not take back what is settled
       expect(record(here(NEW)).finish("it broke")).toBeUndefined();
       expect(read<Journal>(f.journal)?.phase).toBe("confirmed");
+    });
+
+    it("opened several times without the tool, only one brings the old version back", async () => {
+      // the tool is copied from the program that runs, and really started
+      const app = join(dir, "bundle/app");
+      for (const e of ["src/desktop/update", "src/desktop/control.ts", "src/fsutil.ts"])
+        cpSync(e, join(app, e), { recursive: true });
+      writeFileSync(join(app, "package.json"), '{ "type": "module" }');
+      writeFileSync(join(app, "update.json"), JSON.stringify(server.source([key.pub])));
+      for (let round = 0; round < 3; round++) {
+        await agreed();
+        const f = files(data);
+        const j = read<Journal>(f.journal) as Journal;
+        await takeSnapshot(data, j.snapshot);
+        mkdirSync(dirname(j.previous), { recursive: true });
+        renameSync(program, j.previous);
+        makeProgram(program, NEW);
+        // no start afterwards: there is nothing to start in this program
+        write(f.journal, { ...j, phase: "swapped" });
+        const script = `const { record } = await import(${JSON.stringify(join(app, "src/desktop/update/handover.ts"))});
+          const r = record(JSON.parse(process.argv[1]));
+          console.log(JSON.stringify(r.finish("it broke")));`;
+        const one = () =>
+          promisify(execFile)(process.execPath, ["--input-type=module", "-e", script, JSON.stringify(here(NEW))]);
+        for (const { stdout } of await Promise.all([one(), one(), one(), one()]))
+          expect(JSON.parse(stdout)).toMatchObject({ version: OLD });
+        for (let i = 0; i < 100 && read<Journal>(f.journal)?.phase !== "reverted"; i++)
+          await new Promise((r) => setTimeout(r, 100));
+        expect(read<Journal>(f.journal)).toMatchObject({ phase: "reverted", reason: "it broke" });
+        expect(versionOf(program)).toBe(OLD);
+        for (let i = 0; i < 50 && instanceHeld(f.dir); i++) await new Promise((r) => setTimeout(r, 100));
+        rmSync(f.state, { force: true });
+      }
     });
 
     it("leaves the decision to the tool while that lives", async () => {

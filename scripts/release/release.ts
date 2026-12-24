@@ -139,8 +139,8 @@ export async function describe(d: Describe): Promise<PackageMeta> {
   if (format === "exe") signing = peSignature(to);
   else if (format === "deb") signing = debSignature(to);
   else if (d.app) {
-    // codesign writes what it found to standard error, and fails for an unsigned app
-    const r = spawnSync("codesign", ["-dv", d.app], { encoding: "utf8" });
+    // -dvv: with one "v" less it does not say who signed. codesign writes what it found to standard error, and fails for an unsigned app
+    const r = spawnSync("codesign", ["-dvv", d.app], { encoding: "utf8" });
     signing = codesignStatus(`${r.stdout}${r.stderr}`);
   } else if (d.signing === "ad-hoc")
     // what build.ts does (codesign --sign -), taken from the caller because this computer cannot look inside a .dmg

@@ -274,25 +274,30 @@ export function record(h: Here & { build: string }): Record {
     },
     finish: (problem) => {
       say(problem ? "failed" : "ok", problem);
-      const j = read<Journal>(f.journal);
-      // the other one was first
-      if (!j || ended(j)) return undefined;
-      if (instanceHeld(f.dir) || (j.phase === "reverting" && toolComes(f)))
-        return problem ? { version: j.from } : undefined;
-      // the tool is gone, with a restart of the computer in between
-      if (problem)
-        return begin(
-          h.dataDir,
-          { ...j, phase: "reverting", reason: problem, mode: h.mode, wait: waitFor(h.mode) },
-          h.node,
-          h.mode === "window",
-        );
-      const mine = acquireInstance(f.dir);
-      if (mine) {
-        confirm(h.dataDir, j);
-        mine.release();
+      const only = onlyLauncher(f.launch);
+      try {
+        const j = read<Journal>(f.journal);
+        // another start was first
+        if (!j || ended(j)) return j?.phase === "reverted" ? { version: j.from } : undefined;
+        if (instanceHeld(f.dir) || (j.phase === "reverting" && toolComes(f)))
+          return problem ? { version: j.from } : undefined;
+        // the tool is gone, with a restart of the computer in between
+        if (problem)
+          return begin(
+            h.dataDir,
+            { ...j, phase: "reverting", reason: problem, mode: h.mode, wait: waitFor(h.mode) },
+            h.node,
+            h.mode === "window",
+          );
+        const mine = acquireInstance(f.dir);
+        if (mine) {
+          confirm(h.dataDir, j);
+          mine.release();
+        }
+        return undefined;
+      } finally {
+        only.release();
       }
-      return undefined;
     },
   };
 }
