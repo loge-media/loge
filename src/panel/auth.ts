@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 import { username } from "better-auth/plugins/username";
-import { password as newPassword, type Store } from "../secrets.ts";
+import { password as newPassword, randomString, type Store } from "../secrets.ts";
 
 /**
  * The panel's API wants the session cookie and this header (#26). A browser sends the cookie to every port of the host,
@@ -153,9 +153,8 @@ export async function createAuth(dataDir: string, store: Store, cookiePrefix?: s
 }
 
 /** 12 characters without look-alikes, shown as XXXX-XXXX-XXXX. */
-function setupToken(): string {
-  const abc = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  const s = Array.from(randomBytes(12), (b) => abc[b % abc.length]).join("");
+export function setupToken(): string {
+  const s = randomString("ABCDEFGHJKLMNPQRSTUVWXYZ23456789", 12);
   return `${s.slice(0, 4)}-${s.slice(4, 8)}-${s.slice(8)}`;
 }
 

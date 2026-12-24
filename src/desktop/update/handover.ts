@@ -252,21 +252,16 @@ export interface Record {
 export function record(h: Here & { build: string }): Record {
   const f = openUpdates(h.dataDir);
   let pid: number | undefined;
-  // Loge opened twice, and no tool there that would let only one of them prove it: both write the same file
   const say = (state: Trial["state"], reason?: string) =>
-    write(
-      f.trial,
-      {
-        version: h.version,
-        build: h.build,
-        state,
-        at: new Date().toISOString(),
-        ...(pid ? { pid } : {}),
-        wait: waitFor(h.mode),
-        ...(reason ? { reason } : {}),
-      } satisfies Trial,
-      `${f.trial}.${process.pid}`,
-    );
+    write(f.trial, {
+      version: h.version,
+      build: h.build,
+      state,
+      at: new Date().toISOString(),
+      ...(pid ? { pid } : {}),
+      wait: waitFor(h.mode),
+      ...(reason ? { reason } : {}),
+    } satisfies Trial);
   return {
     beat: (p) => {
       pid = p ?? pid;

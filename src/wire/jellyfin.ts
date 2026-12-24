@@ -101,8 +101,9 @@ interface VirtualFolder {
   LibraryOptions?: Record<string, unknown>;
 }
 
-export async function virtualFolders(ctx: Ctx): Promise<VirtualFolder[]> {
-  const key = await apiKey(ctx);
+/** `key` when the caller has checked it already: apiKey() asks Jellyfin each time. */
+export async function virtualFolders(ctx: Ctx, key?: string): Promise<VirtualFolder[]> {
+  key ??= await apiKey(ctx);
   return json<VirtualFolder[]>(`${ctx.url("jellyfin")}/Library/VirtualFolders`, { headers: jfHeaders(key) });
 }
 
@@ -143,7 +144,8 @@ export async function libraries(ctx: Ctx): Promise<Outcome> {
     ...(local.includes("radarr") ? [{ name: `Movies${suffix}`, type: "movies" as const, path: at(st.movies) }] : []),
     ...(local.includes("sonarr") ? [{ name: `Shows${suffix}`, type: "tvshows" as const, path: at(st.tv) }] : []),
   ];
-  const have = await virtualFolders(ctx);
+  const key = await apiKey(ctx);
+  const have = await virtualFolders(ctx, key);
   const added: string[] = [];
   for (const w of want) {
     if (have.some((f) => f.Locations.includes(w.path))) continue;
@@ -161,7 +163,7 @@ export async function libraries(ctx: Ctx): Promise<Outcome> {
   for (const f of have) {
     const gelato = f.Locations.some((l) => l === movies || l === series);
     if (!gelato || f.Locations.some((l) => keep.includes(l))) continue;
-    await removeLibrary(ctx, f.Name);
+    await removeLibrary(ctx, key, f.Name);
     added.push(`removed ${f.Name}`);
   }
   return added.length
@@ -285,13 +287,10 @@ async function scan(ctx: Ctx): Promise<boolean> {
   return false;
 }
 
-async function removeLibrary(ctx: Ctx, name: string): Promise<void> {
+/** Through `json()` like every other call: its timeout, no redirects, and the usual `DELETE /path → status` message. */
+async function removeLibrary(ctx: Ctx, key: string, name: string): Promise<void> {
   const q = new URLSearchParams({ name, refreshLibrary: "false" });
-  const r = await http(`${ctx.url("jellyfin")}/Library/VirtualFolders?${q}`, {
-    method: "DELETE",
-    headers: jfHeaders(await apiKey(ctx)),
-  });
-  if (r.status < 200 || r.status >= 300) throw new Error(`removing library ${name}: HTTP ${r.status}`);
+  await json(`${ctx.url("jellyfin")}/Library/VirtualFolders?${q}`, { method: "DELETE", headers: jfHeaders(key) });
 }
 
 /** Set from before a stream library is added until the scan for it is through: an Apply that failed between goes on there. */
@@ -338,7 +337,7 @@ export async function gelato(ctx: Ctx, manifest: string | undefined): Promise<Ou
       const [at = "", ...more] = f?.Locations ?? [];
       if (!f || more.length || at === path || !at.endsWith(path === movies ? "/gelato/movies" : "/gelato/series"))
         continue;
-      await removeLibrary(ctx, f.Name);
+      await removeLibrary(ctx, await apiKey(ctx), f.Name);
       have = have.filter((x) => x !== f);
     }
   const gelatoFirst = (type: string) => ({

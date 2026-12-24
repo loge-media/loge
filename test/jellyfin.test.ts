@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Ctx } from "../src/ctx.ts";
-import { apiKeyStep, gelato, ready, wizard } from "../src/wire/jellyfin.ts";
+import { apiKeyStep, gelato, libraries, ready, wizard } from "../src/wire/jellyfin.ts";
 
 const ctx = { url: () => "http://jellyfin:8096" } as unknown as Ctx;
 const page = () => new Response("<!DOCTYPE html><html>starting</html>", { status: 503 });
@@ -193,5 +193,70 @@ describe("Gelato's libraries", () => {
     expect(at).toContain(join(dir, "gelato", "movies"));
     expect(at).toContain("/films");
     expect(at).not.toContain("/old/place/gelato/movies");
+  });
+});
+
+describe("removing a stream library that is no longer wanted (#16)", () => {
+  /** Streaming is off: the Gelato library has to go, the local ones stay. */
+  const setup = (deleteStatus: number) => {
+    const deletes: { url: URL; init?: RequestInit }[] = [];
+    const folders = [
+      { Name: "Movies", Locations: ["/media/Movies"] },
+      { Name: "Shows", Locations: ["/media/TV"] },
+      { Name: "Movies (Stream)", Locations: ["/config/gelato/movies"] },
+      { Name: "Shows (Stream)", Locations: ["/config/gelato/series"] },
+    ];
+    const keyChecks: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        const u = new URL(String(url));
+        if (u.pathname === "/System/Info") {
+          keyChecks.push(u.pathname);
+          return new Response("{}");
+        }
+        if (init?.method === "DELETE") {
+          deletes.push({ url: u, init });
+          return deleteStatus === 204
+            ? new Response(null, { status: 204 })
+            : new Response(JSON.stringify({ message: "the library is being scanned" }), { status: deleteStatus });
+        }
+        return new Response(JSON.stringify(folders));
+      }),
+    );
+    const c = {
+      url: () => "http://jellyfin:8096",
+      config: {
+        content: ["movies", "series"],
+        plugins: ["downloads"],
+        storage: { media: "/srv/media", downloads: "/srv/media/downloads" },
+      },
+      secrets: { has: () => true, get: () => "key" },
+    } as unknown as Ctx;
+    return { c, deletes, keyChecks };
+  };
+
+  it("sends a DELETE with a timeout and without following redirects", async () => {
+    const { c, deletes, keyChecks } = setup(204);
+    expect(await libraries(c)).toMatchObject({
+      status: "done",
+      detail: "removed Movies (Stream), removed Shows (Stream)",
+    });
+    expect(deletes).toHaveLength(2);
+    expect(keyChecks).toHaveLength(1); // the API key is checked once for the whole step
+    expect(deletes[0]?.url.pathname).toBe("/Library/VirtualFolders");
+    expect(deletes[0]?.url.searchParams.get("name")).toBe("Movies (Stream)");
+    expect(deletes[0]?.init?.redirect).toBe("manual");
+    expect(deletes[0]?.init?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("fails in the usual form, without the query string, when Jellyfin refuses", async () => {
+    const { c } = setup(500);
+    const err = await libraries(c).then(
+      () => undefined,
+      (e: Error) => e,
+    );
+    expect(err?.message).toBe("DELETE /Library/VirtualFolders → 500 the library is being scanned");
+    expect(err?.message).not.toMatch(/name=|refreshLibrary|Stream/);
   });
 });

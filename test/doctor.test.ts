@@ -579,6 +579,13 @@ describe("loge doctor", () => {
     } finally {
       chmodSync(s.dir, 0o755);
     }
+    // the lock of state.json: one Loge may not write cannot keep other processes out (src/secrets.ts)
+    const lock = join(s.dir, "state.json.lock");
+    writeFileSync(lock, "");
+    chmodSync(lock, 0o400);
+    const noLock = find(await run(s.dir, s.containers), "Data folder");
+    expect(noLock?.ok).toBe(false);
+    expect(noLock?.detail).toContain(`Loge cannot write ${lock} (no permission for uid ${process.getuid?.()})`);
   });
 
   it("does not quote a broken state.json", async () => {

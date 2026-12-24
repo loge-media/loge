@@ -130,8 +130,8 @@ export function read<T>(path: string): T | undefined {
   }
 }
 
-export function write(path: string, value: unknown, tmp?: string): void {
-  writeDurable(path, `${JSON.stringify(value, null, 2)}\n`, 0o600, tmp);
+export function write(path: string, value: unknown): void {
+  writeDurable(path, `${JSON.stringify(value, null, 2)}\n`, 0o600);
 }
 
 export function openUpdates(dataDir: string) {
@@ -231,7 +231,7 @@ export function tidy(dataDir: string, version: string): void {
         else clear(join(dir, e));
       }
   };
-  sweep(dirname(j.snapshot), /^(before-|trial\.json\.)/);
+  sweep(dirname(j.snapshot), /^before-/);
   if (j.program.kind !== "deb") sweep(dirname(j.previous), /^(previous-|failed|staged)/);
   clear(f.tool, f.trial);
 }

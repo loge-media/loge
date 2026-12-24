@@ -67,8 +67,12 @@ export async function run(
   config: Config,
   log: (m: string) => void,
   skipWire = false,
-  /** `cli`: started from an image of its own, which may be another release than the installed one */
-  opts: { owner?: string; cli?: boolean } = {},
+  /**
+   * `cli`: started from an image of its own, which may be another release than the installed one.
+   * `record`: saves the result in state.json while the run lock is still held, so that an update or rollback that
+   * takes the lock next cannot copy or restore the settings while that write is under way.
+   */
+  opts: { owner?: string; cli?: boolean; record?: (res: RunResult) => void } = {},
 ): Promise<RunResult> {
   // other processes (CLI apply, a job, another panel) must not change the same containers meanwhile
   const lock = acquireRunLock(dataDir, opts.owner ?? "apply", log);
@@ -83,6 +87,7 @@ export async function run(
     const res = await runLocked(dataDir, config, log, skipWire, { beforeImageChange });
     if (refuse && !res.failed) recordRelease(store); // every service is on this release's versions
     if (!skipWire) settlePlan(dataDir, res);
+    opts.record?.(res);
     return res;
   } finally {
     lock.release();
