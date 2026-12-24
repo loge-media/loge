@@ -72,8 +72,10 @@ export interface Here {
   root?: string;
 }
 
+/** Kept from the start: once the window is killed, the system names another parent, which never ends. */
+const PARENT = process.ppid;
 /** The launcher, and the window it answers to; a terminal it was typed into stays. */
-const waitFor = (mode: Mode) => [process.pid, ...(mode === "window" ? [process.ppid] : [])];
+const waitFor = (mode: Mode) => [process.pid, ...(mode === "window" ? [PARENT] : [])];
 
 /** A tool that was started a moment ago may not have its lock yet: Loge was opened twice. Waits for it, or for its end. */
 function toolComes(f: ReturnType<typeof files>): boolean {

@@ -136,7 +136,9 @@ Good to know:
 - Tried with a real certificate (2026-12-24): signing and starting every program, also under the rule that a program loads only
   libraries of its own team, which `--test` has to switch off. Apple refused that first image for one program,
   `jellyfin/jellyfin`; since then the folder is `runtime/jellyfin-server` and the programs are checked at their places.
-- Not tried yet: Apple's yes, Gatekeeper with a downloaded image, an update from an ad hoc Loge to one with a Developer ID and back.
+- Tried with the image Apple accepted (2026-12-24): Gatekeeper with the quarantine of a download, an update from an ad hoc Loge to it
+  and back by hand, and one to a signed version that does not work, with the way back by itself. macOS allowed each swap without asking.
+- The ticket is on the image, not on the app in it. An update needs none, for what Loge downloads has no quarantine.
 
 ### The updates' signature
 

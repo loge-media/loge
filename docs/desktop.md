@@ -264,6 +264,8 @@ the files are listed in `journal.ts`).
 - **Cut short** (power, killed): the journal says how far it was. Before the swap it is given up; in the middle of the swap the
   old version comes back at the next start (Windows: at the next sign-in, too, because its launcher may be the part that is
   missing); after the swap the new version proves itself at its next start.
+- **The window closed, or killed, while the new version proves itself:** that goes on without it, and Loge opens again when the old
+  version is back. A window that seems to stay is waited for once and does not keep the old version away.
 - **Opened several times** meanwhile: one launcher prepares the tool, the others wait for it and end.
 - **The older way back** stays until the next update is confirmed. An update that was refused, found no room, was cut short
   or did not work leaves it as it was.
@@ -374,7 +376,9 @@ As with the server edition, Loge names and ships no content sources.
   jumping, the other audio track, subtitles, the film's and the window's full screen, going on watching, Jellyfin's page
   and the way back. Made-up events cannot move a window: dragging it by the bar needs a hand.
 - The window's web data (cookies) is per app, not per data folder: two Loge with different data folders at once share it.
-- Not tried: a downloaded image with Gatekeeper's quarantine, macOS 13 and 14, the window on macOS 15, sleep, the firewall,
+- A notarised image with the quarantine of a download (2026-12-24): macOS asks once whether to open the app and says that Apple
+  found nothing; after "Open" everything runs from its place, and it does not ask again. Not tried without a network.
+- Not tried: macOS 13 and 14, the window on macOS 15, sleep, the firewall,
   hardware transcoding (off; VideoToolbox would be the way).
 
 **All**
@@ -382,6 +386,6 @@ As with the server edition, Loge names and ships no content sources.
   VM over ssh (also installed the normal way by an account without administrator rights), macOS on one Mac (M3, macOS 26),
   there with the window closing and opening again, too. On all three: updates that work, that do not (Jellyfin broken,
   launcher broken), changed packages, a cut at different steps, Loge opened several times at once, and both ways back.
-  Not tried: the password dialog itself on Linux, on Windows the window closing and opening again around an update, on macOS an app
-  that came from a browser (quarantine), an update to or from one signed with a Developer ID, and App Management refusing the swap.
+  Not tried: the password dialog itself on Linux, on Windows the window closing and opening again around an update, and on macOS
+  App Management refusing the swap.
 - Real debrid services and public add-ons are the user's; the automated tests do not touch them.

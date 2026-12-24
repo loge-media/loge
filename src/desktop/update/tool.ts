@@ -74,7 +74,9 @@ const alive = (pid: number) => {
 };
 
 async function gone(pids: number[], ms: number, pollMs: number): Promise<boolean> {
-  for (const end = Date.now() + ms; pids.some(alive); await sleep(pollMs)) if (Date.now() > end) return false;
+  // 1 is what adopts a process whose parent was killed, and never ends
+  const ours = pids.filter((p) => p > 1);
+  for (const end = Date.now() + ms; ours.some(alive); await sleep(pollMs)) if (Date.now() > end) return false;
   return true;
 }
 
@@ -168,7 +170,10 @@ export async function perform(
     if (!lock) {
       const trial = read<Trial>(f.trial);
       await stopLoge(dataDir, trial, t, log);
-      await alone([...j.wait, ...(trial?.wait ?? [])]);
+      // A window that stays does not keep the old version away: another process can have its number by now, and every later
+      // start would wait for that one again. Where an open window does hold the program (Windows), the swap itself says so.
+      if (!(await gone([...j.wait, ...(trial?.wait ?? [])], t.goneMs, t.pollMs))) log("Loge's window did not close");
+      await alone([]);
     }
     try {
       does.swapBack(j);

@@ -641,6 +641,28 @@ describe("an update", () => {
     });
   });
 
+  for (const [what, wait] of [
+    // the parent of a launcher whose window was killed
+    ["was killed", () => 1],
+    // or what has its number since
+    ["seems to stay", () => process.pid],
+  ] as const)
+    it(`puts the old version back when the new one's window ${what}`, async () => {
+      const before = contents();
+      await agreed();
+      const good = onStart;
+      onStart = (v) => {
+        good(v);
+        if (v !== NEW) return;
+        trial("failed", "jellyfin does not run with it");
+        const f = files(data).trial;
+        write(f, { ...(read<Trial>(f) as Trial), wait: [wait()] });
+      };
+      expect(await go()).toMatchObject({ phase: "reverted" });
+      expect(started).toEqual([NEW, OLD]);
+      expect(contents()).toEqual(before);
+    });
+
   it("says why no Loge opens when the old version may not come back, and brings it back once it may", async () => {
     await agreed();
     const j = read<Journal>(files(data).journal) as Journal;
@@ -1033,6 +1055,25 @@ describe("an update", () => {
       }
       // twelve programs started, on a machine that may be busy
     }, 30_000);
+
+    it.skipIf(process.platform === "win32")("names its own window, also after that was killed", async () => {
+      await agreed();
+      const f = files(data);
+      write(f.journal, { ...(read<Journal>(f.journal) as Journal), phase: "swapped" });
+      const script = `const window = process.ppid;
+        const { record } = await import(${JSON.stringify(resolve("src/desktop/update/handover.ts"))});
+        process.kill(window, "SIGKILL");
+        while (process.ppid === window) await new Promise((r) => setTimeout(r, 20));
+        const r = record(JSON.parse(process.argv[1]));
+        r.beat(window);`;
+      const args = ["--input-type=module", "-e", script, JSON.stringify({ ...here(NEW), mode: "window" })];
+      const window = `require("node:child_process").spawn(process.execPath, ${JSON.stringify(args)}, { detached: true });
+        setInterval(() => {}, 1000);`;
+      await promisify(execFile)(process.execPath, ["-e", window]).catch(() => {});
+      await vi.waitFor(() => expect(existsSync(f.trial)).toBe(true), 10_000);
+      const t = read<Trial>(f.trial) as Trial;
+      expect(t.wait[1]).toBe(t.pid);
+    });
 
     it("leaves the decision to the tool while that lives", async () => {
       await agreed();
