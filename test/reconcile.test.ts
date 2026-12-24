@@ -5,7 +5,7 @@ import type { Service } from "../src/catalog.ts";
 import type { Ctx } from "../src/ctx.ts";
 import type { ContainerSummary, Docker } from "../src/docker.ts";
 import { StopWaiting, until } from "../src/http.ts";
-import { reconcile, waitHealthy } from "../src/reconcile.ts";
+import { crashLine, reconcile, waitHealthy } from "../src/reconcile.ts";
 
 const svc: Service = { id: "app", plugin: "core", spec: { image: "example/app:1" } };
 
@@ -369,5 +369,42 @@ describe("waitHealthy with a broken container", () => {
       undefined,
     );
     expect(r).toMatchObject({ status: "ok" });
+  });
+});
+
+describe("the log line shown for a container that does not come up", () => {
+  // the end of what Audiobookshelf 2.37 prints when it may not bind port 80 (a kernel older than 4.11)
+  const node = `node:events:505
+    throw er; // Unhandled 'error' event
+    ^
+
+Error: listen EACCES: permission denied 0.0.0.0:80
+    at Server.setupListenHandle [as _listen2] (node:net:2368:21)
+    at Server.start (/app/dist-server/server/Server.js:421:25)
+Emitted 'error' event on Server instance at:
+    at emitErrorNT (node:net:2478:8) {
+  code: 'EACCES',
+  errno: -13,
+  syscall: 'listen',
+  address: '0.0.0.0',
+  port: 80
+}
+
+Node.js v24.22.1
+`;
+
+  it("is the thrown error, not Node's version banner", () => {
+    expect(crashLine(node)).toBe("Error: listen EACCES: permission denied 0.0.0.0:80");
+  });
+
+  it("is a line with an error word, else the last line", () => {
+    expect(crashLine("[info] starting\n[error] database is locked\n[info] exiting")).toBe("[error] database is locked");
+    expect(crashLine("fatal: cannot open /config/app.db")).toBe("fatal: cannot open /config/app.db");
+    expect(
+      crashLine('Traceback (most recent call last):\n  File "/app/x.py", line 1\nPermissionError: [Errno 13] /config'),
+    ).toBe("PermissionError: [Errno 13] /config");
+    expect(crashLine("one\ntwo\n")).toBe("two");
+    expect(crashLine("Node.js v24.22.1")).toBe("Node.js v24.22.1");
+    expect(crashLine("")).toBe("");
   });
 });

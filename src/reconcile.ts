@@ -226,6 +226,36 @@ export function brokenContainer(
   return undefined;
 }
 
+// Lines of a crash report that say nothing about the cause: stack frames, Node's banner and the fields of its error
+// object, the caret under a source line.
+const NOISE = [
+  /^\s*at\s/,
+  /^\s*Node\.js v\d/,
+  /^\s*node:[\w/]+:\d+$/,
+  /^\s*throw\s/,
+  /^\s*\^+\s*$/,
+  /^\s*[{}[\]]\s*$/,
+  /^\s+\w+: /,
+  /^Emitted 'error' event/,
+];
+const JS_ERROR = /^\s*(?:Uncaught\s+)?(?:[A-Z]\w*)?(?:Error|Exception)\b(?:\s*\[\w+\])?:\s/;
+const LEVEL = /\b(?:ERROR|FATAL|CRITICAL|PANIC|fatal|panic|error)\b|permission denied|EACCES|ENOENT|EADDRINUSE/i;
+
+/**
+ * The line of a container's last log lines that most likely says why it stopped: a thrown error ("Error: listen
+ * EACCES …"), else the last line with an error word, else the last line that is not part of a stack trace. Node ends a
+ * crash with "Node.js v24…", which says nothing.
+ */
+export function crashLine(logs: string): string {
+  const lines = logs
+    .split("\n")
+    .map((l) => l.replace(/\s+$/, ""))
+    .filter((l) => l.trim());
+  const telling = lines.filter((l) => !NOISE.some((r) => r.test(l)));
+  const pick = telling.findLast((l) => JS_ERROR.test(l)) ?? telling.findLast((l) => LEVEL.test(l)) ?? telling.at(-1);
+  return (pick ?? lines.at(-1) ?? "").trim().slice(0, 300);
+}
+
 /**
  * Wait until every service with a health path answers 2xx/3xx, and every other one runs (in parallel). A container
  * that has exited or keeps restarting fails at once instead of after the full timeout.
@@ -280,7 +310,7 @@ export async function waitHealthy(
           return { service: svc.id, step: "health", status: "ok", detail: `${Math.round((Date.now() - t0) / 1000)} s` };
         } catch (e) {
           const id = ids.get(svc.id);
-          const tail = id ? (await ctx.docker.logs(id, 5)).trim().split("\n").pop() : "";
+          const tail = id ? crashLine(await ctx.docker.logs(id, 60).catch(() => "")) : "";
           return {
             service: svc.id,
             step: "health",
