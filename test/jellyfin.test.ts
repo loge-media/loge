@@ -79,6 +79,9 @@ describe("Gelato's libraries", () => {
     let config: Record<string, unknown> = {};
     let scans = 0;
     const fail = { scan: false, status: "Completed" };
+    /** What Jellyfin lists in its libraries' folders, and whether it scans right now. */
+    const known: string[] = [];
+    const task = { running: false };
     const state: Record<string, unknown> = {};
     const jellyfin = async (url: string | URL | Request, init?: RequestInit) => {
       const u = new URL(String(url));
@@ -107,8 +110,13 @@ describe("Gelato's libraries", () => {
       }
       if (u.pathname === "/ScheduledTasks")
         return answer([
-          { Key: "RefreshLibrary", LastExecutionResult: { EndTimeUtc: `scan ${scans}`, Status: fail.status } },
+          {
+            Key: "RefreshLibrary",
+            State: task.running ? "Running" : "Idle",
+            LastExecutionResult: { EndTimeUtc: `scan ${scans}`, Status: fail.status },
+          },
         ]);
+      if (u.pathname === "/Library/PhysicalPaths") return answer(known);
       if (u.pathname === "/Plugins/g/Configuration") {
         if (method === "GET") return answer(config);
         config = body;
@@ -122,7 +130,7 @@ describe("Gelato's libraries", () => {
       url: () => "http://jellyfin:8096",
       config: { content: ["movies", "series"], ...(adopted ? { adopt: { jellyfin: { container: "x" } } } : {}) },
       store: {
-        get: (k: string) => (k === "jellyfin.gelatoScan" ? state[k] : { jellyfin: { onNetwork: true } }),
+        get: (k: string) => (k.startsWith("jellyfin.gelato") ? state[k] : { jellyfin: { onNetwork: true } }),
         set: (k: string, v: unknown) => {
           state[k] = v;
         },
@@ -133,7 +141,7 @@ describe("Gelato's libraries", () => {
       log: () => {},
     } as unknown as Ctx;
     const native = { ...c, native: { dataDir: () => dir, restart: async () => {} } } as unknown as Ctx;
-    return { c, native, dir, calls, exec, folders, fail };
+    return { c, native, dir, calls, exec, folders, fail, known, task, state };
   };
   const SCAN = "/Library/Refresh";
   const CONFIG = "/Plugins/g/Configuration";
@@ -149,15 +157,38 @@ describe("Gelato's libraries", () => {
     expect(calls).toEqual([]);
   });
 
-  it("never scans on a server, neither Loge's own Jellyfin nor an adopted one", async () => {
-    const own = setup();
-    await gelato(own.c, "http://aio/manifest.json");
-    expect(own.calls).toEqual(["/Library/VirtualFolders", "/Library/VirtualFolders", CONFIG]);
-    expect(own.exec.mock.calls.map((x) => x[1][0])).toEqual(["mkdir"]);
-    const theirs = setup(true);
-    await gelato(theirs.c, "http://aio/manifest.json");
-    expect(theirs.calls).toEqual(["/Library/VirtualFolders", "/Library/VirtualFolders", CONFIG]);
-    expect(theirs.exec.mock.calls.map((x) => x[1][0])).toEqual(["mkdir"]);
+  it("on a server starts the scan without waiting for it, and only while Jellyfin does not know the stream folders", async () => {
+    // Gelato skips every search until Jellyfin knows its folders, which takes a scan of all libraries
+    for (const adopted of [false, true]) {
+      const { c, calls, exec, known } = setup(adopted);
+      const t0 = Date.now();
+      expect(await gelato(c, "http://aio/manifest.json")).toMatchObject({
+        status: "done",
+        detail: expect.stringContaining("library scan started"),
+      });
+      // after the configuration, which seeds the folders
+      expect(calls).toEqual(["/Library/VirtualFolders", "/Library/VirtualFolders", CONFIG, SCAN]);
+      expect(Date.now() - t0).toBeLessThan(2000);
+      expect(exec.mock.calls.map((x) => x[1][0])).toEqual(["mkdir"]);
+      known.push("/config/gelato/movies", "/config/gelato/series");
+      calls.length = 0;
+      expect(await gelato(c, "http://aio/manifest.json")).toMatchObject({ status: "ok" });
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it("on a server starts no second scan while one runs, nor again within hours when one did not help", async () => {
+    const { c, calls, task } = setup();
+    task.running = true;
+    await gelato(c, "http://aio/manifest.json");
+    expect(calls).not.toContain(SCAN);
+    task.running = false;
+    calls.length = 0;
+    await gelato(c, "http://aio/manifest.json");
+    expect(calls).toEqual([SCAN]);
+    calls.length = 0;
+    expect(await gelato(c, "http://aio/manifest.json")).toMatchObject({ status: "ok" });
+    expect(calls).toEqual([]);
   });
 
   it("scans on the next Apply when the scan failed after the folders were added", async () => {

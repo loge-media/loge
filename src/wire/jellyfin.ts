@@ -287,6 +287,42 @@ async function scan(ctx: Ctx): Promise<boolean> {
   return false;
 }
 
+/**
+ * Whether Jellyfin has these folders in a library yet. One added without a scan is not, and Gelato then skips every
+ * search ("No movie folder found … rescan") until Jellyfin scans its libraries.
+ */
+export async function foldersKnown(ctx: Ctx, paths: string[], key?: string): Promise<boolean> {
+  key ??= await apiKey(ctx);
+  const known = await json<string[]>(`${ctx.url("jellyfin")}/Library/PhysicalPaths`, {
+    headers: jfHeaders(key),
+    timeoutMs: 10_000,
+  });
+  return paths.every((p) => known.includes(p));
+}
+
+/** When Loge last started a scan for stream folders Jellyfin did not know. */
+const SCAN_STARTED = "jellyfin.gelatoScanStarted";
+/** A scan that did not make them known would not do it again soon: the next one waits this long. */
+const RESCAN_AFTER_MS = 6 * 3_600_000;
+
+/**
+ * Start Jellyfin's scan of all libraries and return without waiting: on a server with films the whole scan takes far
+ * longer than an Apply may wait, while the stream folders are known within seconds of its start. "running" when Jellyfin
+ * scans already, "recent" when Loge started one less than six hours ago.
+ */
+export async function startScan(ctx: Ctx, key?: string): Promise<"started" | "running" | "recent"> {
+  key ??= await apiKey(ctx);
+  const J = ctx.url("jellyfin");
+  const req = { headers: jfHeaders(key), timeoutMs: 10_000 };
+  const tasks = await json<{ Key: string; State?: string }[]>(`${J}/ScheduledTasks`, req);
+  if (tasks.find((t) => t.Key === "RefreshLibrary")?.State === "Running") return "running";
+  const at = ctx.store.get<number>(SCAN_STARTED);
+  if (typeof at === "number" && Date.now() - at < RESCAN_AFTER_MS) return "recent";
+  await json(`${J}/Library/Refresh`, { ...req, method: "POST" });
+  ctx.store.set(SCAN_STARTED, Date.now());
+  return "started";
+}
+
 /** Through `json()` like every other call: its timeout, no redirects, and the usual `DELETE /path → status` message. */
 async function removeLibrary(ctx: Ctx, key: string, name: string): Promise<void> {
   const q = new URLSearchParams({ name, refreshLibrary: "false" });
@@ -365,8 +401,8 @@ export async function gelato(ctx: Ctx, manifest: string | undefined): Promise<Ou
   }
   // A new library's folder is known to Jellyfin only after a scan, and Gelato, once configured, remembers for 10 seconds
   // that it is missing. A search in that time finds nothing, and Jellyfin's web app keeps showing the empty result. So
-  // first the scan, then the configuration. Only on Loge Desktop, which has no other libraries: Jellyfin scans all of them,
-  // which on a server with films takes far longer than an Apply may wait.
+  // on Loge Desktop, which has no other libraries, first the scan, then the configuration. On a server Jellyfin scans all
+  // libraries, which with films takes far longer than an Apply may wait: there the scan is started below and not waited for.
   if (ctx.native && ctx.store.get(SCAN_DUE)) {
     seed([movies, series]);
     // not through: the next Apply looks again
@@ -387,6 +423,17 @@ export async function gelato(ctx: Ctx, manifest: string | undefined): Promise<Ou
   if (Object.entries(want).some(([k, v]) => cur[k] !== v)) {
     await json(`${J}/Plugins/${p.Id}/Configuration`, { headers: h, body: { ...cur, ...want } });
     changes.push("config");
+  }
+  // After the configuration, which makes Gelato put its seed file into the folders (a scan passes over an empty one).
+  // Also for a server set up before this, whose stream libraries were never scanned.
+  const wanted = [...(apps.includes("radarr") ? [movies] : []), ...(apps.includes("sonarr") ? [series] : [])];
+  if (!ctx.native && wanted.length && !(await foldersKnown(ctx, wanted))) {
+    const scan = await startScan(ctx);
+    if (scan === "started") changes.push("library scan started");
+    else
+      ctx.log(
+        `jellyfin: the stream libraries are not scanned yet (${scan === "running" ? "a library scan is running" : "Loge started a library scan less than six hours ago"})`,
+      );
   }
   return changes.length ? done(changes.join(", ")) : ok("manifest + stream libraries");
 }
