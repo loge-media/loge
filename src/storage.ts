@@ -415,6 +415,13 @@ export function parseListing(path: string, output: string): DirListing {
   };
 }
 
+/**
+ * The host's / in the folder picker's helper, read-only. No propagation mode: Docker then takes rslave where / is a
+ * shared mount (most Linux hosts), and a private copy where it is not (Synology DSM). Asking for rslave fails on a
+ * private / ("is not a shared or slave mount"), and rprivate is refused because / holds Docker's own data folder.
+ */
+export const HOST_ROOT_MOUNT = "/:/host:ro";
+
 /** List sub-directories of a host path (helper with / mounted read-only at /host). */
 export async function browse(docker: Docker, path: string): Promise<DirListing> {
   const p = posix.normalize(`/${path}`).replace(/\/+$/, "") || "/";
@@ -423,7 +430,7 @@ export async function browse(docker: Docker, path: string): Promise<DirListing> 
   const r = await docker.runOnce(
     helper(),
     ["sh", "-c", LIST_SCRIPT, "sh", host],
-    ["/:/host:ro,rslave"],
+    [HOST_ROOT_MOUNT],
     "none",
     undefined,
     20_000,
