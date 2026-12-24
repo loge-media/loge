@@ -187,6 +187,10 @@ describe("signatures", () => {
     expect(() => codesignStatus("Authority=Developer ID Application: Someone\nTeamIdentifier=not set")).toThrow(/team/);
     expect(codesignStatus("/x: code object is not signed at all").status).toBe("unsigned");
     expect(() => codesignStatus("something else")).toThrow();
+    // another kind of certificate: the error does not repeat the name
+    expect(() =>
+      codesignStatus("Authority=Apple Development: Someone (ABCDE12345)\nTeamIdentifier=ABCDE12345"),
+    ).toThrow(/^(?![\s\S]*Someone)/);
   });
 });
 
@@ -369,9 +373,15 @@ describe("assemble", () => {
       `${MANIFEST} is of a dry run: its files were never meant to be published`,
     ]);
     const key = file("loge-ed25519.key", "secret");
-    expect(keyProblem(key, join(work, "elsewhere"))).toBeUndefined();
-    expect(keyProblem(key, work)).toMatch(/repository's folder/);
-    expect(keyProblem(join(work, "none.key"), join(work, "elsewhere"))).toMatch(/no key file/);
+    mkdirSync(join(work, "checkout"), { recursive: true });
+    mkdirSync(join(work, "..checkout"), { recursive: true });
+    expect(keyProblem(key, [join(work, "checkout"), join(work, "gone")])).toBeUndefined();
+    expect(keyProblem(key, [join(work, "checkout"), work])).toMatch(/in a checkout of the repository/);
+    expect(keyProblem(join(work, "none.key"), [])).toMatch(/no key file/);
+    // a folder whose name starts with two dots is still inside
+    const dotted = join(work, "..checkout", "k.key");
+    writeFileSync(dotted, "secret");
+    expect(keyProblem(dotted, [work])).toMatch(/in a checkout/);
   });
 
   it("sign-draft refuses to run in CI", () => {
@@ -564,6 +574,44 @@ describe("workflows", () => {
     expect(keychain.indexOf("::add-mask::$name")).toBeLessThan(keychain.indexOf('echo "signing as team'));
     expect(keychain).toMatch(/security import .*>\/dev\/null 2>&1/);
     expect(text(sign)).toContain("notary.json");
+    // the keychain list to put back is saved before anything can fail
+    expect(keychain.indexOf("OLD_KEYCHAINS=")).toBeLessThan(keychain.indexOf("security create-keychain"));
+    // the notary key exists only inside the step that uses it
+    expect(keychain).not.toContain("APPLE_API_KEY_P8");
+    const notary = (sign.steps ?? []).find((s) => s.run?.includes("notarize-macos.sh"));
+    expect(notary?.env?.P8).toContain("secrets.APPLE_API_KEY_P8");
+    expect(notary?.run?.indexOf('rm -f "$key"')).toBeGreaterThan(notary?.run?.indexOf("notarize-macos.sh") ?? 0);
+    // no credential is left when the app and node_modules run: smoke test and describe come after the cleanup
+    const names = (sign.steps ?? []).map((s) => s.run ?? "");
+    const forget = names.findIndex((r) => r.includes("delete-keychain"));
+    expect(forget).toBeGreaterThan(names.findIndex((r) => r.includes("notarize-macos.sh")));
+    expect(forget).toBeLessThan(names.findIndex((r) => r.includes("desktop:smoke")));
+    expect(forget).toBeLessThan(names.findIndex((r) => r.includes("describe --target")));
+    // signs what macos-arm64 built and tested, and only then
+    expect(sign.needs).toEqual(["version", "macos-arm64"]);
+    expect(sign.if).toContain("needs.version.outputs.sign == 'true'");
+    expect(sign.if).toContain("needs.macos-arm64.result == 'success'");
+  });
+
+  it("an upload survives a re-run of the same run, and lasts long enough for a slow approval", () => {
+    for (const [n, j] of Object.entries(release.jobs as Record<string, FullJob>))
+      for (const s of (j.steps ?? []).filter((s) => s.uses?.startsWith("actions/upload-artifact"))) {
+        expect(s.with?.overwrite, n).toBe(true);
+        expect(s.with?.["retention-days"], n).toBeLessThanOrEqual(7);
+      }
+  });
+
+  it("notarize-macos.sh refuses half an API key or a missing disk image before it does anything", () => {
+    for (const args of [
+      ["--key", "k.p8"],
+      ["--key", "k.p8", "--key-id", "1", "--issuer", "2"],
+      ["a.dmg"],
+      ["--bogus"],
+    ]) {
+      const r = spawnSync("bash", ["scripts/desktop/notarize-macos.sh", ...args], { encoding: "utf8" });
+      expect(r.status, args.join(" ")).toBe(1);
+      expect(r.stderr, args.join(" ")).toMatch(/^not notarised: (usage|unknown option)/);
+    }
   });
 
   it("the release path restores no cache, so nothing a pull request cached reaches a release", () => {

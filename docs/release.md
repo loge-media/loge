@@ -103,9 +103,9 @@ where `codesign -dv` shows it to anyone who downloads the app; only an organisat
 
 - It runs in the environment **"release"**: GitHub waits until a required reviewer approves the job, and gives its
   secrets only to runs of a ref the environment allows (tags `v*`). Its rights are `contents: read`, nothing else.
-- The certificate goes into a keychain of the job's own, with a random password; it is deleted in a step that runs
-  whatever happened before it, which fails if a Developer ID is still there afterwards. The `.p8` key of the notary
-  service lies in the runner's temporary folder for the job's length and is deleted in the same step.
+- The certificate goes into a keychain of the job's own, with a random password. The `.p8` key of the notary service
+  is written in the step that notarises and deleted at its end. Right after that a step that runs whatever happened
+  before it deletes the keychain, and fails if a Developer ID is still there. Only then the smoke test runs.
 - Nothing of the certificate reaches the log: `security import` is silent, and the certificate's name is masked
   (`::add-mask::`) before `codesign`, `spctl` or `notarytool` can print it. Apple's notary log (`.notary.json`), which
   names it as well, is deleted and never uploaded. Only the team ID is printed.
@@ -299,10 +299,17 @@ Gelato inside Jellyfin is no longer on the list: it may ship under GPL-3.0 with 
   must not trust it either: `release.yml` restores no cache at all (no `cache:` in `setup-node`, `desktop:build` with an
   empty `--cache`), and `ci.yml` builds the image of a release with `no-cache` and neither reads nor writes the Docker
   layer cache. `ci.yml`'s check job keeps the pnpm cache: it ships nothing.
-- **Artifacts** of a public repository can be downloaded by anyone signed in to GitHub while they exist. So every
-  package artifact is kept one day at most, and `cleanup` deletes them at the end of every run, failed or not, and fails
-  itself if one is still there. A dry run keeps `described-<v>` (manifest, checksums, notes; no program). Cancelled
-  runs run `cleanup` too; a run that GitHub stops otherwise leaves them for that day.
+- **Artifacts** of a public repository can be downloaded by anyone signed in to GitHub while they exist. So
+  `cleanup` deletes every package artifact at the end of every run, failed or cancelled too, and fails itself if one
+  is still there. A dry run keeps `described-<v>` (manifest, checksums, notes; no program). Their retention, seven days,
+  only counts for a run that ends without `cleanup`; it is that long because `macos-sign` waits for its approval with
+  the other packages already uploaded.
+- **The approval approves code.** The environment checks the ref (a tag `v*`), not what the workflow at that tag does:
+  whoever can push a tag can push a `release.yml` that prints the secrets, and the approval is what stops it. Today only
+  the maintainer can write to the repository. Before anyone else gets write access, approve only runs whose commit is
+  on master (the run's page names it), or add a ruleset that lets only administrators create `v*` tags.
+- **Credentials live for two steps.** The keychain exists from before `sign` to right after `notarise`, the notary key
+  only inside that step; the smoke test and `describe`, which run the app and `node_modules`, come after both are gone.
 
 ## Where `:latest` points
 
@@ -368,8 +375,11 @@ platform is missing; `draft` attests every file and makes the draft release; `cl
 - **A job is red because of the code or the workflow:** a run builds the tag's commit with the tag's workflow, so a fix
   on master does not reach it. Fix on master, raise the version, tag that. Never move a tag (the ruleset refuses it);
   delete the old draft by hand.
-- **`macos-sign` waits:** it needs the maintainer's approval; after 30 days GitHub gives up on it.
-- **`macos-sign` without credentials:** the app is ad hoc and the run warns. Add the secrets and run again.
+- **`macos-sign` waits:** it needs the maintainer's approval. Approve within seven days: then the other packages'
+  artifacts expire, and `assemble` misses them (run all jobs again). After 30 days GitHub gives up on the job.
+- **`macos-sign` without credentials:** the app is ad hoc, the run warns, and the release goes on. Do not publish such
+  a draft once a release with a Developer ID exists: an installed Loge with one takes updates of the same team only.
+  Add the secrets and run all jobs again.
 - **Apple says "Invalid":** the log of `macos-sign` lists Apple's reasons (with paths, not names). Fix, run again.
 - **`assemble` says a platform is missing:** its job's log says why. Fix and run again; or, to release without it on
   purpose, `LOGE_RELEASE_ALLOW_PARTIAL=true` as a repository variable for that run, deleted afterwards.

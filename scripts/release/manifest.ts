@@ -273,7 +273,10 @@ export function codesignStatus(text: string): Signing {
     return { status: "signed", detail: `Developer ID Application (${team})` };
   }
   if (/code object is not signed/.test(text)) return { status: "unsigned", detail: "not signed" };
-  throw new Error(`codesign said nothing this script knows:\n${text}`);
+  // an Authority line names a person: in CI this lands in a public log
+  throw new Error(
+    `codesign said nothing this script knows:\n${text.replace(/^Authority=.*$/gm, "Authority=(left out here)")}`,
+  );
 }
 
 export interface AssembleInput {

@@ -10,9 +10,9 @@
 // In CI it refuses to run: the key does not belong there.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -48,11 +48,38 @@ export function summary(m: Manifest): string[] {
 }
 
 /** Refuses a key inside a checkout of this repository: one `git add .` away from GitHub. */
-export function keyProblem(key: string, checkout: string): string | undefined {
+export function keyProblem(key: string, checkouts: readonly string[]): string | undefined {
   if (!existsSync(key) || !statSync(key).isFile()) return `no key file at ${key}`;
-  const rel = relative(checkout, resolve(key));
-  if (!rel.startsWith("..") && !rel.startsWith("/")) return "the key lies in the repository's folder: keep it outside";
+  const real = realpathSync(key);
+  for (const c of checkouts) {
+    if (!existsSync(c)) continue;
+    const rel = relative(realpathSync(c), real);
+    if (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+      return `the key lies in a checkout of the repository (${c}): keep it outside`;
+  }
   return undefined;
+}
+
+/** This checkout and every worktree of it. */
+function checkouts(): string[] {
+  const r = spawnSync("git", ["-C", root, "worktree", "list", "--porcelain"], { encoding: "utf8" });
+  const listed = (r.stdout ?? "").split("\n").flatMap((l) => (l.startsWith("worktree ") ? [l.slice(9)] : []));
+  return [root, ...listed];
+}
+
+/** One question, with the terminal given back before anything else reads it (minisign asks for the password). */
+async function ask(question: string): Promise<boolean> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  // Ctrl-C at a question reaches readline, not the process: it is a no
+  const no = new Promise<string>((done) => {
+    rl.once("SIGINT", () => done(""));
+    rl.once("close", () => done(""));
+  });
+  try {
+    return (await Promise.race([rl.question(question), no])) === "yes";
+  } finally {
+    rl.close();
+  }
 }
 
 function run(cmd: string, args: string[], quiet = true): string {
@@ -77,7 +104,7 @@ async function main() {
   if (!/^v/.test(tag) || !VERSION.test(tag.slice(1)) || !values.key)
     throw new Error("usage: node scripts/release/sign-draft.ts vX.Y.Z --key PATH/loge-ed25519.key");
   const key = resolve(values.key);
-  const problem = keyProblem(key, root);
+  const problem = keyProblem(key, checkouts());
   if (problem) throw new Error(problem);
   if (!process.stdin.isTTY) throw new Error("this asks before it signs and uploads: run it in a terminal");
   const repo = values.repo;
@@ -106,7 +133,11 @@ async function main() {
   const before = assets();
 
   const dir = mkdtempSync(join(tmpdir(), `loge-${tag}-`));
-  const ask = createInterface({ input: process.stdin, output: process.stdout });
+  const gone = () => rmSync(dir, { recursive: true, force: true });
+  process.once("SIGINT", () => {
+    gone();
+    process.exit(130);
+  });
   try {
     console.log(`downloading the draft ${tag} to ${dir}`);
     run("gh", ["release", "download", tag, "-R", repo, "-D", dir]);
@@ -116,22 +147,19 @@ async function main() {
     if (bad.length) throw new Error(`not signed:\n${bad.map((b) => `  ${b}`).join("\n")}`);
     const m = JSON.parse(readFileSync(join(dir, MANIFEST), "utf8")) as Manifest;
     console.log(summary(m).join("\n"));
-    if ((await ask.question(`\nSign ${MANIFEST} of ${tag} for updates? Type yes: `)) !== "yes")
-      throw new Error("nothing was signed");
+    if (!(await ask(`\nSign ${MANIFEST} of ${tag} for updates? Type yes: `))) throw new Error("nothing was signed");
     run("minisign", ["-S", "-s", key, "-m", join(dir, MANIFEST), "-t", `loge ${m.version}`], false);
     const wrong = signatureProblem(dir, keys);
     if (wrong) throw new Error(`the signature is not one Loge Desktop takes: ${wrong}`);
     console.log("ok: Loge Desktop takes this signature");
-    if ((await ask.question(`Upload ${SIGNATURE} to the draft ${tag}? Type yes: `)) !== "yes")
-      throw new Error(`nothing was uploaded; the signature is in ${dir} until this ends`);
+    if (!(await ask(`Upload ${SIGNATURE} to the draft ${tag}? Type yes: `))) throw new Error("nothing was uploaded");
     // a run again for the tag while this one waited replaces the manifest: then this signature is of the old one
     if (isDraft() !== "true") throw new Error(`${tag} is no longer a draft; nothing was uploaded`);
     if (assets() !== before) throw new Error(`the draft's files changed meanwhile; nothing was uploaded, start again`);
     run("gh", ["release", "upload", tag, "-R", repo, "--clobber", join(dir, SIGNATURE)]);
     console.log(`uploaded. ${tag} is still a draft: read it on GitHub and press "Publish" yourself.`);
   } finally {
-    ask.close();
-    rmSync(dir, { recursive: true, force: true });
+    gone();
   }
 }
 
