@@ -61,10 +61,25 @@ export function suggestedOwner(r: Pick<StorageCheck, "foreign">): string | null 
 const ownerText = (owners: string[]) =>
   owners.map((o) => (o === "?:?" ? "an owner Loge could not read" : o)).join(" and ");
 
+/** Folders on a Synology's own volumes (/volume1, /volumeUSB1, …), where DSM's shared-folder permissions decide. */
+export const onSynology = (c: Config): boolean =>
+  !c.storage.nas && [c.storage.media, c.storage.downloads].some((p) => /^\/volume(?:USB)?\d+(?:\/|$)/.test(p));
+
+/**
+ * On a Synology, DSM's permissions of the shared folder (ACLs) decide who may write, and a chown does not change them.
+ * What works: the services run as a DSM user who may write there.
+ */
+const SYNOLOGY_ADVICE =
+  "On a Synology the shared folder's permissions decide, not the folder's owner, so chown does not help. Run the services as a DSM user with Read/Write permission on this shared folder (Control Panel → Shared Folder → Edit → Permissions): put that user's uid and gid under Advanced. `id <user>` over SSH shows them; the first user made on a Synology is often 1026, group 100.";
+
 /** What to do about folders that keep their owner: run as that owner where that is possible, or change it by hand. */
 function ownerAdvice(c: Config, r: Pick<StorageCheck, "foreign">): string {
   const own = `${c.storage.uid}:${c.storage.gid}`;
   const as = suggestedOwner(r);
+  if (onSynology(c))
+    return as
+      ? `If these are your files, run Loge as ${as} (user and group under Advanced). ${SYNOLOGY_ADVICE}`
+      : `If these are your files: ${SYNOLOGY_ADVICE}`;
   const chown = `sudo chown -R ${own} <folder> on the host`;
   return as
     ? `If these are your files, run Loge as ${as} (user and group under Advanced), or change their owner yourself: ${chown}.`
@@ -191,19 +206,33 @@ export async function checkStorage(docker: Docker, c: Config, log?: (m: string) 
         ds
           .map(
             (d) =>
-              `f=${q(`${d}/.loge-write-test`)}; { echo loge > "$f" && [ "$(cat "$f")" = loge ] && rm "$f"; } 2>/dev/null || { echo "uid ${own} cannot write in "${q(shown(d))}" ($(stat -c 'owner %u:%g, mode %a' ${q(d)} 2>/dev/null))"; exit 3; }`,
+              `f=${q(`${d}/.loge-write-test`)}; { echo loge > "$f" && [ "$(cat "$f")" = loge ] && rm "$f"; } 2>/dev/null || { o=$(stat -c 'owner %u:%g, mode %a' ${q(d)} 2>/dev/null) || { o='?'; echo ${q(`${UNREAD} ${d}`)}; }; echo "uid ${own} cannot write in "${q(shown(d))}" ($o)"; exit 3; }`,
           )
           .join("; "),
         own,
       );
-    const cannotWrite = (output: string, kept: typeof foreign) => {
-      const out = output.trim();
+    const cannotWrite = async (output: string, kept: typeof foreign) => {
+      // uid:gid could not even look at the folder (no right to pass a folder above it): its owner as root sees it
+      const unread = output.split("\n").find((l) => l.startsWith(`${UNREAD} `));
+      let out = output
+        .split("\n")
+        .filter((l) => !l.startsWith(`${UNREAD} `))
+        .join("\n")
+        .trim();
+      if (unread) {
+        const d = unread.slice(UNREAD.length + 1);
+        const r = await run(`stat -c 'owner %u:%g, mode %a' ${q(d)} 2>/dev/null`).catch(() => undefined);
+        const seen = r?.code === 0 ? r.output.trim() : "";
+        out = out.replace(" (?)", ` (${seen ? `${seen}; ` : ""}uid ${own} may not even open it)`);
+      }
       const theirs = kept.find((f) => out.includes(`cannot write in ${f.path} `));
       const hint = c.storage.nas
         ? "Check the share's permissions for this login (or the NFS export's uid mapping)."
         : theirs
           ? `${theirs.path} already has files and belongs to ${ownerText([theirs.owner])}; Loge does not change the owner of a folder with files in it. ${ownerAdvice(c, { foreign: [theirs] })} Or give Loge an empty folder of its own, for example ${ownFolder(c)}.`
-          : `Fix on the host: sudo chown -R ${own} <folder>, or pick the uid:gid that owns the folder.`;
+          : onSynology(c)
+            ? SYNOLOGY_ADVICE
+            : `Fix on the host: sudo chown -R ${own} <folder>, or pick the uid:gid that owns the folder.`;
       const failed = fail(lines, `${out} ${hint}`);
       return theirs ? { ...failed, foreign: [theirs] } : failed;
     };
@@ -228,7 +257,7 @@ export async function checkStorage(docker: Docker, c: Config, log?: (m: string) 
       const keptDirs = dirs.filter((d) => foreign.some((f) => f.path === shown(d)));
       if (keptDirs.length) {
         const wr = await writeTest([...new Set(keptDirs)]);
-        if (wr.code !== 0) return cannotWrite(wr.output, foreign);
+        if (wr.code !== 0) return await cannotWrite(wr.output, foreign);
       }
       const make = [...new Set(dirs.filter((d) => !settled.has(d)))];
       if (make.length) {
@@ -266,7 +295,7 @@ export async function checkStorage(docker: Docker, c: Config, log?: (m: string) 
       });
 
     const wr = await writeTest(dirs);
-    if (wr.code !== 0) return cannotWrite(wr.output, foreign);
+    if (wr.code !== 0) return await cannotWrite(wr.output, foreign);
     lines.push({ ok: true, text: `uid ${own} can write, read and delete` });
 
     // hardlinks from downloads into the library: instant imports without a second copy
@@ -295,6 +324,9 @@ export async function checkStorage(docker: Docker, c: Config, log?: (m: string) 
     return fail(lines, (e as Error).message);
   }
 }
+
+/** The write test's line for a folder whose owner the services' user cannot read. */
+const UNREAD = "LOGE-UNREADABLE";
 
 const isMissingMountPath = (error: string) =>
   /failed to mount|error while mounting/i.test(error) && /no such file|ENOENT/i.test(error);

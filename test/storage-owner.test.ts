@@ -45,7 +45,7 @@ function host() {
   mkdirSync(join(media, "Movies"), { recursive: true });
   writeFileSync(join(media, "Movies", "Fixture Film (1999).mkv"), "x");
   const users: (string | undefined)[] = [];
-  /** extra environment for the stand-ins (LS_FAILS, STAT_FAILS) */
+  /** extra environment for the stand-ins (LS_FAILS, STAT_FAILS, STAT_FAILS_AS_USER) */
   const env: Record<string, string> = {};
   const docker = {
     hasImage: async () => true,
@@ -53,8 +53,10 @@ function host() {
       users.push(user);
       // the container's /media is this test's folder
       const script = (cmd[2] ?? "").replaceAll("'/media", `'${media}`);
+      // STAT_FAILS_AS_USER: the services' user may not even look at the folder (DSM's permissions), root may
+      const asUser = user && env.STAT_FAILS_AS_USER ? { STAT_FAILS: "1" } : {};
       const r = spawnSync("sh", ["-c", script], {
-        env: { ...process.env, ...env, PATH: `${bin}:${process.env.PATH}` },
+        env: { ...process.env, ...env, ...asUser, PATH: `${bin}:${process.env.PATH}` },
         encoding: "utf8",
       });
       return { code: r.status ?? 1, output: `${r.stdout}${r.stderr}`.replaceAll(media, "/media") };
@@ -211,6 +213,35 @@ describe.skipIf(!posix)("a media folder on this host that already has files", ()
       }),
     ).toBeNull();
     expect(suggestedOwner({ foreign: [{ path: "/a", owner: "1026:100" }] })).toBe("1026:100");
+  });
+
+  it.skipIf(root)("on a Synology, names the owner as root sees it and the shared folder's permissions", async () => {
+    const h = host();
+    h.env.STAT_FAILS_AS_USER = "1";
+    chmodSync(join(h.media, "Movies"), 0o555);
+    const r = await checkStorage(h.docker, cfg({ media: "/volume1/Media", downloads: "/volume1/Media/downloads" }));
+    chmodSync(join(h.media, "Movies"), 0o755);
+    expect(r.ok).toBe(false);
+    // the services' user could not read the owner: it is no longer an empty "()"
+    expect(r.error).toMatch(
+      /cannot write in \/volume1\/Media\/Movies \(owner 1026:100, mode 755; uid 1000:1000 may not even open it\)/,
+    );
+    expect(r.error).toMatch(/run Loge as 1026:100/);
+    expect(r.error).toMatch(/Control Panel → Shared Folder → Edit → Permissions/);
+    expect(r.error).not.toMatch(/sudo chown/);
+    expect(r.error).not.toMatch(/Everyone/i);
+    expect(r.error).not.toMatch(/LOGE-UNREADABLE/);
+  });
+
+  it.skipIf(root)("still suggests chown on another Linux host", async () => {
+    const h = host();
+    h.env.STAT_FAILS_AS_USER = "1";
+    chmodSync(join(h.media, "Movies"), 0o555);
+    const r = await checkStorage(h.docker, cfg());
+    chmodSync(join(h.media, "Movies"), 0o755);
+    expect(r.error).toMatch(/\(owner 1026:100, mode 755; uid 1000:1000 may not even open it\)/);
+    expect(r.error).toMatch(/sudo chown -R 1000:1000/);
+    expect(r.error).not.toMatch(/Synology/);
   });
 
   it.skipIf(root)("names only paths on this host when it cannot write", async () => {
