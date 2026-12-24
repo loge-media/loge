@@ -271,12 +271,11 @@ export class Docker {
     return res.status === 200;
   }
 
-  listVolumes(label: string): Promise<{ Name: string; Labels: Record<string, string> | null }[]> {
+  listVolumes(label: string): Promise<{ Name: string; Labels: Record<string, string> | null; CreatedAt?: string }[]> {
     const filters = encodeURIComponent(JSON.stringify({ label: [label] }));
-    return this.call<{ Volumes: { Name: string; Labels: Record<string, string> | null }[] | null }>(
-      "GET",
-      `/volumes?filters=${filters}`,
-    ).then((r) => r.Volumes ?? []);
+    return this.call<{
+      Volumes: { Name: string; Labels: Record<string, string> | null; CreatedAt?: string }[] | null;
+    }>("GET", `/volumes?filters=${filters}`).then((r) => r.Volumes ?? []);
   }
 
   /** Remove a volume; false if it is still in use. */
