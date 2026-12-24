@@ -77,7 +77,8 @@ Without a panel, name the release each time, from the first run on:
 ([docs/updates.md](docs/updates.md#loge-apply-and-the-installed-release)). Only one run
 changes containers at a time: while the panel (or a plugin job) runs, `apply` prints who is running and exits with code 3,
 and the panel refuses Apply while a CLI run is going (`/data/run.lock`; a lock without a heartbeat for a minute is taken
-over). Helper containers an interrupted run left behind are removed at the next start or run.
+over). Ctrl-C or `docker stop` ends `apply`, `job`, `export` or `import` with code 130 or 143 and releases the lock right
+away. Helper containers an interrupted run left behind are removed at the next start or run.
 
 | Service | Port | Login |
 |---|---|---|
