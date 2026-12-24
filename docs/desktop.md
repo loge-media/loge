@@ -197,8 +197,7 @@ program needs a newer macOS than 13.5 (the bundled Node's minimum) or a library 
 
 - `Loge.app`, about 660 MB; `Loge_<version>+desktop1_arm64.dmg`, about 250 MB.
 - The signature is "ad hoc". A Mac that downloaded the image blocks the app until the user allows it in System Settings → Privacy &
-  Security. For others it needs a Developer ID (99 USD a year), every program in it signed again with the hardened runtime (Node and .NET
-  need the JIT entitlement), and notarisation.
+  Security. For others it needs a Developer ID and notarisation: [release.md](release.md#signing-the-mac-app).
 - Intel Macs: every component exists for them; the pins and a test are missing.
 
 ### Windows

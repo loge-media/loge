@@ -71,13 +71,45 @@ Nothing is signed by a certificate today. The pipeline says so instead of failin
 | Platform | Today | What a user sees | What signing needs |
 |---|---|---|---|
 | Windows | unsigned | SmartScreen: "Windows protected your PC" → "More info → Run anyway" | a code signing identity (Azure Trusted Signing or an EV certificate); `signtool` or `osslsigncode` on the installer and `Loge.exe`, before `describe` |
-| macOS | ad hoc | Gatekeeper blocks it; System Settings → Privacy & Security → "Open Anyway" | Developer ID (99 USD a year); every Mach-O signed again with the hardened runtime (Node and .NET need the JIT entitlement); notarisation and stapling of the `.dmg` |
+| macOS | ad hoc | Gatekeeper blocks it; System Settings → Privacy & Security → "Open Anyway" | a Developer ID (99 USD a year) and the two steps [below](#signing-the-mac-app) |
 | Linux | unsigned | nothing; the package belongs to no repository | an apt repository with a signed `Release` file |
 | Docker | unsigned | nothing | cosign (keyless with GitHub's OIDC) |
 
 Run with `require-signed` to make a release fail while a desktop package is not signed with a certificate (ad hoc does
 not count). Today that always fails; it is meant for the first release after signing exists. The image is not part of
 the check: it is pulled by digest.
+
+### Signing the Mac app
+
+By hand and only when wanted; `build.ts` and the workflow go on signing ad hoc. On the Mac whose login keychain has the
+"Developer ID Application" certificate with its key, in its own Terminal (over ssh the keychain is locked):
+
+```sh
+security find-identity -v -p codesigning                               # the 40 digits in front of the name
+scripts/desktop/sign-macos.sh --app Loge.app --out signed --identity 40DIGITS
+```
+
+It works on a copy, and signs every program in it, the inner ones first, each with the hardened runtime and Apple's time stamp. Only
+Node and Jellyfin get a right, `allow-jit`: they make machine code while they run. Rights that the makers had put on
+(Node's `get-task-allow`, for one, which Apple refuses) go. Then it checks each signature, team and right, starts each
+program, and packs and signs the image. `--test` in place of `--identity` does the same without a certificate.
+macOS asks whether `codesign` may use the key: "Always Allow", or it asks for each of the 30 programs.
+
+Then to Apple, which looks through it and has to say yes before Gatekeeper lets it pass:
+
+```sh
+xcrun notarytool store-credentials loge-notary                         # once: Apple ID, team, an app-specific password
+scripts/desktop/notarize-macos.sh signed/Loge_X.Y.Z+desktop1_arm64.dmg loge-notary
+```
+
+This uploads the image, after a question, and attaches the answer to it. That changes the file: its SHA-256, the
+manifest and [the updates' signature](#the-updates-signature) come after it, with `release.ts describe --app signed/Loge.app`.
+
+- The same fingerprint listed twice is one certificate that is there twice. The digits name it; if `codesign` calls it "ambiguous" all
+  the same, nothing was signed. Do not delete one before it is clear which has the key.
+- From the first version with a Developer ID on, an installed Loge takes only updates signed by the same team.
+- Not tried yet: a real certificate, and with it the rule that a program loads only libraries of its own team (`--test` has to
+  switch that off), Apple's answer, and Gatekeeper with a downloaded image.
 
 ### The updates' signature
 
