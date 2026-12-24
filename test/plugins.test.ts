@@ -2,6 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { type Service, specHash, volumesOf } from "../src/catalog.ts";
 import { configSchema, parseConfig } from "../src/config.ts";
 import { Secrets } from "../src/ctx.ts";
 import { activePlugins, jobs, services, siteHosts, steps } from "../src/plugins/index.ts";
@@ -125,8 +126,22 @@ describe("plugin manifests", () => {
       "loge.example.org",
     ]);
     expect(services(dom, secrets).find((s) => s.id === "caddy")?.spec.env?.CADDYFILE).toContain(
-      "reverse_proxy audiobookshelf:80",
+      "reverse_proxy audiobookshelf:13378",
     );
+  });
+});
+
+describe("audiobookshelf's port", () => {
+  it("is above 1024 inside its container, so a kernel before 4.11 lets the storage user bind it", () => {
+    const abs = services(all, secrets).find((s) => s.id === "audiobookshelf");
+    expect(abs?.spec.user).toBe(`${all.storage.uid}:${all.storage.gid}`);
+    expect(abs?.port).toBe(13378);
+    expect(abs?.spec.env?.PORT).toBe("13378");
+    expect(abs?.lanPort).toBe(13378); // the LAN port, served by Caddy, stays
+    // an install from before gets a new container on its next Apply; the volumes stay the same
+    const before = { ...abs, port: 80, spec: { ...abs?.spec, env: { TZ: abs?.spec.env?.TZ } } } as Service;
+    expect(specHash(before)).not.toBe(specHash(abs as Service));
+    expect(volumesOf(before)).toEqual(volumesOf(abs as Service));
   });
 });
 
