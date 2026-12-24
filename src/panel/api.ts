@@ -181,17 +181,18 @@ export function buildApi(d: Deps) {
               }${instead}`,
             });
           } else if (c.plugins.includes("streaming")) {
-            let probe: { ok: boolean; detail: string };
+            let probe: { ok: boolean; detail: string; found?: boolean };
             try {
               probe = await streamProbe(await ctxFor(c, log), log);
             } catch (e) {
               probe = { ok: false, detail: (e as Error).message };
             }
-            // the free add-ons alone rarely deliver: name the likely reason next to what the probe saw
-            if (!probe.ok && !c.sources.debrid)
+            // the free add-ons alone rarely deliver: name the likely reason next to what the probe saw, once it got as far
+            // as streams (a title not found at all has its own reason, which the probe names)
+            if (!probe.ok && probe.found && !c.sources.debrid)
               probe.detail = `${probe.detail.replace(/\.$/, "")}. Without a debrid account streaming finds next to nothing: add one on Sources${instead}`;
             // a stream depends on services outside this host: setup may be finished without it, once the user says so
-            checks.push({ name: "probe title plays", ...probe, optional: true });
+            checks.push({ name: "probe title plays", ok: probe.ok, detail: probe.detail, optional: true });
           }
           for (const x of checks) log(`${x.ok ? "ok" : "FAILED"}: ${x.name} (${x.detail})`);
           if (checks.every((x) => x.ok)) store.set("panel.setupDone", true);

@@ -89,8 +89,17 @@ describe("the final test with streaming", () => {
     expect(check?.detail).not.toMatch(/Add a debrid account/);
   });
 
+  it("does not blame the debrid account when no title was found at all", async () => {
+    const why = "Jellyfin does not know the stream library yet, so Gelato skips every search";
+    vi.mocked(streamProbe).mockResolvedValueOnce({ ok: false, detail: why });
+    const failed = await finalTest({ ...streaming, sources: { indexers: [], streamAddons: ["fixture-addon"] } });
+    const check = failed.checks.find((x) => x.name === "probe title plays");
+    expect(check).toMatchObject({ ok: false, optional: true, detail: why });
+    expect(check).not.toHaveProperty("found");
+  });
+
   it("plays the probe title with stream add-ons but no debrid account, and names the account when that fails", async () => {
-    vi.mocked(streamProbe).mockResolvedValueOnce({ ok: false, detail: "Fixture Film: no streams" });
+    vi.mocked(streamProbe).mockResolvedValueOnce({ ok: false, detail: "Fixture Film: no streams", found: true });
     const failed = await finalTest({ ...streaming, sources: { indexers: [], streamAddons: ["fixture-addon"] } });
     const check = failed.checks.find((x) => x.name === "probe title plays");
     expect(check).toMatchObject({ ok: false, optional: true });
