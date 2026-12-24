@@ -13,7 +13,8 @@ export const SIGNAL_EXIT = { SIGINT: 130, SIGTERM: 143 } as const;
 export function exitOnSignals(): void {
   for (const sig of ["SIGINT", "SIGTERM"] as const)
     process.on(sig, () => {
-      // the engine removes a helper container an interrupted run left behind at the start of its next run
+      // a helper container an interrupted run left behind goes at the start of a later run (src/helpers.ts): a stopped
+      // one after its grace of 2 min, a running one once its own time limit has passed
       const note = holdsRunLock()
         ? ": run lock released; a helper container left behind is removed by the next run"
         : "";
