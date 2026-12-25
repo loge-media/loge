@@ -123,6 +123,8 @@ export class TokenChecker {
   readonly #jellyfin: JellyfinClient;
   readonly #logger: Logger;
   readonly #revoked = new Map<string, number>();
+  /** tokens whose last answer was "not now": that holds while Jellyfin gives no other */
+  readonly #refused = new Set<string>();
   readonly #inflight = new Map<string, Promise<CheckResult>>();
   readonly #max: number;
 
@@ -138,6 +140,7 @@ export class TokenChecker {
 
   revoke(token: string, now: number): void {
     const hash = tokenHash(token);
+    this.#refused.delete(hash);
     this.#revoked.delete(hash);
     this.#revoked.set(hash, now);
     while (this.#revoked.size > this.#max) {
@@ -158,6 +161,7 @@ export class TokenChecker {
   }
 
   async #ask(session: Session, ip: string, now: number): Promise<CheckResult> {
+    const hash = tokenHash(session.token);
     try {
       const result = await this.#jellyfin.me(authOf(session, ip));
       if (!result.ok && !result.ended) {
@@ -166,6 +170,7 @@ export class TokenChecker {
           upstream: "jellyfin",
           upstreamStatus: result.status,
         });
+        this.#refused.add(hash);
         return { status: "refused" };
       }
       if (!result.ok) {
@@ -182,6 +187,7 @@ export class TokenChecker {
         this.revoke(session.token, now);
         return { status: "revoked" };
       }
+      this.#refused.delete(hash);
       return { status: "ok", user: result.user };
     } catch (err) {
       this.#logger.warn("session.check-failed", {
@@ -190,7 +196,7 @@ export class TokenChecker {
         reason: err instanceof UpstreamError ? err.kind : "error",
         ...(err instanceof UpstreamError && err.status !== undefined ? { upstreamStatus: err.status } : {}),
       });
-      return { status: "unknown" };
+      return { status: this.#refused.has(hash) ? "refused" : "unknown" };
     }
   }
 }

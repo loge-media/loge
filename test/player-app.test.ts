@@ -16,7 +16,7 @@ import {
 import { createLogger, scrubSecrets } from "../src/player/log.ts";
 import { serverId } from "../src/player/server-id.ts";
 import { SESSION_MAX_AGE_MS } from "../src/player/session.ts";
-import { MAX_TICKETS, TICKET_AFTER_STOP_MS, Tickets } from "../src/player/tickets.ts";
+import { MAX_TICKETS, TICKET_AFTER_STOP_MS, TICKET_MAX_MS, Tickets } from "../src/player/tickets.ts";
 import { harness, IDS, ORIGIN, TOKEN, testSettings, USERS } from "./fakes/jellyfin.ts";
 
 type Harness = ReturnType<typeof harness>;
@@ -402,6 +402,53 @@ describe("the address of a film", () => {
     expect(tickets.use(theirs)).not.toBeNull();
   });
 
+  it("lasts a day at most, however much it is used", () => {
+    let now = 0;
+    const tickets = new Tickets(() => now);
+    const film = { app: "mine", itemId: IDS.film, sourceId: IDS.source, playSessionId: "p" };
+    const ticket = tickets.issue(film);
+    while (now + 50 * MINUTES < TICKET_MAX_MS) {
+      now += 50 * MINUTES;
+      tickets.keep("mine", "p");
+      expect(tickets.use(ticket), String(now)).not.toBeNull();
+    }
+    now = TICKET_MAX_MS;
+    expect(tickets.use(ticket)).toBeNull();
+    expect(TICKET_MAX_MS).toBe(DAY);
+  });
+
+  it("never outlives the device it was made for", async () => {
+    const h = harness();
+    const { token, device } = await signIn(h);
+    await me(h, token);
+    // tickets do not count as use of the device, so one that was made late must not go on after its last day
+    h.advance(SESSION_MAX_AGE_MS);
+    const ticket = h.player.services.tickets.issue({
+      app: device.id,
+      itemId: IDS.film,
+      sourceId: IDS.source,
+      playSessionId: "p",
+    });
+    const url = `/jf/t/${ticket}/Videos/${IDS.film}/stream.mkv?static=true&mediaSourceId=${IDS.source}`;
+    expect((await send(h, url)).status).toBe(200);
+    h.advance(1);
+    expect((await send(h, url)).status).toBe(401);
+    expect(readFileSync(fileOf(h), "utf8")).not.toContain(device.id);
+  });
+
+  it("does not start a film for a device that was signed out a moment before", async () => {
+    const h = harness();
+    const { token } = await signIn(h);
+    const { url } = await play(h, token);
+    const asked = vi.spyOn(h.player.services.access, "allowed").mockImplementation(async () => {
+      await send(h, "/api/auth/logout", { token, body: {} });
+      return true;
+    });
+    expect((await send(h, url)).status).toBe(502);
+    expect(asked).toHaveBeenCalledOnce();
+    expect(h.jf.calls.filter((c) => /\/stream/.test(c.path))).toEqual([]);
+  });
+
   it("stops a film that runs when the device is signed out", async () => {
     const h = harness();
     const { token } = await signIn(h);
@@ -720,6 +767,71 @@ describe("how a sign-in ends", () => {
     h.jf.tokens.clear();
     expect(await me(h, token)).toBe(401);
     expect(readFileSync(fileOf(h), "utf8")).not.toContain("Dora's phone");
+  });
+
+  it("a refusal for now ends what the device is loading, and nobody else's film", async () => {
+    const h = harness();
+    const phone = await signIn(h);
+    const tablet = await signIn(h, { username: "ben", password: USERS.ben.password });
+    const film = `/jf/Videos/${IDS.film}/stream.mkv?static=true&mediaSourceId=${IDS.source}`;
+    const start = async (token: string) => {
+      const reader = (await send(h, `${film}&endless=1`, { token })).body?.getReader();
+      expect((await reader?.read())?.done).toBe(false);
+      const next = reader?.read().then(
+        (r) => (r.done ? "ended" : "more"),
+        () => "ended",
+      );
+      return { next };
+    };
+    const mine = await start(phone.token);
+    const theirs = await start(tablet.token);
+    const late = () => new Promise((r) => setTimeout(() => r("still running"), 300));
+    h.advance(6 * MINUTES);
+    h.jf.state.closed = true;
+    expect(await me(h, phone.token)).toBe(403);
+    expect(await Promise.race([mine.next, late()])).toBe("ended");
+    expect(await Promise.race([theirs.next, late()])).toBe("still running");
+    // and it plays again afterwards
+    h.jf.state.closed = false;
+    expect((await send(h, film, { token: phone.token })).status).toBe(200);
+  });
+
+  it("a refusal for now holds until Jellyfin says something else", async () => {
+    const h = harness();
+    const { token } = await signIn(h);
+    const film = `/jf/Videos/${IDS.film}/stream.mkv?static=true&mediaSourceId=${IDS.source}`;
+    expect((await send(h, film, { token })).status).toBe(200);
+    h.jf.state.closed = true;
+    h.advance(6 * MINUTES);
+    expect(await me(h, token)).toBe(403);
+    h.jf.state.closed = false;
+    h.jf.state.meDown = true;
+    for (const path of [film, "/api/auth/me"]) {
+      const res = await send(h, path, { token });
+      expect(res.status, path).toBe(403);
+      expect(await res.json(), path).toEqual({ error: "forbidden", detail: "not-now" });
+    }
+    h.jf.state.meDown = false;
+    expect(await me(h, token)).toBe(200);
+    // after a yes an outage is only an outage again
+    h.jf.state.meDown = true;
+    h.advance(6 * MINUTES);
+    expect(await me(h, token)).toBe(200);
+  });
+
+  it("a refusal between two checks arrives as one, and not as a fault of the server", async () => {
+    const h = harness();
+    const { token } = await signIn(h);
+    const cookie = await h.login("ada");
+    h.jf.state.closed = true;
+    const film = `/jf/Videos/${IDS.film}/stream.mkv?static=true&mediaSourceId=${IDS.source}`;
+    expect((await send(h, film, { token })).status).toBe(403);
+    for (const res of [await send(h, "/api/home", { token }), await h.get("/api/home", cookie)]) {
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ error: "forbidden", detail: "not-now" });
+    }
+    h.jf.state.closed = false;
+    expect((await send(h, "/api/home", { token })).status).toBe(200);
   });
 
   it("when the account is switched off", async () => {

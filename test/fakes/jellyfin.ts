@@ -120,6 +120,8 @@ export function fakeJellyfin() {
     empty: false,
     /** the account may do nothing right now (its hours, or no access from outside): 403 to a good token */
     closed: false,
+    /** `/Users/Me` alone gives no useful answer, while films still come */
+    meDown: false,
     /** what PlaybackInfo waits for before it answers */
     hang: null as Promise<void> | null,
   };
@@ -156,6 +158,7 @@ export function fakeJellyfin() {
 
   app.get("/Users/Me", (c) => {
     const u = user(c);
+    if (state.meDown) return c.text("down", 503);
     if (u && state.closed) return c.body(null, 403);
     return u ? c.json(userDto(u)) : c.body(null, 401);
   });
@@ -173,6 +176,7 @@ export function fakeJellyfin() {
   const authed = new Hono();
   authed.use("*", async (c, next) => {
     if (!user(c)) return c.body(null, 401);
+    if (state.closed) return c.body(null, 403);
     await next();
   });
 
@@ -496,6 +500,7 @@ export function harness(
   const tmdbCalls: string[] = [];
   const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
     const req = new Request(input, init);
+    req.signal.throwIfAborted();
     const host = new URL(req.url).host;
     if (host === "jellyfin.test") return jf.app.fetch(req);
     if (host === "aiostreams.test") return catalogue.app.fetch(req);
