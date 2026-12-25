@@ -20,17 +20,44 @@ export function resumeSeconds(
   return item.resumeTicks / TICKS;
 }
 
+/** Where a version was left while the player is open, or the title when it was opened. */
+export interface Spot {
+  versionId: string | null;
+  runtimeTicks: number | null;
+  seconds: number;
+}
+
+/** The resume point. When nobody knows which version it is from, the title's own length has to do. */
+export function resumeSpot(
+  item: Pick<ItemDetail, "resumeTicks" | "progress" | "lastVersion" | "runtimeTicks">,
+  restart: boolean | undefined,
+): Spot {
+  return {
+    versionId: item.lastVersion?.id ?? null,
+    runtimeTicks: item.lastVersion?.runtimeTicks ?? item.runtimeTicks,
+    seconds: resumeSeconds(item, restart),
+  };
+}
+
 /**
- * Whether a resume point can be used in this file: it is the version it was made in, or one of about that length. When
- * nobody knows which version that was, the title's own length has to do.
+ * Where a version starts: where `from` is (what ran before, or the resume point) if it is the same version or one of
+ * about that length. Otherwise where this one was left, or one as long as it (`left`, the latest last), and at the
+ * beginning if there is none.
  */
-export function resumeFits(
-  item: Pick<ItemDetail, "lastVersion" | "runtimeTicks">,
-  versionId: string,
-  runtimeTicks: number | null,
-): boolean {
-  if (item.lastVersion?.id === versionId) return true;
-  return sameLength(runtimeTicks, item.lastVersion?.runtimeTicks ?? item.runtimeTicks);
+export function secondsFor(next: Pick<Spot, "versionId" | "runtimeTicks">, from: Spot, left: readonly Spot[]): number {
+  if (next.versionId === from.versionId || sameLength(next.runtimeTicks, from.runtimeTicks)) return from.seconds;
+  const spot =
+    left.findLast((s) => s.versionId === next.versionId) ??
+    left.findLast((s) => sameLength(next.runtimeTicks, s.runtimeTicks));
+  return spot?.seconds ?? 0;
+}
+
+/**
+ * Whether a file of another length than the one the resume point is from has only just begun. Jellyfin keeps one
+ * position per title and drops it for a position in the first 5 %: a look into the other file would erase it.
+ */
+export function justBegun(otherLength: boolean, seconds: number, runtimeTicks: number | null): boolean {
+  return otherLength && !!runtimeTicks && seconds * TICKS < runtimeTicks * 0.05;
 }
 
 /**
@@ -76,7 +103,7 @@ export function progressBody(
   positionSeconds: number,
   isPaused: boolean,
   subtitleIndex: number,
-  clip = false,
+  silent = false,
 ): ProgressRequest {
   return {
     event,
@@ -87,7 +114,7 @@ export function progressBody(
     method: play.method,
     audioIndex: play.audioIndex,
     subtitleIndex,
-    ...(clip ? { clip } : {}),
+    ...(silent ? { silent } : {}),
   };
 }
 

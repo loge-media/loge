@@ -426,8 +426,11 @@ export const ProgressRequestSchema = z.object({
   method: PlayMethodSchema,
   audioIndex: z.number().int().nullable(),
   subtitleIndex: z.number().int(),
-  /** a clip instead of the title: Jellyfin is told nothing, or it would mark the title as watched */
-  clip: z.boolean().optional(),
+  /**
+   * Jellyfin is told nothing: a clip instead of the title would mark that as watched, and a look into a version of
+   * another length would erase the title's position.
+   */
+  silent: z.boolean().optional(),
 });
 export type ProgressRequest = z.infer<typeof ProgressRequestSchema>;
 

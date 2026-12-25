@@ -461,7 +461,7 @@ describe("play", () => {
     expect(del?.query.get("deviceId")).toMatch(/^[A-Za-z0-9_-]{24}$/);
   });
 
-  it("a clip instead of the title is not reported: Jellyfin would mark the title as watched", async () => {
+  it("a playback to keep quiet about is not reported, but its transcode ends", async () => {
     const h = harness();
     const cookie = await h.login();
     const report = {
@@ -472,7 +472,7 @@ describe("play", () => {
       method: "DirectPlay",
       audioIndex: 1,
       subtitleIndex: -1,
-      clip: true,
+      silent: true,
     };
     expect((await h.post(`/api/items/${IDS.film}/progress`, { ...report, event: "start" }, cookie)).status).toBe(200);
     expect((await h.post(`/api/items/${IDS.film}/progress`, { ...report, event: "stop" }, cookie)).status).toBe(200);

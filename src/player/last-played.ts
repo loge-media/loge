@@ -13,7 +13,7 @@ import { type Dto, fileRuntime, isStreamOnly, isUnsure, type MediaSource } from 
 /** `id` and `tag`: the source's id and ETag as Jellyfin gave them when it was opened. */
 const NoteSchema = z.object({ id: z.string(), tag: z.string(), runtime: z.number().nullable(), at: z.number() });
 type Note = z.infer<typeof NoteSchema>;
-const StoredSchema = z.object({ version: z.literal(1), notes: z.record(z.string(), NoteSchema) });
+const StoredSchema = z.object({ version: z.literal(1), notes: z.record(z.string(), z.unknown()) });
 
 /** The oldest go first. */
 const MAX_NOTES = 5_000;
@@ -48,8 +48,13 @@ export class LastPlayed {
     if (this.#notes) return this.#notes;
     this.#notes = new Map();
     try {
-      if (existsSync(this.#file))
-        this.#notes = new Map(Object.entries(StoredSchema.parse(JSON.parse(readFileSync(this.#file, "utf8"))).notes));
+      if (existsSync(this.#file)) {
+        const { notes } = StoredSchema.parse(JSON.parse(readFileSync(this.#file, "utf8")));
+        for (const [key, value] of Object.entries(notes)) {
+          const note = NoteSchema.safeParse(value); // one broken note costs only itself
+          if (note.success) this.#notes.set(key, note.data);
+        }
+      }
     } catch {
       // Without it a title resumes as Jellyfin lists it; written anew with the next playback.
     }

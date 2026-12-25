@@ -40,6 +40,20 @@ const swap = <T extends { MediaSources: Record<string, unknown>[] }>(dto: T): T 
     RunTimeTicks: 1.3 * 54_000_000_000,
   })),
 });
+/** When set, the invented film also has a small file of this length, and each playback a session of its own. */
+let small: number | null = null;
+const SMALL = hex(0x3d0);
+const withSmall = <T extends { MediaSources: Record<string, unknown>[] }>(dto: T): T => ({
+  ...dto,
+  MediaSources: dto.MediaSources.slice(0, 1).flatMap((m) => {
+    const video = { Type: "Video", Index: 0, Codec: "h264", Width: 640, Height: 480 };
+    const MediaStreams = [video, ...(m.MediaStreams as unknown[]).slice(1)];
+    return [m, { ...m, Id: SMALL, Name: "Invented Film 480p", RunTimeTicks: small, MediaStreams }];
+  }),
+});
+let playSessions = 0;
+/** When set, Jellyfin finds the film's file to be this long once it is opened. */
+let openedTicks: number | null = null;
 /** When set, the invented film has only these versions. */
 let onlySources: unknown[] | null = null;
 /** A stream as the add-on for the user's own files names it. */
@@ -87,6 +101,12 @@ const upstreamFetch = (async (input: string | URL | Request, init?: RequestInit)
     if (swapped && url.pathname === `/Items/${IDS.film}/PlaybackInfo` && res.ok) {
       return Response.json(swap((await res.json()) as { MediaSources: Record<string, unknown>[] }));
     }
+    if ((small || openedTicks) && url.pathname === `/Items/${IDS.film}/PlaybackInfo` && res.ok) {
+      const info = withSmall((await res.json()) as { MediaSources: Record<string, unknown>[] });
+      if (openedTicks) info.MediaSources = [{ ...info.MediaSources[0], RunTimeTicks: openedTicks }];
+      playSessions += 1;
+      return Response.json({ ...info, PlaySessionId: hex(0xc000 + playSessions) });
+    }
     if (req.method === "GET" && url.pathname === `/Items/${IDS.film}` && res.ok) {
       const item = (await res.json()) as {
         MediaSources: Record<string, unknown>[];
@@ -99,7 +119,13 @@ const upstreamFetch = (async (input: string | URL | Request, init?: RequestInit)
       return Response.json({
         ...item,
         UserData: userData,
-        MediaSources: onlySources ?? (swapped ? swap(item).MediaSources : [...item.MediaSources, EXTRA_SOURCE]),
+        MediaSources:
+          onlySources ??
+          (swapped
+            ? swap(item).MediaSources
+            : small
+              ? withSmall(item).MediaSources
+              : [...item.MediaSources, EXTRA_SOURCE]),
       });
     }
     return res;
@@ -401,7 +427,7 @@ describe("the Loge player in a browser", () => {
       const { page } = await signedIn();
       await page.goto(`${base}/item/${IDS.film}`);
       const play = page.getByRole("link", { name: /Resume|Play/ }).first();
-      await expect.poll(() => play.getAttribute("href")).toContain(`v=${EXTRA_SOURCE.Id}`);
+      await expect.poll(() => play.textContent()).toContain("720p");
       await page.getByRole("button", { name: "Version: 2 versions" }).click();
       const last = page.getByRole("group").last();
       await last.getByText("May be another film").waitFor();
@@ -651,6 +677,108 @@ describe("the Loge player in a browser", () => {
     } finally {
       swapped = false;
       resume.ticks = null;
+      await closeAll();
+    }
+  });
+
+  const HOUR_AND_HALF = 54_000_000_000;
+  const TWO_HOURS = 72_000_000_000;
+  it.each([
+    ["the same length", HOUR_AND_HALF],
+    ["another length", TWO_HOURS],
+  ])("Resume goes on in the version picked before, of %s, right after Back (2026-12-25)", async (_, ticks) => {
+    resume.track = true;
+    small = ticks;
+    try {
+      const { page } = await signedIn();
+      await page.goto(`${base}/item/${IDS.film}`);
+      await page.getByRole("button", { name: "Version: 2 versions" }).click();
+      await page.getByRole("menuitemradio", { name: /480p/ }).click();
+      await page.keyboard.press("Escape");
+      const mark = jf.calls.length;
+      await page.getByRole("link", { name: /^(Play|Resume)/ }).click();
+      await until(() => callsTo("/Sessions/Playing", mark).length > 0, "the start report");
+      await expect.poll(() => playedSeconds(page), { timeout: 5_000 }).toBeGreaterThan(1);
+      await page.getByRole("button", { name: "Back" }).first().click();
+      await until(() => resume.ticks !== null, "the stop report");
+
+      const plays = jf.state.playbackBodies.length;
+      await page.getByRole("link", { name: /^Resume/ }).click();
+      await until(() => playbackSince(plays).length > 0, "the play request");
+      await page.waitForTimeout(300);
+      const asked = playbackSince(plays).map((b) => [b.MediaSourceId, b.StartTimeTicks]);
+      expect(asked).toEqual([[SMALL, resume.ticks]]);
+      expect(await page.getByText(/This version has a different length/).count()).toBe(0);
+    } finally {
+      resume.track = false;
+      resume.ticks = null;
+      small = null;
+      await closeAll();
+    }
+  });
+
+  it("a look into a version of another length costs neither its place nor Jellyfin's position (2026-12-25)", async () => {
+    resume.track = true;
+    small = TWO_HOURS;
+    try {
+      const { page } = await signedIn();
+      const note = page.getByText("This version has a different length, so it starts at the beginning.");
+      const switchTo = async (name: RegExp) => {
+        const plays = jf.state.playbackBodies.length;
+        await page.getByRole("button", { name: "Version", exact: true }).click();
+        await page.getByRole("menuitem", { name }).click();
+        await until(() => playbackSince(plays).length > 0, "the play request");
+        await page.waitForTimeout(700); // it plays for a moment
+        return playbackSince(plays).at(-1);
+      };
+      await playFilm(page);
+      await expect.poll(() => playedSeconds(page), { timeout: 5_000 }).toBeGreaterThan(1);
+      // the clip is short: slowly, or it ends before the test is through
+      await page.evaluate(
+        "(() => { const v = document.querySelector('video'); v.defaultPlaybackRate = v.playbackRate = 0.1; })()",
+      );
+      expect(await switchTo(/480p/)).toMatchObject({ MediaSourceId: SMALL, StartTimeTicks: 0 });
+      await note.waitFor();
+      const leftAt = resume.ticks ?? 0;
+      expect(leftAt).toBeGreaterThan(10_000_000);
+
+      // and back: where it was
+      const again = await switchTo(/1080p/);
+      expect(again?.MediaSourceId).toBe(IDS.source);
+      expect(Math.abs(Number(again?.StartTimeTicks) - leftAt)).toBeLessThan(1_000_000);
+      const mark = jf.calls.length;
+      await switchTo(/480p/);
+      // leaving from the wrong version: "Resume" still means the other one
+      const back = resume.ticks ?? 0;
+      await page.getByRole("button", { name: "Back" }).first().click();
+      await until(() => callsTo("/Videos/ActiveEncodings", mark).length > 1, "the transcode clean-up");
+      const told = jf.calls.filter((c) => c.path.startsWith("/Sessions/Playing") && c.body.includes(SMALL));
+      expect(told).toEqual([]);
+      expect(resume.ticks).toBe(back);
+      const plays = jf.state.playbackBodies.length;
+      await page.getByRole("link", { name: /^Resume/ }).click();
+      await until(() => playbackSince(plays).length > 0, "the play request");
+      expect(playbackSince(plays)[0]).toMatchObject({ MediaSourceId: IDS.source, StartTimeTicks: back });
+    } finally {
+      resume.track = false;
+      resume.ticks = null;
+      small = null;
+      await closeAll();
+    }
+  });
+
+  it("tells Jellyfin nothing about a clip that plays instead of the film", async () => {
+    openedTicks = 1_200_000_000; // two minutes
+    try {
+      const { page } = await signedIn();
+      const mark = jf.calls.length;
+      await page.goto(`${base}/watch/${IDS.film}`);
+      await expect.poll(() => playedSeconds(page), { timeout: 5_000 }).toBeGreaterThan(1);
+      await page.getByRole("button", { name: "Back" }).first().click();
+      await until(() => callsTo("/Videos/ActiveEncodings", mark).length > 0, "the transcode clean-up");
+      expect(jf.calls.slice(mark).filter((c) => c.path.startsWith("/Sessions/Playing"))).toEqual([]);
+    } finally {
+      openedTicks = null;
       await closeAll();
     }
   });

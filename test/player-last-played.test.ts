@@ -105,6 +105,39 @@ describe("the version played last", () => {
   });
 });
 
+describe("the notes", () => {
+  const note = (tag: string) => ({ id: FILM, tag, runtime: null, at: START });
+  const write = (dir: string, notes: Record<string, unknown>) =>
+    writeFileSync(join(dir, "last-played.json"), JSON.stringify({ version: 1, notes }));
+  const kept = (dir: string) => JSON.parse(readFileSync(join(dir, "last-played.json"), "utf8")).notes;
+
+  it("lose only the broken one", () => {
+    const s = store();
+    write(s.dir, { [`v:${FILM}`]: { id: FILM, tag: 5 }, [`w:${FILM}`]: null, [`u:${FILM}`]: note(B) });
+    const item = film([source(FILM, A), source(B, B)]);
+    expect(s.last.of("u", item)?.id).toBe(B);
+    expect(s.last.of("v", item)?.id).toBe(FILM);
+    s.last.opened("p1", source(B, B));
+    s.last.reported("v", FILM, "p1", "stop");
+    expect(Object.keys(kept(s.dir))).toEqual([`u:${FILM}`, `v:${FILM}`]);
+  });
+
+  it("are 5,000 at most, and the ones played longest ago go", () => {
+    const s = store();
+    write(s.dir, Object.fromEntries(Array.from({ length: 5_000 }, (_, i) => [`u:${hex(0x1000 + i)}`, note(A)])));
+    const play = (id: string) => {
+      s.last.opened("p1", source(B, B));
+      s.last.reported("u", id, "p1", "stop");
+    };
+    play(hex(0x1000)); // the oldest, played again
+    play(FILM);
+    const keys = Object.keys(kept(s.dir));
+    expect(keys).toHaveLength(5_000);
+    expect(keys).not.toContain(`u:${hex(0x1001)}`);
+    expect(keys.slice(-2)).toEqual([`u:${hex(0x1000)}`, `u:${FILM}`]);
+  });
+});
+
 describe("a file's length", () => {
   const length = (s: MediaSource, over = {}) => toVersions(film([s], START, over))[0]?.runtimeTicks;
   it("is unknown while a stream still has the title's", () => {

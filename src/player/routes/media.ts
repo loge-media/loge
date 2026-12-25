@@ -462,7 +462,7 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
           ? "/Sessions/Playing/Stopped"
           : "/Sessions/Playing/Progress";
     try {
-      if (!p.clip) {
+      if (!p.silent) {
         await api.post(path, report);
         s.lastPlayed.reported(api.userId, id, p.playSessionId, p.event);
       }
