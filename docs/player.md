@@ -430,18 +430,25 @@ A wrong file can still have the right name, so the player also compares lengths 
 a stream is as long as the title until it has looked into the file, which happens when the file is first played. Until
 then the length is unknown, unless the add-on puts it in the stream's text.
 
-- **More than 10 % off:** the version goes behind the others, but only once another one is known to have the right
-  length. The title's own length may be off, and a longer cut stays in the menu either way.
-- **Less than half the title:** a sample, or a clip a service plays instead of the film. Jellyfin is not told that it was
-  played, or it would mark the title as watched.
+- **The same length** means within 10 %, and at least 3 minutes: short episodes differ by more.
+- **Too short:** the version goes behind the others in its language, but only once another one is known to have the right
+  length; the title's own length may be off. A longer file is mostly a longer cut and loses nothing.
+- **Under 10 minutes and less than half the title:** a sample, or a clip a service plays instead of the film. Jellyfin is
+  not told that it was played, or it would mark the title as watched. Longer files are always reported, because an
+  episode's length in Jellyfin can be wrong.
 - **"Resume" takes the version played last,** on every device. Jellyfin keeps the position but not the file, and with
   streams the title's id moves to another file when the list changes. So the player notes the file per user and title in
   `last-played.json` on its volume: ids, a length and a time, no names; the oldest go after 5,000. When the title was
-  played somewhere else later, the version Jellyfin lists first counts, unless it may be another film.
+  played somewhere else later, the version Jellyfin lists first counts, unless it may be another film. When a device
+  cannot play that version's picture as it is, it takes one of the same length and language that it can play. A version
+  whose length nobody knows is not taken instead: the right position counts more than sparing the server the work.
 - **Another file than the last one,** because that is gone or the user picks one: the position is used when the lengths
-  are within 10 % of each other. Otherwise the file starts at the beginning, and the player says why.
+  are the same. Otherwise the file starts at the beginning, and the player says why.
+- **Switching while it plays** works the same way, and a version goes on where it was left when the user comes back to it.
+  Jellyfin has one position per title and drops it for one in the first 5 %. So it is not told about the first 5 % of a
+  file of another length, and a look into the wrong one costs nothing.
 
-A file of another film that is about as long, or longer, still marks the title as watched when it is played to its end.
+A file of another film that is not too short still marks the title as watched when it is played to its end.
 
 ### 2.8 Language and text
 

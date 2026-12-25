@@ -143,7 +143,9 @@ describe("version choice", () => {
     expect(resumes({}, { last: { id: "dv", runtimeTicks: null } })).toBe("other"); // its length is known by now
     expect(resumes({ languages: ["fr"] })).toBe("dv");
     expect(resumes({ unsure: true })).toBe("dv");
-    expect(resumes({ videoCodec: "hevc" })).toBe("dv");
+    const small = { ...dv, height: 480 };
+    const hevc = version("hevc", { videoCodec: "hevc", languages: ["en"], runtimeTicks: min(101) });
+    expect(chooseVersion([hevc, small], { ...input, caps: phone })?.id).toBe("dv"); // neither can be played as it is
     // it can play the last one, or nobody knows what that is
     const played = version("played", { height: 480, runtimeTicks: min(101) });
     const best = version("best", { runtimeTicks: min(101) });

@@ -54,6 +54,8 @@ const withSmall = <T extends { MediaSources: Record<string, unknown>[] }>(dto: T
 let playSessions = 0;
 /** When set, Jellyfin finds the film's file to be this long once it is opened. */
 let openedTicks: number | null = null;
+/** When set, Jellyfin takes this long to answer for the film. */
+let slowMs = 0;
 /** When set, the invented film has only these versions. */
 let onlySources: unknown[] | null = null;
 /** A stream as the add-on for the user's own files names it. */
@@ -112,10 +114,13 @@ const upstreamFetch = (async (input: string | URL | Request, init?: RequestInit)
         MediaSources: Record<string, unknown>[];
         UserData: Record<string, unknown>;
       };
+      await new Promise((done) => setTimeout(done, slowMs));
+      // with these two a test starts without a resume point, whatever the ones before it played
+      const ticks = resume.ticks ?? (small || openedTicks ? 0 : null);
       const userData =
-        resume.ticks === null
+        ticks === null
           ? item.UserData
-          : { ...item.UserData, PlaybackPositionTicks: resume.ticks, PlayedPercentage: 10 };
+          : { ...item.UserData, PlaybackPositionTicks: ticks, PlayedPercentage: ticks ? 10 : 0 };
       return Response.json({
         ...item,
         UserData: userData,
@@ -684,9 +689,10 @@ describe("the Loge player in a browser", () => {
   const HOUR_AND_HALF = 54_000_000_000;
   const TWO_HOURS = 72_000_000_000;
   it.each([
-    ["the same length", HOUR_AND_HALF],
-    ["another length", TWO_HOURS],
-  ])("Resume goes on in the version picked before, of %s, right after Back (2026-12-25)", async (_, ticks) => {
+    ["of the same length", HOUR_AND_HALF, 0],
+    ["of another length", TWO_HOURS, 0],
+    ["while the page still shows the answer from before", TWO_HOURS, 1_500],
+  ])("Resume goes on in the version picked before, right after Back, %s (2026-12-25)", async (_, ticks, slow) => {
     resume.track = true;
     small = ticks;
     try {
@@ -699,11 +705,12 @@ describe("the Loge player in a browser", () => {
       await page.getByRole("link", { name: /^(Play|Resume)/ }).click();
       await until(() => callsTo("/Sessions/Playing", mark).length > 0, "the start report");
       await expect.poll(() => playedSeconds(page), { timeout: 5_000 }).toBeGreaterThan(1);
+      slowMs = slow;
       await page.getByRole("button", { name: "Back" }).first().click();
       await until(() => resume.ticks !== null, "the stop report");
 
       const plays = jf.state.playbackBodies.length;
-      await page.getByRole("link", { name: /^Resume/ }).click();
+      await page.getByRole("link", { name: slow ? /^Play/ : /^Resume/ }).click();
       await until(() => playbackSince(plays).length > 0, "the play request");
       await page.waitForTimeout(300);
       const asked = playbackSince(plays).map((b) => [b.MediaSourceId, b.StartTimeTicks]);
@@ -713,6 +720,7 @@ describe("the Loge player in a browser", () => {
       resume.track = false;
       resume.ticks = null;
       small = null;
+      slowMs = 0;
       await closeAll();
     }
   });
@@ -722,6 +730,7 @@ describe("the Loge player in a browser", () => {
     small = TWO_HOURS;
     try {
       const { page } = await signedIn();
+      const first = jf.calls.length;
       const note = page.getByText("This version has a different length, so it starts at the beginning.");
       const switchTo = async (name: RegExp) => {
         const plays = jf.state.playbackBodies.length;
@@ -752,7 +761,9 @@ describe("the Loge player in a browser", () => {
       const back = resume.ticks ?? 0;
       await page.getByRole("button", { name: "Back" }).first().click();
       await until(() => callsTo("/Videos/ActiveEncodings", mark).length > 1, "the transcode clean-up");
-      const told = jf.calls.filter((c) => c.path.startsWith("/Sessions/Playing") && c.body.includes(SMALL));
+      const told = jf.calls
+        .slice(first)
+        .filter((c) => c.path.startsWith("/Sessions/Playing") && c.body.includes(SMALL));
       expect(told).toEqual([]);
       expect(resume.ticks).toBe(back);
       const plays = jf.state.playbackBodies.length;
@@ -768,7 +779,7 @@ describe("the Loge player in a browser", () => {
   });
 
   it("tells Jellyfin nothing about a clip that plays instead of the film", async () => {
-    openedTicks = 1_200_000_000; // two minutes
+    openedTicks = 200_000_000; // 20 seconds
     try {
       const { page } = await signedIn();
       const mark = jf.calls.length;

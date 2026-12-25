@@ -61,6 +61,7 @@ describe("watch page decisions", () => {
     expect(secondsFor(spot("film2", 103, 0), film, [])).toBe(302);
     expect(secondsFor(spot("film", 101, 0), film, [spot("film", 101, 20)])).toBe(302);
     expect(secondsFor(spot("unknown", null, 0), film, [])).toBe(302);
+    expect(secondsFor(spot("film", 122, 0), film, [])).toBe(302); // Jellyfin corrected its length
     // another length, never seen: from the beginning
     expect(secondsFor(spot("long", 122, 0), film, [])).toBe(0);
     // and back, also to another file of the film's length; the latest place counts
