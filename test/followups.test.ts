@@ -354,6 +354,7 @@ describe("UX5.1 follow-ups", () => {
       const path = (req.url ?? "").split("?")[0];
       if (path === "/api/system/settings" && req.method === "GET") return [200, settings];
       if (path === "/api/system/languages/profiles") return [200, profiles];
+      if (path === "/api/system/languages") return [200, [{ code2: "fr", enabled: false }]];
       if (path === "/api/system/settings") {
         const f = [...new URLSearchParams(body)];
         forms.push(f);
