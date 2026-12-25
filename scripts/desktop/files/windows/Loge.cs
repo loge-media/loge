@@ -131,7 +131,8 @@ static class Loge
                 {
                     Dictionary<string, object> pr = progress != null ? ProgressIn(l) : null;
                     if (pr == null) return l;
-                    progress(pr);
+                    // the window may be gone already: the answer still counts
+                    try { progress(pr); } catch { }
                 }
                 return "";
             }));

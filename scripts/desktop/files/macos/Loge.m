@@ -221,6 +221,9 @@ static NSDictionary *progressIn(NSData *line) {
 /** "Back" may bring a page as it was left, without running its scripts again: before full screen, or in it. */
 - (void)webView:(WKWebView *)w didFinishNavigation:(WKNavigation *)n {
   [self tell:self.buttons];
+  // a line that came while the start page loaded
+  if (self.checking && self.progress)
+    [self.web evaluateJavaScript:[NSString stringWithFormat:@"window.progress?.(%@)", scripted(self.progress)] completionHandler:nil];
 }
 
 /** In full screen the title bar only comes down over the page when the pointer is at the top. */
@@ -478,10 +481,20 @@ static void outside(NSURL *u) {
 
 /** The icon in the Dock, or the app opened once more. */
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)a hasVisibleWindows:(BOOL)visible {
-  if (self.quitting) return NO;
-  self.hidden = NO;
-  [self.window makeKeyAndOrderFront:nil];
+  [self showAgain];
   return NO;
+}
+
+/** ⌘-Tab, too, finds the window that was closed while Loge started. */
+- (void)applicationDidBecomeActive:(NSNotification *)n {
+  if (self.hidden) [self showAgain];
+}
+
+- (void)showAgain {
+  if (self.quitting) return;
+  self.hidden = NO;
+  if (self.window.isMiniaturized) [self.window deminiaturize:nil];
+  [self.window makeKeyAndOrderFront:nil];
 }
 
 /** One window: closing it quits, as in System Settings. Loge runs as long as its window. */

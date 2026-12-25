@@ -4,7 +4,7 @@
 // before it came back by itself, it says so once, before anything else (#84).
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useLocation, useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api, apiToken, call, errText, stateQuery } from "../lib/api.ts";
 import { desktop, inWindow } from "../lib/edition.ts";
 import { tellPlayer, type Updates, updatesQuery } from "../lib/updates.ts";
@@ -45,9 +45,8 @@ function Open() {
   const [err, setErr] = useState<{ text: string; ticket: boolean } | null>(null);
   const [waits, setWaits] = useState("");
   const [ask, setAsk] = useState(false);
-  /** the way back that was not seen yet, and how to go on once it is */
-  const [back, setBack] = useState<Back | null>(null);
-  const seen = useRef<() => void>(() => {});
+  /** the way back that was not seen yet, and how this very run goes on once it is */
+  const [back, setBack] = useState<{ last: Back; ok: () => void } | null>(null);
   const [asked] = useState(() => {
     const q = new URLSearchParams(location.hash.slice(1));
     const ticket = q.get("ticket");
@@ -72,9 +71,8 @@ function Open() {
         const u = desktop && s.user ? await qc.fetchQuery(updatesQuery).catch(() => undefined) : undefined;
         if (u?.last?.result === "reverted") {
           const last = u.last;
-          await new Promise<void>((done) => {
-            seen.current = done;
-            if (!gone) setBack(last);
+          await new Promise<void>((ok) => {
+            if (!gone) setBack({ last, ok });
           });
           if (gone) return;
           setBack(null);
@@ -112,7 +110,7 @@ function Open() {
               ? "Open Loge again"
               : "The player does not open"
             : back
-              ? `Loge ${back.to} did not work here`
+              ? `Loge ${back.last.to} did not work here`
               : ask
                 ? "Watch"
                 : "Opening Loge"
@@ -121,14 +119,14 @@ function Open() {
         {back && !err ? (
           <div id="went-back">
             <Notice kind="warn">
-              Loge {back.from} is back, with your settings and data as they were before
-              {back.reason ? ` (${back.reason})` : ""}.
+              Loge {back.last.from} is back, with your settings and data as they were before
+              {back.last.reason ? ` (${back.last.reason})` : ""}.
             </Notice>
             <p>
-              Loge does not install {back.to} again by itself. Under Settings, Updates you can try it once more, or wait
-              for a newer version.
+              Loge does not install {back.last.to} again by itself. Under Settings, Updates you can try it once more, or
+              wait for a newer version.
             </p>
-            <button type="button" className="primary" onClick={() => seen.current()}>
+            <button type="button" className="primary" onClick={back.ok}>
               OK
             </button>
           </div>
