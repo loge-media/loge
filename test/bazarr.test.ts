@@ -16,13 +16,17 @@ afterEach(() => {
 function bazarr() {
   const settings: Record<string, Record<string, unknown>> = { general: {}, auth: {}, analytics: { enabled: true } };
   let profiles: unknown[] = [];
+  const languages = ["en", "de", "fr"].map((code2) => ({ code2, enabled: false }));
   const forms: URLSearchParams[] = [];
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname;
     if (path.endsWith("/languages/profiles")) return Response.json(profiles);
+    if (path.endsWith("/system/languages")) return Response.json(languages);
     if (init?.method !== "POST") return Response.json(settings);
     const form = new URLSearchParams(String(init.body));
     forms.push(form);
+    if (form.has("languages-enabled"))
+      for (const l of languages) l.enabled = form.getAll("languages-enabled").includes(l.code2);
     for (const [k, v] of form) {
       const [, section = "", key = ""] = k.split("-");
       if (k === "languages-profiles") profiles = JSON.parse(v) as unknown[];
