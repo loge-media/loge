@@ -453,9 +453,11 @@ function Findable(p: { on: boolean; set: (on: boolean) => void; saved: boolean; 
         <label className="check">
           <input type="checkbox" id="discovery" checked={p.on} onChange={(e) => p.set(e.target.checked)} />
           <span>
-            Loge's apps find this server by themselves in your home network, so nobody has to type its address. A small
-            container tells the network the name "Loge", the address, the port and a random number. No names, no keys,
-            and nothing leaves your home. Switched off, Apply removes the container.
+            Loge's apps find this server by themselves, so nobody has to type its address.{" "}
+            <small className="muted">
+              A small container tells your home network the name "Loge", the address, the port and a random number. No
+              names, no keys, nothing to the internet. Switched off, the next Apply removes it.
+            </small>
           </span>
         </label>
       )}

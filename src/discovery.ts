@@ -49,7 +49,7 @@ export interface Discovery {
 const BY_HAND = "Loge works as before; in the app, type the server's address.";
 
 const TEXT: Record<AnnounceState["state"], string> = {
-  on: "Loge's apps find this server by themselves in your home network.",
+  on: "This server can be found in your home network.",
   taken: `Another program on this host keeps the port for it (UDP 5353) to itself, so the apps do not find Loge by themselves. ${BY_HAND} Loge tries again every half minute.`,
   "no-network": `This host has no address of a home network (like 192.168.1.10), so there is nobody to tell. ${BY_HAND}`,
   failed: `The apps do not find Loge by themselves right now. ${BY_HAND} Loge tries again every half minute.`,

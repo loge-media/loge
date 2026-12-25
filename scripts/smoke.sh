@@ -684,7 +684,7 @@ EOF
   [ "$on_host" = loge-discovery ] || fail "on the host's network: ${on_host:-nothing}, expected loge-discovery alone"
   look="$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}} {{json .HostConfig.CapDrop}} {{json .HostConfig.SecurityOpt}} {{json .Mounts}} {{.Config.User}}' loge-discovery)"
   [ "$look" = 'true ["ALL"] ["no-new-privileges"] [] 1000:1000' ] || fail "loge-discovery has more than it needs: $look"
-  said "find this server by themselves" "the run says that Loge can be found"
+  said "This server can be found in your home network." "the run says that Loge can be found"
   lan_id="$(curl -fs http://127.0.0.1:8090/api/health | jq -r .serverId)"
   node "$HERE/find-loge.ts" 4 >"$WORK/found.json" || fail "nothing answers a search for Loge"
   jq -e --arg id "$lan_id" 'any(.[]; .port == 8090 and .txt.id == $id)' "$WORK/found.json" >/dev/null ||
