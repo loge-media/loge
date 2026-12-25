@@ -7,7 +7,7 @@ import { type Ctx, Secrets, type StepResult } from "../ctx.ts";
 import type { Docker } from "../docker.ts";
 import type { RunResult } from "../engine.ts";
 import { http, sleep } from "../http.ts";
-import { acquireRunLock } from "../lock.ts";
+import { acquireRunLock, LockLostError } from "../lock.ts";
 import type { NativeHost, NativeService } from "../native.ts";
 import { playerCode } from "../panel/sso.ts";
 import { cookieName, cookieTag } from "../player/session.ts";
@@ -66,7 +66,7 @@ export function createHost(o: {
     await supervisor.ready(id);
   };
 
-  const ctxFor = (config: Config, log: (m: string) => void): Ctx => ({
+  const ctxFor = (config: Config, log: (m: string) => void, lockCheck?: () => void): Ctx => ({
     config,
     docker: NO_DOCKER,
     native: {
@@ -85,6 +85,7 @@ export function createHost(o: {
     },
     container: (id) => (isService(id) ? supervisor.pid(id)?.toString() : undefined),
     log,
+    lockCheck,
   });
 
   let claiming: Promise<void> | undefined;
@@ -113,36 +114,45 @@ export function createHost(o: {
     try {
       log(`loge ${versions.loge} desktop: plugins ${config.plugins.join(", ")}`);
       const results: StepResult[] = [];
-      for (const id of SERVICES) {
-        const outdated = supervisor.outdated(id);
-        if (supervisor.pid(id) && !outdated) continue;
-        await (outdated ? supervisor.restart(id) : supervisor.start(id));
-        results.push({
-          service: id,
-          step: "process",
-          status: "done",
-          detail: outdated ? "restarted with the new settings" : "started",
-        });
+      try {
+        for (const id of SERVICES) {
+          lock.check();
+          const outdated = supervisor.outdated(id);
+          if (supervisor.pid(id) && !outdated) continue;
+          await (outdated ? supervisor.restart(id) : supervisor.start(id));
+          results.push({
+            service: id,
+            step: "process",
+            status: "done",
+            detail: outdated ? "restarted with the new settings" : "started",
+          });
+        }
+        lock.check();
+        log("waiting for services");
+        // two at once would get in each other's way; if it failed, the wizard step says why
+        await claiming?.catch(() => {});
+        const health = await Promise.all(
+          SERVICES.map(async (id): Promise<StepResult> => {
+            try {
+              // its data sets are 100 MB, and its own downloads give up after a while
+              const slow = id === "aiostreams" && config.content.includes("anime");
+              if (slow) log("aiostreams loads its anime data at the first start; that can take some minutes");
+              await supervisor.ready(id, slow ? 10 * 60_000 : undefined);
+              return { service: id, step: "health", status: "ok" };
+            } catch (e) {
+              return { service: id, step: "health", status: "failed", detail: (e as Error).message };
+            }
+          }),
+        );
+        results.push(...health);
+        const healthy = new Set(health.filter((h) => h.status === "ok").map((h) => h.service));
+        results.push(...(await wire(ctxFor(config, log, lock.check), new Set(SERVICES), healthy)));
+      } catch (e) {
+        // the computer slept for longer than the lock lasts, and a job or a second window took it over (src/engine.ts)
+        if (!(e instanceof LockLostError)) throw e;
+        log(e.message);
+        results.push(...e.done, { service: "loge", step: "lock", status: "failed", detail: e.message });
       }
-      log("waiting for services");
-      // two at once would get in each other's way; if it failed, the wizard step says why
-      await claiming?.catch(() => {});
-      const health = await Promise.all(
-        SERVICES.map(async (id): Promise<StepResult> => {
-          try {
-            // its data sets are 100 MB, and its own downloads give up after a while
-            const slow = id === "aiostreams" && config.content.includes("anime");
-            if (slow) log("aiostreams loads its anime data at the first start; that can take some minutes");
-            await supervisor.ready(id, slow ? 10 * 60_000 : undefined);
-            return { service: id, step: "health", status: "ok" };
-          } catch (e) {
-            return { service: id, step: "health", status: "failed", detail: (e as Error).message };
-          }
-        }),
-      );
-      results.push(...health);
-      const healthy = new Set(health.filter((h) => h.status === "ok").map((h) => h.service));
-      results.push(...(await wire(ctxFor(config, log), new Set(SERVICES), healthy)));
       const failed = results.filter((r) => r.status === "failed").length;
       if (!failed) store.set(WIRED_KEY, wiredMark(dirs.data, ports));
       return {

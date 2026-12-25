@@ -2,12 +2,28 @@
 import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { Docker } from "../src/docker.ts";
 import type { Diagnosis } from "../src/doctor.ts";
 import { createApp } from "../src/panel/server.ts";
 
 process.env.NODE_ENV = "production";
+
+/** Requests that have come as far as waiting for a diagnosis (the route awaits it once for each). */
+let waiting = 0;
+vi.mock("../src/doctor.ts", async (load) => {
+  const real = await load<typeof import("../src/doctor.ts")>();
+  const counted = <T>(p: Promise<T>): Promise<T> =>
+    ({
+      // biome-ignore lint/suspicious/noThenProperty: stands in for the promise to see who awaits it
+      then: (...a: Parameters<Promise<T>["then"]>) => {
+        waiting++;
+        return p.then(...a);
+      },
+      finally: (done: () => void) => counted(p.finally(done)),
+    }) as unknown as Promise<T>;
+  return { ...real, diagnose: (...a: Parameters<typeof real.diagnose>) => counted(real.diagnose(...a)) };
+});
 
 const dir = mkdtempSync(join(tmpdir(), "loge-panel-doctor-"));
 const H = { "Content-Type": "application/json", Host: "panel.test", Origin: "http://panel.test" };
@@ -98,8 +114,10 @@ describe("panel doctor", () => {
       release = r;
     });
     const n = asked;
+    waiting = 0;
     const both = Promise.all([get(), get()]);
-    await new Promise((r) => setTimeout(r, 20));
+    // the second is through the sign-in check as well and waits for an answer, whichever diagnosis it comes from
+    await vi.waitFor(() => expect(waiting).toBe(2), { timeout: 20_000, interval: 5 });
     release();
     const [a, b] = await both;
     expect(asked - n).toBe(1);

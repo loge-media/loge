@@ -46,7 +46,10 @@ export class LockLostError extends Error {
 
 const lockPath = (dataDir: string) => join(dataDir, "run.lock");
 
-function read(path: string): { raw: string; info?: LockInfo; mtime: number } | undefined {
+type LockFile = { raw: string; info?: LockInfo; mtime: number };
+
+/** The lock file, undefined when there is none, or why it cannot be read (EACCES after a copy by hand, EIO on a NAS). */
+function look(path: string): LockFile | { unreadable: string } | undefined {
   try {
     const raw = readFileSync(path, "utf8");
     const mtime = statSync(path).mtimeMs;
@@ -55,19 +58,36 @@ function read(path: string): { raw: string; info?: LockInfo; mtime: number } | u
     } catch {
       return { raw, mtime }; // being written right now, or garbage
     }
-  } catch {
-    return undefined;
+  } catch (e) {
+    const { code, message } = e as NodeJS.ErrnoException;
+    return code === "ENOENT" ? undefined : { unreadable: code ?? message };
   }
+}
+
+/** The lock file when there is one that can be read. */
+function read(path: string): LockFile | undefined {
+  const l = look(path);
+  return l && "raw" in l ? l : undefined;
 }
 
 const stale = (l: { info?: LockInfo; mtime: number }, now: number) =>
   now - (l.info ? Date.parse(l.info.beat) || 0 : l.mtime) > STALE_MS;
 
-/** The current holder, unless there is none or it is stale. */
+/** The current holder, unless there is none or it is stale. Says nothing about a file it cannot read: `lockProblem`. */
 export function lockHolder(dataDir: string, now = Date.now()): LockInfo | undefined {
   const l = read(lockPath(dataDir));
   return l && !stale(l, now) ? (l.info ?? unknownHolder(l.mtime)) : undefined;
 }
+
+/** Why no run can start, and the way out, when the lock file is there but cannot be read; nobody knows who holds it. */
+export function lockProblem(dataDir: string): string | undefined {
+  const path = lockPath(dataDir);
+  const l = look(path);
+  return l && "unreadable" in l ? unreadable(path, l.unreadable) : undefined;
+}
+
+const unreadable = (path: string, why: string) =>
+  `cannot read the run lock ${path} (${why}): give it to the user Loge runs as, or remove it while no Apply, job, update or import is going`;
 
 const unknownHolder = (mtime: number): LockInfo => {
   const t = new Date(mtime).toISOString();
@@ -78,19 +98,6 @@ export interface RunLock {
   release(): void;
   /** Throws LockLostError when another process took the lock over (this one was suspended for longer than STALE_MS). */
   check(): void;
-}
-
-/** Why the lock file cannot be read, and the way out. */
-function unreadableLock(path: string): Error {
-  let why = "it keeps changing";
-  try {
-    readFileSync(path, "utf8");
-  } catch (e) {
-    why = (e as NodeJS.ErrnoException).code ?? (e as Error).message;
-  }
-  return new Error(
-    `cannot read the run lock ${path} (${why}): give it to the user Loge runs as, or remove it while no Apply, job, update or import is going`,
-  );
 }
 
 /** Remove a stale lock, but only the one we saw (another process may have taken it over meanwhile). */
@@ -147,7 +154,7 @@ export function acquireRunLock(
     const cur = read(path);
     if (!cur) {
       // released in between; a file that exists but cannot be read must not keep this loop going for ever
-      if (attempt >= 3) throw unreadableLock(path);
+      if (attempt >= 3) throw new Error(lockProblem(dataDir) ?? unreadable(path, "it keeps changing"));
       continue;
     }
     if (!stale(cur, now()) || attempt >= 3) throw new LockedError(cur.info ?? unknownHolder(cur.mtime));
