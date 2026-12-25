@@ -8,6 +8,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { withoutAbsent } from "../scripts/desktop/lockfile.ts";
 import {
   archiveName,
   COPYLEFT,
@@ -360,5 +361,46 @@ describe("fetching a source", () => {
     } finally {
       server.close();
     }
+  });
+});
+
+describe("AIOStreams' lockfile for the Windows install", () => {
+  const lock = `lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    devDependencies:
+      tsx:
+        specifier: ^4
+        version: 4.0.0
+
+  packages/docs:
+    dependencies:
+      next:
+        specifier: 16.1.6
+        version: 16.1.6
+
+  packages/server:
+    dependencies:
+      hono:
+        specifier: ^4
+        version: 4.0.0
+
+packages:
+
+  next@16.1.6:
+    resolution: {integrity: sha512-x}
+`;
+  it("drops the projects that are not there, and only those", () => {
+    const { lock: out, dropped } = withoutAbsent(lock, (p) => p === "packages/server");
+    expect(dropped).toEqual(["packages/docs"]);
+    expect(out).not.toContain("packages/docs:");
+    expect(out).toContain("  .:\n");
+    expect(out).toContain("  packages/server:\n    dependencies:\n      hono:");
+    // the packages section stays as it is: pnpm skips what nothing there needs
+    expect(out).toContain("packages:\n\n  next@16.1.6:");
+    expect(withoutAbsent(lock, () => true).lock).toBe(lock);
+    expect(() => withoutAbsent("lockfileVersion: '9.0'\n", () => true)).toThrow(/importers/);
   });
 });

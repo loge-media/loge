@@ -54,6 +54,7 @@ import {
   type Source as Pin,
 } from "../release/sources.ts";
 import { download } from "./download.ts";
+import { withoutAbsent } from "./lockfile.ts";
 import { buildName, packageVersion } from "./names.ts";
 
 interface Download {
@@ -299,6 +300,12 @@ async function aiostreams(nodeDist: string): Promise<string> {
   // only its loader: without the compiled addon (for usenet, which Loge does not set up) it uses Node's own crypto
   for (const f of ["index.js", "index.d.ts"]) cpSync(join(src, "packages/crypto", f), join(rt, "packages/crypto", f));
   writeFileSync(join(rt, "packages/crypto/build.js"), "");
+  if (win) {
+    const lock = join(rt, "pnpm-lock.yaml");
+    const pruned = withoutAbsent(readFileSync(lock, "utf8"), (p) => existsSync(join(rt, p, "package.json")));
+    writeFileSync(lock, pruned.lock);
+    say(`AIOStreams for Windows: left out of the install ${pruned.dropped.join(", ") || "nothing"}`);
+  }
   pnpm(["install", "--prod", "--frozen-lockfile", ...FOR_TARGET, "--filter", "@aiostreams/server..."], rt);
   const addon = packageIn(rt, "yencode");
   if (win) {

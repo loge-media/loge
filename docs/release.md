@@ -321,6 +321,10 @@ Exactness, as far as it can be checked:
   LGPL-2.1-or-later and is in the archive at the commit npm names for that version (`gitHead`); jszip (MIT or GPL-3.0)
   and DOMPurify (Apache-2.0 or MPL-2.0) are taken under MIT and Apache-2.0; `libarchive.js` is MIT and builds
   libarchive, zlib, xz, bzip2 and OpenSSL 1.0.2, all permissive. Read them again for a new Jellyfin version.
+- AIOStreams on Windows: pnpm's hoisted install (no links in an installer) took every project of AIOStreams' lockfile,
+  its docs site too, and so Next.js and sharp with libvips (LGPL-3.0) in its Windows build, which the server never
+  loads. Since 2026-12-25 the build leaves the projects that are not in the runtime out of the lockfile first
+  (`scripts/desktop/lockfile.ts`); Windows then has what Linux has.
 - Left out on purpose, each with its reason in the list: openssl's submodules (test suites and helpers; it is built
   with `no-tests`), all of AMF but its headers (the only part the build copies), taglib-sharp's test media, and of
   Subtitle Edit's repository all but `src/libse` (the library the package is).
