@@ -12,6 +12,7 @@ import {
   checkReleases,
   copiedVolumes,
   diffVersions,
+  endpointsOf,
   finishPlan,
   history,
   likeSpec,
@@ -108,6 +109,79 @@ describe("the new controller container", () => {
     expect(spec.Labels).toEqual({ mine: "1" });
     expect(spec.HostConfig).toBe(old.HostConfig);
     expect(likeSpec({ ...old, Config: { ...old.Config, Cmd: ["apply"] } }, image, "x").Cmd).toEqual(["apply"]);
+  });
+});
+
+describe("the networks of the new controller container", () => {
+  const ID = "0123456789abcdef0123456789abcdef";
+  type Networks = NonNullable<NonNullable<Parameters<typeof endpointsOf>[0]["NetworkSettings"]>["Networks"]>;
+  const on = (mode: string, Networks: Networks) => ({
+    Id: ID,
+    Name: "/loge",
+    Image: "sha256:old",
+    Config: { Image: "loge" },
+    HostConfig: { NetworkMode: mode, RestartPolicy: { Name: "unless-stopped" } },
+    Mounts: [],
+    State: { Running: true, Status: "running" },
+    NetworkSettings: { Networks },
+  });
+  /** As `docker inspect` shows it: what was asked for between what Docker assigned. */
+  const assigned: Networks[string] & Record<string, unknown> = {
+    EndpointID: "e1",
+    Gateway: "172.30.1.1",
+    IPAddress: "172.30.1.50",
+    MacAddress: "02:42:ac:1e:01:32",
+  };
+  const proxy = {
+    ...assigned,
+    NetworkID: "net-proxy",
+    Aliases: ["panel", ID.slice(0, 12)],
+    IPAMConfig: { IPv4Address: "172.30.1.50" },
+    DriverOpts: { "com.docker.network.endpoint.sysctls": "x" },
+  };
+  const loge = { ...assigned, NetworkID: "net-loge", Aliases: ["loge-panel"], IPAMConfig: {}, DriverOpts: null };
+  const PROXY = {
+    Aliases: ["panel"],
+    IPAMConfig: { IPv4Address: "172.30.1.50" },
+    DriverOpts: { "com.docker.network.endpoint.sysctls": "x" },
+  };
+
+  it("keep aliases, fixed address and driver options, and nothing Docker assigned", () => {
+    expect(endpointsOf(on("proxy", { loge, proxy }))).toEqual([
+      { network: "proxy", config: PROXY },
+      { network: "loge", config: { Aliases: ["loge-panel"] } },
+    ]);
+  });
+
+  it("send nothing but the name to Docker's default network", () => {
+    const bridge = { ...assigned, Aliases: ["x"], IPAMConfig: { IPv4Address: "172.17.0.9" }, DriverOpts: null };
+    for (const mode of ["bridge", "default"])
+      expect(endpointsOf(on(mode, { bridge, loge }))[0]).toEqual({ network: "bridge", config: {} });
+    expect(endpointsOf(on("loge", { bridge, loge }))[1]).toEqual({ network: "bridge", config: {} });
+  });
+
+  it("have none of their own with host, none and another container's network", () => {
+    for (const mode of ["host", "none", "container:abc"])
+      expect(endpointsOf(on(mode, { [mode]: assigned }))).toEqual([]);
+  });
+
+  it("the create call names the first one, without touching the other host settings", () => {
+    const old = on("proxy", { loge, proxy });
+    const spec = likeSpec(old, {}, "x");
+    expect(spec.NetworkingConfig).toEqual({ EndpointsConfig: { proxy: PROXY } });
+    expect(spec.HostConfig).toBe(old.HostConfig);
+    const plain = likeSpec(on("default", { bridge: assigned, loge }), {}, "x");
+    expect(plain.NetworkingConfig).toBeUndefined();
+    expect(plain.HostConfig).toMatchObject({ NetworkMode: "default" });
+  });
+
+  it("a network given by its id, or left since, does not come back as it was written", () => {
+    expect(likeSpec(on("net-proxy", { loge, proxy }), {}, "x")).toMatchObject({
+      HostConfig: { NetworkMode: "proxy", RestartPolicy: { Name: "unless-stopped" } },
+      NetworkingConfig: { EndpointsConfig: { proxy: PROXY } },
+    });
+    for (const gone of ["bridge", "removed"])
+      expect(likeSpec(on(gone, { proxy }), {}, "x").HostConfig).toMatchObject({ NetworkMode: "proxy" });
   });
 });
 

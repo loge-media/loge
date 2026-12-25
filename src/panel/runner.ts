@@ -45,15 +45,17 @@ const lostItsLock = (s: RunSummary) =>
   s.results.some((r) => r.service === "loge" && r.step === "lock" && r.status === "failed");
 
 /**
- * The Apply's own copy first: a restart between the two writes then leaves `LAST` behind, which recovery repairs.
+ * Both copies in one write: a restart, or a rollback that waits to restore the settings, does not get in between.
  * `seen`: what the run saw when it started. A run that lost its lock does not overwrite a result saved since then: that
  * is the run that took the lock over, and it describes the stack as it is now. Any other run's result is saved as ever
  * (a `loge apply` may end while a final test probes playback, after the test gave its lock back).
  */
 function setLast(store: Store, s: RunSummary, seen?: ReturnType<typeof seenAtStart>) {
   const keep = (key: string, saw: string) => seen !== undefined && lostItsLock(s) && mark(store, key) !== saw;
-  if (s.kind === "apply" && !keep(LAST_APPLY, seen?.apply ?? "")) store.set(LAST_APPLY, s);
-  if (!keep(LAST, seen?.last ?? "")) store.set(LAST, s);
+  store.setAll({
+    ...(s.kind === "apply" && !keep(LAST_APPLY, seen?.apply ?? "") ? { [LAST_APPLY]: s } : {}),
+    ...(keep(LAST, seen?.last ?? "") ? {} : { [LAST]: s }),
+  });
 }
 
 /** At panel start: a run that a restart cut off becomes a failed last run, so no older green result stays on show. */

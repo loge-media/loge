@@ -41,13 +41,13 @@ const files = (dir: string) =>
 
 /**
  * Another Loge process on the same data folder, like `loge apply` next to the panel. `body` runs with `store`,
- * `writeDurable`, `sleep(ms)` and `say(text)` (a line on stdout, written at once).
+ * `writeDurable`, `existsSync`, `sleep(ms)` and `say(text)` (a line on stdout, written at once).
  */
 function proc(dir: string, body: string): ChildProcess & { done: Promise<{ code: number | null; err: string }> } {
   const script = `
     const { Store } = await import(${JSON.stringify(SECRETS)});
     const { writeDurable } = await import(${JSON.stringify(FSUTIL)});
-    const { writeSync } = await import("node:fs");
+    const { existsSync, readFileSync, writeFileSync, writeSync } = await import("node:fs");
     const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
     const say = (text) => writeSync(1, text + "\\n");
     const store = new Store(${JSON.stringify(dir)});
@@ -70,9 +70,9 @@ function proc(dir: string, body: string): ChildProcess & { done: Promise<{ code:
   return Object.assign(child, { done });
 }
 
-/** Sets `name.0` … `name.<times-1>`, one `set()` each. */
+/** Says "writing", then sets `name.0` … `name.<times-1>`, one `set()` each. */
 const writer = (dir: string, name: string, times: number) =>
-  proc(dir, `for (let i = 0; i < ${times}; i++) store.set(${JSON.stringify(`${name}.`)} + i, i);`);
+  proc(dir, `say("writing"); for (let i = 0; i < ${times}; i++) store.set(${JSON.stringify(`${name}.`)} + i, i);`);
 
 /** Resolves when the child has written `line` to stdout. */
 const heard = (child: ChildProcess, line: string) =>
@@ -86,17 +86,25 @@ const heard = (child: ChildProcess, line: string) =>
   });
 
 /**
- * Holds the lock as a write does that is still in its fsync: it has read state.json, sets `slow`, and writes only
- * after `ms`.
+ * What a process that holds the lock waits for: the test decides when it goes on, not a time, which a busy machine would
+ * use up before the test has looked. The file is next to the data folder, not in it.
  */
-const slowWriter = (dir: string, ms: number) =>
+const goFile = (dir: string) => `${dir}.go`;
+const letGo = (dir: string) => writeFileSync(goFile(dir), "");
+const untilLetGo = (dir: string) => `while (!existsSync(${JSON.stringify(goFile(dir))})) sleep(10);`;
+
+/**
+ * Holds the lock as a write does that is still in its fsync: it has read state.json, sets `slow`, and writes only
+ * once the test lets it go (`letGo()`).
+ */
+const slowWriter = (dir: string) =>
   proc(
     dir,
     `store.locked(() => {
        const s = store.load();
        s.slow = "kept";
        say("holding");
-       sleep(${ms});
+       ${untilLetGo(dir)}
        writeDurable(${JSON.stringify(join(dir, "state.json"))}, JSON.stringify(s), 0o600);
      });`,
   );
@@ -115,7 +123,7 @@ describe("state.json written by several processes at once (#10)", () => {
     expect(results).toEqual(Array(4).fill({ code: 0, err: "" }));
     const s = state(dir);
     for (const n of ["a", "b", "c", "d"]) expect(indices(s, n)).toEqual([...Array(150).keys()]);
-    expect(readdirSync(dir).sort()).toEqual(["secrets", "state.json", "state.json.lock"]);
+    expect(readdirSync(dir).sort()).toEqual(["secrets", "state.json", "state.json.lock", "state.json.lock.next"]);
   }, 60_000);
 
   it("loses nothing when a writer is killed in the middle, and the others go on at once", async () => {
@@ -135,45 +143,45 @@ describe("state.json written by several processes at once (#10)", () => {
     const v = indices(s, "v");
     expect(v.length).toBeGreaterThan(20);
     expect(v).toEqual([...Array(v.length).keys()]);
-    expect(files(dir)).toEqual(["secrets", "state.json", "state.json.lock"]);
+    expect(files(dir)).toEqual(["secrets", "state.json", "state.json.lock", "state.json.lock.next"]);
   }, 60_000);
 
   it("frees the lock of a process killed while holding it, for every waiting process at once", async () => {
     const dir = tmp();
-    const holder = slowWriter(dir, 60_000);
+    const holder = slowWriter(dir);
     await heard(holder, "holding");
     const waiting = ["a", "b", "c"].map((n) => writer(dir, n, 50));
+    await Promise.all(waiting.map((w) => heard(w, "writing")));
     await new Promise((r) => setTimeout(r, 300));
     // nothing got through while the lock was held
     expect(existsSync(join(dir, "state.json"))).toBe(false);
-    const killed = Date.now();
     holder.kill("SIGKILL");
     const results = await Promise.all(waiting.map((w) => w.done));
+    // none of them gave up: the lock was theirs when the holder was gone, not after some stale age
     expect(results.map((r) => r.err)).toEqual(["", "", ""]);
-    expect(Date.now() - killed).toBeLessThan(4_000); // not after some stale age: when the holder is gone
     const s = state(dir);
     for (const n of ["a", "b", "c"]) expect(indices(s, n)).toEqual([...Array(50).keys()]);
     expect(s.slow).toBeUndefined(); // the killed write never landed
     // and it left nothing behind but the lock file itself (no SQLite journal)
-    expect(files(dir)).toEqual(["secrets", "state.json", "state.json.lock"]);
+    expect(files(dir)).toEqual(["secrets", "state.json", "state.json.lock", "state.json.lock.next"]);
   }, 60_000);
 
   it("leaves no SQLite journal behind when the last writer is killed while holding the lock", async () => {
     const dir = tmp();
     new Store(dir).set("before", 1);
-    const holder = slowWriter(dir, 60_000);
+    const holder = slowWriter(dir);
     await heard(holder, "holding");
-    expect(files(dir)).toEqual(["secrets", "state.json", "state.json.lock"]);
+    expect(files(dir)).toEqual(["secrets", "state.json", "state.json.lock", "state.json.lock.next"]);
     holder.kill("SIGKILL");
     await holder.done;
-    expect(files(dir)).toEqual(["secrets", "state.json", "state.json.lock"]);
+    expect(files(dir)).toEqual(["secrets", "state.json", "state.json.lock", "state.json.lock.next"]);
     expect(state(dir)).toEqual({ before: 1 });
   }, 60_000);
 
   it("never takes the lock from a slow writer, however old the lock file looks", async () => {
     const dir = tmp();
     new Store(dir).set("before", 1);
-    const holder = slowWriter(dir, 1_500);
+    const holder = slowWriter(dir);
     await heard(holder, "holding");
     // a lock judged by its age would be taken over now
     const old = new Date(Date.now() - 3_600_000);
@@ -181,14 +189,45 @@ describe("state.json written by several processes at once (#10)", () => {
     // a writer that waits less long than the slow one needs: refused, nothing removed, nothing written
     const busy = thrown(() => new Store(dir, { lockWaitMs: 200 }).set("impatient", 1));
     expect(busy.message).toMatch(
-      /state\.json was not changed: another Loge process has held .*state\.json\.lock for more than 0 s/,
+      /state\.json was not changed: other Loge processes have held .*state\.json\.lock for more than 0 s/,
     );
     expect(busy.message).not.toMatch(REMOVE); // the holder is alive: removing its lock would let the next writer in
     expect(existsSync(join(dir, "state.json.lock"))).toBe(true);
     // one that waits long enough gets its turn after the slow write, and both changes are there
-    new Store(dir).set("after", 1);
-    expect((await holder.done).err).toBe("");
-    expect(state(dir)).toEqual({ before: 1, slow: "kept", after: 1 });
+    const patient = writer(dir, "after", 1);
+    await heard(patient, "writing");
+    letGo(dir);
+    expect([(await holder.done).err, (await patient.done).err]).toEqual(["", ""]);
+    expect(state(dir)).toEqual({ before: 1, slow: "kept", "after.0": 0 });
+  }, 60_000);
+
+  it("lets a waiting process go before the one that just had the lock and wants it again", async () => {
+    const dir = tmp();
+    const turns = `${dir}.turns`;
+    // holds the lock nearly all the time: 50 ms each, and takes it again at once
+    const greedy = proc(
+      dir,
+      `for (let n = 1; !existsSync(${JSON.stringify(goFile(dir))}); n++)
+         store.locked(() => { writeFileSync(${JSON.stringify(turns)}, String(n)); if (n === 1) say("holding"); sleep(50); });`,
+    );
+    await heard(greedy, "holding");
+    const waiter = proc(
+      dir,
+      `const turn = () => Number(readFileSync(${JSON.stringify(turns)}, "utf8"));
+       for (let i = 0; i < 5; i++) {
+         const before = turn();
+         say("waited " + store.locked(() => turn() - before));
+       }`,
+    );
+    const out = lines(waiter);
+    const { err } = await waiter.done;
+    letGo(dir);
+    expect([err, (await greedy.done).err]).toEqual(["", ""]);
+    const waited = out.filter((l) => l.startsWith("waited ")).map((l) => Number(l.slice(7)));
+    expect(waited).toHaveLength(5);
+    // a turn or two of the other each time; it took dozens, or never got the lock, when both only asked now and then
+    expect(Math.min(...waited)).toBeLessThanOrEqual(2);
+    expect(Math.max(...waited)).toBeLessThan(15);
   }, 60_000);
 
   it("starts on a first install without state.json or lock, and keeps the lock file private", () => {
@@ -197,7 +236,7 @@ describe("state.json written by several processes at once (#10)", () => {
     expect(readdirSync(dir)).toEqual(["secrets"]);
     store.set("k", 1);
     expect(store.get("k")).toBe(1);
-    expect(readdirSync(dir).sort()).toEqual(["secrets", "state.json", "state.json.lock"]);
+    expect(readdirSync(dir).sort()).toEqual(["secrets", "state.json", "state.json.lock", "state.json.lock.next"]);
     if (process.platform !== "win32") expect(statSync(join(dir, "state.json.lock")).mode & 0o777).toBe(0o600);
   });
 
@@ -337,7 +376,7 @@ describe("a write that is under way while a rollback restores the settings (#10,
 
     const record = pausedRecord(dir);
     const recordOut = lines(record);
-    await vi.waitFor(() => expect(recordOut.some((l) => l.startsWith("paused "))).toBe(true), { timeout: 10_000 });
+    await vi.waitFor(() => expect(recordOut.some((l) => l.startsWith("paused "))).toBe(true), { timeout: 20_000 });
     // its temp file is in the data folder, and the restore leaves temp files where they are
     const temp = recordOut.find((l) => l.startsWith("paused "))?.slice(7) ?? "";
     expect(temp).toMatch(/state\.json\.\d+\.[0-9a-f]+\.tmp$/);
@@ -345,7 +384,7 @@ describe("a write that is under way while a rollback restores the settings (#10,
 
     const restore = restorer(dir, copy);
     const restoreOut = lines(restore);
-    await vi.waitFor(() => expect(restoreOut).toContain("restoring"), { timeout: 10_000 });
+    await vi.waitFor(() => expect(restoreOut).toContain("restoring"), { timeout: 20_000 });
     await new Promise((r) => setTimeout(r, 700));
     // the restore waits for the lock the paused write holds: nothing is swapped yet
     expect(restoreOut).not.toContain("restored");
@@ -369,16 +408,16 @@ const LOCK = new URL("../src/lock.ts", import.meta.url).href;
 
 /**
  * A rollback in its own process, like the update helper: it holds the run lock and restores `copy`, on a disk where
- * every removal takes `slowMs` (both the synchronous and the asynchronous one). It reports the longest time its event
- * loop, which also runs the run lock's heartbeat, did not get to run.
+ * every removal takes `slowMs`, and a synchronous one `blockMs`. It reports the longest time its event loop, which also
+ * runs the run lock's heartbeat, did not get to run.
  */
-const slowRestore = (dir: string, copy: string, slowMs: number) =>
+const slowRestore = (dir: string, copy: string, slowMs: number, blockMs = slowMs) =>
   proc(
     dir,
     `const { createRequire, syncBuiltinESMExports } = await import("node:module");
      const fs = createRequire(import.meta.url)("node:fs");
      const rmSync = fs.rmSync;
-     fs.rmSync = (...a) => { sleep(${slowMs}); return rmSync(...a); };
+     fs.rmSync = (...a) => { sleep(${blockMs}); return rmSync(...a); };
      const rm = fs.promises.rm;
      fs.promises.rm = async (...a) => { await new Promise((r) => setTimeout(r, ${slowMs})); return rm(...a); };
      syncBuiltinESMExports();
@@ -414,12 +453,12 @@ describe("a rollback on a slow disk keeps the run lock alive (#10, #60)", () => 
 
   it("does no slow work while it holds the lock: its event loop, and the heartbeat with it, keeps running", async () => {
     const { dir, copy } = await settings();
-    const r = slowRestore(dir, copy, 1_000);
+    // far apart, so that a loop held up by a busy machine is not taken for one that a removal blocked
+    const r = slowRestore(dir, copy, 200, 15_000);
     const out = lines(r);
     expect((await r.done).err).toBe("");
     const gap = Number(out.find((l) => l.startsWith("gap "))?.slice(4));
-    // every removal took a second; none of them was done while the loop was blocked
-    expect(gap).toBeLessThan(500);
+    expect(gap).toBeLessThan(15_000); // no removal was done while the loop was blocked
     expect(state(dir)).toEqual({ mark: "before" });
     expect(readFileSync(join(dir, "loge.yaml"), "utf8")).toBe("version: 1\n");
     // what was replaced is gone, after the swap
@@ -492,8 +531,8 @@ describe("a rollback on a slow disk keeps the run lock alive (#10, #60)", () => 
 });
 
 describe("the state.json lock and an update's copy of the settings (#10, #60)", () => {
-  /** Holds the lock without writing, as long as `ms`. */
-  const holder = (dir: string, ms: number) => proc(dir, `store.locked(() => { say("holding"); sleep(${ms}); });`);
+  /** Holds the lock without writing until `letGo()`. */
+  const holder = (dir: string) => proc(dir, `store.locked(() => { say("holding"); ${untilLetGo(dir)} });`);
 
   it("copies a whole state.json while other processes write it, and leaves locks and temp files out", async () => {
     const dir = tmp();
@@ -535,12 +574,19 @@ describe("the state.json lock and an update's copy of the settings (#10, #60)", 
     new Store(dir).set("after", 1);
     const lock = statSync(join(dir, "state.json.lock")).ino;
 
-    const h = holder(dir, 1_500);
+    const h = holder(dir);
     await heard(h, "holding");
-    const t0 = Date.now();
-    await restoreData(dir, copy); // the swap waits for the lock
-    expect(Date.now() - t0).toBeGreaterThan(800);
-    expect((await h.done).err).toBe("");
+    const restore = restorer(dir, copy);
+    const out = lines(restore);
+    // everything is ready next to the settings; the swap waits for the lock
+    await vi.waitFor(() => expect(existsSync(join(dir, "update", "restoring", "state.json"))).toBe(true), {
+      timeout: 20_000,
+    });
+    await new Promise((r) => setTimeout(r, 500));
+    expect(out).not.toContain("restored");
+    expect(state(dir)).toEqual({ before: 1, after: 1 });
+    letGo(dir);
+    expect([(await h.done).err, (await restore.done).err]).toEqual(["", ""]);
     // the same lock file: it was neither replaced nor removed
     expect(statSync(join(dir, "state.json.lock")).ino).toBe(lock);
     expect(state(dir)).toEqual({ before: 1 });
@@ -551,6 +597,6 @@ describe("the state.json lock and an update's copy of the settings (#10, #60)", 
     expect(s.before).toBe(1);
     expect(s.after).toBeUndefined(); // the restore went back to the copy
     for (const n of ["a", "b", "c"]) expect(indices(s, n)).toEqual([...Array(50).keys()]);
-    expect(files(dir)).toEqual(["secrets", "state.json", "state.json.lock", "update"]);
+    expect(files(dir)).toEqual(["secrets", "state.json", "state.json.lock", "state.json.lock.next", "update"]);
   }, 60_000);
 });

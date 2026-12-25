@@ -22,6 +22,7 @@ import {
   STORAGE_KNOWN_KEY,
   sharedRootWarning,
   suggestedOwner,
+  suggestMedia,
 } from "../storage.ts";
 import * as ts from "../tailscale.ts";
 import { SESSION } from "../wire/player.ts";
@@ -86,6 +87,8 @@ export function setupRoutes({ desired, store, docker, dataDir, requireUser }: Ro
       .get("/browse", requireUser, v("query", z.object({ path: z.string().max(4096).default("/") })), async (c) =>
         c.json(await browse(docker, c.req.valid("query").path)),
       )
+      // the media folder that fits this host, before one is chosen
+      .get("/storage/suggest", requireUser, async (c) => c.json(await suggestMedia(docker)))
       .post(
         "/storage/test",
         requireUser,

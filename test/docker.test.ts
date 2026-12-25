@@ -7,10 +7,24 @@ import { Docker, DockerError, oldDockerNote, pickApiVersion } from "../src/docke
 
 describe("Docker older than 28", () => {
   it("is warned about, newer ones and unreadable versions are not", () => {
-    expect(oldDockerNote("27.5.1")).toMatch(/^Docker 27\.5\.1 is older than 28: a device on your LAN can reach/);
-    expect(oldDockerNote("20.10.24")).toContain("Update Docker");
+    const old = oldDockerNote({ ServerVersion: "27.5.1", OperatingSystem: "Debian GNU/Linux 13 (trixie)" });
+    expect(old).toMatch(/^Docker 27\.5\.1 is older than 28 /);
+    expect(old).toContain("The services still ask for their own login");
+    expect(old).toMatch(/Update Docker to 28 or newer when you can\.$/);
+    expect(old).not.toMatch(/Container Manager|DSM/);
     for (const v of ["28.0.0", "29.9.3", "100.1", undefined, "", "dev", "master-dockerproject-2026"])
-      expect(oldDockerNote(v), String(v)).toBeUndefined();
+      expect(oldDockerNote({ ServerVersion: v }), String(v)).toBeUndefined();
+    expect(oldDockerNote(undefined)).toBeUndefined();
+  });
+
+  it("does not send a Synology after an update it may never get, but to DSM's firewall", () => {
+    for (const host of [{ OperatingSystem: "Synology NAS" }, { DockerRootDir: "/volume1/@docker" }]) {
+      const note = oldDockerNote({ ServerVersion: "24.0.2", ...host });
+      expect(note).toContain("The services still ask for their own login");
+      expect(note).toContain("Control Panel → Security → Firewall");
+      expect(note).not.toContain("Update Docker");
+    }
+    expect(oldDockerNote({ ServerVersion: "28.0.0", OperatingSystem: "Synology NAS" })).toBeUndefined();
   });
 });
 

@@ -16,7 +16,7 @@ import { FRONT } from "./front.ts";
 import { HELPER_LABEL, leftover } from "./helpers.ts";
 import { redact } from "./http.ts";
 import { type JobState, jobStates } from "./jobs.ts";
-import { LockedError, lockHolder } from "./lock.ts";
+import { LockedError, lockHolder, lockProblem } from "./lock.ts";
 import { resolveOwnImage } from "./own-image.ts";
 import type { Check, RunSummary } from "./panel/runner.ts";
 import { jobs, services } from "./plugins/index.ts";
@@ -112,13 +112,14 @@ async function collect(
     if (!opts.where && where !== "host") where = (await onNetwork(docker)) ? "network" : "outside";
     // Docker does not report free space; its root dir can only be measured where it is visible, on the host.
     const space = info.DockerRootDir && where === "host" ? freeBytes(info.DockerRootDir) : undefined;
+    const old = oldDockerNote(info);
     const low = space !== undefined && space < LOW_BYTES;
     add(
       "Docker",
       !low,
       `Docker ${info.ServerVersion}, API ${api}${info.DockerRootDir ? `, root dir ${info.DockerRootDir}` : ""}${
         space === undefined ? "" : ` (${gb(space)} free${low ? ": almost full" : ""})`
-      }${oldDockerNote(info.ServerVersion) ? `. Warning: ${oldDockerNote(info.ServerVersion)}` : ""}`,
+      }${old ? `. Warning: ${old}` : ""}`,
       low ? "storage" : "system",
     );
   } catch (e) {
@@ -145,6 +146,8 @@ async function collect(
       `${new LockedError(holder).message} on ${holder.host}; the checks below may catch it halfway`,
       "runs",
     );
+  const unreadable = lockProblem(dataDir);
+  if (unreadable) add("Run lock", false, `${unreadable}. Until then no Apply, job or update can start`, "permissions");
   checks.push(dataCheck(dataDir, freeBytes));
   const empty = emptySecrets(dataDir);
   if (empty.length)
@@ -383,7 +386,9 @@ function dataCheck(dataDir: string, freeBytes: (path: string) => number | undefi
       detail: `${dataDir} does not exist: pass Loge's data volume in (-v loge-data:/data)`,
     };
   const locked: string[] = [];
-  const files = ["secrets", "loge.yaml", "state.json", "state.json.lock"].map((n) => join(dataDir, n));
+  const files = ["secrets", "loge.yaml", "state.json", "state.json.lock", "state.json.lock.next"].map((n) =>
+    join(dataDir, n),
+  );
   for (const p of [dataDir, ...files]) {
     try {
       if (!existsSync(p)) continue;

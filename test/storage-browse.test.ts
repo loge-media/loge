@@ -1,9 +1,13 @@
 // Folders on this host: the folder picker's helper sees the host's / read-only, with a mount Docker accepts whether /
 // is a shared mount (most Linux hosts) or a private one (Synology DSM); a folder that is not there is named in words.
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.ts";
 import type { Docker } from "../src/docker.ts";
-import { browse, checkStorage, missingFolder } from "../src/storage.ts";
+import { browse, checkStorage, missingFolder, SUGGEST_SCRIPT, suggestFolder, suggestMedia } from "../src/storage.ts";
 
 describe("browsing a folder on this host", () => {
   it("mounts / read-only without asking for a propagation mode", async () => {
@@ -56,5 +60,62 @@ describe("a folder on this host that does not exist", () => {
     expect(r.ok).toBe(false);
     expect(r.error).toMatch(/^The folder \/srv\/media does not exist on this host/);
     expect(r.error).not.toMatch(/containers\/3f2a/);
+  });
+});
+
+describe("the media folder suggested for this host", () => {
+  const listing = (...paths: string[]) =>
+    paths.map((p) => `${p.includes("edia") ? "1026 100" : "0 0"} ${p}`).join("\n");
+
+  it("is a Synology's shared folder for media, on whichever volume it is", () => {
+    const owner = { uid: 1026, gid: 100 };
+    const one = listing("/volume1", "/srv", "/volume1/@docker", "/volume1/docker", "/volume1/video", "/volume1/Media");
+    expect(suggestFolder(one)).toEqual({ media: "/volume1/Media", owner, root: "/volume1" });
+    const two = listing("/volume10", "/volume2", "/volume2/homes", "/volume10/media");
+    expect(suggestFolder(two)).toEqual({ media: "/volume10/media", owner, root: "/volume10" });
+  });
+
+  it("is a QNAP's or an Unraid's own", () => {
+    const qnap = listing("/share", "/share/CACHEDEV1_DATA", "/share/Public", "/share/Multimedia");
+    expect(suggestFolder(qnap)).toMatchObject({ media: "/share/Multimedia", root: "/share" });
+    const unraid = listing("/mnt/user", "/mnt/user/appdata", "/mnt/user/media");
+    expect(suggestFolder(unraid)).toMatchObject({ media: "/mnt/user/media", root: "/mnt/user" });
+  });
+
+  it("is none on a NAS without such a folder: a path that does not exist would only fail", () => {
+    const synology = listing("/volume1", "/volume2", "/srv", "/volume1/docker", "/volume1/homes");
+    expect(suggestFolder(synology)).toEqual({ media: null, root: "/volume1" });
+    expect(suggestFolder(listing("/mnt/user", "/srv", "/mnt/user/appdata"))).toEqual({
+      media: null,
+      root: "/mnt/user",
+    });
+  });
+
+  it("is /srv/media on a plain Linux host, also with a /share of its own", () => {
+    expect(suggestFolder(listing("/srv"))).toEqual({ media: "/srv/media", root: null });
+    expect(suggestFolder(listing("/srv", "/share", "/share/backup"))).toEqual({ media: "/srv/media", root: null });
+    expect(suggestFolder("")).toEqual({ media: null, root: null });
+  });
+
+  it("comes from a read-only look at the host that follows a QNAP's links", async () => {
+    const root = mkdtempSync(join(tmpdir(), "loge-suggest-"));
+    try {
+      mkdirSync(join(root, "srv"));
+      mkdirSync(join(root, "share/CACHEDEV1_DATA/Multimedia"), { recursive: true });
+      symlinkSync("CACHEDEV1_DATA/Multimedia", join(root, "share/Multimedia"));
+      const mounts: string[][] = [];
+      const docker = {
+        hasImage: async () => true,
+        runOnce: async (_image: string, cmd: string[], m: string[]) => {
+          mounts.push(m);
+          expect(cmd).toEqual(["sh", "-c", SUGGEST_SCRIPT, "sh", "/host"]);
+          return { code: 0, output: execFileSync("sh", ["-c", SUGGEST_SCRIPT, "sh", root]).toString() };
+        },
+      } as unknown as Docker;
+      expect(await suggestMedia(docker)).toMatchObject({ media: "/share/Multimedia", root: "/share" });
+      expect(mounts).toEqual([["/:/host:ro"]]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

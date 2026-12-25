@@ -76,6 +76,7 @@ const answers = (): Record<string, unknown> => ({
   "GET /api/run": { running: null, id: null, last: last(1) },
   "GET /api/hardware": { gpus: [], nvidia: {}, options: ["vaapi"], notes: [] },
   "GET /api/browse": { path: "/srv/media", exists: true, dirs: ["Movies"] },
+  "GET /api/storage/suggest": { media: "/srv/media", root: null },
   "POST /api/access/tailscale": { found: false, ok: false, entries: [], conflicts: [] },
   "GET /api/profiles": {
     list: [],
@@ -994,6 +995,58 @@ it("says when a folder with files belongs to someone else, and offers to run as 
   // another folder: what the test said about the old one is gone
   await page.locator("#media").fill("/srv/other");
   expect(await page.locator("#foreign-owner").count()).toBe(0);
+  await page.close();
+});
+
+it("suggests a media folder that fits this host, and keeps what the user chose", async () => {
+  const { page, api } = await open(390);
+  const fresh = { ...(api["GET /api/config"] as { config: object }), setupDone: false };
+  api["GET /api/config"] = { ...fresh, config: { ...fresh.config, storage: undefined } };
+  const media = page.locator("#media");
+  const downloads = page.locator("#downloads");
+
+  // a Synology with a shared folder for media: that one, run as its owner
+  api["GET /api/storage/suggest"] = { media: "/volume1/Media", owner: { uid: 1026, gid: 100 }, root: "/volume1" };
+  await page.goto(`${url}/storage`);
+  await expect.poll(() => media.inputValue()).toBe("/volume1/Media");
+  expect(await downloads.inputValue()).toBe("/volume1/Media/downloads");
+  expect(await page.locator("#uid").inputValue()).toBe("1026");
+  // on a share a path of this host means nothing; back here the user's own folder is still there
+  await media.fill("/volume1/Films");
+  expect(await downloads.inputValue()).toBe("/volume1/Films/downloads");
+  expect(await page.locator("#uid").inputValue()).toBe("1026");
+  await page.locator('input[name="kind"][value="smb"]').check();
+  await page.locator('input[name="kind"][value="local"]').check();
+  expect(await media.inputValue()).toBe("/volume1/Films");
+
+  // none that fits: no path that would only fail, and Browse starts where the shared folders are
+  api["GET /api/storage/suggest"] = { media: null, root: "/volume1" };
+  await page.goto(`${url}/storage`);
+  await page.locator("#choose-folder").waitFor();
+  expect(await media.inputValue()).toBe("");
+  expect(await downloads.inputValue()).toBe("");
+  expect(await page.locator("#save").isDisabled()).toBe(true);
+  expect(await overflow(page)).toBe(0);
+  await page.locator("#browse").click();
+  expect(await page.locator("#picker-path").inputValue()).toBe("/volume1/");
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  // an answer that comes after the user typed changes nothing
+  let answer = () => {};
+  const typed = new Promise<void>((r) => {
+    answer = r;
+  });
+  await page.route("**/api/storage/suggest", async (route) => {
+    await typed;
+    await route.fulfill({ json: { media: "/srv/media", root: null } });
+  });
+  await page.goto(`${url}/storage`);
+  await media.fill("/data/films");
+  const late = page.waitForResponse("**/api/storage/suggest");
+  answer();
+  await late;
+  expect(await media.inputValue()).toBe("/data/films");
+  expect(await downloads.inputValue()).toBe("/data/films/downloads");
   await page.close();
 });
 

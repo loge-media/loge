@@ -19,7 +19,7 @@ Status: early. License: AGPL-3.0. Design notes: [docs/player.md](docs/player.md)
 
 Needs Docker 20.10 or newer (Engine API 1.41+); Loge speaks the daemon's own API version up to 1.47. Use Docker 28 or
 newer if you can: older versions let a device on your LAN reach container ports directly, past Loge's Caddy (Apply and
-`loge doctor` warn about it; the services keep their own login either way).
+`loge doctor` warn about it and say what helps; the services keep their own login either way).
 
 ```sh
 docker run -d --name loge --restart unless-stopped -p 8080:8080 \
@@ -256,8 +256,9 @@ folder alone), which only helps while the volume still exists.
   API key it held then needs that login set again).
 - `/data/state.json.lock` lets only one Loge process at a time change `state.json` (the panel and an `apply` or `job`
   container). The lock is held by the operating system and ends with the process, also when it is killed, so the file
-  never needs to be removed by hand; removing it while a Loge process runs would let a second one write next to it. It holds no data and is not in an export. If a change has to wait more than 5 s
-  for another one, it is not saved and the step that made it fails with a message that says so; run it again.
+  never needs to be removed by hand; removing it while a Loge process runs would let a second one write next to it.
+  `state.json.lock.next` next to it is the queue: who waits for the lock gets it before a process that just had it.
+  Neither holds data or is in an export. If a change has to wait more than 5 s for others, it is not saved and the step that made it fails with a message that says so; run it again.
 
 ## Development
 

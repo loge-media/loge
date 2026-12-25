@@ -506,3 +506,56 @@ export async function browse(docker: Docker, path: string): Promise<DirListing> 
   );
   return parseListing(p, r.output);
 }
+
+export interface FolderSuggestion {
+  /** a folder for films and series that fits this host; null when there is none to name */
+  media: string | null;
+  owner?: { uid: number; gid: number };
+  /** where a NAS keeps its shared folders: the folder picker starts there */
+  root: string | null;
+}
+
+/** Shared folders that are for films by their name, best first. The case differs between NAS makers and people. */
+const MEDIA_NAMES = ["media", "multimedia", "video", "videos"];
+
+/**
+ * The places where a NAS keeps its shared folders (Synology /volume1, QNAP /share, Unraid /mnt/user) with what is in
+ * them, and /srv. -d and stat -L follow links: on a QNAP the shared folders below /share are links to the volume.
+ */
+export const SUGGEST_SCRIPT = `cd "$1" || exit 1; for d in volume[0-9]* share mnt/user srv volume[0-9]*/* share/* mnt/user/*; do [ -d "$d" ] && echo "$(stat -L -c '%u %g' "$d") /$d"; done; exit 0`;
+
+/**
+ * The media folder to suggest. On a NAS only a shared folder that exists: anything else would be on its small system
+ * partition or no shared folder at all, and a Synology's Docker does not create a missing folder. Elsewhere
+ * /srv/media, which Docker creates.
+ */
+export function suggestFolder(output: string): FolderSuggestion {
+  const found = output.split("\n").flatMap((l) => {
+    const m = /^(\d+) (\d+) (\/.+)$/.exec(l);
+    return m ? [{ path: m[3] as string, owner: { uid: Number(m[1]), gid: Number(m[2]) } }] : [];
+  });
+  const has = (p: string) => found.some((f) => f.path === p);
+  const number = (p: string) => Number(/\d+/.exec(p)?.[0]);
+  const volumes = found
+    .map((f) => f.path)
+    .filter((p) => /^\/volume\d+$/.test(p))
+    .sort((a, b) => number(a) - number(b));
+  // a /share can be anybody's; a QNAP's has its volumes in it (CACHEDEV1_DATA, ZFS1_DATA)
+  const qnap = found.some((f) => /^\/share\/[^/]+_DATA$/.test(f.path));
+  const roots = volumes.length ? volumes : qnap ? ["/share"] : has("/mnt/user") ? ["/mnt/user"] : [];
+  for (const name of MEDIA_NAMES)
+    for (const root of roots) {
+      const f = found.find((x) => posix.dirname(x.path) === root && posix.basename(x.path).toLowerCase() === name);
+      if (f) return { media: f.path, owner: f.owner, root };
+    }
+  if (roots[0]) return { media: null, root: roots[0] };
+  return { media: has("/srv") ? "/srv/media" : null, root: null };
+}
+
+/** Look at this host (read-only, like the folder picker) for the media folder to suggest. */
+export async function suggestMedia(docker: Docker): Promise<FolderSuggestion> {
+  await ensureImage(docker, helper());
+  const cmd = ["sh", "-c", SUGGEST_SCRIPT, "sh", "/host"];
+  const r = await docker.runOnce(helper(), cmd, [HOST_ROOT_MOUNT], "none", undefined, 20_000);
+  return suggestFolder(r.output);
+}

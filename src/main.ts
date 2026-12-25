@@ -10,18 +10,11 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { versions } from "./catalog.ts";
 import { type CliValues, HELP, parseCli, USAGE } from "./cli.ts";
-import { loadConfig } from "./config.ts";
-import { Docker } from "./docker.ts";
-import { runDoctor } from "./doctor.ts";
-import { run } from "./engine.ts";
-import { runJob } from "./jobs.ts";
 import { LockedError, lockHolder } from "./lock.ts";
-import { recordCliRun, seenAtStart } from "./panel/runner.ts";
-import { jobs } from "./plugins/index.ts";
-import { report } from "./report.ts";
-import { Store } from "./secrets.ts";
 import { exitOnSignals } from "./signals.ts";
-import { swap } from "./update.ts";
+
+// Each command loads what it needs itself: the whole controller takes a second or more, which help, version and a typo
+// would wait for too.
 
 // set by main() once the command line parsed; help, version and a usage error return before
 let values: CliValues;
@@ -29,6 +22,13 @@ let positionals: string[] = [];
 
 async function apply(): Promise<number> {
   const t0 = Date.now();
+  const [{ loadConfig }, { run }, { recordCliRun, seenAtStart }, { report }, { Store }] = await Promise.all([
+    import("./config.ts"),
+    import("./engine.ts"),
+    import("./panel/runner.ts"),
+    import("./report.ts"),
+    import("./secrets.ts"),
+  ]);
   const dataDir = values.data;
   const configPath = values.config ?? join(dataDir, "loge.yaml");
   if (!existsSync(configPath)) {
@@ -61,6 +61,12 @@ async function apply(): Promise<number> {
 
 /** Run one plugin job now (e.g. `loge job favourites`), whatever its schedule. */
 async function job(id: string | undefined): Promise<number> {
+  const [{ loadConfig }, { runJob }, { jobs }, { Store }] = await Promise.all([
+    import("./config.ts"),
+    import("./jobs.ts"),
+    import("./plugins/index.ts"),
+    import("./secrets.ts"),
+  ]);
   const dataDir = values.data;
   const config = loadConfig(join(dataDir, "loge.yaml"));
   const j = jobs(config).find((x) => x.id === id);
@@ -86,8 +92,13 @@ async function job(id: string | undefined): Promise<number> {
 
 /** What Loge would adopt on this host, with loge.yaml's adoption or a suggested one. Changes nothing. */
 async function adopt(): Promise<number> {
-  const { adoptReport, formatReport } = await import("./adopt.ts");
-  const { services } = await import("./plugins/index.ts");
+  const [{ adoptReport, formatReport }, { loadConfig }, { Docker }, { services }, { Store }] = await Promise.all([
+    import("./adopt.ts"),
+    import("./config.ts"),
+    import("./docker.ts"),
+    import("./plugins/index.ts"),
+    import("./secrets.ts"),
+  ]);
   const dataDir = values.data;
   const path = values.config ?? join(dataDir, "loge.yaml");
   const config = existsSync(path) ? loadConfig(path) : undefined;
@@ -116,10 +127,14 @@ async function main(): Promise<number> {
   // before: the update plan (src/update.ts) handles an interrupted swap.
   if (!["serve", "player", "announce", "swap"].includes(cmd)) exitOnSignals();
   if (cmd === "apply") return apply();
-  if (cmd === "doctor") return runDoctor(values.data, { configPath: values.config, json: values.json });
+  if (cmd === "doctor")
+    return (await import("./doctor.ts")).runDoctor(values.data, { configPath: values.config, json: values.json });
   if (cmd === "job") return job(positionals[1]);
   if (cmd === "adopt") return adopt();
-  if (cmd === "swap") return swap(new Docker(), values.data);
+  if (cmd === "swap") {
+    const [{ Docker }, { swap }] = await Promise.all([import("./docker.ts"), import("./update.ts")]);
+    return swap(new Docker(), values.data);
+  }
   if (cmd === "export" || cmd === "import") {
     const backup = await import("./backup.ts"); // loaded on demand: node:sqlite
     return cmd === "export"
@@ -127,7 +142,7 @@ async function main(): Promise<number> {
       : backup.importCommand(values.data, positionals[1], values.force);
   }
   if (cmd === "password") {
-    const { createAuth } = await import("./panel/auth.ts");
+    const [{ createAuth }, { Store }] = await Promise.all([import("./panel/auth.ts"), import("./secrets.ts")]);
     const dataDir = values.data;
     if (!existsSync(join(dataDir, "panel.db"))) {
       console.error(`no panel accounts in ${dataDir} (is this Loge's data volume?)`);
@@ -141,7 +156,7 @@ async function main(): Promise<number> {
     const yaml = join(dataDir, "loge.yaml");
     let told: boolean | undefined;
     if (existsSync(yaml)) {
-      const { tellPlayer } = await import("./panel/server.ts");
+      const [{ loadConfig }, { tellPlayer }] = await Promise.all([import("./config.ts"), import("./panel/server.ts")]);
       told = await tellPlayer(dataDir, loadConfig(yaml));
     }
     const player =
