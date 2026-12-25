@@ -56,9 +56,20 @@ function SourcesPage() {
   const anime = !!c.content?.includes("anime");
   // With streaming the first run asks: "No" streams next to nothing, "Yes" needs a key. Downloads work either way.
   // "new": no account yet, the page leads through getting one.
-  const [hasDebrid, setHasDebrid] = useState<"yes" | "new" | "no" | undefined>(
-    c.sources?.debrid ? "yes" : page.wizard && streaming && !page.chose("sources") ? undefined : "no",
+  // "own": no source at all, only the files the user puts into the library folders. Not with streaming, which would be on
+  // with nothing to stream: there the page offers to switch to downloads only first.
+  const canOwn = pickIdx && !streaming;
+  const nothingSaved = !c.sources?.debrid && !c.sources?.indexers?.length;
+  const [hasDebrid, setHasDebrid] = useState<"yes" | "new" | "no" | "own" | undefined>(
+    c.sources?.debrid
+      ? "yes"
+      : page.wizard && streaming && !page.chose("sources")
+        ? undefined
+        : canOwn && nothingSaved && page.chose("sources")
+          ? "own"
+          : "no",
   );
+  const own = hasDebrid === "own";
   const [debrid, setDebrid] = useState(c.sources?.debrid?.provider ?? "");
   const [key, setKey] = useState("");
   const [indexers, setIndexers] = useState<Picked>(fromIndexers(c.sources?.indexers ?? []));
@@ -112,7 +123,11 @@ function SourcesPage() {
   }, [loaded]);
 
   /** What gets saved: Loge's pick, or the lists the user ticked. */
-  const pickedIdx: Picked = custom ? indexers : Object.fromEntries(fitIdx.map((n) => [n, indexers[n] ?? {}]));
+  const pickedIdx: Picked = own
+    ? {}
+    : custom
+      ? indexers
+      : Object.fromEntries(fitIdx.map((n) => [n, indexers[n] ?? {}]));
   const pickedAdd: Picked = custom ? addons : Object.fromEntries(fitAdd.map((n) => [n, addons[n] ?? {}]));
   const chooseYourself = () => {
     setIndexers(pickedIdx);
@@ -156,13 +171,14 @@ function SourcesPage() {
       ).then((r) => ({ ...r, for: k })),
   });
   const verdict = check.data?.for === checkKey ? check.data : undefined;
-  const keyOk = hasDebrid === "no" || (!!verdict && verdict.ok !== false);
+  const keyOk = hasDebrid === "no" || own || (!!verdict && verdict.ok !== false);
   const unanswered = hasDebrid === undefined;
   // biome-ignore lint/correctness/useExhaustiveDependencies: check a saved key once when the page opens
   useEffect(() => {
     if (savedKey && hasDebrid === "yes") check.mutate(checkKey);
   }, []);
-  const empty = nIdx + nAdd === 0 && hasDebrid === "no";
+  // with the user's own Sonarr and Radarr there may be nothing to pick here, and nothing missing either
+  const empty = (pickIdx || streaming) && nIdx + nAdd === 0 && hasDebrid === "no";
   const tooMany = nAdd > 15;
 
   // Without debrid, streaming has only free direct-link add-ons, which find next to nothing. Offer the way that works.
@@ -241,10 +257,16 @@ function SourcesPage() {
     ...(anime ? ["anime"] : []),
   ].join(" and ");
 
+  const folders = [
+    ...(c.content?.includes("movies") ? ["Movies"] : []),
+    ...(c.content?.includes("series") || anime ? ["TV"] : []),
+  ].join(" and ");
+
   if (phase === "apply") {
     const saved = c.sources;
+    const nothing = canOwn && nothingSaved;
     const into = [
-      ...(pickIdx ? ["the indexers to Prowlarr"] : []),
+      ...(pickIdx && !nothing ? ["the indexers to Prowlarr"] : []),
       ...(streaming ? ["the stream add-ons to AIOStreams"] : []),
       ...(saved?.debrid ? ["your debrid account to the apps that use it"] : []),
     ];
@@ -254,6 +276,7 @@ function SourcesPage() {
         <section className="card" id="sources-picked">
           <h2>Your sources</h2>
           <ul className="summary">
+            {nothing ? <li className="ok">Only your own files for now</li> : null}
             <li className={saved?.debrid ? "ok" : ""}>
               {saved?.debrid
                 ? `Debrid: ${providers.find((x) => x.id === saved.debrid?.provider)?.name ?? saved.debrid.provider}`
@@ -262,7 +285,9 @@ function SourcesPage() {
             {streaming ? (
               <li className="ok">{count(saved?.streamAddons?.length ?? 0, "stream add-on", "stream add-ons")}</li>
             ) : null}
-            {pickIdx ? <li className="ok">{count(saved?.indexers?.length ?? 0, "indexer", "indexers")}</li> : null}
+            {pickIdx && !nothing ? (
+              <li className="ok">{count(saved?.indexers?.length ?? 0, "indexer", "indexers")}</li>
+            ) : null}
           </ul>
         </section>
         <RunPanel
@@ -471,8 +496,25 @@ function SourcesPage() {
                 </>
               ),
             },
+            ...(canOwn
+              ? [
+                  {
+                    value: "own" as const,
+                    label: "Only my own files for now",
+                    hint: "Loge downloads nothing. You can add a source later, under Sources.",
+                  },
+                ]
+              : []),
           ]}
         />
+        {own ? (
+          <Notice>
+            <p id="own-files">
+              Loge sets up Jellyfin and the library folders. Put your {kinds || "films and series"} into {folders} in
+              your media folder. Downloads and requests find nothing until you add a source on this page.
+            </p>
+          </Notice>
+        ) : null}
         {hasDebrid === "no" && streaming && !desktop ? (
           <Notice kind="warn">
             <p>
@@ -544,7 +586,7 @@ function SourcesPage() {
         ) : null}
       </section>
 
-      <section className="card">
+      <section className="card" hidden={own}>
         <h2>What Loge sets up</h2>
         {(pickIdx && idx.isPending) || (streaming && aio.isPending) ? (
           <p>
@@ -611,7 +653,7 @@ function SourcesPage() {
         ) : null}
       </section>
 
-      {custom && pickIdx && idx.data ? (
+      {custom && !own && pickIdx && idx.data ? (
         <section className="card">
           <h2>
             Indexers <small className="muted">{Object.keys(indexers).length} picked</small>
@@ -696,7 +738,7 @@ function SourcesPage() {
         </section>
       ) : null}
 
-      <details className="advanced" id="import">
+      <details className="advanced" id="import" hidden={own}>
         <summary>Import a preset (URL or file)</summary>
         <p className="muted">
           A YAML or JSON file with <code>indexers</code> and <code>streamAddons</code> (optionally under{" "}
@@ -729,7 +771,12 @@ function SourcesPage() {
       {empty && loaded ? (
         <Notice kind="warn">
           Nothing to watch from yet: without a debrid account or any source, {streaming ? "streams" : "downloads"} find
-          nothing.
+          nothing. Pick at least one, or{" "}
+          {canOwn
+            ? "choose “Only my own files for now” above."
+            : downloads && !desktop
+              ? "switch to downloads only above if you only want to watch your own files."
+              : "let Loge pick again."}
         </Notice>
       ) : null}
       {err ? <Notice kind="error">{err}</Notice> : null}
@@ -739,7 +786,7 @@ function SourcesPage() {
           id="save"
           className="primary"
           onClick={keyOk ? save : () => check.mutate(checkKey)}
-          disabled={!loaded || unanswered || needKey || empty || tooMany || check.isPending || saving}
+          disabled={(!loaded && !own) || unanswered || needKey || empty || tooMany || check.isPending || saving}
         >
           {check.isPending ? (
             <>

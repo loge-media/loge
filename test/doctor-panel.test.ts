@@ -293,6 +293,12 @@ describe("Loge Doctor in the panel", () => {
       "the debrid account's key file is missing: enter the key again. Set up: indexers in your own Sonarr or Radarr, 1 stream add-ons, a debrid account",
     );
 
+    // only the user's own files, as chosen on Sources: said, but not wrong
+    const files = setup({ mode: "download", sources: { indexers: [], streamAddons: [] } }, ["core", "downloads"]);
+    const f = find((await diagnose(files.dir, opts(files.containers))).checks, "Sources");
+    expect(f).toMatchObject({ ok: true });
+    expect(f?.detail).toMatch(/only your own files.*find nothing/);
+
     // no films or series: nothing to find
     const books = setup({ content: [] }, ["core"]);
     expect(find((await diagnose(books.dir, opts(books.containers))).checks, "Sources")).toBeUndefined();

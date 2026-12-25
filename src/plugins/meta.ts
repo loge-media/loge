@@ -33,6 +33,11 @@ export interface PluginMeta {
   folders?: string[];
   /** only useful with one of these kinds of content */
   content?: ContentId[];
+  /**
+   * The containers of a plugin the setup may go on without when they do not start (`goOnWithout`). Not the player's:
+   * without it there is nothing Loge's own to watch in, so its failure has to be solved, not skipped.
+   */
+  skippable?: string[];
 }
 
 export const META: Record<PluginId, PluginMeta> = {
@@ -43,6 +48,7 @@ export const META: Record<PluginId, PluginMeta> = {
     summary: "a requests page for your household (Seerr)",
     defaultOn: true,
     content: ["movies", "series", "anime"],
+    skippable: ["seerr"],
   },
   downloads: {
     kind: "base",
@@ -65,12 +71,14 @@ export const META: Record<PluginId, PluginMeta> = {
     requires: ["downloads"],
     defaultOn: true,
     content: ["movies", "series", "anime"],
+    skippable: ["bazarr"],
   },
   audiobooks: {
     kind: "optional",
     title: "Audiobooks and podcasts",
     summary: "Audiobookshelf, with apps for phones; files in Audiobooks/ and Podcasts/",
     folders: ["Audiobooks", "Podcasts"],
+    skippable: ["audiobookshelf"],
   },
   favourites: {
     kind: "optional",
@@ -134,6 +142,20 @@ export function unavailable(
     return `needs ${rm.title}; switch it on first`;
   }
   return undefined;
+}
+
+/**
+ * The plugins to switch off so that the setup can go on after a run in which steps of these services failed; undefined
+ * when that is no way out: something else failed too, or nothing the user picked would be left.
+ */
+export function goOnWithout(
+  failed: readonly string[],
+  plugins: readonly string[],
+  content: readonly ContentId[],
+): PluginId[] | undefined {
+  const off = PLUGIN_IDS.filter((id) => plugins.includes(id) && META[id].skippable?.some((s) => failed.includes(s)));
+  if (!off.length || !failed.every((s) => off.some((id) => META[id].skippable?.includes(s)))) return undefined;
+  return content.length || plugins.some((id) => id !== "core" && !off.includes(id as PluginId)) ? off : undefined;
 }
 
 function contentMissing(m: PluginMeta, content: readonly ContentId[]): string | undefined {
