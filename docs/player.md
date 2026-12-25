@@ -853,6 +853,40 @@ the internet too, but not for a slow source: a smaller picture is made from the 
 the film runs gets one try with a smaller picture. After that the player says that this server cannot do more, and offers a
 smaller version that is ready if there is one. Nothing restarts by itself.
 
+### 2.7f Room for conversions
+
+A device that cannot play a file as it is gets HLS segments: Jellyfin converts the film, or only repacks it, and writes the
+result into its cache folder until the playback ends. By default it does that as fast as the source delivers and deletes
+nothing meanwhile. A repacked film is as large as the file, so a disk with less room than one film ran full within minutes,
+and then everything on it failed, Loge's own state too.
+
+**Jellyfin's two switches**, both off by default, are set by Apply (`transcoding` in `src/wire/jellyfin.ts`):
+
+| | Films on the server | Streams (HTTP) |
+| --- | --- | --- |
+| "Throttle transcodes": waits when it is 3 minutes ahead | yes | **no**, Jellyfin does that for files only |
+| "Delete segments": what was sent more than 12 minutes ago goes | yes | yes |
+| Repacking at ten times playing speed at most (comes with "Delete segments") | yes | yes |
+
+Loge sets them once for each Jellyfin, also in an installation from before, and remembers that. Whoever switches one off in
+Jellyfin afterwards keeps it off. The two times are never touched. An adopted Jellyfin is left alone.
+
+**Streams** can still run far ahead: a whole film in a tenth of its length. So the controller looks at the disk every ten
+seconds (`src/stream-space.ts`). With less than 5 GB free it stops an ffmpeg that is more than 4 minutes ahead of what was
+last sent to the device; watched segments go on being deleted. When the viewer is 2 minutes away from the end of what is
+there, or 6 GB are free, it ends that ffmpeg and deletes the segment it was writing. Jellyfin starts a new one by itself at
+the first segment that is missing. The old one is not let go on: a source that closed the idle connection would make it
+finish a segment that is too short. With room on the disk none of this happens.
+
+- How far a device is shows in the segments' access times (Linux keeps them with `relatime`, its default). On a disk
+  mounted with `noatime` nothing is held back.
+- A film that is paused stays paused in front of a held conversion; Jellyfin ends it a minute after the app is gone.
+- Jumping back further than 12 minutes starts a new conversion there, like jumping ahead always did. Out of a held
+  conversion a jump takes up to 5 seconds longer.
+- What a crash leaves behind Jellyfin deletes at its next start. It does not start with less than 2 GB free in its cache
+  folder, though: another reason not to let the disk run full.
+- `loge doctor` says when there is little room. Loge Desktop has the two switches and not the watch.
+
 ### 2.8 Language and text
 
 - **Audio and subtitles** follow `presets.language.prefer`, sent with the settings: the first listed language a version

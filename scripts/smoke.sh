@@ -173,6 +173,12 @@ say "apply again: nothing may change"
 expect 0 "second apply" loge apply
 said "all green, 0 changed" "the second apply changes nothing"
 
+for key in EnableThrottling EnableSegmentDeletion; do
+  docker exec loge-jellyfin grep -qF "<$key>true</$key>" /config/config/encoding.xml || fail "Jellyfin has $key off: a film it converts fills the disk"
+done
+docker exec loge-jellyfin sh -c 'command -v find awk tr sed df' >/dev/null || fail "Jellyfin's image has lost a tool that src/stream-space.ts needs"
+pass "Jellyfin keeps its conversions small, and Loge can watch them"
+
 # ------------------------------------------------------------------ doctor
 
 say "doctor"
