@@ -695,7 +695,8 @@ EOF
   node "$HERE/find-loge.ts" 4 >"$WORK/found.json" || fail "nothing answers a search for Loge"
   jq -e --arg id "$lan_id" 'any(.[]; .port == 8090 and .txt.id == $id)' "$WORK/found.json" >/dev/null ||
     fail "the search finds something else: $(cat "$WORK/found.json")"
-  addr="$(jq -r '.[0].address' "$WORK/found.json")"
+  # another Loge in the same network may answer, too
+  addr="$(jq -r --arg id "$lan_id" 'first(.[] | select(.txt.id == $id)).address' "$WORK/found.json")"
   [ "$(curl -fs "http://$addr:8090/api/health" | jq -r .serverId)" = "$lan_id" ] || fail "no Loge at the address found, $addr"
   pass "a search finds Loge at an address where it answers"
   # an app that keeps the contract, and a stranger with the same id next to it
