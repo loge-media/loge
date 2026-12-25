@@ -630,6 +630,9 @@ export async function verify(dir: string): Promise<string[]> {
       bad.push(`${MANIFEST}: ${p.id} is called ${p.file}`);
   }
   for (const u of m.unavailable) if (ids.has(u.id)) bad.push(`${MANIFEST}: ${u.id} is both there and unavailable`);
+  // a release of Loge Desktop carries the source of what it bundles, or says that it does not
+  if (m.packages.some((p) => p.edition === "desktop") && !m.sources?.length && !m.blockers?.includes(NO_SOURCES))
+    bad.push(`${MANIFEST}: Loge Desktop packages without their sources`);
   for (const s of m.sources ?? []) {
     if (!present.has(s.file)) bad.push(`${MANIFEST}: the source ${s.file} is not there`);
     else {

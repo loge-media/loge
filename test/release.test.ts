@@ -254,6 +254,11 @@ describe("assemble", () => {
     await assembleRelease(args(await stage()));
     expect(manifest().sources).toEqual([]);
     expect(manifest().blockers).toEqual([NO_SOURCES]);
+    expect(await verify(join(work, "release"))).toEqual([]);
+    // without the blocker that says so, a release of Loge Desktop without sources does not check out
+    const bare = { ...manifest(), blockers: [] };
+    writeFileSync(join(work, "release", MANIFEST), JSON.stringify(bare));
+    expect(await verify(join(work, "release"))).toContain(`${MANIFEST}: Loge Desktop packages without their sources`);
 
     await assembleRelease({ ...args(await stage()), sources: fetched() });
     const m = manifest();

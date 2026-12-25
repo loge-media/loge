@@ -14,10 +14,12 @@ import {
   type Components,
   fetchSource,
   groups,
+  licenseKind,
   type NoticeFile,
   type NpmSources,
   noticeDrift,
   noticeMarkdown,
+  npmId,
   npmProblems,
   nugetOf,
   problems,
@@ -89,6 +91,75 @@ describe("the pins", () => {
     const aio = e["linux-x64"]?.aiostreams?.sources?.[0];
     if (aio && "url" in aio) aio.sha256 = "0".repeat(64);
     expect(problems(e, npm, [notice]).join("\n")).toContain("not the tarball it is built from");
+    // a component's licence that is neither copyleft nor known permissive is looked at, not skipped
+    const f = clone(components);
+    (f["linux-x64"]?.node as Components[string][string]).license = "SSPL-1.0";
+    expect(problems(f, npm, [notice]).join("\n")).toContain("linux-x64 node: SSPL-1.0 is not a licence Loge knows");
+    // a permissive package still needs its notice text; each package of a target needs its entry
+    const g = clone(notice);
+    const mit = Object.entries(g.packages).find(([, p]) => p.license === "MIT")?.[0] ?? "";
+    (g.packages[mit] as NoticeFile["packages"][string]).files = [];
+    g.targets["linux-x64"]?.push("Gone.Package/1.0.0");
+    const gOut = problems(components, npm, [g]).join("\n");
+    expect(gOut).toContain(`${mit}: no licence text`);
+    expect(gOut).toContain("linux-x64: Gone.Package/1.0.0 has no entry");
+    expect(problems(components, { "nameless-1.0.0": { license: "MPL-2.0", packages: [], sources: [] } }, [])).toEqual(
+      expect.arrayContaining(["npm nameless-1.0.0: not name@version"]),
+    );
+  });
+
+  it("tell copyleft, permissive and unknown licences apart", () => {
+    for (const l of [
+      "GPL-2.0",
+      "GPLv3",
+      "LGPLv2.1+",
+      "AGPL-3.0-only",
+      "MPL-2.0",
+      "EPL-2.0",
+      "CDDL-1.0",
+      "GPL-3.0-or-later",
+    ])
+      expect(licenseKind(l), l).toBe("copyleft");
+    for (const l of ["MIT", "MIT (packaging), Unicode-DFS-2016 (ICU)", "BSD-3-Clause (Microsoft WebView2 SDK)"])
+      expect(licenseKind(l), l).toBe("permissive");
+    for (const l of ["SSPL-1.0", "", "Proprietary", "MIT AND BUSL-1.1"]) expect(licenseKind(l), l).toBe("unknown");
+    for (const [t, comps] of Object.entries(components))
+      for (const [name, c] of Object.entries(comps)) expect(licenseKind(c.license), `${t} ${name}`).not.toBe("unknown");
+    expect(npmId("@scope/x@1.0.0")).toEqual(["@scope/x", "1.0.0"]);
+    expect(npmId("lightningcss@1.33.0")).toEqual(["lightningcss", "1.33.0"]);
+  });
+
+  it("one archive for one commit, with all that each target fetches of it", () => {
+    const commit = "a".repeat(40);
+    const pin = { name: "lib", git: "https://example.invalid/lib.git", commit };
+    const two = {
+      a: { ffmpeg: { version: "1", license: "GPL-3.0", url: "", sha256: "", sources: [{ ...pin, paths: ["x"] }] } },
+      b: {
+        ffmpeg: {
+          version: "1",
+          license: "GPL-3.0",
+          url: "",
+          sha256: "",
+          sources: [{ ...pin, paths: ["y"], submodules: true }],
+        },
+      },
+      c: {
+        ffmpeg: {
+          version: "1",
+          license: "GPL-3.0",
+          url: "",
+          sha256: "",
+          sources: [{ ...pin, deps: "git-sync-deps" as const }],
+        },
+      },
+    } satisfies Components;
+    const [g] = groups(two, {}, ["a", "b"]);
+    expect(g?.sources).toEqual([{ source: { ...pin, paths: ["x", "y"], submodules: true }, targets: ["a", "b"] }]);
+    // one target wants all of it: all of it
+    const [h] = groups(two, {}, ["a", "b", "c"]);
+    expect(h?.sources).toEqual([
+      { source: { ...pin, submodules: true, deps: "git-sync-deps" }, targets: ["a", "b", "c"] },
+    ]);
   });
 
   it("one archive per component and version, each source once, Gelato only when it ships", () => {
@@ -166,6 +237,28 @@ describe("npm packages in the app", () => {
       "lightningcss-linux-x64-gnu@1.34.0 is MPL-2.0, but scripts/desktop/npm-sources.json has no source for it",
     ]);
   });
+
+  it("finds them behind a peer suffix, and in a hoisted tree (Windows), nested ones too", () => {
+    const pkg = (at: string, name: string, version: string, license: unknown) => {
+      mkdirSync(at, { recursive: true });
+      writeFileSync(join(at, "package.json"), JSON.stringify({ name, version, license }));
+    };
+    const pnpm = join(work, "app", "node_modules", ".pnpm");
+    pkg(join(pnpm, "react-dom@19.3.1_react@19.3.1", "node_modules", "react-dom"), "react-dom", "19.3.1", "GPLv3");
+    pkg(join(pnpm, "@x+y@1.0.0_z@2.0.0", "node_modules", "@x", "y"), "@x/y", "1.0.0", { type: "LGPL-2.1+" });
+    const flat = join(work, "win", "node_modules");
+    pkg(join(flat, "plain"), "plain", "1.0.0", "MIT");
+    pkg(join(flat, "plain", "node_modules", "inner"), "inner", "0.1.0", "MPL-2.0");
+    pkg(join(flat, "@s", "t"), "@s/t", "3.0.0", "EPL-2.0");
+    expect(npmProblems(join(work, "app"), npm)).toEqual([
+      "@x/y@1.0.0 is LGPL-2.1+, but scripts/desktop/npm-sources.json has no source for it",
+      "react-dom@19.3.1 is GPLv3, but scripts/desktop/npm-sources.json has no source for it",
+    ]);
+    expect(npmProblems(join(work, "win"), npm)).toEqual([
+      "@s/t@3.0.0 is EPL-2.0, but scripts/desktop/npm-sources.json has no source for it",
+      "inner@0.1.0 is MPL-2.0, but scripts/desktop/npm-sources.json has no source for it",
+    ]);
+  });
 });
 
 describe("fetching a source", () => {
@@ -200,6 +293,32 @@ describe("fetching a source", () => {
     const part = await fetchSource({ ...s, name: "part", paths: ["lib"] }, out, join(work, "w"));
     expect(execFileSync("tar", ["-tzf", join(out, part)], { encoding: "utf8" })).not.toContain("README");
     await expect(fetchSource({ ...s, commit: "f".repeat(40) }, out, join(work, "w"))).rejects.toThrow();
+  });
+
+  it("a commit only a tag reaches, from a server that gives out no commit by its id", async () => {
+    const repo = join(work, "tagged");
+    git(work, "init", "-q", repo);
+    git(repo, "commit", "-qm", "base", "--allow-empty");
+    git(repo, "checkout", "-qb", "release");
+    writeFileSync(join(repo, "f"), "released\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "the release");
+    const commit = git(repo, "rev-parse", "HEAD");
+    git(repo, "commit", "-qm", "after it", "--allow-empty");
+    git(repo, "tag", "v1");
+    git(repo, "checkout", "-q", "-");
+    git(repo, "branch", "-qD", "release");
+    const out = join(work, "out");
+    mkdirSync(out);
+    // protocol v0 gives out only what refs point at, as such servers do; v2 would give the commit by its id
+    const env = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "protocol.version", GIT_CONFIG_VALUE_0: "0" };
+    Object.assign(process.env, env);
+    try {
+      const file = await fetchSource({ name: "tagged", git: `file://${repo}`, commit }, out, join(work, "w"));
+      expect(execFileSync("tar", ["-tzf", join(out, file)], { encoding: "utf8" })).toContain("tagged/f");
+    } finally {
+      for (const k of Object.keys(env)) delete process.env[k];
+    }
   });
 
   it("a tarball by its SHA-256; other bytes fail", async () => {

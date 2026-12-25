@@ -49,6 +49,7 @@ import {
   type NpmSources,
   noticeDrift,
   noticeMarkdown,
+  npmId,
   npmProblems,
   type Source as Pin,
 } from "../release/sources.ts";
@@ -473,8 +474,7 @@ async function licenses(to: string, nodeDist: string, names: Name[]): Promise<vo
     rows.push(`| ${n} | ${c.version} | ${c.license} | ${c.source}${archive ? `; all of it: ${archive}` : ""} |`);
   }
   const npm = Object.entries(npmSources).map(
-    ([id, x]) =>
-      `| ${id} (npm, in app/node_modules) | ${x.license} | ${archiveName(...(id.split("@") as [string, string]))} |`,
+    ([id, x]) => `| ${id} (npm, in app/node_modules) | ${x.license} | ${archiveName(...npmId(id))} |`,
   );
   writeFileSync(
     join(to, "README.md"),
@@ -749,6 +749,9 @@ async function main(): Promise<void> {
       join(runtime, "jellyfin-server"),
     ]);
   sh("cp", ["-a", aio, join(runtime, "aiostreams")]);
+  // its own source is in source-aiostreams; what it installed from npm is not
+  const aioCopyleft = npmProblems(join(runtime, "aiostreams"), {});
+  if (aioCopyleft.length) throw new Error(aioCopyleft.join("\n"));
   for (const [name, text] of Object.entries(signinFiles))
     writeFileSync(join(runtime, "jellyfin-server", "jellyfin-web", name), text);
   if (names.includes("gelato")) sh("unzip", ["-qjo", await fetched(components.gelato), "-d", join(runtime, "gelato")]);

@@ -38,8 +38,8 @@ export type Source =
     }
   | { name: string; svn: string; rev: number; note?: string };
 
-/** Licences that ask for the source with the program. */
-export const COPYLEFT = /\b(A?GPL|LGPL|MPL)\b|GPL-|LGPL-|MPL-/;
+/** Licences that ask for the source with the program: also "GPLv3", "LGPLv2.1+" and the weaker file-based ones. */
+export const COPYLEFT = /\b(A?GPL|LGPL|MPL|EPL|EUPL|CDDL|OSL)(?![A-Za-z])|\b(A?GPL|LGPL)v\d/;
 
 /** Licences that ask for the notice, not for the source: what the NuGet packages in Jellyfin may be under. */
 export const PERMISSIVE = new Set([
@@ -54,6 +54,7 @@ export const PERMISSIVE = new Set([
   "Unlicense",
   "MIT OR Apache-2.0",
   "Apache-2.0 OR MIT",
+  "Unicode-DFS-2016",
 ]);
 /** Asks for attribution and the licence's link with unmodified copies; ShareAlike binds changed ones only. */
 export const ATTRIBUTION = new Set(["CC-BY-SA-4.0", "CC-BY-4.0"]);
@@ -101,8 +102,42 @@ export interface Group {
 
 export const archiveName = (component: string, version: string) => `source-${component}-${version}.tar`;
 
+/** "name@version" of an npm package, scoped ones too. */
+export function npmId(id: string): [string, string] {
+  const at = id.lastIndexOf("@");
+  if (at <= 0) throw new Error(`${id} is not name@version`);
+  return [id.slice(0, at), id.slice(at + 1)];
+}
+
+/**
+ * What a component's licence string asks for. It names one licence or several ("MIT (packaging), Unicode-DFS-2016
+ * (ICU)"); one that is neither copyleft nor known to be permissive is "unknown", so a new one is looked at, not skipped.
+ */
+export function licenseKind(license: string): "copyleft" | "permissive" | "unknown" {
+  if (COPYLEFT.test(license)) return "copyleft";
+  const ids = license
+    .split(/,|\bAND\b/)
+    .map((part) => part.replace(/\(.*?\)/g, "").trim())
+    .filter(Boolean);
+  return ids.length && ids.every((id) => PERMISSIVE.has(id)) ? "permissive" : "unknown";
+}
+
+/** The same repository at the same commit is one archive, whatever each target fetches of it. */
 const keyOf = (s: Source) =>
-  "url" in s ? `url ${s.sha256}` : "git" in s ? `git ${s.git}@${s.commit} ${s.paths ?? ""}` : `svn ${s.svn}@${s.rev}`;
+  "url" in s ? `url ${s.sha256}` : "git" in s ? `git ${s.git}@${s.commit}` : `svn ${s.svn}@${s.rev}`;
+
+/** One pin for what two targets fetch of the same commit: all of what either needs. */
+function union(a: Source, b: Source): Source {
+  if (!("git" in a) || !("git" in b)) return a;
+  const paths = a.paths && b.paths ? [...new Set([...a.paths, ...b.paths])] : undefined;
+  const { paths: _p, submodules: _s, deps: _d, ...rest } = a;
+  return {
+    ...rest,
+    ...(paths ? { paths } : {}),
+    ...(a.submodules || b.submodules ? { submodules: true } : {}),
+    ...((a.deps ?? b.deps) ? { deps: a.deps ?? b.deps } : {}),
+  };
+}
 
 /** What a release with these targets has to carry, one group per component and version. */
 export function groups(all: Components, npm: NpmSources, targets: string[], withGelato = true): Group[] {
@@ -118,14 +153,16 @@ export function groups(all: Components, npm: NpmSources, targets: string[], with
       g.targets.push(t);
       for (const s of c.sources ?? []) {
         const have = g.sources.find((x) => keyOf(x.source) === keyOf(s));
-        if (have) have.targets.push(t);
-        else g.sources.push({ source: s, targets: [t] });
+        if (have) {
+          have.targets.push(t);
+          have.source = union(have.source, s);
+        } else g.sources.push({ source: s, targets: [t] });
       }
       out.set(id, g);
     }
   }
   for (const [id, n] of Object.entries(npm)) {
-    const [component = "", version = ""] = id.split("@");
+    const [component, version] = npmId(id);
     out.set(id, {
       component,
       version,
@@ -156,7 +193,9 @@ export function problems(all: Components, npm: NpmSources, notices: NoticeFile[]
   for (const [t, comps] of Object.entries(all))
     for (const [name, c] of Object.entries(comps)) {
       const where = `${t} ${name}`;
-      if (COPYLEFT.test(c.license) && !c.sources?.length) out.push(`${where}: ${c.license}, but no sources`);
+      const kind = licenseKind(c.license);
+      if (kind === "unknown") out.push(`${where}: ${c.license} is not a licence Loge knows`);
+      if (kind === "copyleft" && !c.sources?.length) out.push(`${where}: ${c.license}, but no sources`);
       for (const s of c.sources ?? []) check(where, s);
       // what Loge builds from a tarball is its own source
       if (name === "aiostreams" && !c.sources?.some((s) => "url" in s && s.url === c.url && s.sha256 === c.sha256))
@@ -165,15 +204,19 @@ export function problems(all: Components, npm: NpmSources, notices: NoticeFile[]
         out.push(`${where}: no jellyfin-ffmpeg in its sources`);
     }
   for (const [id, n] of Object.entries(npm)) {
+    if (id.lastIndexOf("@") <= 0) out.push(`npm ${id}: not name@version`);
     if (!n.sources.length) out.push(`npm ${id}: no sources`);
     for (const s of n.sources) check(`npm ${id}`, s);
   }
   for (const n of notices) {
     const jellyfin = Object.entries(all).filter(([, c]) => c.jellyfin?.version === n.jellyfin);
+    for (const [t, keys] of Object.entries(n.targets))
+      for (const key of keys) if (!n.packages[key]) out.push(`Jellyfin ${n.jellyfin} ${t}: ${key} has no entry`);
     for (const [key, p] of Object.entries(n.packages)) {
       if (!p.license) out.push(`Jellyfin ${n.jellyfin} ${key}: no licence`);
-      else if (PERMISSIVE.has(p.license) || ATTRIBUTION.has(p.license)) continue;
-      else if (!COPYLEFT.test(p.license))
+      else if (PERMISSIVE.has(p.license) || ATTRIBUTION.has(p.license)) {
+        // the notice, but no source
+      } else if (!COPYLEFT.test(p.license))
         out.push(`Jellyfin ${n.jellyfin} ${key}: ${p.license} is not a licence Loge knows`);
       else
         for (const [t, c] of jellyfin)
@@ -243,27 +286,57 @@ ${rows.join("\n")}
 ${shas.map((h) => `## ${users(h).join(", ")}\n\n\`\`\`\`text\n${(texts[h] ?? "").trim()}\n\`\`\`\`\n`).join("\n")}`;
 }
 
-/** The npm packages in an installed app (node_modules/.pnpm) whose licence asks for the source, and that have none. */
-export function npmProblems(app: string, npm: NpmSources): string[] {
-  const store = join(app, "node_modules", ".pnpm");
-  if (!existsSync(store)) return [`${store} is missing`];
-  const out: string[] = [];
-  for (const entry of readdirSync(store)) {
-    const at = entry.lastIndexOf("@");
-    if (at <= 0) continue;
-    const name = entry.slice(0, at).replace(/\+/g, "/");
-    const version = entry.slice(at + 1).split("_")[0] ?? "";
-    const pj = join(store, entry, "node_modules", name, "package.json");
+/** Each package folder below a node_modules: pnpm's store (.pnpm/<entry>/node_modules) and a hoisted tree, nested ones too. */
+function* packagesIn(modules: string): Generator<string> {
+  if (!existsSync(modules)) return;
+  for (const e of readdirSync(modules, { withFileTypes: true })) {
+    // links point into .pnpm, which is walked itself
+    if (!e.isDirectory()) continue;
+    const at = join(modules, e.name);
+    if (e.name === ".pnpm") {
+      for (const entry of readdirSync(at, { withFileTypes: true }))
+        if (entry.isDirectory()) yield* packagesIn(join(at, entry.name, "node_modules"));
+    } else if (e.name.startsWith("@")) {
+      for (const p of readdirSync(at, { withFileTypes: true }))
+        if (p.isDirectory()) {
+          yield join(at, p.name);
+          yield* packagesIn(join(at, p.name, "node_modules"));
+        }
+    } else if (!e.name.startsWith(".")) {
+      yield at;
+      yield* packagesIn(join(at, "node_modules"));
+    }
+  }
+}
+
+/** The npm packages installed in a folder whose licence asks for the source, and that have none in npm. */
+export function npmProblems(dir: string, npm: NpmSources): string[] {
+  const modules = join(dir, "node_modules");
+  if (!existsSync(modules)) return [`${modules} is missing`];
+  const out = new Set<string>();
+  for (const at of packagesIn(modules)) {
+    const pj = join(at, "package.json");
     if (!existsSync(pj)) continue;
-    const license = String((JSON.parse(readFileSync(pj, "utf8")) as { license?: unknown }).license ?? "");
+    const p = JSON.parse(readFileSync(pj, "utf8")) as {
+      name?: string;
+      version?: string;
+      license?: string | { type?: string };
+      licenses?: { type?: string }[];
+    };
+    if (!p.name || !p.version) continue;
+    const license = [
+      typeof p.license === "string" ? p.license : (p.license?.type ?? ""),
+      ...(p.licenses ?? []).map((l) => l.type ?? ""),
+    ].join(" ");
     if (!COPYLEFT.test(license)) continue;
+    const { name, version } = p;
     const covered = Object.entries(npm).some(
       ([id, n]) => id.endsWith(`@${version}`) && (id === `${name}@${version}` || n.packages.includes(name)),
     );
     if (!covered)
-      out.push(`${name}@${version} is ${license}, but scripts/desktop/npm-sources.json has no source for it`);
+      out.add(`${name}@${version} is ${license}, but scripts/desktop/npm-sources.json has no source for it`);
   }
-  return out;
+  return [...out].sort();
 }
 
 function sh(cmd: string, args: string[], cwd?: string): string {
@@ -340,7 +413,7 @@ export async function fetchSource(s: Source, dir: string, work: string): Promise
     tries(() => sh("git", ["-C", at, "fetch", "-q", "--depth=1", ...filter, "origin", s.commit]));
   } catch {
     // a server that will not give out a commit by its id: all of it, then the commit
-    tries(() => sh("git", ["-C", at, "fetch", "-q", ...filter, "origin"]));
+    tries(() => sh("git", ["-C", at, "fetch", "-q", "--tags", ...filter, "origin"]));
   }
   sh("git", ["-C", at, "-c", "advice.detachedHead=false", "checkout", "-q", s.commit]);
   const head = sh("git", ["-C", at, "rev-parse", "HEAD"]);

@@ -79,6 +79,14 @@
           "git": "https://github.com/CharsetDetector/UTF-unknown.git",
           "commit": "fd4c6fab634ef3783f8b5cb88e9ae9b2cc295ad5",
           "package": "UTF.Unknown/2.7.0"
+        },
+        {
+          "name": "JavascriptSubtitlesOctopus",
+          "git": "https://github.com/jellyfin/JavascriptSubtitlesOctopus",
+          "commit": "2d4ec9b16a639f23733cd32982e09e0eb757f092",
+          "submodules": true,
+          "package": "@jellyfin/libass-wasm/4.2.4",
+          "note": "jellyfin-web's subtitle renderer (npm @jellyfin/libass-wasm 4.2.4, its gitHead), shipped compiled as jellyfin-web/libraries/subtitles-octopus-worker.wasm; LGPL-2.1-or-later for fribidi and libass, with freetype, harfbuzz, fontconfig, expat and brotli as submodules"
         }
       ]
     },
@@ -550,6 +558,14 @@
           "git": "https://github.com/CharsetDetector/UTF-unknown.git",
           "commit": "fd4c6fab634ef3783f8b5cb88e9ae9b2cc295ad5",
           "package": "UTF.Unknown/2.7.0"
+        },
+        {
+          "name": "JavascriptSubtitlesOctopus",
+          "git": "https://github.com/jellyfin/JavascriptSubtitlesOctopus",
+          "commit": "2d4ec9b16a639f23733cd32982e09e0eb757f092",
+          "submodules": true,
+          "package": "@jellyfin/libass-wasm/4.2.4",
+          "note": "jellyfin-web's subtitle renderer (npm @jellyfin/libass-wasm 4.2.4, its gitHead), shipped compiled as jellyfin-web/libraries/subtitles-octopus-worker.wasm; LGPL-2.1-or-later for fribidi and libass, with freetype, harfbuzz, fontconfig, expat and brotli as submodules"
         }
       ]
     },
@@ -884,6 +900,14 @@
           "git": "https://github.com/CharsetDetector/UTF-unknown.git",
           "commit": "fd4c6fab634ef3783f8b5cb88e9ae9b2cc295ad5",
           "package": "UTF.Unknown/2.7.0"
+        },
+        {
+          "name": "JavascriptSubtitlesOctopus",
+          "git": "https://github.com/jellyfin/JavascriptSubtitlesOctopus",
+          "commit": "2d4ec9b16a639f23733cd32982e09e0eb757f092",
+          "submodules": true,
+          "package": "@jellyfin/libass-wasm/4.2.4",
+          "note": "jellyfin-web's subtitle renderer (npm @jellyfin/libass-wasm 4.2.4, its gitHead), shipped compiled as jellyfin-web/libraries/subtitles-octopus-worker.wasm; LGPL-2.1-or-later for fribidi and libass, with freetype, harfbuzz, fontconfig, expat and brotli as submodules"
         }
       ]
     },

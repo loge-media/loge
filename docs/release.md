@@ -275,7 +275,7 @@ the packages, one archive per copyleft component of the desktop packages:
 
 | Archive | What is in it |
 |---|---|
-| `source-jellyfin-<v>.tar` | Jellyfin and jellyfin-web at their tag, jellyfin-packaging at the tag that built the archives, and the five NuGet packages inside Jellyfin under the LGPL or MPL (BDInfo, TagLibSharp, libse, Ude.NetStandard, UTF.Unknown), each at the commit its nuspec names |
+| `source-jellyfin-<v>.tar` | Jellyfin and jellyfin-web at their tag, jellyfin-packaging at the tag that built the archives, the five NuGet packages inside Jellyfin under the LGPL or MPL (BDInfo, TagLibSharp, libse, Ude.NetStandard, UTF.Unknown), each at the commit its nuspec names, and jellyfin-web's subtitle renderer (npm `@jellyfin/libass-wasm`, LGPL-2.1-or-later for fribidi) with the libraries compiled into it |
 | `source-ffmpeg-<v>.tar` | jellyfin-ffmpeg at its tag (with its build recipes), and every library its portable build links in, per platform: 64 for Linux, 37 for the Mac, 43 for Windows |
 | `source-aiostreams-<v>.tar` | the tag's tarball Loge builds AIOStreams from |
 | `source-gelato-<v>.tar` | only when Gelato is bundled |
@@ -285,8 +285,9 @@ Each archive has a `SOURCES.md`: every file, where it came from, its pin, and wh
 package's `licenses/README.md` names the archives and the release they are attached to. The manifest lists them under
 `sources`, `SHA256SUMS` has them.
 
-Size, measured 2026-12-25 for all three platforms: about 430 MB together (ffmpeg 373 MB, AIOStreams 38 MB, Jellyfin
-9 MB, lightningcss 8 MB, Gelato 2 MB), on GitHub's release storage, not in the packages. The `sources` job takes
+Size, measured 2026-12-25 for all three platforms: about 500 MB together (ffmpeg 373 MB, Jellyfin 83 MB of which 74 MB
+is the subtitle renderer with its libraries' test data, AIOStreams 38 MB, lightningcss 8 MB, Gelato 2 MB), on GitHub's
+release storage, not in the packages. The `sources` job takes
 about ten minutes; it runs alongside the builds.
 
 How it is made:
@@ -300,8 +301,10 @@ How it is made:
 - The release's `sources` job (`node scripts/release/sources.ts fetch`) fetches everything, checks every pin, and packs
   the archives; `assemble` attaches them and refuses a release whose packages carry a copyleft component without its
   archive, an archive that changed since, or one fetched for fewer platforms. A tag without them is not drafted.
-- `test/desktop-sources.test.ts` goes red for a copyleft component without sources, a pin that is not one, or a
-  package inside Jellyfin under a licence that nobody read.
+- `test/desktop-sources.test.ts` goes red for a copyleft component without sources, a component or a package inside
+  Jellyfin under a licence that nobody read (a licence is copyleft, known to be permissive, or unknown, and unknown is
+  red), or a pin that is not one. Two targets that pin the same commit share one archive with all that either fetches
+  of it.
 
 Exactness, as far as it can be checked:
 
@@ -313,6 +316,11 @@ Exactness, as far as it can be checked:
   the recipe, which is what built them.
 - One gap upstream: Linux's `25-fftw3f.sh` fetches a commit variable that is never set, so the build took fftw3's
   default branch as it was then. The list pins the head of that branch on the build day (2026-11-03), with a note.
+- jellyfin-web ships as a webpack bundle; its npm dependencies are not in a `node_modules`, so no build check sees
+  them. Read by hand for 12.2 (its `package.json` and the bundle's `*.LICENSE.txt`): `@jellyfin/libass-wasm` 4.2.4 is
+  LGPL-2.1-or-later and is in the archive at the commit npm names for that version (`gitHead`); jszip (MIT or GPL-3.0)
+  and DOMPurify (Apache-2.0 or MPL-2.0) are taken under MIT and Apache-2.0; `libarchive.js` is MIT and builds
+  libarchive, zlib, xz, bzip2 and OpenSSL 1.0.2, all permissive. Read them again for a new Jellyfin version.
 - Left out on purpose, each with its reason in the list: openssl's submodules (test suites and helpers; it is built
   with `no-tests`), all of AMF but its headers (the only part the build copies), taglib-sharp's test media, and of
   Subtitle Edit's repository all but `src/libse` (the library the package is).
@@ -328,8 +336,8 @@ and writes `scripts/desktop/notices/jellyfin-<v>.json`, checked in. Seven packag
 script does not read (a licence URL, a file it does not recognise): `LICENSE_BY_HAND` in the script gives theirs, with
 where it was read. A licence it cannot name stops it. The build writes `licenses/jellyfin-nuget.md` of the package's
 target from it, and stops when the Jellyfin it unpacks has other packages than the notice (a new Jellyfin version:
-run the script again). It also stops for an npm package under a copyleft licence in the app that has no source in
-`npm-sources.json`.
+run the script again). It also stops for an npm package under a copyleft licence in the app, or in AIOStreams, that has
+no source in `npm-sources.json`; it reads pnpm's store and the flat tree Windows installs alike.
 
 Gelato inside Jellyfin is no longer on the list: it may ship under GPL-3.0 with its source, see
 [docs/desktop.md](desktop.md#licences). Release builds still leave it out unless the workflow is run with
