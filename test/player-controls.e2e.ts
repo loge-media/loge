@@ -48,9 +48,18 @@ afterAll(() => {
   rmSync(dataDir, { recursive: true, force: true });
 });
 
-/** Ten minutes of nothing. `film.jumps`, `film.paused` and `film.full` say what the page asked for. */
+/** Ten minutes of nothing. `film.jumps`, `film.paused` and `film.full` say what the page asked for, `timers` what waits. */
 const FILM = `(() => {
   const film = (window.film = { jumps: [], paused: true, full: 0, time: 0 });
+  // the three seconds until the controls fade, as long as they run
+  const timers = (window.timers = new Set());
+  const { setTimeout: wait, clearTimeout: forget } = window;
+  window.setTimeout = (fn, ms, ...rest) => {
+    const id = wait(() => { timers.delete(id); fn(...rest); }, ms);
+    if (ms === 3000) timers.add(id);
+    return id;
+  };
+  window.clearTimeout = (id) => { timers.delete(id); forget(id); };
   const own = (name, d) => Object.defineProperty(HTMLMediaElement.prototype, name, { configurable: true, ...d });
   const say = (el, ...types) => { for (const t of types) el.dispatchEvent(new Event(t)); };
   own("src", { get() { return ""; }, set() { setTimeout(() => say(this, "loadedmetadata", "durationchange"), 20); } });
@@ -91,6 +100,9 @@ const controls = (page: Page) =>
 
 const shown = (page: Page) => expect.poll(() => controls(page), { timeout: 2_000 }).toBe(1);
 const hidden = (page: Page, timeout = 5_000) => expect.poll(() => controls(page), { timeout }).toBe(0);
+
+/** where the knob of the time line is, in seconds */
+const position = (page: Page) => page.locator("input[type=range]").first().inputValue();
 
 /** Until they have faded, started by a mouse, which has always worked: so each test is about one thing. */
 async function rest(page: Page) {
@@ -201,6 +213,119 @@ for (const engine of [chromium, webkit]) {
       await expect
         .poll(() => page.getByRole("slider", { name: "Position" }).inputValue(), { timeout: 3_000 })
         .toBe("301");
+    });
+
+    it("a drag along the time line that the system breaks off, as for a call, leaves the film where it is", async () => {
+      const page = await watch(PHONE);
+      const line = await middle(page, "slider", "Position");
+      if (engine === chromium) {
+        const cdp = await page.context().newCDPSession(page);
+        const touch = (type: string, x?: number) =>
+          cdp.send("Input.dispatchTouchEvent", {
+            type: type as "touchStart",
+            touchPoints: x === undefined ? [] : [{ x, y: line.y }],
+          });
+        await touch("touchStart", line.x);
+        for (const by of [20, 40, 60]) await touch("touchMove", line.x + by);
+        await expect.poll(async () => Number(await position(page))).toBeGreaterThan(300);
+        await touch("touchCancel");
+      } else {
+        // Playwright cannot do this to WebKit. By its source it says `change` after `touchcancel`, Chromium says nothing.
+        await page.evaluate(`(() => {
+          const el = document.querySelector("input[type=range]");
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, "400");
+          for (const t of ["input", "touchcancel", "change"]) el.dispatchEvent(new Event(t, { bubbles: true }));
+        })()`);
+      }
+      // the knob is back, the clock runs, and the controls fade
+      await expect.poll(async () => Number(await position(page))).toBeLessThan(60);
+      await hidden(page);
+      expect(await film(page)).toMatchObject({ paused: false, jumps: [] });
+      await page.touchscreen.tap(PICTURE.x, PICTURE.y);
+      await shown(page);
+    });
+
+    it.skipIf(engine !== chromium)(
+      "a drag still jumps, once, when the finger strays far from the time line",
+      async () => {
+        const page = await watch(PHONE);
+        const line = await middle(page, "slider", "Position");
+        const cdp = await page.context().newCDPSession(page);
+        const touch = (type: string, ...touchPoints: { x: number; y: number }[]) =>
+          cdp.send("Input.dispatchTouchEvent", { type: type as "touchStart", touchPoints });
+        await touch("touchStart", line);
+        for (const by of [10, 30, 60, 90]) await touch("touchMove", { x: line.x + by / 2, y: line.y - 3 * by });
+        await page.waitForTimeout(200);
+        expect((await film(page)).jumps).toEqual([]);
+        await touch("touchEnd");
+        await expect.poll(async () => (await film(page)).jumps.length).toBe(1);
+        expect((await film(page)).jumps[0]).toBeGreaterThan(250);
+        await hidden(page);
+      },
+    );
+
+    it("the time line jumps when it loses the focus with a key still held, and works again after that", async () => {
+      const page = await watch(DESK);
+      const slider = page.getByRole("slider", { name: "Position" });
+      await slider.focus();
+      await page.keyboard.down("ArrowRight");
+      await slider.blur(); // the `keyup` goes elsewhere
+      await expect.poll(async () => (await film(page)).jumps.length).toBe(1);
+      await page.keyboard.up("ArrowRight");
+      await hidden(page);
+
+      // Tab leaves it with a key held, too; a screen reader then moves it without any press.
+      await slider.focus();
+      await page.keyboard.press("Tab");
+      await page.evaluate(`(() => {
+        const el = document.querySelector("input[type=range]");
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, "300");
+        for (const t of ["input", "change"]) el.dispatchEvent(new Event(t, { bubbles: true }));
+      })()`);
+      await expect.poll(async () => (await film(page)).jumps.slice(1)).toEqual([300]);
+      await hidden(page);
+    });
+
+    it("after a swipe over the picture the next key press on it counts", async () => {
+      const page = await watch(PHONE);
+      if (engine === chromium) {
+        const cdp = await page.context().newCDPSession(page);
+        const touch = (type: string, y?: number) =>
+          cdp.send("Input.dispatchTouchEvent", {
+            type: type as "touchStart",
+            touchPoints: y === undefined ? [] : [{ x: PICTURE.x, y }],
+          });
+        await touch("touchStart", PICTURE.y);
+        for (const by of [20, 60, 120]) await touch("touchMove", PICTURE.y + by);
+        await touch("touchEnd");
+      } else {
+        await page.evaluate(`(() => {
+          const el = document.querySelector("[aria-label=Pause]");
+          for (const t of ["pointerdown", "pointercancel"]) el.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerType: "touch" }));
+        })()`);
+      }
+      expect((await film(page)).paused).toBe(false);
+      await page.getByRole("button", { name: "Pause", exact: true }).first().focus();
+      await page.keyboard.press("Enter");
+      expect((await film(page)).paused).toBe(true);
+    });
+
+    it("come back when a key moves the focus, so that it is never on something unseen", async () => {
+      const page = await watch(DESK);
+      await hidden(page);
+      await page.keyboard.press("Tab");
+      await shown(page);
+      expect((await film(page)).paused).toBe(false);
+    });
+
+    it("leave nothing behind when the player is left", async () => {
+      const page = await watch(DESK);
+      const timers = () => page.evaluate("window.timers.size");
+      await page.mouse.move(600, 300);
+      await expect.poll(timers).toBe(1);
+      await page.getByRole("button", { name: "Back", exact: true }).click();
+      await page.getByRole("slider", { name: "Position" }).waitFor({ state: "detached" });
+      expect(await timers()).toBe(0);
     });
 
     it("a screen reader's click, which nothing pressed, still pauses, also after a tap", async () => {

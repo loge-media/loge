@@ -79,11 +79,16 @@ export function PlayerControls(p: PlayerControlsProps) {
     hideSoon();
   }, [hideSoon]);
 
-  const jump = useCallback(() => {
-    if (pending.current !== null && video.current) video.current.currentTime = pending.current;
+  /** The time line shows the film again. */
+  const letGo = useCallback(() => {
     pending.current = null;
     setScrub(null);
-  }, [video]);
+  }, []);
+
+  const jump = useCallback(() => {
+    if (pending.current !== null && video.current) video.current.currentTime = pending.current;
+    letGo();
+  }, [video, letGo]);
 
   // iOS moves the knob for a short tap only after `pointerup`, and VoiceOver moves it without any press: then the browser's
   // own `change` (React's is `input`) is what ends it. A held key ends with `keyup`, not with every step.
@@ -165,6 +170,7 @@ export function PlayerControls(p: PlayerControlsProps) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Tab") poke(); // the focus never moves onto something unseen
       if (menuOpen || (e.target as HTMLElement | null)?.closest("input, [role=menu]")) return;
       const el = video.current;
       if (!el) return;
@@ -212,6 +218,9 @@ export function PlayerControls(p: PlayerControlsProps) {
         className="absolute inset-0 size-full"
         onPointerDown={(e) => {
           press.current = e.pointerType;
+        }}
+        onPointerCancel={() => {
+          press.current = ""; // a swipe: no click follows
         }}
         onClick={() => {
           const by = press.current;
@@ -282,6 +291,14 @@ export function PlayerControls(p: PlayerControlsProps) {
               poke();
             }}
             onPointerUp={jump}
+            // A call or a gesture of the system took the finger away: nobody chose this place, so the film stays.
+            // Not `pointercancel`: that also comes in the middle of a drag, when the finger strays upwards.
+            onTouchCancel={letGo}
+            // The keys did choose it, and their `keyup` goes to whatever has the focus now.
+            onBlur={() => {
+              keyed.current = false;
+              jump();
+            }}
             onKeyDown={() => {
               keyed.current = true;
             }}
