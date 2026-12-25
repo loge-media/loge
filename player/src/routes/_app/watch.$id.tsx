@@ -228,7 +228,8 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       const secondsIn = (runtimeTicks: number | null) =>
         secondsFor({ versionId: v.id, runtimeTicks }, from, left.current);
       const open = (at: number) => openVersion(item, v, opts, at, maxBitrate, preferRef.current, caps.current);
-      const guess = secondsIn(v.runtimeTicks);
+      const before = left.current.findLast((s) => s.versionId === v.id);
+      const guess = secondsIn(v.runtimeTicks ?? before?.runtimeTicks ?? null);
       let play = await open(guess);
       const startSeconds = secondsIn(play.runtimeTicks);
       if (startSeconds !== guess) play = await open(startSeconds);
