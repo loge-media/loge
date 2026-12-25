@@ -41,10 +41,11 @@ as containers, the step "Existing stack" offers to use them instead.
 
 ## The warning about an old Docker
 
-Container Manager brings a Docker older than 28 (24.0.2 in December 2026), and Loge warns about that. What it means: a device in your home network that
-knows or guesses a container's internal address may reach a service directly, past Loge's sign-in. The services still ask for
-their own login; only the helper FlareSolverr has none. If you do not trust every device in your network, DSM's firewall
-(Control Panel → Security → Firewall) is the place to allow only the ports Loge publishes.
+Container Manager brings a Docker older than 28 (24.0.2 in December 2026), and Loge warns about that. What it means: a
+device in your home network that knows or guesses a container's internal address may reach a service directly, past
+Loge's sign-in. The services still ask for their own login; only the helper FlareSolverr has none. If you do not trust
+every device in your network, DSM's firewall (Control Panel → Security → Firewall) is the place to allow only the
+ports Loge publishes.
 
 ## When a service does not start
 

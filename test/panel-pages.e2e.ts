@@ -76,6 +76,7 @@ const answers = (): Record<string, unknown> => ({
   "GET /api/run": { running: null, id: null, last: last(1) },
   "GET /api/hardware": { gpus: [], nvidia: {}, options: ["vaapi"], notes: [] },
   "GET /api/browse": { path: "/srv/media", exists: true, dirs: ["Movies"] },
+  "GET /api/storage/host": { synology: false },
   "GET /api/storage/suggest": { media: "/srv/media", root: null },
   "POST /api/access/tailscale": { found: false, ok: false, entries: [], conflicts: [] },
   "GET /api/profiles": {
@@ -200,14 +201,29 @@ it("centres the folder picker, and leads from a saved page to Apply", async () =
   await page.close();
 });
 
-it("links the Synology guide for a folder on a Synology's volume only", async () => {
-  const { page } = await open(390);
+it("links the Synology guide where Loge runs on a Synology, whatever the path looks like", async () => {
+  const { page, api } = await open(390);
+  const guide = page.locator("#synology-guide");
+  const known = () => page.waitForResponse("**/api/storage/host");
+  // not a Synology, and a Docker that does not say (the panel's own answer is then an error)
+  for (const answer of [{ synology: false }, undefined]) {
+    if (answer) api["GET /api/storage/host"] = answer;
+    else delete api["GET /api/storage/host"];
+    await Promise.all([known(), page.goto(`${url}/storage`)]);
+    await page.locator("#media").fill("/volume1/Media");
+    expect(await guide.count()).toBe(0);
+    expect(await page.locator(".notice.error").count()).toBe(0);
+  }
+  // a Synology: before any path is there, for the folder on this host only
+  api["GET /api/storage/host"] = { synology: true };
+  api["GET /api/storage/suggest"] = { media: null, root: "/volume1" };
   await page.goto(`${url}/storage`);
-  await page.locator("#media").fill("/srv/media");
-  expect(await page.locator("#synology-guide").count()).toBe(0);
-  await page.locator("#media").fill("/volume1/Media");
-  expect(await page.locator("#synology-guide").getAttribute("href")).toMatch(/\/docs\/synology\.md$/);
+  await guide.waitFor();
+  expect(await page.locator("#media").inputValue()).toBe("");
+  expect(await guide.getAttribute("href")).toMatch(/\/docs\/synology\.md$/);
   expect(await overflow(page)).toBe(0);
+  await page.locator('input[name="kind"][value="smb"]').check();
+  expect(await guide.count()).toBe(0);
   await page.close();
 });
 

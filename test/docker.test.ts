@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { Docker, DockerError, oldDockerNote, pickApiVersion } from "../src/docker.ts";
+import { Docker, DockerError, oldDockerNote, onSynology, pickApiVersion } from "../src/docker.ts";
 
 describe("Docker older than 28", () => {
   it("is warned about, newer ones and unreadable versions are not", () => {
@@ -25,6 +25,18 @@ describe("Docker older than 28", () => {
       expect(note).not.toContain("Update Docker");
     }
     expect(oldDockerNote({ ServerVersion: "28.0.0", OperatingSystem: "Synology NAS" })).toBeUndefined();
+  });
+});
+
+describe("Loge on a Synology", () => {
+  it("is told by docker info, and is no when Docker does not say", async () => {
+    const on = (info: () => Promise<object>) => onSynology({ info } as unknown as Docker);
+    expect(await on(async () => ({ ServerVersion: "24.0.2", OperatingSystem: "Synology NAS" }))).toBe(true);
+    expect(await on(async () => ({ OperatingSystem: "Debian GNU/Linux 13", DockerRootDir: "/var/lib/docker" }))).toBe(
+      false,
+    );
+    expect(await on(async () => ({}))).toBe(false);
+    expect(await on(() => Promise.reject(new Error("connect EACCES /var/run/docker.sock")))).toBe(false);
   });
 });
 
