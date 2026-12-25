@@ -19,6 +19,10 @@ export interface Status {
   services: Record<string, string>;
 }
 
+/** Whether the running Loge is the one a window started: its process, of its version. What is not given counts as the same. */
+export const ownLoge = (s: Status, own: { pid?: number; version?: string }) =>
+  (own.pid === undefined || own.pid === s.pid) && (own.version === undefined || own.version === s.version);
+
 export interface ControlHandlers {
   status: () => Status;
   /** an address that opens the panel signed in, valid once and for a minute */

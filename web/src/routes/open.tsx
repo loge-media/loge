@@ -1,12 +1,13 @@
 // Loge Desktop: the launcher opens this page with a one-time ticket, which becomes the session. No password is asked for.
 // With "to=watch" it goes on to the player once that is up; until then it says what it waits for. The player sends the
-// browser back here when it has no session (any more).
+// browser back here when it has no session (any more). After a new version of Loge Desktop did not work and the one
+// before it came back by itself, it says so once, before anything else (#84).
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useLocation, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, apiToken, call, errText, stateQuery } from "../lib/api.ts";
-import { inWindow } from "../lib/edition.ts";
-import { tellPlayer, updatesQuery } from "../lib/updates.ts";
+import { desktop, inWindow } from "../lib/edition.ts";
+import { tellPlayer, type Updates, updatesQuery } from "../lib/updates.ts";
 import { useWatch, wasAsked } from "../lib/watch.ts";
 import { Notice, Spinner } from "../ui/form.tsx";
 import { Gate, Shell } from "../ui/shell.tsx";
@@ -35,6 +36,8 @@ function OpenAgain() {
   return <Open key={key} />;
 }
 
+type Back = NonNullable<Updates["last"]>;
+
 function Open() {
   const qc = useQueryClient();
   const nav = useNavigate();
@@ -42,6 +45,9 @@ function Open() {
   const [err, setErr] = useState<{ text: string; ticket: boolean } | null>(null);
   const [waits, setWaits] = useState("");
   const [ask, setAsk] = useState(false);
+  /** the way back that was not seen yet, and how to go on once it is */
+  const [back, setBack] = useState<Back | null>(null);
+  const seen = useRef<() => void>(() => {});
   const [asked] = useState(() => {
     const q = new URLSearchParams(location.hash.slice(1));
     const ticket = q.get("ticket");
@@ -63,6 +69,21 @@ function Open() {
         await qc.invalidateQueries();
         // before the setup is done there is nothing to watch
         const s = await qc.fetchQuery(stateQuery);
+        const u = desktop && s.user ? await qc.fetchQuery(updatesQuery).catch(() => undefined) : undefined;
+        if (u?.last?.result === "reverted") {
+          const last = u.last;
+          await new Promise<void>((done) => {
+            seen.current = done;
+            if (!gone) setBack(last);
+          });
+          if (gone) return;
+          setBack(null);
+          // once: shown is seen, also when telling the panel so fails now
+          await call(api.desktop.updates.seen.$post()).then(
+            (i) => qc.setQueryData(updatesQuery.queryKey, i),
+            () => {},
+          );
+        }
         if (!asked.watch || !s.user || !s.setupDone) return gone || (await nav({ to: "/", replace: true }));
         if (!asked.mine) return setAsk(true);
         // nice to know, and no reason to wait or to fail
@@ -85,9 +106,33 @@ function Open() {
   return (
     <Shell at="watch">
       <Gate
-        title={err ? (err.ticket ? "Open Loge again" : "The player does not open") : ask ? "Watch" : "Opening Loge"}
+        title={
+          err
+            ? err.ticket
+              ? "Open Loge again"
+              : "The player does not open"
+            : back
+              ? `Loge ${back.to} did not work here`
+              : ask
+                ? "Watch"
+                : "Opening Loge"
+        }
       >
-        {err ? (
+        {back && !err ? (
+          <div id="went-back">
+            <Notice kind="warn">
+              Loge {back.from} is back, with your settings and data as they were before
+              {back.reason ? ` (${back.reason})` : ""}.
+            </Notice>
+            <p>
+              Loge does not install {back.to} again by itself. Under Settings, Updates you can try it once more, or wait
+              for a newer version.
+            </p>
+            <button type="button" className="primary" onClick={() => seen.current()}>
+              OK
+            </button>
+          </div>
+        ) : err ? (
           <>
             <Notice kind="error">{err.text}</Notice>
             {err.ticket ? (

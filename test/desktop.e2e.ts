@@ -427,6 +427,33 @@ it("sets up, opens the player signed in, quits, and works in Loge's own window",
     await w.goto(`${url}/open#to=watch`);
     await w.waitForURL(`${playerUrl}/`);
     expect(win.pages()).toHaveLength(1);
+    // a new version did not work, and the one before it came back by itself: said once, when the window opens (#84)
+    updates.dismiss.mockClear();
+    set({
+      last: {
+        kind: "update",
+        from: "0.2.2",
+        to: "0.3.0",
+        at: "",
+        result: "reverted",
+        reason: "Jellyfin did not start",
+      },
+    });
+    await w.goto(`${url}/open#ticket=${sessions?.issue()}&to=watch`);
+    await w.getByRole("heading", { name: "Loge 0.3.0 did not work here" }).waitFor();
+    await w
+      .getByText("Loge 0.2.2 is back, with your settings and data as they were before (Jellyfin did not start).")
+      .waitFor();
+    // it waits for the user
+    await w.waitForTimeout(300);
+    expect(w.url()).toBe(`${url}/open`);
+    expect(updates.dismiss).not.toHaveBeenCalled();
+    await w.locator("#went-back").getByRole("button", { name: "OK" }).click();
+    await w.waitForURL(`${playerUrl}/`);
+    expect(updates.dismiss).toHaveBeenCalledOnce();
+    await w.goto(`${url}/open#to=watch`);
+    await w.waitForURL(`${playerUrl}/`);
+    expect(updates.dismiss).toHaveBeenCalledOnce();
 
     // the Mac's window: its buttons lie on the bar, and the bar moves it
     const mac = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 800 }, userAgent: ua });

@@ -1,6 +1,8 @@
 <!doctype html>
 <!-- What Loge's own window shows while Loge starts, or when it is not running (files/macos, files/windows). The window
-     replaces the placeholder with {"state": "starting" | "updating" | "failed" | "stopped", "detail": "…"}. -->
+     replaces the placeholder with {"state": "starting" | "checking" | "updating" | "failed" | "stopped", "detail": "…"}.
+     "checking": a new version proves itself at its first start, with the fields of Checking (src/desktop/update/handover.ts);
+     the window passes later ones to progress(). -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -21,11 +23,14 @@
   button { margin-top: 1.4rem; background: #6fb6ff; color: #0a0b0f; border: 0; border-radius: 999px; padding: .6rem 1.4rem;
     font: 600 14px/1 inherit; cursor: pointer; }
   button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+  #now { margin-top: 1.2rem; color: #c9cad3; font-variant-numeric: tabular-nums; }
+  #long { margin-top: 1.2rem; text-align: left; background: #2a2114; border: 1px solid #5c4516; border-radius: 10px;
+    padding: .8rem 1rem; color: #ffd89a; }
   .spin { width: 22px; height: 22px; margin: 1.4rem auto 0; border-radius: 50%; border: 2px solid #262936;
     border-top-color: #6fb6ff; animation: r 0.9s linear infinite; }
   @keyframes r { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
-  pre[hidden], button[hidden], .spin[hidden] { display: none; }
+  pre[hidden], button[hidden], .spin[hidden], p[hidden] { display: none; }
 </style>
 </head>
 <body>
@@ -34,28 +39,70 @@
   <h1 id="title">Starting Loge</h1>
   <p id="lead">The first start takes a moment.</p>
   <div class="spin" id="spin" role="status" aria-label="Starting"></div>
+  <p id="now" role="status" hidden></p>
+  <p id="long" role="alert" hidden></p>
   <pre id="detail" hidden></pre>
   <button type="button" id="again" hidden>Start Loge again</button>
 </main>
 <script>
   const s = /*STATE*/ null;
-  const text = {
-    starting: ["Starting Loge", "The first start takes a moment."],
-    updating: ["Loge is being updated", "This window closes, and Loge opens again by itself. Your settings and data stay."],
-    failed: ["Loge did not start", "This is what it said. Its logs are in the logs folder of Loge's data folder."],
-    stopped: ["Loge has stopped", "It ended while this window was open."],
-  }[s.state];
-  // its detail is the version
-  if (s.state === "updating" && s.detail) text[0] = `Loge is being updated to ${s.detail}`;
-  document.getElementById("title").textContent = text[0];
-  document.getElementById("lead").textContent = text[1];
-  const busy = s.state === "starting" || s.state === "updating";
-  document.getElementById("spin").hidden = !busy;
-  const d = document.getElementById("detail");
-  d.textContent = busy ? "" : s.detail || "";
-  d.hidden = busy || !s.detail;
-  const again = document.getElementById("again");
-  again.hidden = busy;
+  const $ = (id) => document.getElementById(id);
+  /** after this long a check takes longer than it should */
+  const LONG_MS = 120_000;
+  // the times of the last line from the launcher, counted on from here
+  let base = { elapsedMs: 0, leftMs: 0, at: performance.now() };
+  const clock = (ms) => {
+    const t = Math.floor(ms / 1000);
+    return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+  };
+  function render() {
+    const from = s.from || "the version before";
+    const text = {
+      starting: ["Starting Loge", "The first start takes a moment."],
+      checking: [
+        `Loge was updated to ${s.version}`,
+        `Loge ${s.version} is being checked. If it does not work here, Loge goes back to ${from} by itself, with your settings and data.`,
+      ],
+      updating: ["Loge is being updated", "This window closes, and Loge opens again by itself. Your settings and data stay."],
+      failed: ["Loge did not start", "This is what it said. Its logs are in the logs folder of Loge's data folder."],
+      stopped: ["Loge has stopped", "It ended while this window was open."],
+    }[s.state];
+    // its detail is the version
+    if (s.state === "updating" && s.detail) text[0] = `Loge is being updated to ${s.detail}`;
+    $("title").textContent = text[0];
+    $("lead").textContent = text[1];
+    const busy = s.state === "starting" || s.state === "checking" || s.state === "updating";
+    $("spin").hidden = !busy;
+    const d = $("detail");
+    d.textContent = busy ? "" : s.detail || "";
+    d.hidden = busy || !s.detail;
+    $("again").hidden = busy;
+    tick();
+  }
+  function tick() {
+    const checking = s.state === "checking";
+    $("now").hidden = !checking;
+    $("long").hidden = true;
+    if (!checking) return;
+    const gone = performance.now() - base.at;
+    const elapsed = base.elapsedMs + gone;
+    const waits = s.waits === "Everything runs" ? "Checking that everything runs" : s.waits || "Loge is starting";
+    $("now").textContent = `${waits}… ${clock(elapsed)}`;
+    if (elapsed < LONG_MS) return;
+    const minutes = Math.max(1, Math.ceil((base.leftMs - gone) / 60_000));
+    $("long").textContent = `This takes longer than it should. If Loge ${s.version} does not work, Loge goes back to ${s.from || "the version before"} by itself in at most ${minutes} minute${minutes === 1 ? "" : "s"}. Please do not end or delete Loge meanwhile.`;
+    $("long").hidden = false;
+  }
+  /** the window: what the launcher says while the new version proves itself */
+  window.progress = (p) => {
+    Object.assign(s, p, { state: "checking" });
+    base = { elapsedMs: p.elapsedMs || 0, leftMs: p.leftMs || 0, at: performance.now() };
+    render();
+  };
+  if (s.state === "checking") base = { elapsedMs: s.elapsedMs || 0, leftMs: s.leftMs || 0, at: performance.now() };
+  render();
+  setInterval(tick, 1000);
+  const again = $("again");
   again.onclick = () => {
     const w = window.chrome?.webview ?? window.webkit?.messageHandlers?.loge;
     w?.postMessage("start");

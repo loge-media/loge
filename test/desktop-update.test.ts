@@ -21,10 +21,18 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { acquireInstance, instanceHeld, type Status } from "../src/desktop/control.ts";
+import { acquireInstance, instanceHeld, ownLoge, type Status } from "../src/desktop/control.ts";
 import { download } from "../src/desktop/update/download.ts";
 import { newest } from "../src/desktop/update/feed.ts";
-import { type Here, proves, record, takeTurn } from "../src/desktop/update/handover.ts";
+import {
+  type Checking,
+  checking,
+  type Here,
+  proves,
+  record,
+  takeTurn,
+  waitingFor,
+} from "../src/desktop/update/handover.ts";
 import {
   type Approved,
   files,
@@ -688,6 +696,36 @@ describe("an update", () => {
     expect(said).toHaveLength(2);
   });
 
+  it("waits for a window that seems to stay only once, also when the way back is refused (#87)", async () => {
+    await agreed();
+    const refused: Partial<Parts> = {
+      swapBack: () => {
+        throw new NotAllowed("macOS said no.");
+      },
+      say: () => {},
+    };
+    onStart = (v) => {
+      if (v !== NEW) return;
+      trial("failed", "jellyfin does not run with it");
+      const f = files(data).trial;
+      // what has the window's number by now: this very process, which does not go away
+      write(f, { ...(read<Trial>(f) as Trial), wait: [process.pid] });
+    };
+    let from = Date.now();
+    await expect(go(refused)).rejects.toThrow("macOS said no.");
+    expect(Date.now() - from).toBeGreaterThanOrEqual(timing.goneMs);
+    expect(read<Trial>(files(data).trial)?.wait).toEqual([]);
+    expect(read<Journal>(files(data).journal)).toMatchObject({ phase: "reverting", wait: [] });
+    // opened again without allowing it: no second wait
+    from = Date.now();
+    await expect(go(refused)).rejects.toThrow("macOS said no.");
+    expect(Date.now() - from).toBeLessThan(timing.goneMs / 2);
+    from = Date.now();
+    expect(await go()).toMatchObject({ phase: "reverted" });
+    expect(Date.now() - from).toBeLessThan(timing.goneMs / 2);
+    expect(versionOf(program)).toBe(OLD);
+  });
+
   it("a way back that is refused leaves the version that works, and is not asked for again at every start", async () => {
     await agreed();
     await go();
@@ -1175,6 +1213,78 @@ describe("the new version proves itself", () => {
     expect(await run((t) => (t < 3000 ? status({}, "starting") : undefined))).toMatch(/ended/);
     expect(await run(() => status({ ...up, jellyfin: "failed" }))).toMatch(/^jellyfin/);
     expect(await run(() => status({ ...up, jellyfin: "starting" }))).toMatch(/in time/);
+  });
+
+  it("tells the window what it waits for, one thing after the other (#84)", async () => {
+    const said: string[] = [];
+    let t = 0;
+    const answers = (n: number) =>
+      n < 2000
+        ? undefined
+        : n < 4000
+          ? status({}, "starting")
+          : n < 6000
+            ? status({ ...up, jellyfin: "starting" })
+            : n < 8000
+              ? status({ ...up, player: "starting" })
+              : status(up);
+    await proves({
+      status: async () => answers(t),
+      now: () => t,
+      pause: async () => {
+        t += 1000;
+      },
+      seen: (s) => said.push(waitingFor(s)),
+    });
+    expect([...new Set(said)]).toEqual([
+      "Loge is starting",
+      "Jellyfin is starting",
+      "The player is starting",
+      "Everything runs",
+    ]);
+    expect(waitingFor(status({ ...up, aiostreams: "starting" }))).toBe("AIOStreams is loading");
+  });
+
+  it("prints a line for the window when that changes, and every ten seconds besides", () => {
+    const lines: Checking[] = [];
+    let t = 1000;
+    const show = checking({
+      version: "1.1.0",
+      from: "1.0.0",
+      since: 1000,
+      until: 1000 + 60_000,
+      now: () => t,
+      print: (l) => lines.push((JSON.parse(l) as { progress: Checking }).progress),
+    });
+    show("Loge is starting");
+    t += 3000;
+    show("Loge is starting");
+    expect(lines).toHaveLength(1);
+    show("Jellyfin is starting");
+    t += 10_000;
+    show("Jellyfin is starting");
+    t += 60_000;
+    show("Everything runs");
+    expect(lines).toEqual([
+      { version: "1.1.0", from: "1.0.0", elapsedMs: 0, leftMs: 60_000, waits: "Loge is starting" },
+      { version: "1.1.0", from: "1.0.0", elapsedMs: 3000, leftMs: 57_000, waits: "Jellyfin is starting" },
+      { version: "1.1.0", from: "1.0.0", elapsedMs: 13_000, leftMs: 47_000, waits: "Jellyfin is starting" },
+      // never below nothing
+      { version: "1.1.0", from: "1.0.0", elapsedMs: 73_000, leftMs: 0, waits: "Everything runs" },
+    ]);
+  });
+});
+
+describe("the window stops its own Loge only (#86)", () => {
+  const running: Status = { version: "1.0.0", build: "b", state: "running", pid: 4242, services: {} };
+  it("by its number and version, each one if given", () => {
+    expect(ownLoge(running, {})).toBe(true);
+    expect(ownLoge(running, { pid: 4242, version: "1.0.0" })).toBe(true);
+    // the window of a version that did not work, closed after the old one came back
+    expect(ownLoge(running, { pid: 4242, version: "1.1.0" })).toBe(false);
+    expect(ownLoge(running, { version: "1.1.0" })).toBe(false);
+    // one that was started again meanwhile
+    expect(ownLoge(running, { pid: 77, version: "1.0.0" })).toBe(false);
   });
 });
 

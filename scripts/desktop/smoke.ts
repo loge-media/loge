@@ -638,6 +638,19 @@ async function main(): Promise<void> {
       "nobody else can read the data folder",
     );
 
+    // ---------------------------------------------------------------- the window stops its own Loge only (#86)
+    for (const other of [
+      ["--version", "0.0.0-another", "--pid", String(st2.pid)],
+      ["--pid", "1"],
+    ]) {
+      const kept = await loge("stop", ...other);
+      check(
+        kept.code === 0 && kept.out.includes("Another Loge") && alive(st2.pid) && (await status()).pid === st2.pid,
+        `stop ${other.join(" ")} leaves the Loge that runs alone`,
+        kept,
+      );
+    }
+
     // ---------------------------------------------------------------- quit
     const pids = [st2.pid, ...["jellyfin", "aiostreams", "player"].map(servicePid)];
     check((await ui.call("POST", "/api/desktop/quit", {})).status === 200, "Quit in the panel is accepted");

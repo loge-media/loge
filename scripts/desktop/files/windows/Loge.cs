@@ -91,7 +91,20 @@ static class Loge
         }
     }
 
-    public static Result Run(string args, int ms)
+    /** A line {"progress": {…}} of the launcher, which comes before its answer; null for any other. */
+    static Dictionary<string, object> ProgressIn(string line)
+    {
+        try
+        {
+            Dictionary<string, object> d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(line);
+            object p;
+            return d != null && d.TryGetValue("progress", out p) ? p as Dictionary<string, object> : null;
+        }
+        catch { return null; }
+    }
+
+    /** `progress` gets the lines before the answer, on a thread of its own. */
+    public static Result Run(string args, int ms, Action<Dictionary<string, object>> progress = null)
     {
         ProcessStartInfo si = new ProcessStartInfo(Path.Combine(Program.Root, "runtime", "node.exe"),
             "--disable-warning=ExperimentalWarning \"" + Path.Combine(Program.Root, "app", "src", "desktop", "main.ts") + "\" " + args);
@@ -110,8 +123,18 @@ static class Loge
         {
             if (Job != IntPtr.Zero) AssignProcessToJobObject(Job, p.Handle);
             Task<string> err = p.StandardError.ReadToEndAsync();
-            // the line it prints; what it started keeps the pipe open, so not up to its end
-            Task<string> line = p.StandardOutput.ReadLineAsync();
+            // up to its answer; what it started keeps the pipe open, so not up to its end
+            Task<string> line = Task.Run(new Func<string>(delegate
+            {
+                string l;
+                while ((l = p.StandardOutput.ReadLine()) != null)
+                {
+                    Dictionary<string, object> pr = progress != null ? ProgressIn(l) : null;
+                    if (pr == null) return l;
+                    progress(pr);
+                }
+                return "";
+            }));
             if (!p.WaitForExit(ms)) { try { p.Kill(); } catch { } r.Code = -1; r.Err = "Loge did not answer in time."; return r; }
             r.Code = p.ExitCode;
             r.Out = line.Wait(2000) ? (line.Result ?? "") : "";
@@ -155,8 +178,11 @@ class Window : Form
     readonly Panel bar = new Panel();
     readonly string name;
     string home, player, splash, reopen;
+    /** read once: what this window's Loge is (StopArgs) */
+    readonly string version = Version();
     int pid;
-    bool starting, quitting, done, full;
+    /** hidden: closed while Loge started, to come back when it is opened again. told: to quit, by the installer */
+    bool starting, quitting, done, full, hidden, told, checking;
     /** the start under way: a stop before it has launched Loge would find nothing to stop */
     Task startTask;
     FormWindowState before;
@@ -181,8 +207,15 @@ class Window : Form
         Controls.Add(web);
         Controls.Add(bar);
         splash = File.ReadAllText(Path.Combine(Program.Root, "splash.html"), Encoding.UTF8);
-        Listen(name + "-show", delegate { if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; Show(); Activate(); });
-        Listen(name + "-quit", delegate { Close(); });
+        Listen(name + "-show", delegate
+        {
+            if (quitting) return;
+            hidden = false;
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Show();
+            Activate();
+        });
+        Listen(name + "-quit", delegate { told = true; Close(); });
     }
 
     Button BackButton()
@@ -248,7 +281,7 @@ class Window : Form
             return;
         }
         CoreWebView2Settings s = web.CoreWebView2.Settings;
-        s.UserAgent = s.UserAgent + " LogeDesktop/" + Version();
+        s.UserAgent = s.UserAgent + " LogeDesktop/" + version;
         s.IsStatusBarEnabled = false;
         s.IsPasswordAutosaveEnabled = false;
         s.IsGeneralAutofillEnabled = false;
@@ -286,15 +319,23 @@ class Window : Form
         try { return File.ReadAllText(Path.Combine(Program.Root, "version")).Trim(); } catch { return "0"; }
     }
 
-    void Splash(string state, string detail)
+    void Splash(string state, string detail, Dictionary<string, object> more = null)
     {
-        JavaScriptSerializer j = new JavaScriptSerializer();
-        Dictionary<string, string> v = new Dictionary<string, string>();
+        Dictionary<string, object> v = more != null ? new Dictionary<string, object>(more) : new Dictionary<string, object>();
         v["state"] = state;
         v["detail"] = detail;
+        checking = state == "checking";
         // the serializer writes < as \u003c: nothing in it can end the script
-        web.CoreWebView2.NavigateToString(splash.Replace("/*STATE*/ null", j.Serialize(v)));
+        web.CoreWebView2.NavigateToString(splash.Replace("/*STATE*/ null", new JavaScriptSerializer().Serialize(v)));
         bar.Visible = false;
+    }
+
+    /** A new version proves itself: what it waits for, on the page that is there, or on a new one. */
+    void Checking(Dictionary<string, object> p)
+    {
+        if (quitting || !starting) return;
+        if (!checking) { Splash("checking", "", p); return; }
+        web.CoreWebView2.ExecuteScriptAsync("window.progress && window.progress(" + new JavaScriptSerializer().Serialize(p) + ")");
     }
 
     void Start()
@@ -305,7 +346,7 @@ class Window : Form
         startTask = Task.Run(delegate
         {
             // the first start after an update takes its time: it has to prove itself, or the version before it comes back
-            Loge.Result r = Loge.Run("start --window", 900000);
+            Loge.Result r = Loge.Run("start --window", 900000, delegate (Dictionary<string, object> p) { BeginInvoke((Action)delegate { Checking(p); }); });
             BeginInvoke((Action)delegate { starting = false; Started(r); });
         });
     }
@@ -315,8 +356,13 @@ class Window : Form
         if (quitting) return;
         Dictionary<string, object> w = null;
         try { if (r.Code == 0) w = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(r.Out); } catch { }
+        // also when the window was closed meanwhile: the tool it starts brings the version before back
         if (w != null && w.ContainsKey("update")) { Update(w["update"] as Dictionary<string, object>); return; }
-        if (w == null || !w.ContainsKey("open"))
+        bool up = w != null && w.ContainsKey("open");
+        if (up) pid = Convert.ToInt32(w["pid"]);
+        // closed while it started: it quits now, and stops this Loge (OnFormClosing)
+        if (hidden) { hidden = false; Close(); return; }
+        if (!up)
         {
             Splash("failed", r.Err != "" ? r.Err : "exit code " + r.Code);
             return;
@@ -324,7 +370,6 @@ class Window : Form
         home = (string)w["home"];
         player = (string)w["player"];
         reopen = w.ContainsKey("reopen") ? (string)w["reopen"] : null;
-        pid = Convert.ToInt32(w["pid"]);
         Watch(pid);
         web.CoreWebView2.Navigate((string)w["open"]);
     }
@@ -446,13 +491,21 @@ class Window : Form
             quitting = true;
             Save();
             if (startTask != null) try { startTask.Wait(2000); } catch { }
-            Loge.Run("stop", 4000);
+            Loge.Run(StopArgs(), 4000);
             done = true;
             base.OnFormClosing(e);
             return;
         }
         e.Cancel = true;
         if (quitting) return;
+        // while Loge starts, the first start after an update included: hidden until Loge is opened again or the start is over
+        if (starting && !told)
+        {
+            hidden = true;
+            Save();
+            Hide();
+            return;
+        }
         quitting = true;
         Save();
         Hide();
@@ -462,9 +515,15 @@ class Window : Form
         Task.Run(delegate
         {
             if (first != null) try { first.Wait(); } catch { }
-            Loge.Run("stop", 60000);
+            Loge.Run(StopArgs(), 60000);
             BeginInvoke((Action)delegate { done = true; Close(); });
         });
+    }
+
+    /** This window's Loge only, and no other that runs by now (#86). */
+    string StopArgs()
+    {
+        return "stop --version \"" + version + "\"" + (pid > 0 ? " --pid " + pid : "");
     }
 
     string Place { get { return Path.Combine(Program.Data, "window", "place.txt"); } }

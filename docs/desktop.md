@@ -63,6 +63,10 @@ What the window does:
 - It runs `loge-desktop start --window`, which starts Loge unless it runs and prints the addresses as one line of JSON
   (`WindowStart` in `src/desktop/main.ts`). Until then it shows `scripts/desktop/files/splash.html`, and that page again with
   the error when Loge does not start, or with "Loge has stopped" when Loge ends while it is open; "Start Loge again" there.
+  At the first start after an update the launcher prints `{"progress": …}` lines before its answer (`Checking` in
+  `src/desktop/update/handover.ts`): the page then says which version is checked, which one comes back if it does not
+  work, what it waits for and for how long; after two minutes, that this takes too long and in how many minutes the old
+  version is back at the latest.
 - Once the wizard is through, a start goes straight on to the player (`/open#to=watch`, above). Before that, the wizard.
 - **The bar** at the top belongs to the pages: "Watch | Settings" is part of the panel's (`web/src/ui/shell.tsx`) and of the
   player's (`player/src/features/shell/window-mode.tsx`), at the same place in both, also in a browser on Linux. ⌘1, ⌘2 and
@@ -75,7 +79,10 @@ What the window does:
   system's setting says. The start page is moved the same way.
 - **Windows** keeps its normal title bar above the page.
 - Pages without that bar (Jellyfin's own) get one from the window, with "‹ Loge" back to the settings.
-- Closing the window ends Loge, as quitting the app does on the Mac (during a start: once it has started). Windows
+- Closing the window ends Loge, as quitting the app does on the Mac. During a start it only hides the window: opening
+  Loge again (the Dock, the start menu) shows it with what it waits for, and once the start is over the window ends Loge,
+  unless it was opened again. It stops its own Loge only (`stop --pid N --version V`): a window of a version that did not
+  work leaves the old one running that has come back meanwhile. Windows
   shutting down is never held up: Loge gets four seconds, then the job ends the rest. The panel leaves out its "Quit Loge" there: it tells
   the window by ` LogeDesktop/<version>` at the end of the user agent (`web/src/lib/edition.ts`). In the browser (Linux, or
   an address typed elsewhere) nothing changes.
@@ -265,7 +272,11 @@ the files are listed in `journal.ts`).
   old version comes back at the next start (Windows: at the next sign-in, too, because its launcher may be the part that is
   missing); after the swap the new version proves itself at its next start.
 - **The window closed, or killed, while the new version proves itself:** that goes on without it, and Loge opens again when the old
-  version is back. A window that seems to stay is waited for once and does not keep the old version away.
+  version is back, with the reason (below). A window that seems to stay is waited for once, also when the way back is
+  refused and tried again later, and does not keep the old version away.
+- **After the way back** the page where Loge opens (`web/src/routes/open.tsx`, before the player or the start page) says
+  once that the new version did not work here and the old one is back with the settings and data from before; "OK"
+  marks it seen, as under Settings, Updates.
 - **Opened several times** meanwhile: one launcher prepares the tool, the others wait for it and end.
 - **The older way back** stays until the next update is confirmed. An update that was refused, found no room, was cut short
   or did not work leaves it as it was.
@@ -285,6 +296,8 @@ the files are listed in `journal.ts`).
 - AIOStreams can load for minutes at its first start. A new version whose AIOStreams is still "starting" after 90 seconds,
   with everything else running, counts as good. One that never gets further is not noticed by the update; the way back
   by hand remains.
+- The check of a new version waits up to 10 minutes, also for a service that is clearly stuck. Ending it sooner, when
+  Jellyfin keeps answering `Unhealthy`, needs proof first that a slow conversion of a big library does not look the same.
 - The list of releases comes from GitHub over https. Whoever could change it can hide a new version, but not offer an
   older or a changed one.
 - Another program of the same user can change that user's own files, Loge's app included, as with every installation for one user.
@@ -387,5 +400,6 @@ As with the server edition, Loge names and ships no content sources.
   there with the window closing and opening again, too. On all three: updates that work, that do not (Jellyfin broken,
   launcher broken), changed packages, a cut at different steps, Loge opened several times at once, and both ways back.
   Not tried: the password dialog itself on Linux, on Windows the window closing and opening again around an update, and on macOS
-  App Management refusing the swap.
+  App Management refusing the swap. The window's view of the check (progress, hiding during the start, the notice after
+  the way back, 2026-12-25) ran in the tests and the browser only, not yet in the real windows around an update.
 - Real debrid services and public add-ons are the user's; the automated tests do not touch them.

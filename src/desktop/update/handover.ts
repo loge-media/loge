@@ -211,12 +211,69 @@ function planned(h: Here, a: Approved): Journal | string {
 
 /** AIOStreams may load for minutes the first time; that long it only has to be alive. */
 const PATIENT_MS = 90_000;
+/** As an upper limit: a slow computer, or a conversion of Jellyfin's database. */
+export const PROVES_MS = 600_000;
 
 export interface TrialOptions {
   status: () => Promise<Status | undefined>;
   now?: () => number;
   pause?: () => Promise<unknown>;
   limitMs?: number;
+  /** each answer, while it waits */
+  seen?: (s: Status | undefined) => void;
+}
+
+/** What a start waits for, in words for the window. */
+export function waitingFor(s: Status | undefined): string {
+  if (s?.state !== "running") return "Loge is starting";
+  const not = (id: string) => s.services[id] !== "running";
+  if (not("jellyfin")) return "Jellyfin is starting";
+  if (not("player")) return "The player is starting";
+  if (not("aiostreams")) return "AIOStreams is loading";
+  return "Everything runs";
+}
+
+/** What the window shows while a new version proves itself (scripts/desktop/files/splash.html, state "checking"). */
+export interface Checking {
+  /** the version on trial, and the one that comes back when it does not work */
+  version: string;
+  from: string;
+  elapsedMs: number;
+  /** until the old version is back at the latest */
+  leftMs: number;
+  waits: string;
+}
+
+/**
+ * Lines for the window during the trial, between its start and its answer: when what it waits for changes, and every ten
+ * seconds besides, so that a window that was hidden meanwhile shows the time that has passed.
+ */
+export function checking(o: {
+  version: string;
+  from: string;
+  since: number;
+  /** when the way back is done at the latest */
+  until: number;
+  print: (line: string) => void;
+  now?: () => number;
+}): (waits: string) => void {
+  const now = o.now ?? Date.now;
+  let last = "";
+  let at = Number.NEGATIVE_INFINITY;
+  return (waits) => {
+    const t = now();
+    if (waits === last && t - at < 10_000) return;
+    last = waits;
+    at = t;
+    const progress: Checking = {
+      version: o.version,
+      from: o.from,
+      elapsedMs: t - o.since,
+      leftMs: Math.max(0, o.until - t),
+      waits,
+    };
+    o.print(JSON.stringify({ progress }));
+  };
 }
 
 /** Undefined once panel, Jellyfin and player run and AIOStreams is at least alive; otherwise what is wrong. */
@@ -228,6 +285,7 @@ export async function proves(o: TrialOptions): Promise<string | undefined> {
   let away = 0;
   for (; ; await pause()) {
     const s = await o.status();
+    o.seen?.(s);
     // one answer that does not come is a busy computer
     away = s && s.state !== "stopping" ? 0 : away + 1;
     if (away >= 5) return "Loge ended right after its start";
@@ -239,7 +297,7 @@ export async function proves(o: TrialOptions): Promise<string | undefined> {
       if (state("aiostreams") === "running") return undefined;
       if (state("aiostreams") === "starting" && now() - since > PATIENT_MS) return undefined;
     }
-    if (now() - since > (o.limitMs ?? 600_000)) return "its services were not ready in time";
+    if (now() - since > (o.limitMs ?? PROVES_MS)) return "its services were not ready in time";
   }
 }
 

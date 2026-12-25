@@ -1,7 +1,8 @@
 // loge-desktop [start] [--no-browser]: start Loge in the background unless it runs, then open it in the browser.
 // loge-desktop start --window: the same for Loge's own window (scripts/desktop/files/macos, windows): no browser, and on
 // stdout one line of JSON with the addresses it shows.
-// loge-desktop stop | restart | status: what they say. The start menu entry offers them, too.
+// loge-desktop stop | restart | status: what they say. The start menu entry offers them, too. The window stops its own Loge
+// only: stop --pid N --version V leaves another one alone.
 // loge-desktop run: the background process itself, in the foreground (src/desktop/server.ts).
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, renameSync, statSync } from "node:fs";
@@ -10,20 +11,27 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { versions } from "../catalog.ts";
 import { sleep } from "../http.ts";
-import { ask, instanceHeld, type Status } from "./control.ts";
+import { ask, instanceHeld, ownLoge, type Status } from "./control.ts";
 import { buildId, bundle, dirs, openDirs, runningSocket } from "./paths.ts";
 import { runDesktop } from "./server.ts";
 import { misplaced, notify, openBrowser } from "./system.ts";
-import { proves, record, type Turn, takeTurn } from "./update/handover.ts";
-import { files, type Mode } from "./update/journal.ts";
+import { checking, PROVES_MS, proves, record, type Turn, takeTurn, waitingFor } from "./update/handover.ts";
+import { files, type Journal, type Mode, read } from "./update/journal.ts";
 
 /** A first start on Windows, with the virus scanner reading every file, takes a while. */
 const START_MS = 90_000;
 const STOP_MS = 40_000;
+/** After a trial that failed: Loge stops, the old program and data are put back, and it starts. */
+const BACK_MS = 120_000;
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { "no-browser": { type: "boolean", default: false }, window: { type: "boolean", default: false } },
+  options: {
+    "no-browser": { type: "boolean", default: false },
+    window: { type: "boolean", default: false },
+    pid: { type: "string" },
+    version: { type: "string" },
+  },
 });
 
 const made = () => existsSync(dirs().data);
@@ -117,6 +125,19 @@ async function start(browser: boolean, window = false): Promise<number> {
   const trial = turn ? record(here) : undefined;
   trial?.beat();
   const beats = trial && setInterval(() => trial.beat(child?.pid), 10_000);
+  // Loge's window says what happens meanwhile: lines before its answer (files/macos, files/windows)
+  const since = Date.now();
+  const show =
+    trial && window
+      ? checking({
+          version: versions.loge,
+          from: read<Journal>(files(d.data).journal)?.from ?? "",
+          since,
+          until: since + START_MS + PROVES_MS + BACK_MS,
+          print: (line) => console.log(line),
+        })
+      : undefined;
+  show?.("Loge is starting");
   if (!now) {
     child = launch();
   }
@@ -127,6 +148,7 @@ async function start(browser: boolean, window = false): Promise<number> {
     url = r?.url;
     setupDone = !!r?.setupDone;
     if (url) break;
+    show?.("Loge is starting");
     // the one that was there a moment ago has been told to stop by somebody else
     if (!child && !(await status()) && !instanceHeld(openDirs().data)) child = launch();
     // "another Loge has it" also ends the child: the other one may be about to answer
@@ -138,8 +160,10 @@ async function start(browser: boolean, window = false): Promise<number> {
   }
   if (trial) {
     trial.beat(child?.pid);
-    const problem = url ? await proves({ status }) : "Loge did not start";
+    const problem = url ? await proves({ status, seen: (s) => show?.(waitingFor(s)) }) : "Loge did not start";
     clearInterval(beats);
+    // the window counts on until the way back is done (files/splash.html)
+    if (problem) show?.(`It does not work here (${problem}). Loge goes back`);
     if (problem) await stop(console.error);
     const back = trial.finish(problem);
     if (back) return giveWay(back, mode);
@@ -186,8 +210,11 @@ async function gone(pid: number): Promise<boolean> {
   return false;
 }
 
-/** Stop the running Loge and wait until it and its services are gone. */
-async function stop(say: (m: string) => void = console.log): Promise<number> {
+/** Stop the running Loge and wait until it and its services are gone; with `own`, only when it is that one. */
+async function stop(
+  say: (m: string) => void = console.log,
+  own: { pid?: number; version?: string } = {},
+): Promise<number> {
   let s = await status();
   // it holds the data folder, but its socket is not there yet: started this very moment
   for (let i = 0; i < 50 && !s && made() && instanceHeld(openDirs().data); i++) {
@@ -196,6 +223,11 @@ async function stop(say: (m: string) => void = console.log): Promise<number> {
   }
   if (!s) {
     say("Loge is not running");
+    return 0;
+  }
+  // a window of a version that did not work, closed only once the old one is back, leaves that one running
+  if (!ownLoge(s, own)) {
+    say("Another Loge runs by now, and goes on");
     return 0;
   }
   await askLoge("POST", "/stop");
@@ -215,7 +247,10 @@ async function main(): Promise<number> {
   const cmd = positionals[0] ?? "start";
   if (cmd === "run") return (await runDesktop()) ? -1 : 0;
   if (cmd === "start") return start(!values["no-browser"] && !values.window, values.window);
-  if (cmd === "stop") return stop();
+  if (cmd === "stop") {
+    const pid = values.pid ? Number(values.pid) : undefined;
+    return stop(console.log, { ...(pid ? { pid } : {}), ...(values.version ? { version: values.version } : {}) });
+  }
   if (cmd === "restart") return (await stop()) || start(!values["no-browser"]);
   if (cmd === "status") {
     const s = await status();
