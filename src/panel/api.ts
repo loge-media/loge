@@ -16,7 +16,7 @@ import { SERVICE_PASSWORD, Secrets } from "../ctx.ts";
 import { DESKTOP_SECTIONS } from "../desktop/config.ts";
 import type { Docker } from "../docker.ts";
 import { makeCtx, run } from "../engine.ts";
-import { LockedError, lockHolder } from "../lock.ts";
+import { LockedError, lockHolder, lockProblem } from "../lock.ts";
 import { streamProbe } from "../probe.ts";
 import { swapping } from "../update.ts";
 import { Desired, SECTIONS } from "./desired.ts";
@@ -129,7 +129,8 @@ export function buildApi(d: Deps) {
   /** Another process (CLI apply, a job) holds the run lock: refuse instead of starting a run that fails at once. */
   const notLocked = () => {
     const holder = lockHolder(dataDir);
-    if (holder) throw new HTTPException(409, { message: new LockedError(holder).message });
+    const message = holder ? new LockedError(holder).message : lockProblem(dataDir);
+    if (message) throw new HTTPException(409, { message });
   };
 
   /** Goes up with every saved change (sections or secrets): what the wizard's Apply has applied, and what not yet. */

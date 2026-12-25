@@ -16,7 +16,7 @@ import { FRONT } from "./front.ts";
 import { HELPER_LABEL, leftover } from "./helpers.ts";
 import { redact } from "./http.ts";
 import { type JobState, jobStates } from "./jobs.ts";
-import { LockedError, lockHolder } from "./lock.ts";
+import { LockedError, lockHolder, lockProblem } from "./lock.ts";
 import { resolveOwnImage } from "./own-image.ts";
 import type { Check, RunSummary } from "./panel/runner.ts";
 import { jobs, services } from "./plugins/index.ts";
@@ -145,6 +145,8 @@ async function collect(
       `${new LockedError(holder).message} on ${holder.host}; the checks below may catch it halfway`,
       "runs",
     );
+  const unreadable = lockProblem(dataDir);
+  if (unreadable) add("Run lock", false, `${unreadable}. Until then no Apply, job or update can start`, "permissions");
   checks.push(dataCheck(dataDir, freeBytes));
   const empty = emptySecrets(dataDir);
   if (empty.length)
