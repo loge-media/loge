@@ -14,7 +14,8 @@ on:
 
 permissions: {}
 
-# with ci.yml's image job on master, which moves :latest until the first release: one after the other, never both
+# with ci.yml's latest job on master, which moves :latest until the first release: one after the other, never both.
+# GitHub keeps one waiting run per group: should a master run replace a waiting publish, run this by hand
 concurrency:
   group: ghcr-tags
   cancel-in-progress: false
@@ -48,8 +49,6 @@ jobs:
             { echo "::error::$TAG is not published"; exit 1; }
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/release" \
             -p loge-release.json -p loge-release.json.minisig
-          EXISTING_DIGEST=$(docker buildx imagetools inspect "$IMAGE:${TAG#v}" --format '{{json .Manifest}}' 2>/dev/null | jq -r .digest || true)
-          export EXISTING_DIGEST
           node scripts/release/image-tags.ts publish --tag "$TAG" --dir "$RUNNER_TEMP/release"
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:

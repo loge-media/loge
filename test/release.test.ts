@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { buildName, releaseName, TARGETS } from "../scripts/desktop/names.ts";
-import { ciTags, publishTags } from "../scripts/release/image-tags.ts";
+import { ciTags, digestOf, masterIsLatest, newer, publishTags } from "../scripts/release/image-tags.ts";
 import {
   codesignStatus,
   debSignature,
@@ -534,6 +534,7 @@ describe("workflows", () => {
         const allowed: Record<string, string[]> = {
           "release.yml ci": ["packages"],
           "ci.yml image": ["packages"],
+          "ci.yml latest": ["packages"],
           "publish.yml image": ["packages"],
           "release.yml draft": ["contents", "id-token", "attestations"],
           "release.yml cleanup": ["actions"],
@@ -673,12 +674,20 @@ describe("workflows", () => {
     expect(steps).toContain("image-tags.ts publish");
     expect(steps).toContain("imagetools create");
     expect(steps).not.toMatch(/build-push-action|docker build /);
-    // the same group as master's push, which moves :latest until the first release
-    const image = ci.jobs.image as FullJob & { concurrency?: { group: string } };
+    // the same group as master's latest job, which moves :latest until the first release; the build itself is not in it
+    const latest = ci.jobs.latest as FullJob & { concurrency?: { group: string }; needs?: string; if?: string };
     expect(publish.concurrency.group).toBe("ghcr-tags");
     expect(publish.concurrency["cancel-in-progress"]).toBe(false);
-    expect(image.concurrency?.group).toContain("'ghcr-tags'");
-    expect(JSON.stringify(image.steps)).toContain("image-tags.ts ci");
+    expect(latest.concurrency?.group).toBe("ghcr-tags");
+    expect(latest.needs).toBe("image");
+    expect(latest.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/master'");
+    expect(JSON.stringify(latest.steps)).toContain("image-tags.ts latest");
+    expect(JSON.stringify(latest.steps)).toContain("needs.image.outputs.digest");
+    expect((ci.jobs.image as { concurrency?: unknown }).concurrency).toBeUndefined();
+    expect(JSON.stringify(ci.jobs.image?.steps)).toContain("image-tags.ts ci");
+    // the tag reaches the shell through env only
+    expect(raw("publish.yml")).not.toMatch(/run:[^\n]*\$\{\{/);
+    expect(JSON.stringify(publish.jobs.image)).not.toMatch(/run[^,]*\$\{\{[^}]*(tag|inputs)/);
     // no workflow names an X.Y.Z or :latest tag of its own
     for (const f of ["ci.yml", "release.yml", "publish.yml"])
       expect(raw(f), f).not.toMatch(/loge-server:(latest|\$v|\$\{)/);
@@ -718,11 +727,33 @@ describe("workflows", () => {
 describe("image tags", () => {
   const sha = "a".repeat(40);
   const IMG = "ghcr.io/loge-media/loge-server";
-  const base = { event: "push", sha, pinned: "0.3.0", released: false };
+  const base = { event: "push", sha, pinned: "0.3.0" };
 
-  it("master: :latest until the first release, :edge and the commit always", () => {
-    expect(ciTags({ ...base, ref: "refs/heads/master" })).toEqual([`${IMG}:latest`, `${IMG}:edge`, `${IMG}:${sha}`]);
-    expect(ciTags({ ...base, ref: "refs/heads/master", released: true })).toEqual([`${IMG}:edge`, `${IMG}:${sha}`]);
+  it("master: :edge and the commit; :latest only until the first release has its own image", () => {
+    expect(ciTags({ ...base, ref: "refs/heads/master" })).toEqual([`${IMG}:edge`, `${IMG}:${sha}`]);
+    expect(masterIsLatest(undefined, undefined)).toBe(true);
+    // published, but its publish.yml failed: :latest stays with master instead of standing still
+    expect(masterIsLatest("v0.3.0", undefined)).toBe(true);
+    expect(masterIsLatest("v0.3.0", `sha256:${"c".repeat(64)}`)).toBe(false);
+    expect(() => masterIsLatest("nightly", undefined)).toThrow(/latest release is nightly/);
+  });
+
+  it("an image's digest: absent only when the registry says so", () => {
+    const run = (status: number, stdout: string, stderr = "") =>
+      (() => ({ status, stdout, stderr })) as unknown as typeof import("node:child_process").spawnSync;
+    const d = `sha256:${"d".repeat(64)}`;
+    expect(digestOf(`${IMG}:0.3.0`, run(0, JSON.stringify({ digest: d })))).toBe(d);
+    expect(digestOf(`${IMG}:0.3.0`, run(1, "", `ERROR: ${IMG}:0.3.0: not found\n`))).toBeUndefined();
+    expect(() => digestOf(`${IMG}:0.3.0`, run(1, "", "ERROR: failed to authorize: 403 Forbidden"))).toThrow(/403/);
+    expect(() => digestOf(`${IMG}:0.3.0`, run(1, "", "ERROR: toomanyrequests"))).toThrow(/toomanyrequests/);
+    expect(() => digestOf(`${IMG}:0.3.0`, run(0, "{}"))).toThrow(/no digest/);
+  });
+
+  it("versions compare by number", () => {
+    expect(newer("0.10.0", "0.4.1")).toBe(true);
+    expect(newer("0.4.1", "0.10.0")).toBe(false);
+    expect(newer("1.0.0", "1.0.0")).toBe(false);
+    expect(newer("1.0.1", "1.0.0")).toBe(true);
   });
 
   it("a tag's release run: the commit only, nothing an installed Loge would offer", () => {

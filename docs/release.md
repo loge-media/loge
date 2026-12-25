@@ -319,27 +319,38 @@ image that is newer than its own (`src/releases.ts`), so that tag must not exist
 
 | What happens | Tags pushed | By |
 |---|---|---|
-| A commit on master | `:edge`, `:<sha>`, and `:latest` **until the first release is published** | `ci.yml` |
+| A commit on master | `:edge`, `:<sha>`; and `:latest` **until the first release has its image** | `ci.yml` (`image`, `latest`) |
 | A tag's release run | `:<sha>` only (the version must match `versions.json`) | `ci.yml` via `release.yml` |
 | "Publish" on the draft | `:X.Y.Z`, and `:latest` if it is the newest stable release | `publish.yml` |
 | A pull request, a dry run | nothing | |
 
 `publish.yml` runs on `release: published` (and by hand for a published tag, to repeat a failed run). It builds
 nothing: it takes the image's digest from the release's `loge-release.json`, refuses a manifest without a valid update
-signature (`.minisig`, keys in `scripts/desktop/update.json`), a dry run's manifest, or an `:X.Y.Z` that already points
-to another image, and then adds the tags to that digest (`docker buildx imagetools create`) and checks each one. A
+signature (`.minisig`, keys in `scripts/desktop/update.json` of the tag's commit), one that lacks a platform, a dry
+run's manifest, or an `:X.Y.Z` that already points to another image (a registry error counts as a refusal, only "not
+found" as absent), and then adds the tags to that digest (`docker buildx imagetools create`) and checks each one. A
 pre-release (`1.0.0-beta.1`) gets its own tag, which no server offers, and never `:latest`; a fix of an older line
-published after a newer release gets its own tag, and `:latest` stays on the newer one. Both workflows share the
-concurrency group `ghcr-tags`, so master's push and "Publish" never move `:latest` at the same time. Should a newer
-master run wait in that group and replace a waiting "Publish", run `publish.yml` by hand for the tag.
+published after a newer release gets its own tag, and `:latest` stays on the newer one.
+
+On master, `image` builds and pushes `:edge` and `:<sha>`; then the small job `latest` copies that digest to `:latest`
+as long as it is still master's. It shares the concurrency group `ghcr-tags` with `publish.yml`, so the two never move
+`:latest` at the same time. GitHub keeps one waiting run per group: a newer master commit may replace a waiting
+`latest` (harmless, the newer one moves it) or a waiting "Publish" (then run `publish.yml` by hand for the tag; the
+checklist below has it). A tag's release run never moves `:latest`.
 
 The tag's run and master may both push `:<sha>` for the same commit; the second one wins that tag. "Publish" goes by
-the digest in the manifest, which stays in the registry either way.
+the digest in the manifest, which stays in the registry untagged if it loses it: GitHub does not delete untagged
+versions by itself, so don't clean up untagged versions of the package while a draft waits.
 
-**The switch.** Master decides in each run: if GitHub has a latest release (`releases/latest`, which skips drafts and
-pre-releases), it stops pushing `:latest`. Until then `:latest` follows master as before, so the installs and testers
-that use it keep getting master. From the first published release on, `:latest` is that release and `:edge` is
-master. Nothing is to change by hand in the workflows.
+On `release: published` GitHub runs `publish.yml` as it is in the tag's commit, so it applies to tags made after
+2026-12-25.
+
+**The switch.** `latest` decides in each master run: once GitHub's latest release (`releases/latest`, which skips
+drafts and pre-releases) has its own `:X.Y.Z` in the registry, it leaves `:latest` alone. Until then `:latest` follows
+master as before, so the installs and testers that use it keep getting master; and if "Publish" happened but
+`publish.yml` failed, `:latest` keeps following master instead of standing still. From the first release's image on,
+`:latest` is that release and `:edge` is master. Nothing is to change by hand in the workflows. An error of GitHub's API
+or the registry fails the job rather than guessing (the image itself is pushed by then).
 
 What changes for an install on `:latest` then: its next pull is the release. The panel's update check compares
 versions, so the first release should raise `versions.json` above what master had (e.g. `0.3.0`); an install that ran

@@ -3,7 +3,7 @@ on:
   push:
     branches: [master]
   pull_request:
-  # a release (.github/workflows/release.yml, on tag vX.Y.Z) runs these jobs first; with publish, image :X.Y.Z is pushed
+  # a release (.github/workflows/release.yml, on tag vX.Y.Z) runs these jobs first; with publish, image :<sha> is pushed
   workflow_call:
     inputs:
       publish:
@@ -14,7 +14,7 @@ on:
         description: the pushed image's digest (empty when nothing was pushed)
         value: ${{ jobs.image.outputs.digest }}
 
-# every job says what it needs; only image may write packages, and it pushes from master or a release tag only
+# every job says what it needs; only image and latest may write packages, from master or a release tag only
 permissions: {}
 
 jobs:
@@ -70,10 +70,6 @@ jobs:
   image:
     needs: [check, smoke]
     runs-on: ubuntu-latest
-    # master's push moves :latest until the first release, publish.yml moves it after: never both at once
-    concurrency:
-      group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && 'ghcr-tags' || format('image-{0}', github.run_id) }}
-      cancel-in-progress: false
     permissions:
       contents: read
       packages: write
@@ -96,12 +92,10 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 # zizmor: ignore[cache-poisoning] v4 caches only with cache:
         with:
           node-version: 24
-      # master: :edge and the commit, and :latest until a release is published; a tag's release run: the commit only,
-      # :X.Y.Z comes with "Publish" (publish.yml). docs/release.md, "Image tags"
+      # master: :edge and the commit; a tag's release run: the commit only, :X.Y.Z comes with "Publish" (publish.yml).
+      # docs/release.md, "Image tags"
       - name: image tags
         id: tags
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: node scripts/release/image-tags.ts ci
       # Master reuses the layers of earlier master runs (a pull request's cache stays in its own scope); a release does not.
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
@@ -113,3 +107,47 @@ jobs:
           no-cache: ${{ inputs.publish == true }}
           cache-from: ${{ inputs.publish != true && 'type=gha' || '' }}
           cache-to: ${{ inputs.publish != true && 'type=gha,mode=max' || '' }}
+
+  # :latest is master's image until the first release has its own (then publish.yml moves it), by digest
+  latest:
+    needs: image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # with publish.yml: one after the other. A newer master run may replace a waiting one here, which only skips a
+    # commit that is not the newest any more
+    concurrency:
+      group: ghcr-tags
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 # zizmor: ignore[cache-poisoning] v4 caches only with cache:
+        with:
+          node-version: 24
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - name: still master's?
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release/image-tags.ts latest
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        if: steps.plan.outputs.move == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: move :latest
+        if: steps.plan.outputs.move == 'true'
+        env:
+          DIGEST: ${{ needs.image.outputs.digest }}
+          IMAGE: ghcr.io/loge-media/loge-server
+        run: |
+          [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest from the image job: $DIGEST"; exit 1; }
+          docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE@$DIGEST"
+          got=$(docker buildx imagetools inspect "$IMAGE:latest" --format '{{json .Manifest}}' | jq -r .digest)
+          [ "$got" = "$DIGEST" ] || { echo "::error::$IMAGE:latest is $got, not $DIGEST"; exit 1; }
