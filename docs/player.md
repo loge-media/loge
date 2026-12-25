@@ -598,6 +598,45 @@ then the length is unknown, unless the add-on puts it in the stream's text.
 
 A file of another film that is not too short still marks the title as watched when it is played to its end.
 
+### 2.7e Slow lines, and the quality
+
+The player used to ask for 120 Mbit/s and find out by hanging. Now it knows the line before it starts.
+
+**The line.** `GET /api/speed?bytes=…` (signed in, 2 MiB at most) answers with random bytes, and the app times them: 64 KB
+first, more only when that was too quick to tell. A slow line is known after the first answer, a fast one after 2.6 MB.
+It happens while a title's page is open, "Play" waits 2.5 s at most, and without a number nothing is limited. The number
+stays in memory for ten minutes and goes when the device changes networks or was away for more than 30 s. A stall
+measures again, for the next film too.
+
+**The quality** is picked in the player and kept per device:
+
+| | Asks for at most |
+| --- | --- |
+| Auto (default) | 70 % of the line; from 80 Mbit/s on no limit, as before |
+| Original | no limit |
+| 1080p · 20 and 8, 720p · 4 and 2, 480p · 1 Mbit/s | that |
+
+Auto decides at the start. It does not change the picture in the middle of a film; a stall offers that instead. Another
+quality goes on at the same place, with the same sound and subtitle.
+
+**The version.** With a limit the order of 2.7c, clips, the language and the length stay in front. Then comes a file that is
+ready: its data rate is within the limit and the device plays it as it is, the tallest first. So a small 1080p file wins
+over a big 720p one. The data rate is Jellyfin's for a file on the server; for a stream it is what AIOStreams wrote into
+its text, or else size and length. When no file is ready the server converts one, the one that is least work (no HDR, no
+4K), and not only to the data rate but to the height that goes with it (`heightFor`): Jellyfin by itself keeps 1080p at
+4 Mbit/s. "Resume" keeps to 2.7d: the file played last, unless one of the same length is ready.
+
+**720p in the list.** AIOStreams' list is cut to 20 streams, 10 per resolution, and 1080p and 4K filled it. 720p now comes on
+top: the best two, the best three of at most 4 Mbit/s and two of those in each language of the household
+(`cutList` in `src/wire/aiostreams.ts`). The 20 others and their order stay as they were. An installation gets this with
+the Apply after the update, and a title's versions an hour later at most (2.7c).
+
+**When it hangs** the player says who is slow. The line is timed while the film waits, because an empty buffer alone does not
+tell a slow line from a slow source. "Lower quality" is there when the line or the server is too slow, for a stream from
+the internet too, but not for a slow source: a smaller picture is made from the same file. A server that converts slower than
+the film runs gets one try with a smaller picture. After that the player says that this server cannot do more, and offers a
+smaller version that is ready if there is one. Nothing restarts by itself.
+
 ### 2.8 Language and text
 
 - **Audio and subtitles** follow `presets.language.prefer`, sent with the settings: the first listed language a version

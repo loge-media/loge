@@ -19,7 +19,7 @@ import { LoginLimiter, WindowLimiter } from "./ratelimit.ts";
 import { authRoutes, profileRoutes } from "./routes/auth.ts";
 import { internalApp } from "./routes/internal.ts";
 import { mediaRoutes } from "./routes/media.ts";
-import { clientLogRoutes, configRoute, healthRoutes } from "./routes/misc.ts";
+import { clientLogRoutes, configRoute, healthRoutes, speedRoute } from "./routes/misc.ts";
 import { passthrough } from "./routes/passthrough.ts";
 import { requestRoutes } from "./routes/requests.ts";
 import { suggestionRoutes } from "./routes/suggestions.ts";
@@ -190,6 +190,7 @@ export function createPlayer(opts: PlayerOptions): Player {
   api.route("/client-log", clientLogRoutes(services));
   api.route("/auth", authRoutes(services));
   api.route("/profiles", profileRoutes(services));
+  api.get("/speed", speedRoute());
   api.route("/", mediaRoutes(services));
   api.route("/suggestions", suggestionRoutes(services));
   api.route("/requests", requestRoutes(services));

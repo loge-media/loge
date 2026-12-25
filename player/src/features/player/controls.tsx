@@ -2,6 +2,7 @@ import { Menu } from "@base-ui/react/menu";
 import {
   ArrowLeft,
   Check,
+  Gauge,
   Languages,
   Layers,
   Maximize,
@@ -16,13 +17,18 @@ import {
 } from "lucide-react";
 import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import type { Track, Version } from "../../../../src/player/contracts.ts";
+import { QUALITY_STEPS } from "../../../../src/player/device-profile.ts";
 import { useT } from "../../i18n/index.ts";
 import { cn } from "../../lib/cn.ts";
 import { formatClock } from "../../lib/format.ts";
 import { groupVersions, namesGroups, trackLabel, versionLong } from "../item/labels.ts";
+import { type Quality, readQuality, stepLabel } from "./quality.ts";
+import { isBack, isTv } from "./remote.ts";
 
 // The player's own controls for desktop and phone: tap or move to show, hidden after 3 s of playback, big touch
 // targets, keyboard (Space/K, ←/→, ↑/↓, M, F, Esc). The <video> has no native controls.
+// A television's remote has four arrows, OK and Back: ↑/↓ go to the controls and back to the film (the volume is the
+// television's), ←/→ from one button to the next.
 
 const fmt = formatClock;
 
@@ -40,10 +46,33 @@ export interface PlayerControlsProps {
   versionId: string | null;
   prefer: readonly string[];
   originalLanguage: string | null;
+  quality: Quality;
+  /** What "Auto" allows at the moment, "720p · 2 Mbit/s"; null without a limit. */
+  auto: string | null;
+  onQuality: (quality: Quality) => void;
   onBack: () => void;
   onAudio: (index: number) => void;
   onSubtitle: (index: number) => void;
   onVersion: (id: string) => void;
+}
+
+const tv = isTv(navigator.userAgent);
+
+/** The buttons a remote moves between: the controls, or the ways out of a stall while they have the focus. */
+const ROW = "[data-remote-row]";
+
+/** ↑/↓/←/→ of a remote; false when the key is for the film (←/→ jump in it while no control has the focus). */
+function moveFocus(key: string, bar: HTMLElement | null): boolean {
+  const row = document.activeElement?.closest(ROW) ?? bar;
+  const all = [...(row?.querySelectorAll<HTMLElement>("button:not([disabled])") ?? [])].filter((x) => x.offsetParent);
+  const at = all.indexOf(document.activeElement as HTMLElement);
+  if (at < 0) {
+    if (key === "ArrowUp" || key === "ArrowDown") all[0]?.focus();
+    return key === "ArrowUp" || key === "ArrowDown";
+  }
+  if (key === "ArrowUp" || key === "ArrowDown") all[at]?.blur();
+  else all[Math.min(all.length - 1, Math.max(0, at + (key === "ArrowRight" ? 1 : -1)))]?.focus();
+  return true;
 }
 
 export function PlayerControls(p: PlayerControlsProps) {
@@ -65,6 +94,7 @@ export function PlayerControls(p: PlayerControlsProps) {
   /** where the time line was moved to, until the film jumps there */
   const pending = useRef<number | null>(null);
   const keyed = useRef(false);
+  const bar = useRef<HTMLDivElement>(null);
 
   const hideSoon = useCallback(() => {
     window.clearTimeout(hideTimer.current);
@@ -170,12 +200,25 @@ export function PlayerControls(p: PlayerControlsProps) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (isBack(e)) {
+        // The remote's Back closes an open menu first, as Esc does.
+        e.preventDefault();
+        const menu = document.activeElement?.closest("[role=menu]");
+        if (menu) menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+        else p.onBack();
+        return;
+      }
       if (e.key === "Tab") poke(); // the focus never moves onto something unseen
+      if (tv && !menuOpen && e.key.startsWith("Arrow") && moveFocus(e.key, bar.current)) {
+        e.preventDefault();
+        poke();
+        return;
+      }
       if (menuOpen || (e.target as HTMLElement | null)?.closest("input, [role=menu]")) return;
       const el = video.current;
       if (!el) return;
       const k = e.key.toLowerCase();
-      if (k === " " || k === "k") {
+      if (k === " " || k === "k" || (tv && k === "enter" && !document.activeElement?.closest(ROW))) {
         e.preventDefault();
         toggle();
       } else if (k === "arrowleft" || k === "j") seekBy(-10);
@@ -311,7 +354,7 @@ export function PlayerControls(p: PlayerControlsProps) {
           <span className="w-12">-{fmt(Math.max(0, dur - pos))}</span>
         </div>
 
-        <div className={cn("mt-2 flex items-center gap-1 md:gap-2", takesTaps)}>
+        <div ref={bar} data-remote-row className={cn("mt-2 flex items-center gap-1 md:gap-2", takesTaps)}>
           <Ctl label={t("player.seekBack")} onClick={() => seekBy(-10)}>
             <RotateCcw aria-hidden="true" className="size-5" />
           </Ctl>
@@ -330,7 +373,8 @@ export function PlayerControls(p: PlayerControlsProps) {
           <Ctl label={t("player.seekForward")} onClick={() => seekBy(10)}>
             <RotateCw aria-hidden="true" className="size-5" />
           </Ctl>
-          <Ctl label={t("player.stop")} onClick={p.onBack}>
+          {/* The same as Back, which a narrow phone has room for. */}
+          <Ctl label={t("player.stop")} onClick={p.onBack} className="max-[430px]:hidden">
             <Square aria-hidden="true" className="size-4.5 fill-current" />
           </Ctl>
 
@@ -368,6 +412,7 @@ export function PlayerControls(p: PlayerControlsProps) {
 
           {(p.audio.length > 1 || p.subtitles.length > 0) && <TrackMenu {...p} onOpenChange={setMenuOpen} />}
           {p.versions.length > 1 && <VersionMenu {...p} onOpenChange={setMenuOpen} />}
+          <QualityMenu {...p} onOpenChange={setMenuOpen} />
           <Ctl label={fullscreen ? t("player.exitFullscreen") : t("player.fullscreen")} onClick={toggleFullscreen}>
             {fullscreen ? (
               <Minimize aria-hidden="true" className="size-5" />
@@ -381,14 +426,27 @@ export function PlayerControls(p: PlayerControlsProps) {
   );
 }
 
-function Ctl({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
+function Ctl({
+  label,
+  onClick,
+  children,
+  className,
+}: {
+  label: string;
+  onClick: () => void;
+  children: ReactNode;
+  className?: string;
+}) {
   return (
     <button
       type="button"
       aria-label={label}
       title={label}
       onClick={onClick}
-      className="grid size-11 place-items-center rounded-pill text-white hover:bg-[rgba(255,255,255,0.14)]"
+      className={cn(
+        "grid size-11 place-items-center rounded-pill text-white hover:bg-[rgba(255,255,255,0.14)]",
+        className,
+      )}
     >
       {children}
     </button>
@@ -483,6 +541,54 @@ function VersionMenu(p: PlayerControlsProps & { onOpenChange: (open: boolean) =>
                 ))}
               </Menu.Group>
             ))}
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
+
+function QualityMenu(p: PlayerControlsProps & { onOpenChange: (open: boolean) => void }) {
+  const tr = useT();
+  const { t } = tr;
+  const items: { value: Quality; label: string; hint?: string }[] = [
+    {
+      value: "auto",
+      label: t("quality.auto"),
+      ...(p.quality === "auto" && p.auto ? { hint: t("quality.autoNow", { step: p.auto }) } : {}),
+    },
+    { value: "original", label: t("quality.original"), hint: t("quality.originalHint") },
+    ...QUALITY_STEPS.map((value) => ({ value, label: stepLabel(value, tr) })),
+  ];
+  return (
+    <Menu.Root onOpenChange={p.onOpenChange}>
+      <Menu.Trigger
+        className="grid size-11 place-items-center rounded-pill text-white hover:bg-[rgba(255,255,255,0.14)]"
+        aria-label={t("quality.menu")}
+        title={t("quality.menu")}
+      >
+        <Gauge aria-hidden="true" className="size-5" />
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Positioner side="top" sideOffset={10} align="end" className="z-[110] outline-none">
+          <Menu.Popup className="lg-menu lg-popover max-h-[60vh] w-[min(300px,92vw)] overflow-y-auto">
+            <Menu.RadioGroup
+              value={String(p.quality)}
+              onValueChange={(v) => p.onQuality(readQuality(String(v)))}
+              aria-label={t("quality.menu")}
+            >
+              {items.map((q) => (
+                <Menu.RadioItem key={q.value} value={String(q.value)} className="lg-menu-item" closeOnClick>
+                  <span className="w-4 shrink-0">
+                    <Menu.RadioItemIndicator>
+                      <Check aria-hidden="true" className="size-4" />
+                    </Menu.RadioItemIndicator>
+                  </span>
+                  <span className="shrink-0">{q.label}</span>
+                  {q.hint && <span className="ml-auto truncate text-xs font-normal text-ink-3">{q.hint}</span>}
+                </Menu.RadioItem>
+              ))}
+            </Menu.RadioGroup>
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>

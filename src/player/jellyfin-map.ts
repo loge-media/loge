@@ -269,6 +269,19 @@ export function fileRuntime(item: Pick<Dto, "LocationType" | "RunTimeTicks">, s:
   return m ? (Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3] ?? 0)) * 10_000_000 : null;
 }
 
+/**
+ * What a file needs on average, in bits/s, sound included; null when nobody knows. For a stream what its name says comes
+ * first: until Jellyfin has looked into it, everything else is a guess.
+ */
+export function fileBitrate(item: Pick<Dto, "LocationType" | "RunTimeTicks">, s: MediaSource): number | null {
+  const named = sourceOrigin(item, s) === "stream" ? parseStreamName(s.Name) : null;
+  const bytes = s.Size && s.Size > 0 ? s.Size : (named?.sizeGb ?? 0) * 1e9;
+  const seconds = (fileRuntime(item, s) ?? item.RunTimeTicks ?? 0) / 10_000_000;
+  const average = bytes > 0 && seconds > 0 ? (bytes * 8) / seconds : null;
+  const bps = named ? (named.bitrate ?? average ?? s.Bitrate) : (s.Bitrate ?? average);
+  return bps && bps > 0 ? Math.round(bps) : null;
+}
+
 /** A file that may be another film (film-match.ts). */
 export const isUnsure = (item: Dto, s: MediaSource): boolean =>
   item.Type === "Movie" && unsureFilm({ titles: [item.Name, item.OriginalTitle], year: item.ProductionYear }, s.Name);
@@ -300,6 +313,7 @@ export function toVersions(item: Dto): Version[] {
       languages: trackLangs.length > 0 ? trackLangs : origin === "stream" ? parsed.languages : [],
       unsure: isUnsure(item, s),
       runtimeTicks: fileRuntime(item, s),
+      bitrate: fileBitrate(item, s),
     };
   });
 }
@@ -338,6 +352,8 @@ const VIDEO_REASONS = new Set([
   "VideoFramerateNotSupported",
   "VideoRangeTypeNotSupported",
   "VideoBitrateNotSupported",
+  // the file needs more than the cap: the picture is made smaller (12.2 never copies one above the asked bitrate)
+  "ContainerBitrateExceedsLimit",
   "RefFramesNotSupported",
   "AnamorphicVideoNotSupported",
   "InterlacedVideoNotSupported",

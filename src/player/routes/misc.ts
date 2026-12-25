@@ -1,6 +1,15 @@
 // The routes that work before sign-in: the shell's config, health, and browser error reports.
+import { randomBytes } from "node:crypto";
 import { type Context, Hono } from "hono";
-import { API_VERSION, ClientLogSchema, type Health, MIN_CLIENT_API, type Ok, type PublicConfig } from "../contracts.ts";
+import {
+  API_VERSION,
+  ClientLogSchema,
+  type Health,
+  MIN_CLIENT_API,
+  type Ok,
+  type PublicConfig,
+  SPEED_MAX_BYTES,
+} from "../contracts.ts";
 import { fail, readJson } from "../http.ts";
 import { scrubSecrets } from "../log.ts";
 import { limitKey } from "../net.ts";
@@ -111,4 +120,23 @@ export function clientLogRoutes(s: Services): Hono<AppEnv> {
   });
 
   return routes;
+}
+
+let noise: Uint8Array<ArrayBuffer> | undefined;
+
+/**
+ * `/api/speed?bytes=…`: that many bytes for the app to time, so it knows what the line between it and this server
+ * carries before it picks a version (docs/player.md §2.7e). Random, so that nothing on the way makes them smaller.
+ */
+export function speedRoute() {
+  return (c: Context<AppEnv>) => {
+    const asked = Number(c.req.query("bytes"));
+    if (!Number.isInteger(asked) || asked < 1 || asked > SPEED_MAX_BYTES) {
+      return fail(c, "bad-request", { detail: "bytes" });
+    }
+    noise ??= new Uint8Array(randomBytes(SPEED_MAX_BYTES));
+    c.header("Content-Type", "application/octet-stream");
+    c.header("Content-Length", String(asked));
+    return c.body(noise.subarray(0, asked));
+  };
 }

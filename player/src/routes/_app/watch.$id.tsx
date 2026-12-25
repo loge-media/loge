@@ -4,33 +4,54 @@ import type Hls from "hls.js";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ItemDetail, PlayResponse, ProgressRequest, Version } from "../../../../src/player/contracts.ts";
-import { buildProfile, type Caps, LOWER_BITRATES, MAX_BITRATE } from "../../../../src/player/device-profile.ts";
+import {
+  buildProfile,
+  type Caps,
+  heightFor,
+  MAX_BITRATE,
+  maxHeight,
+  QUALITY_STEPS,
+} from "../../../../src/player/device-profile.ts";
 import { isClip, sameLength } from "../../../../src/player/runtime.ts";
-import { versionShort } from "../../features/item/labels.ts";
+import { resolutionLabel, versionShort } from "../../features/item/labels.ts";
 import { itemQuery } from "../../features/item/queries.ts";
 import { usePrefer } from "../../features/player/audio-preference.ts";
+import {
+  type ChoiceInput,
+  forQuality,
+  type Running,
+  readiness,
+  smallerVersion,
+} from "../../features/player/choose-version.ts";
 import { PlayerControls } from "../../features/player/controls.tsx";
-import { lowerBitrate } from "../../features/player/diagnose.ts";
-import { pickAudio, pickSubtitle, resolvePrefer } from "../../features/player/language.ts";
+import type { Diagnosis } from "../../features/player/diagnose.ts";
+import { audioLanguage, pickAudio, pickSubtitle, resolvePrefer } from "../../features/player/language.ts";
+import { useLine } from "../../features/player/line.ts";
+import { lineSpeed } from "../../features/player/measure.ts";
 import { probeCaps } from "../../features/player/probe.ts";
+import { capOf, lowerStep, type Quality, stepLabel, useQuality } from "../../features/player/quality.ts";
 import {
   backTarget,
   justBegun,
+  keepsTracks,
   progressBody,
   resumeSpot,
   type Spot,
+  sameSubtitle,
   secondsFor,
   subtitleSwitch,
   TICKS,
+  type Tracks,
   versionsToTry,
 } from "../../features/player/session.ts";
-import { StallHint } from "../../features/player/stall-hint.tsx";
+import { type Offers, StallHint } from "../../features/player/stall-hint.tsx";
 import { useConfig } from "../../features/shell/config.ts";
 import { toast } from "../../features/shell/toast-store.ts";
 import { useT } from "../../i18n/index.ts";
 import { ApiError, api } from "../../lib/api.ts";
 import { logClientError } from "../../lib/client-log.ts";
 import { errorText } from "../../lib/errors.ts";
+import { formatMbit } from "../../lib/format.ts";
 import { useDocumentTitle } from "../../lib/use-document-title.ts";
 import { episodeLabel } from "../../ui/media.tsx";
 
@@ -47,12 +68,12 @@ interface Session {
   play: PlayResponse;
   versionId: string;
   startSeconds: number;
-  /** The bitrate cap asked for ("lower quality"); MAX_BITRATE otherwise. */
-  maxBitrate: number;
 }
 
 interface Opened {
   session: Session;
+  /** The bitrate cap it was asked for with; null = none. */
+  cap: number | null;
   /** Not as long as the file that ran before, or that the resume point is from. */
   otherLength: boolean;
 }
@@ -63,9 +84,19 @@ interface StartOptions {
   subtitleIndex?: number | undefined;
   /** What ran before, and where it was; the resume point otherwise. */
   from?: Spot | undefined;
-  maxBitrate?: number | undefined;
+  /** The bitrate cap; without one what the chosen quality and the line give. */
+  cap?: number | null | undefined;
+  /** Go on in these languages instead of the preferred ones. */
+  keep?: Tracks | undefined;
   /** A switch the user asked for: exactly this version, no fallback to another one. */
   explicit?: boolean;
+}
+
+/** The cap to start with: what "lower quality" gave in this film, else what the chosen quality and the line give. */
+async function capNow(lowered: number | null): Promise<number | null> {
+  if (lowered !== null) return lowered;
+  const { quality } = useQuality.getState();
+  return capOf(quality, quality === "auto" ? await lineSpeed() : null);
 }
 
 /** Back and Stop: back in the app, or to the title's page when the player was opened directly. */
@@ -85,6 +116,10 @@ function WatchPage() {
   // Always fresh on open: the resume point may have moved since the detail page loaded it (another device, or this
   // one a moment ago), and the start position is chosen from it.
   const item = useQuery({ ...itemQuery(id), staleTime: 0, refetchOnMount: "always" });
+  // Timed while the title is on its way, if its page has not done so already.
+  useEffect(() => {
+    if (useQuality.getState().quality === "auto") void lineSpeed();
+  }, []);
   const leave = useLeave(id);
   useDocumentTitle(item.data ? `${item.data.name} · ${tr.t("player.title")}` : tr.t("player.title"));
   const ready = Boolean(item.data) && item.isFetchedAfterMount;
@@ -131,14 +166,20 @@ async function openVersion(
   v: Version,
   opts: StartOptions,
   at: number,
-  maxBitrate: number,
+  cap: number | null,
   prefer: readonly string[],
   caps: Caps,
 ): Promise<PlayResponse> {
-  const resolved = resolvePrefer(prefer, item.originalLanguage);
-  const profile = buildProfile(caps, maxBitrate) as unknown as Record<string, unknown>;
+  const { keep } = opts;
+  const preferred = resolvePrefer(prefer, item.originalLanguage);
+  const resolved = keep?.audio ? [keep.audio, ...preferred] : preferred;
+  const maxBitrate = cap ?? MAX_BITRATE;
+  const encodeHeight = cap !== null && readiness(v, caps, cap) === 2 ? heightFor(cap) : undefined;
+  const profile = buildProfile(caps, maxBitrate, encodeHeight) as unknown as Record<string, unknown>;
+  const subtitleFor = (x: Pick<Version, "audio" | "subtitles">, audio: number | null) =>
+    (keep ? sameSubtitle(x.subtitles, keep.subtitle) : null) ?? pickSubtitle(x.audio, x.subtitles, audio, prefer);
   const audioIndex = opts.audioIndex ?? pickAudio(v.audio, resolved) ?? undefined;
-  const subtitleIndex = opts.subtitleIndex ?? pickSubtitle(v.audio, v.subtitles, audioIndex ?? null, prefer);
+  const subtitleIndex = opts.subtitleIndex ?? subtitleFor(v, audioIndex ?? null);
   const ask = (audio: number | undefined, subtitle: number) =>
     api.play(item.id, {
       mediaSourceId: v.id,
@@ -151,9 +192,9 @@ async function openVersion(
   let play = await ask(audioIndex, subtitleIndex);
   const wanted = audioIndex === undefined ? pickAudio(play.audio, resolved) : null;
   if (wanted !== null && wanted !== play.audioIndex) {
-    play = await ask(wanted, opts.subtitleIndex ?? pickSubtitle(play.audio, play.subtitles, wanted, prefer));
+    play = await ask(wanted, opts.subtitleIndex ?? subtitleFor(play, wanted));
   } else if (v.subtitles.length === 0 && opts.subtitleIndex === undefined && play.subtitles.length > 0) {
-    const sub = pickSubtitle(play.audio, play.subtitles, play.audioIndex, prefer);
+    const sub = subtitleFor(play, play.audioIndex);
     if (sub !== play.subtitleIndex && play.subtitles.find((s) => s.index === sub)?.url) {
       play = { ...play, subtitleIndex: sub };
     }
@@ -180,6 +221,15 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
   const [error, setError] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(t("player.preparing"));
   const [switching, setSwitching] = useState(false);
+  const quality = useQuality((s) => s.quality);
+  // What the running stream may need. Not part of the session: another cap that changes nothing needs no new stream.
+  const [cap, setCap] = useState<number | null>(null);
+  // "Lower quality" in this film, below what the chosen quality gives.
+  const lowered = useRef<number | null>(null);
+  // The version the user chose by hand. Another quality does not take it away.
+  const picked = useRef(wantVersion);
+  // A lower quality was tried because the server could not keep up. If that did not help, the next one will not either.
+  const serverTried = useRef(false);
   // The running session's report state. `pos` is the last real playback position: tearing the stream down resets
   // currentTime to 0, and a stop at 0 would make Jellyfin forget the resume point.
   const live = useRef<{ started: boolean; stopped: boolean; last: number; pos: number } | null>(null);
@@ -222,12 +272,11 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
    * about as long. The file's length is only certain once it is open, so that can take a second try.
    */
   const openAt = useCallback(
-    async (v: Version, opts: StartOptions): Promise<Opened> => {
+    async (v: Version, opts: StartOptions, cap: number | null): Promise<Opened> => {
       const from = opts.from ?? resumeSpot(item, restart);
-      const maxBitrate = opts.maxBitrate ?? MAX_BITRATE;
       const secondsIn = (runtimeTicks: number | null) =>
         secondsFor({ versionId: v.id, runtimeTicks }, from, left.current);
-      const open = (at: number) => openVersion(item, v, opts, at, maxBitrate, preferRef.current, caps.current);
+      const open = (at: number) => openVersion(item, v, opts, at, cap, preferRef.current, caps.current);
       const before = left.current.findLast((s) => s.versionId === v.id);
       const guess = secondsIn(v.runtimeTicks ?? before?.runtimeTicks ?? null);
       let play = await open(guess);
@@ -235,7 +284,8 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       if (startSeconds !== guess) play = await open(startSeconds);
       const fits = v.id === from.versionId || sameLength(play.runtimeTicks, from.runtimeTicks);
       return {
-        session: { play, versionId: v.id, startSeconds, maxBitrate },
+        session: { play, versionId: v.id, startSeconds },
+        cap,
         otherLength: !fits && from.seconds > 0,
       };
     },
@@ -243,14 +293,28 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
   );
 
   const show = useCallback(
-    ({ session, otherLength }: Opened, from: Spot | undefined) => {
+    ({ session, cap, otherLength }: Opened, from: Spot | undefined) => {
       if (from) left.current.push(from);
       if (otherLength) otherLengths.current = true;
       if (otherLength && session.startSeconds === 0) toast(trRef.current.t("player.otherLength"));
       showSubtitle(session.play.subtitleIndex);
+      setCap(cap);
       setSession(session);
     },
     [showSubtitle],
+  );
+
+  /** What decides between the versions, for a cap. */
+  const choice = useCallback(
+    (maxBitrate: number | null): ChoiceInput => ({
+      prefer: preferRef.current,
+      originalLanguage: item.originalLanguage,
+      caps: caps.current,
+      runtimeTicks: item.runtimeTicks,
+      last: item.lastVersion,
+      maxBitrate,
+    }),
+    [item],
   );
 
   const start = useCallback(
@@ -259,19 +323,10 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       lastStart.current = opts;
       setError(null);
       const { t } = trRef.current;
-      const prefs = preferRef.current;
-      const list = versionsToTry(
-        item.versions,
-        opts.versionId ?? wantVersion,
-        {
-          prefer: prefs,
-          originalLanguage: item.originalLanguage,
-          caps: caps.current,
-          runtimeTicks: item.runtimeTicks,
-          last: item.lastVersion,
-        },
-        opts.explicit === true,
-      );
+      const cap = opts.cap !== undefined ? opts.cap : await capNow(lowered.current);
+      if (mine !== generation.current) return;
+      const want = opts.versionId ?? wantVersion;
+      const list = versionsToTry(item.versions, want, choice(cap), opts.explicit === true);
       // Only files that may be another film: the title's page says so and lets the user pick one.
       if (list.length === 0 && item.versions.some((v) => v.unsure)) {
         void router.navigate({ to: "/item/$id", params: { id: item.id }, replace: true });
@@ -280,7 +335,7 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       for (const [i, v] of list.entries()) {
         setPreparing(i === 0 ? t("player.preparing") : t("player.nextVersion"));
         try {
-          const opened = await openAt(v, opts);
+          const opened = await openAt(v, opts, cap);
           if (mine !== generation.current) return;
           show(opened, opts.from);
           return;
@@ -293,7 +348,7 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       }
       if (mine === generation.current) setError(t("player.noVersion"));
     },
-    [item, wantVersion, openAt, show, router],
+    [item, wantVersion, openAt, show, router, choice],
   );
 
   useEffect(() => {
@@ -433,19 +488,25 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
   /**
    * An explicit switch (audio, image subtitle, version, quality) at the current position. While a stream plays it
    * keeps playing (paused) until the new one is open; if the new one fails, it says so and carries on where it was.
+   * `tries`: versions to go on in without anybody noticing. One that turns out to be of another length, or to lack the
+   * language that is on, is left alone; the last one is taken as it is.
    */
-  const switchTo = async (opts: Omit<StartOptions, "explicit" | "from">) => {
+  const switchTo = async (opts: Omit<StartOptions, "explicit" | "from">, tries: readonly Version[] = []) => {
     const current = session;
+    // The running cap stays across audio and subtitle switches. Another version gets the one of the chosen quality.
+    if (opts.versionId) lowered.current = null;
     const next: StartOptions = {
       ...opts,
-      versionId: opts.versionId ?? current?.versionId,
-      // A lowered quality stays across audio and subtitle switches, not across a version change.
-      maxBitrate:
-        opts.maxBitrate ??
-        (current && current.maxBitrate !== MAX_BITRATE && !opts.versionId ? current.maxBitrate : undefined),
+      versionId: opts.versionId ?? tries.at(-1)?.id ?? current?.versionId,
+      cap: opts.cap !== undefined ? opts.cap : current && !opts.versionId ? cap : undefined,
       from: running(),
       explicit: true,
     };
+    // The same file: the very same tracks.
+    if (current && next.versionId === current.versionId) {
+      next.audioIndex ??= current.play.audioIndex ?? undefined;
+      next.subtitleIndex ??= subtitleIndex;
+    }
     const el = video.current;
     const v = item.versions.find((x) => x.id === next.versionId);
     if (!current || !el || error || !v) {
@@ -457,9 +518,21 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
     el.pause();
     setSwitching(true);
     try {
-      const opened = await openAt(v, next);
+      const nextCap = next.cap !== undefined ? next.cap : await capNow(null);
+      let opened: Opened | undefined;
+      const keep = tracksOn();
+      for (const other of tries.slice(0, -1)) {
+        const asked = { ...next, versionId: other.id, audioIndex: undefined, subtitleIndex: undefined, keep };
+        const found = await openAt(other, asked, nextCap).catch(() => undefined);
+        if (mine !== generation.current) return;
+        if (!found || found.otherLength || !keepsTracks(found.session.play, keep)) continue;
+        opened = found;
+        Object.assign(next, asked);
+        break;
+      }
+      opened ??= await openAt(v, next, nextCap);
       if (mine !== generation.current) return;
-      lastStart.current = next;
+      lastStart.current = { ...next, cap: nextCap };
       // The old session's cleanup reports its stop and ends its transcode.
       show(opened, next.from);
     } catch (err) {
@@ -469,6 +542,40 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
     } finally {
       if (mine === generation.current) setSwitching(false);
     }
+  };
+
+  /** The languages that are on now. */
+  const tracksOn = (): Tracks => ({
+    audio: session ? audioLanguage(session.play.audio, session.play.audioIndex) : null,
+    subtitle: session?.play.subtitles.find((s) => s.index === subtitleIndex) ?? null,
+  });
+  const now = (): Running => ({
+    versionId: session?.versionId ?? "",
+    audio: tracksOn().audio,
+    picked: picked.current,
+  });
+
+  /** Goes on with another cap: in the version that is best for it, or the running one made smaller by the server. */
+  const recap = (next: number | null) => {
+    if (!session || error) {
+      void start({ ...lastStart.current, cap: next, from: running() ?? lastStart.current.from });
+      return;
+    }
+    // The resume point has been used; what plays now says where to go on.
+    const list = forQuality(item.versions, now(), { ...choice(next), last: null });
+    const { play } = session;
+    const goesOn = !play.videoTranscode && (next === null || (play.bitrate !== null && play.bitrate <= next));
+    if (list.length < 2 && (next === cap || goesOn)) setCap(next);
+    else void switchTo({ cap: next }, list);
+  };
+
+  const chooseQuality = async (choice: Quality) => {
+    useQuality.getState().set(choice);
+    lowered.current = null;
+    serverTried.current = false;
+    // Timed while the film loads, the line would look slower than it is.
+    const line = useLine.getState().bps ?? (choice === "auto" ? await lineSpeed() : null);
+    recap(capOf(choice, line));
   };
 
   const chooseSubtitle = (index: number) => {
@@ -485,26 +592,73 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
   };
 
   const chooseVersion = (versionId: string) => {
+    picked.current = versionId;
+    serverTried.current = false;
     if (session && versionId === session.versionId && !error) return;
     void switchTo({ versionId });
   };
 
   const retry = () => void start({ ...lastStart.current, from: running() ?? lastStart.current.from });
 
-  const lowerCap = session ? lowerBitrate(LOWER_BITRATES, session.maxBitrate, session.play.bitrate) : null;
-  // "Other version": the next one in the list after the current one, never one that may be another film.
-  const others = item.versions.filter((v) => !v.unsure || v.id === session?.versionId);
-  const versionIdx = session ? others.findIndex((v) => v.id === session.versionId) : -1;
-  const otherVersion = others.length > 1 ? others[(versionIdx + 1) % others.length] : undefined;
+  const current = session ? item.versions.find((v) => v.id === session.versionId) : undefined;
+  // How tall the picture is that the server makes, for the badge and for what a lower quality would save it.
+  const encoded = session?.play.videoTranscode
+    ? Math.min(current?.height ?? 2160, cap === null ? maxHeight(caps.current) : heightFor(cap))
+    : null;
+
+  /** What helps against this stall. */
+  const offers = (d: Diagnosis): Offers => {
+    if (!session) return {};
+    const needs = session.play.bitrate ?? current?.bitrate ?? null;
+    const server = d.cause === "server";
+    // Converting less than 720p is hardly cheaper, so one try is enough to know that the server is too slow.
+    const lower = !d.lower
+      ? null
+      : server
+        ? serverTried.current || !encoded
+          ? null
+          : (QUALITY_STEPS.find((s) => heightFor(s) < encoded && (cap === null || s < cap)) ?? null)
+        : lowerStep(cap ?? MAX_BITRATE, needs, d.bandwidth);
+    // Ready to play: for a slow server whatever goes through, else only what needs clearly less.
+    const below = server ? (cap ?? MAX_BITRATE) : d.bandwidth !== null ? d.bandwidth * 0.7 : (needs ?? 0) * 0.6;
+    const smaller = d.other ? smallerVersion(item.versions, now(), below, choice(null)) : undefined;
+    // "Other version": the next one in the list after the current one, never one that may be another film.
+    const others = item.versions.filter((v) => !v.unsure || v.id === session.versionId);
+    const other =
+      others.length > 1 ? others[(others.findIndex((v) => v.id === session.versionId) + 1) % others.length] : undefined;
+    const to = (v: Version, byHand?: string) => () => {
+      picked.current = byHand;
+      void switchTo({ versionId: v.id, keep: tracksOn() });
+    };
+    return {
+      ...(lower
+        ? {
+            lower: () => {
+              if (server) serverTried.current = true;
+              lowered.current = lower;
+              void switchTo({ cap: lower });
+            },
+          }
+        : {}),
+      ...(smaller ? { smaller: { version: smaller, run: to(smaller) } } : {}),
+      ...(d.other && !smaller && other ? { other: to(other, other.id) } : {}),
+    };
+  };
 
   const episode = item.kind === "Episode" ? episodeLabel(item, tr) : null;
   const title = item.kind === "Episode" ? [item.seriesName, episode, item.name].filter(Boolean).join(" · ") : item.name;
-  const current = session ? item.versions.find((v) => v.id === session.versionId) : undefined;
   const method = session
     ? session.play.method === "DirectPlay"
       ? t("player.methodDirect")
       : session.play.videoTranscode
-        ? t("player.methodTranscode")
+        ? [
+            t("player.methodTranscode"),
+            cap !== null && session.play.bitrate
+              ? `${resolutionLabel(encoded)} · ${formatMbit(session.play.bitrate, tr)}`
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")
         : t("player.methodRemux")
     : null;
 
@@ -529,17 +683,7 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       <PlayerControls
         video={video}
         title={title}
-        badge={
-          session
-            ? [
-                current ? versionShort(current, tr) : null,
-                method,
-                session.maxBitrate !== MAX_BITRATE ? t("player.lowered") : null,
-              ]
-                .filter(Boolean)
-                .join(" · ")
-            : null
-        }
+        badge={session ? [current ? versionShort(current, tr) : null, method].filter(Boolean).join(" · ") : null}
         ready={Boolean(session) && !error}
         runtime={session?.play.runtimeTicks ? session.play.runtimeTicks / TICKS : 0}
         audio={session?.play.audio ?? []}
@@ -550,6 +694,9 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
         versionId={session?.versionId ?? null}
         prefer={prefer}
         originalLanguage={item.originalLanguage}
+        quality={quality !== "auto" && lowered.current ? (lowered.current as Quality) : quality}
+        auto={cap !== null ? stepLabel(cap, tr) : null}
+        onQuality={(q) => void chooseQuality(q)}
         onBack={leave}
         onAudio={chooseAudio}
         onSubtitle={chooseSubtitle}
@@ -557,14 +704,7 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       />
 
       {session && !error && !switching && (
-        <StallHint
-          video={video}
-          hls={hls}
-          itemId={item.id}
-          play={session.play}
-          onLower={lowerCap ? () => void switchTo({ maxBitrate: lowerCap }) : null}
-          onOther={otherVersion ? () => void switchTo({ versionId: otherVersion.id }) : null}
-        />
+        <StallHint video={video} hls={hls} itemId={item.id} play={session.play} offers={offers} />
       )}
       {((!session && !error) || switching) && <Status text={preparing} />}
       {error && (

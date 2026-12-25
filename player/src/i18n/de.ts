@@ -321,7 +321,12 @@ export const de: Catalog = {
   "player.methodDirect": "Direkt",
   "player.methodTranscode": "Server wandelt um",
   "player.methodRemux": "Video kopiert, Ton angepasst",
-  "player.lowered": "Tiefere Qualität",
+
+  "quality.menu": "Qualität",
+  "quality.auto": "Auto",
+  "quality.autoNow": "jetzt höchstens {step}",
+  "quality.original": "Original",
+  "quality.originalHint": "die Datei, wie sie ist",
 
   "track.unknown": "Unbekannte Sprache",
   "track.forced": "erzwungen",
@@ -342,11 +347,18 @@ export const de: Catalog = {
     "Die Umwandlung läuft mit {speed} Echtzeit. Eine Version, die nicht umgewandelt werden muss, oder tiefere Qualität hilft.",
   "stall.detail.server-slow-software":
     "Die Umwandlung läuft mit {speed} Echtzeit, ohne Hardwarebeschleunigung. Eine Version, die nicht umgewandelt werden muss, oder tiefere Qualität hilft.",
+  "stall.detail.server-slow-ready":
+    "Die Umwandlung läuft nur mit {speed} Echtzeit. Eine kleinere Version ist fertig und muss nicht umgewandelt werden.",
+  "stall.detail.server-slow-end":
+    "Die Umwandlung läuft nur mit {speed} Echtzeit: Dieser Server ist für diesen Film zu langsam, in jeder Qualität. Eine fertige kleinere Version gibt es nicht.",
   "stall.detail.device-bandwidth": "Dieses Gerät bekommt {have}, diese Version braucht {need}.",
   "stall.detail.device-fill": "Der Server liefert, aber hier kommt weniger an, als diese Version braucht ({need}).",
   "stall.detail.device-fill-unknown": "Der Server liefert, aber hier kommt zu wenig an.",
+  "stall.detail.device-or-source":
+    "Hier kommt zu wenig an. Entweder ist deine Verbindung langsam oder die Quelle des Streams.",
   "stall.detail.unknown": "Verbindung und Server sehen normal aus. Hält es an, hilft eine andere Version.",
   "stall.lower": "Tiefere Qualität",
+  "stall.smaller": "Kleinere Version: {version}",
   "stall.other": "Andere Version",
   "unit.mbit": "{n} Mbit/s",
   "unit.times": "{n}×",

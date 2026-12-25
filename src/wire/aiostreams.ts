@@ -131,15 +131,13 @@ export function buildConfig(c: Config, presets: PresetMeta[], debridKey: string 
     // for every episode of a series (2026-12-22, #127). The other add-ons search for the episode and stay as they are:
     // they also find it under another numbering (S02E01 for the 13th episode), which this filter would drop.
     // Films: own-files.ts.
-    ...(films
-      ? {
-          seasonEpisodeMatching: { enabled: true, strict: true, addons: own },
-          excludedStreamExpressions: [
-            { expression: `seasonPack(${fromAddons(ownNames)}, 'onlySeasons')`, enabled: true },
-            ...films.excluded,
-          ],
-        }
-      : {}),
+    ...(films ? { seasonEpisodeMatching: { enabled: true, strict: true, addons: own } } : {}),
+    excludedStreamExpressions: [
+      ...(films
+        ? [{ expression: `seasonPack(${fromAddons(ownNames)}, 'onlySeasons')`, enabled: true }, ...films.excluded]
+        : []),
+      ...cutList(langs(c.presets.language.prefer), films?.last),
+    ],
     excludedVisualTags: ["3D", "AI", "Upscaled", "H-OU", "H-SBS"],
     ...(q === "compatible" ? { excludedResolutions: ["2160p", "1440p"] } : {}),
     preferredResolutions,
@@ -180,8 +178,6 @@ export function buildConfig(c: Config, presets: PresetMeta[], debridKey: string 
         { key: "size", direction: "desc" },
       ],
     },
-    // 10 per resolution: with 1080p first, the next resolution (4K, or 720p for "compatible") still gets its own rows
-    resultLimits: { global: 20, resolution: 10 },
     size: {
       global:
         q === "4k"
@@ -189,6 +185,35 @@ export function buildConfig(c: Config, presets: PresetMeta[], debridKey: string 
           : { movies: [0, 30_000_000_000], series: [0, 6_000_000_000] },
     },
   };
+}
+
+/**
+ * Cuts the sorted list off: 10 per resolution and 20 in all. With 1080p first, the next resolution (4K, or 720p for
+ * "compatible") still gets its own rows. A film has more releases in those two than there are rows, so there was no 720p
+ * for a slow line (docs/player.md §2.7e). Some come on top, and change nothing else in the list: the best two, also when
+ * nobody knows the data rate; the best three small ones, and two small ones of each listed language.
+ *
+ * These are expressions, not AIOStreams' own `resultLimits`: its limit for the whole list also takes what is kept with
+ * `passthrough(…, 'limit')` (v2.36.0), so nothing can come on top of a full list. They belong at the end of the excluded
+ * expressions, which AIOStreams reads one after the other once the streams are sorted. An excluded expression takes out
+ * what it returns, unless that is kept with `passthrough(…, 'excluded')`.
+ * `last`: streams that go to the end of the list (own-files.ts). They take no row either.
+ */
+export function cutList(languages: string[], last?: string) {
+  const expression = (e: string) => ({ expression: e, enabled: true as const });
+  const keep = (streams: string) => expression(`passthrough(${streams}, 'excluded')`);
+  const rows = last ? `negate(${last}, streams)` : "streams";
+  const hd = `resolution(${rows}, '720p')`;
+  // AIOStreams works the data rate out from the size and the film's length
+  const small = `bitrate(${hd}, 1, '4 Mbps')`;
+  return [
+    ...(last ? [keep(last)] : []),
+    keep(`slice(${hd}, 0, 2)`),
+    keep(`slice(${small}, 0, 3)`),
+    ...languages.filter((n) => n !== "Unknown").map((n) => keep(`slice(language(${small}, '${n}'), 0, 2)`)),
+    expression(`negate(perGroup(${rows}, 'resolution', 10), streams)`),
+    expression(`slice(${rows}, 20)`),
+  ];
 }
 
 /**
