@@ -285,8 +285,12 @@ export function operationRoutes({
         },
       )
       .post("/services/:id/restart", requireUser, async (c) => {
+        // Not while something else changes the services: an update's backup copies a stopped service's volumes, which a
+        // restart would start writing to; an Apply or a job would meet a service that is gone for a moment.
+        if (runner.running) throw new HTTPException(409, { message: `a ${runner.kind} run is in progress` });
+        if (swapping()) throw new HTTPException(409, { message: "an update is in progress" });
+        notLocked();
         if (native) {
-          if (runner.running) throw new HTTPException(409, { message: `a ${runner.kind} run is in progress` });
           await native.restart(nativeId(c.req.param("id")));
           return c.json({ ok: true });
         }
