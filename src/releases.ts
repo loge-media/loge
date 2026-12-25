@@ -109,6 +109,17 @@ export interface Inspect {
   HostConfig: Record<string, unknown> & { Binds?: string[] | null; Mounts?: unknown[] | null };
   Mounts: { Type: string; Name?: string; Source: string; Destination: string }[];
   State: { Running: boolean; Status: string };
+  NetworkSettings?: { Networks?: Record<string, Network | null> | null };
+}
+/** One network of a container: what was asked for, and (not named here) what Docker assigned. */
+interface Network extends EndpointConfig {
+  NetworkID?: string;
+}
+export interface EndpointConfig {
+  Aliases?: string[] | null;
+  IPAMConfig?: Record<string, unknown> | null;
+  DriverOpts?: Record<string, string> | null;
+  Links?: string[] | null;
 }
 export type ImageConfig = Pick<Inspect["Config"], "Env" | "Cmd" | "Entrypoint" | "Labels" | "User">;
 
@@ -136,14 +147,50 @@ export async function self(docker: Docker, dataDir: string): Promise<Me | undefi
   };
 }
 
+/** The network a container without `--network` is created on. */
+const onDefault = (mode: string) => ["", "default", "bridge"].includes(mode);
+const empty = (v?: object | null) => !v || Object.keys(v).length === 0;
+
+/**
+ * The networks of `old` with what the user configured there: aliases, a fixed address, driver options, links. The one it
+ * was created on comes first (when it is still connected to it). What Docker assigned is left out: the new container gets
+ * its own. A container without networks of its own (`host`, `none`, `container:…`) has none.
+ */
+export function endpointsOf(old: Inspect): { network: string; config: EndpointConfig }[] {
+  const mode = String(old.HostConfig.NetworkMode ?? "");
+  if (mode === "host" || mode === "none" || mode.startsWith("container:")) return [];
+  const created = ([name, n]: [string, Network | null]) =>
+    name === mode || (name === "bridge" && onDefault(mode)) || (!!mode && n?.NetworkID === mode);
+  const all = Object.entries(old.NetworkSettings?.Networks ?? {});
+  return [...all.filter(created), ...all.filter((e) => !created(e))].map(([network, n]) => {
+    // Docker refuses aliases and addresses on its default network
+    if (!n || network === "bridge") return { network, config: {} };
+    // before API 1.45 Docker lists the container's own short id among the aliases
+    const Aliases = (n.Aliases ?? []).filter((a) => a !== old.Id.slice(0, 12));
+    return {
+      network,
+      config: {
+        ...(Aliases.length ? { Aliases } : {}),
+        ...(empty(n.IPAMConfig) ? {} : { IPAMConfig: n.IPAMConfig }),
+        ...(empty(n.DriverOpts) ? {} : { DriverOpts: n.DriverOpts }),
+        ...(n.Links?.length ? { Links: n.Links } : {}),
+      },
+    };
+  });
+}
+
 /**
  * Create-body for a container like `old` on another image: only what the user set beyond the old image's defaults.
  * Healthcheck is not copied: the new controller gets the HEALTHCHECK of its own image (see Dockerfile).
+ * It names the first network only (Docker before API 1.44 takes no more); the caller connects the others.
  */
 export function likeSpec(old: Inspect, oldImage: ImageConfig, image: string): Record<string, unknown> {
   const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   const imgEnv = new Set(oldImage.Env ?? []);
   const imgLabels = oldImage.Labels ?? {};
+  const first = endpointsOf(old)[0];
+  const mode = String(old.HostConfig.NetworkMode ?? "");
+  const asDefault = first?.network === "bridge" && onDefault(mode);
   return {
     Image: image,
     Env: (old.Config.Env ?? []).filter((e) => !imgEnv.has(e)),
@@ -152,7 +199,14 @@ export function likeSpec(old: Inspect, oldImage: ImageConfig, image: string): Re
     ...(old.Config.User && old.Config.User !== (oldImage.User ?? "") ? { User: old.Config.User } : {}),
     Labels: Object.fromEntries(Object.entries(old.Config.Labels ?? {}).filter(([k, v]) => imgLabels[k] !== v)),
     ExposedPorts: old.Config.ExposedPorts ?? {},
-    HostConfig: old.HostConfig,
+    // not where it was created by id, or on a network it has left since: that one may be gone
+    HostConfig:
+      !first || first.network === mode || asDefault
+        ? old.HostConfig
+        : { ...old.HostConfig, NetworkMode: first.network },
+    ...(first && !empty(first.config)
+      ? { NetworkingConfig: { EndpointsConfig: { [first.network]: first.config } } }
+      : {}),
   };
 }
 
