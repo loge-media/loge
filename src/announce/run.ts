@@ -4,7 +4,7 @@
 import { createSocket, type Socket } from "node:dgram";
 import { writeFileSync } from "node:fs";
 import { type Entry, readQuery, writeAnswer } from "./dns.ts";
-import { answer, type Card, entries, homeCards, type Identity, inNetwork } from "./service.ts";
+import { answer, type Card, entries, goodbye, homeCards, type Identity, inNetwork } from "./service.ts";
 import type { AnnounceState } from "./state.ts";
 
 const GROUP = "224.0.0.251";
@@ -105,7 +105,7 @@ class Line {
       };
       if (!this.up) return done();
       try {
-        socket.send(writeAnswer(entries(this.me, this.card.address, 0)), PORT, GROUP, done);
+        socket.send(writeAnswer(goodbye(this.me, this.card.address)), PORT, GROUP, done);
       } catch {
         done();
       }

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readFound } from "../scripts/find-loge.ts";
 import { type Entry, readQuery, TYPE, writeAnswer, writeQuery } from "../src/announce/dns.ts";
 import { identityFrom } from "../src/announce/run.ts";
-import { answer, entries, homeCards, inNetwork, SERVICE } from "../src/announce/service.ts";
+import { answer, entries, goodbye, homeCards, inNetwork, SERVICE } from "../src/announce/service.ts";
 import { containerSpec, type Service, specHash } from "../src/catalog.ts";
 import { type Config, parseConfig } from "../src/config.ts";
 import { type Ctx, Secrets, WARNING } from "../src/ctx.ts";
@@ -42,9 +42,10 @@ describe("what Loge says", () => {
   });
 
   it("says goodbye with the same records and no time to live", () => {
-    const bye = entries(ME, "192.168.1.10", 0);
+    const bye = goodbye(ME, "192.168.1.10");
     expect(readFound(writeAnswer(bye))?.ttl).toBe(0);
-    expect(bye.map((e) => e.data)).toEqual(all.map((e) => e.data));
+    // all but the list of kinds of service, which another Loge in the network may still need
+    expect(bye.map((e) => e.data)).toEqual(all.slice(0, -1).map((e) => e.data));
   });
 });
 

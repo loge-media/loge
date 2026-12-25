@@ -52,6 +52,10 @@ const matches = (q: Question, e: Entry, all: readonly Entry[]): boolean => {
   return e.type === TYPE.NSEC && !all.some((x) => x.type === q.type && sameName(x.name, q.name));
 };
 
+/** The same records with no time left. The list of kinds of service stays: another Loge may still be in this network. */
+export const goodbye = (me: Identity, address: string): Entry[] =>
+  entries(me, address, 0).filter((e) => !sameName(e.name, ALL_SERVICES));
+
 /** The answer to a question, or undefined when it is not about Loge, or the asker knows it. */
 export function answer(query: Query, all: readonly Entry[]): { answers: Entry[]; more: Entry[] } | undefined {
   const known = (e: Entry) =>
