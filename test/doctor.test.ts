@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { stringify } from "yaml";
-import { containerSpec, type Service, specHash } from "../src/catalog.ts";
+import { containerSpec, type Service, specHash, versions } from "../src/catalog.ts";
 import { loadConfig } from "../src/config.ts";
 import { Secrets } from "../src/ctx.ts";
 import type { ContainerSummary, Docker } from "../src/docker.ts";
@@ -154,6 +154,25 @@ describe("loge doctor", () => {
       expect(failed(await run(s.dir, s.containers))).toEqual([]);
     } finally {
       image.id = undefined;
+      setOwnImageForTest(undefined);
+    }
+  });
+
+  it("names the version of the player, not the id of its image", async () => {
+    const id = `sha256:${"cd34".repeat(16)}`;
+    setOwnImageForTest(id);
+    try {
+      const s = setup(["core", "downloads", "streaming", "player"]);
+      const player = () => s.containers.find((c) => c.Id === "id-player") as ContainerSummary;
+      expect(find(await run(s.dir, s.containers), "Service player")).toMatchObject({
+        ok: true,
+        detail: expect.stringContaining(`image of Loge ${versions.loge}, the same as the controller's (cd34cd34cd34)`),
+      });
+      player().Image = `sha256:${"ab12".repeat(16)}`;
+      expect(find(await run(s.dir, s.containers), "Service player")?.detail).toContain(
+        `image of another Loge build (ab12ab12ab12), the controller runs Loge ${versions.loge}`,
+      );
+    } finally {
       setOwnImageForTest(undefined);
     }
   });

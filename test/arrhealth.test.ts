@@ -48,6 +48,24 @@ describe("downloadHealthResult()", () => {
     expect(r).toEqual({ status: "failed", detail: "Radarr: Unable to communicate with rdt-client" });
   });
 
+  it("warns when no source has RSS, in its own words and not as a failure, next to an error that stays one", () => {
+    // the message is in the app's language: the check's name counts
+    const rss = { source: "IndexerRssCheck", type: "error", message: "Keine Indexer mit RSS-Sync verfügbar" };
+    const down = { source: "DownloadClientCheck", type: "error", message: "Unable to communicate with rdt-client" };
+    const alone = downloadHealthResult([...fine, { app: "radarr", items: [rss] }], disks(2 * TB), roots);
+    expect(alone.status).toBe("ok");
+    expect(alone.detail).toMatch(
+      /^warning: Radarr: no source reports new releases by itself \(RSS\), so films come only/,
+    );
+    expect(alone.detail).not.toContain("Keine Indexer");
+    const series = downloadHealthResult([{ app: "sonarr", items: [rss] }], disks(2 * TB), roots);
+    expect(series.detail).toContain("so new episodes come only when they are searched for");
+    expect(downloadHealthResult([{ app: "sonarr", items: [rss, down] }], disks(2 * TB), roots)).toEqual({
+      status: "failed",
+      detail: "Sonarr: Unable to communicate with rdt-client",
+    });
+  });
+
   it("keeps it ok with a warning detail when there are only warnings", () => {
     const r = downloadHealthResult(
       [{ app: "sonarr", items: [{ type: "warning", message: "Indexers unavailable due to failures: x" }] }],
