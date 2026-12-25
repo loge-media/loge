@@ -37,7 +37,8 @@ const announcer = (image: string, id: string): Service => ({
     readOnly: true,
     capDrop: ["ALL"],
     noNewPrivileges: true,
-    tmpfs: { "/tmp": "rw,noexec,nosuid,size=1m" },
+    // the image has a volume at /data: covered, or Docker makes a new writable one with every container
+    tmpfs: { "/tmp": "rw,noexec,nosuid,size=1m", "/data": "ro,noexec,nosuid,size=4k" },
     // the image's own check asks the panel, which on this network is another container's
     healthcheck: { test: ["NONE"], intervalSeconds: 0, timeoutSeconds: 0, retries: 0 },
     env: {

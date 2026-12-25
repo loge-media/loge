@@ -205,6 +205,8 @@ describe("the container", () => {
       ports: {},
     });
     expect(spec.mounts).toBeUndefined();
+    // the image declares a volume at /data, which Docker would fill in, writable
+    expect(spec.tmpfs?.["/data"]).toMatch(/^ro,/);
     const secrets = new Secrets(store, lan);
     // the public id of GET /api/health, from which nobody gets back to the secret
     expect(spec.env).toEqual({
