@@ -8,6 +8,10 @@ import {
   CreatedRequestSchema,
   type CreateRequest,
   DevicesSchema,
+  DownloadOptionsSchema,
+  type DownloadRequest,
+  DownloadSchema,
+  DownloadsSchema,
   EpisodesSchema,
   type ErrorCode,
   HealthSchema,
@@ -38,6 +42,8 @@ import {
 export type ClientErrorCode = ErrorCode | "network" | "bad-response";
 
 const TIMEOUT_MS = 15_000;
+/** The server looks into the file first, and one on the internet takes a while to answer. */
+const LOOK_MS = 90_000;
 
 export class ApiError extends Error {
   /** HTTP status, 0 when no answer arrived. */
@@ -79,11 +85,13 @@ export function setSessionLostHandler(fn: (() => void) | undefined): void {
 
 export interface CallOptions {
   signal?: AbortSignal | undefined;
+  timeoutMs?: number;
 }
 
 type Method = "GET" | "POST" | "DELETE";
 
-async function send(method: Method, path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
+async function send(method: Method, path: string, body: unknown, options?: CallOptions): Promise<Response> {
+  const signal = options?.signal;
   const headers: Record<string, string> = { Accept: "application/json" };
   let payload: string | undefined;
   if (method !== "GET") {
@@ -91,7 +99,7 @@ async function send(method: Method, path: string, body: unknown, signal?: AbortS
     headers["Content-Type"] = "application/json";
     payload = JSON.stringify(body ?? {});
   }
-  const timeout = AbortSignal.timeout(TIMEOUT_MS);
+  const timeout = AbortSignal.timeout(options?.timeoutMs ?? TIMEOUT_MS);
   try {
     return await fetch(path, {
       method,
@@ -156,7 +164,7 @@ export async function request<S extends z.ZodType>(
   body?: unknown,
   options?: CallOptions,
 ): Promise<z.output<S>> {
-  const res = await send(method, path, body, options?.signal);
+  const res = await send(method, path, body, options);
   const json = await readJson(res);
   if (!res.ok) {
     const err = toApiError(res, json);
@@ -172,7 +180,7 @@ const enc = encodeURIComponent;
 
 /** `GET /api/health` answers 503 with the same body when an upstream is down; both are a valid reading. */
 async function health(options?: CallOptions) {
-  const res = await send("GET", "/api/health", undefined, options?.signal);
+  const res = await send("GET", "/api/health", undefined, options);
   const json = await readJson(res);
   if (res.ok || res.status === 503) {
     const parsed = HealthSchema.safeParse(json);
@@ -230,6 +238,18 @@ export const api = {
       () => undefined,
       () => undefined,
     ),
+
+  downloadOptions: (id: string, mediaSourceId?: string, audio?: string | null, o?: CallOptions) => {
+    const q = new URLSearchParams({ ...(mediaSourceId ? { mediaSourceId } : {}), ...(audio ? { audio } : {}) });
+    return request("GET", `/api/items/${enc(id)}/downloads?${q}`, DownloadOptionsSchema, undefined, {
+      ...o,
+      timeoutMs: LOOK_MS,
+    });
+  },
+  startDownload: (body: DownloadRequest) =>
+    request("POST", "/api/downloads", DownloadSchema, body, { timeoutMs: LOOK_MS }),
+  downloads: (o?: CallOptions) => request("GET", "/api/downloads", DownloadsSchema, undefined, o),
+  removeDownload: (id: string) => request("DELETE", `/api/downloads/${enc(id)}`, OkSchema, {}),
 
   requestSearch: (q: string, o?: CallOptions) =>
     request("GET", `/api/requests/search?q=${enc(q)}`, RequestSearchSchema, undefined, o),

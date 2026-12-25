@@ -9,6 +9,7 @@ import type { PlayerSettings } from "../../src/player/contracts.ts";
 import { parseCidr } from "../../src/player/net.ts";
 import { createPlayer } from "../../src/player/server.ts";
 import { fakeCatalogue } from "./catalogue.ts";
+import { initSegment, piece } from "./mp4.ts";
 import { fakeSeerr } from "./seerr.ts";
 
 export const hex = (n: number): string => n.toString(16).padStart(32, "0");
@@ -124,7 +125,19 @@ export function fakeJellyfin() {
     meDown: false,
     /** what PlaybackInfo waits for before it answers */
     hang: null as Promise<void> | null,
+    /** when anybody played any title last */
+    lastPlayed: null as string | null,
+    /** converting for a download: how many pieces a film has, how each is encoded, and what happens on the way */
+    pieces: 5,
+    encoding: "one",
+    /** called for every piece before it is answered; a number is the status of a refusal */
+    onPiece: null as ((n: number) => number | undefined | Promise<number | undefined>) | null,
+    /** the pieces given out, and the encoders that run: device id → title */
+    given: [] as number[],
+    encoders: new Map<string, string>(),
+    mostEncoders: 0,
   };
+  let nextPlay = 0;
 
   const app = new Hono();
   app.use("*", async (c, next) => {
@@ -282,7 +295,9 @@ export function fakeJellyfin() {
       items[c.req.param("id")] ??
       state.catalogue.find((x) => x.Id === c.req.param("id")) ??
       (c.req.param("id") === IDS.episode ? episode : undefined);
-    return item ? c.json(item) : c.body(null, 404);
+    if (!item) return c.body(null, 404);
+    const { lastPlayed: LastPlayedDate } = state;
+    return c.json(LastPlayedDate ? { ...item, UserData: { ...(item.UserData as object), LastPlayedDate } } : item);
   });
   authed.get("/Items/:id/Similar", (c) => c.json(list([items[IDS.streamFilm]])));
   authed.get("/Shows/:id/Seasons", (c) =>
@@ -297,6 +312,11 @@ export function fakeJellyfin() {
     if (state.hang) await state.hang;
     const token = tokenOf(c.req.raw.headers) ?? "";
     const playSessionId = "c".repeat(32);
+    if (body.DeviceProfile?.Name === "Loge download") {
+      const source = id === IDS.streamFilm ? streamSource : localSource;
+      const TranscodingUrl = `/videos/${id}/master.m3u8?DeviceId=dev&MediaSourceId=${source.Id}&VideoCodec=h264&VideoBitrate=1&ApiKey=${token}`;
+      return c.json({ MediaSources: [{ ...source, TranscodingUrl }], PlaySessionId: hex(0xd000 + nextPlay++) });
+    }
     if (id === IDS.film) return c.json({ MediaSources: [localSource], PlaySessionId: playSessionId });
     if (id === IDS.streamFilm) {
       return c.json({
@@ -321,7 +341,10 @@ export function fakeJellyfin() {
   for (const p of ["/Sessions/Playing", "/Sessions/Playing/Progress", "/Sessions/Playing/Stopped"]) {
     authed.post(p, (c) => c.body(null, 204));
   }
-  authed.delete("/Videos/ActiveEncodings", (c) => c.body(null, 204));
+  authed.delete("/Videos/ActiveEncodings", (c) => {
+    state.encoders.delete(new URL(c.req.url).searchParams.get("deviceId") ?? "");
+    return c.body(null, 204);
+  });
   // Shaped like Jellyfin 12.2's answer: PlayState has no PlaySessionId, only MediaSourceId and PlayMethod; the session
   // is known by its device and the item it plays. `deviceId` filters as in Jellyfin.
   authed.get("/Sessions", (c) => {
@@ -418,7 +441,14 @@ export function fakeJellyfin() {
     const token = tokenOf(c.req.raw.headers);
     if (!user(c)) return c.body(null, 401);
     // like Jellyfin: every line carries the playlist's own query
-    const version = new URL(c.req.url).searchParams.get("MediaSourceId");
+    const q = new URL(c.req.url).searchParams;
+    const version = q.get("MediaSourceId");
+    const device = q.get("DeviceId") ?? "";
+    if (device.startsWith("loge-download-")) {
+      const uri = (n: number) => `hls1/main/${n}.mp4?DeviceId=${device}&ApiKey=${token}`;
+      const list = Array.from({ length: state.pieces }, (_, n) => `#EXTINF:3.0,\n${uri(n)}\n`).join("");
+      return c.body(`#EXTM3U\n#EXT-X-MAP:URI="${uri(-1)}"\n${list}#EXT-X-ENDLIST\n`);
+    }
     const own = `${version ? `MediaSourceId=${version}&` : ""}ApiKey=${token}`;
     return c.body(
       `#EXTM3U\n#EXT-X-MAP:URI="hls1/main/-1.mp4?${own}&x=1"\n#EXTINF:6.0,\nhls1/main/0.mp4?${own}&runtimeTicks=0\n#EXT-X-ENDLIST\n`,
@@ -426,7 +456,19 @@ export function fakeJellyfin() {
       { "Content-Type": "application/x-mpegURL" },
     );
   });
-  media.get("/videos/:id/hls1/:p/:seg", (c) => c.body("SEGMENT", 200, { "Content-Type": "video/mp4" }));
+  media.get("/videos/:id/hls1/:p/:seg", async (c) => {
+    const device = new URL(c.req.url).searchParams.get("DeviceId") ?? "";
+    if (!device.startsWith("loge-download-")) return c.body("SEGMENT", 200, { "Content-Type": "video/mp4" });
+    if (!user(c)) return c.body(null, 401);
+    const n = Number.parseInt(c.req.param("seg"), 10);
+    if (n < 0) return c.body(new Uint8Array(initSegment(state.encoding)));
+    state.encoders.set(device, c.req.param("id"));
+    state.mostEncoders = Math.max(state.mostEncoders, state.encoders.size);
+    const refused = await state.onPiece?.(n);
+    if (refused) return c.body(null, refused as 500);
+    state.given.push(n);
+    return c.body(new Uint8Array(piece(n, 5400 / state.pieces)));
+  });
   media.get("/Videos/:id/:source/Subtitles/:n/Stream.vtt", (c) =>
     c.body("WEBVTT\n\n00:00.000 --> 00:01.000\nHello\n", 200, { "Content-Type": "text/vtt" }),
   );
@@ -471,6 +513,7 @@ export function testSettings(over: Partial<PlayerSettings> = {}): PlayerSettings
     openProfiles: "home",
     hiddenIsHome: false,
     loge: null,
+    downloads: { maxBytes: 20_000_000_000 },
     panelUrl: "http://panel.test/",
     ...over,
   };
@@ -488,6 +531,8 @@ export function harness(
     resolve?: (h: string) => Promise<string[]>;
     ownNetworks?: string[];
     failureDelayMs?: number;
+    /** free bytes on the disk for downloads (default: plenty) */
+    free?: () => number;
     /** answers at http://loge-panel.test, the address in `loge.url` */
     panel?: (req: Request) => Response | Promise<Response>;
   } = {},
@@ -502,7 +547,13 @@ export function harness(
     const req = new Request(input, init);
     req.signal.throwIfAborted();
     const host = new URL(req.url).host;
-    if (host === "jellyfin.test") return jf.app.fetch(req);
+    if (host === "jellyfin.test") {
+      // the caller hears of its own "never mind" at once, as from the network
+      const aborted = new Promise<never>((_, no) => {
+        req.signal.addEventListener("abort", () => no(req.signal.reason), { once: true });
+      });
+      return Promise.race([jf.app.fetch(req), aborted]);
+    }
     if (host === "aiostreams.test") return catalogue.app.fetch(req);
     if (host === "seerr.test") return seerr.app.fetch(req);
     if (host === "loge-panel.test" && opts.panel) return opts.panel(req);
@@ -513,17 +564,20 @@ export function harness(
     throw new TypeError("fetch failed");
   }) as typeof fetch;
   const lines: string[] = [];
-  const player = createPlayer({
-    dataDir: dir,
-    token: TOKEN,
-    dist: join(dir, "no-dist"),
-    fetch: fetchFn,
-    now: () => t,
-    failureDelayMs: opts.failureDelayMs ?? 0,
-    ownNetworks: () => (opts.ownNetworks ?? []).map(parseCidr).filter((r) => r !== null),
-    logSink: (line) => lines.push(line),
-    ...(opts.resolve ? { resolve: opts.resolve } : {}),
-  });
+  const boot = () =>
+    createPlayer({
+      dataDir: dir,
+      token: TOKEN,
+      dist: join(dir, "no-dist"),
+      fetch: fetchFn,
+      now: () => t,
+      failureDelayMs: opts.failureDelayMs ?? 0,
+      ownNetworks: () => (opts.ownNetworks ?? []).map(parseCidr).filter((r) => r !== null),
+      logSink: (line) => lines.push(line),
+      freeBytes: async () => opts.free?.() ?? 1e12,
+      ...(opts.resolve ? { resolve: opts.resolve } : {}),
+    });
+  let player = boot();
   if (over !== null) player.settings.save(testSettings(over));
 
   const request = (path: string, init: RequestInit = {}, o: ReqOptions = {}) => {
@@ -566,7 +620,14 @@ export function harness(
     jf,
     seerr,
     catalogue,
-    player,
+    get player() {
+      return player;
+    },
+    /** The process ends and starts again: what it only had in memory is gone. */
+    restart: async () => {
+      await player.services.downloads.close();
+      player = boot();
+    },
     log: { lines },
     tmdbCalls,
     request,

@@ -299,6 +299,14 @@ describe("Jellyfin accounts", () => {
     expect(settingsFor(back).awayAddresses).toEqual([]);
   });
 
+  it("films to take along get 20 GB unless loge.yaml says something else", async () => {
+    const m = await media();
+    const room = (player?: object) => settingsFor(m.ctx(conf([mia], player ? { player } : {}))).downloads.maxBytes;
+    expect(room()).toBe(20_000_000_000);
+    expect(room({ downloadsGb: 50 })).toBe(50_000_000_000);
+    expect(room({ downloadsGb: 0 })).toBe(0);
+  });
+
   it("sign a TV in by its code", async () => {
     const m = await media();
     const ctx = m.ctx(conf([mia]));

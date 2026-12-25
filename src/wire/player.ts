@@ -37,6 +37,9 @@ export const PASSWORD_EPOCH = "panel.passwordEpoch";
 /** state.json: the count the player confirmed last. */
 const TOLD_EPOCH = "player.passwordEpoch";
 
+/** What films to take along may use of the disk when loge.yaml says nothing (`player.downloadsGb`). */
+const DOWNLOADS_GB = 20;
+
 /** The Loge password was changed, and the player still lets in who signed in with an old one. */
 export const playerBehind = (store: Pick<Store, "get">): boolean =>
   (store.get<number>(PASSWORD_EPOCH) ?? 0) !== (store.get<number>(TOLD_EPOCH) ?? 0);
@@ -109,6 +112,8 @@ export function settingsFor(
     hiddenIsHome: c.access.mode === "lan" && ctx.store.get<boolean>(HOME_ONLY) !== false,
     // Loge Desktop signs its window in by itself; nobody knows its password
     loge: ctx.native ? null : { url: `http://${PANEL}`, epoch: ctx.store.get<number>(PASSWORD_EPOCH) ?? 0 },
+    // on the desktop the film is on this computer already
+    downloads: { maxBytes: ctx.native ? 0 : (c.player?.downloadsGb ?? DOWNLOADS_GB) * 1_000_000_000 },
     panelUrl:
       c.access.domain && c.access.mode === "domain" ? `https://${c.access.hosts.panel}.${c.access.domain}` : null,
   });

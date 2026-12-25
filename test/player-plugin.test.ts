@@ -65,13 +65,19 @@ describe("the player's container", () => {
     expect(p?.spec.readOnly).toBe(true);
     expect(p?.spec.capDrop).toEqual(["ALL"]);
     expect(Object.keys(p?.spec.tmpfs ?? {})).toEqual(["/tmp"]);
-    expect(p?.spec.mounts).toEqual(["loge-player-data:/data"]);
+    // films to take along are in a volume of their own, which updates do not copy
+    expect(p?.spec.mounts).toEqual(["loge-player-data:/data", "loge-player-cache:/downloads"]);
     expect(JSON.stringify(p?.spec)).not.toMatch(/docker\.sock|:\/data\/secrets/);
     // its own health check, not the panel's from the image
     expect(p?.spec.healthcheck?.test.join(" ")).toContain("127.0.0.1:8090/api/health/live");
     // the internal token is in its environment, the session key and Seerr's key are not
     expect(p?.spec.env?.LOGE_PLAYER_TOKEN).toMatch(/^[0-9a-f]{64}$/);
-    expect(Object.keys(p?.spec.env ?? {}).sort()).toEqual(["LOGE_PLAYER_DATA", "LOGE_PLAYER_TOKEN", "TZ"]);
+    expect(Object.keys(p?.spec.env ?? {}).sort()).toEqual([
+      "LOGE_PLAYER_DATA",
+      "LOGE_PLAYER_DOWNLOADS",
+      "LOGE_PLAYER_TOKEN",
+      "TZ",
+    ]);
   });
 
   it("never publishes the internal listener on every address", () => {

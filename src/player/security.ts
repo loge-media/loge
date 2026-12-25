@@ -81,7 +81,10 @@ export function securityHeaders(): MiddlewareHandler<AppEnv> {
     const type = h.get("Content-Type") ?? "";
     if (c.req.path.startsWith("/api/")) {
       // A poster from the request search or the suggestions may be cached by the browser; everything else under /api is per user.
-      if (!h.has("Cache-Control") || !/^\/api\/(requests|suggestions)\/image\//.test(c.req.path))
+      if (
+        !h.has("Cache-Control") ||
+        !/^\/api\/((requests|suggestions)\/image\/|downloads\/[^/]+\/file$)/.test(c.req.path)
+      )
         h.set("Cache-Control", "no-store");
       if (!h.has("Content-Security-Policy")) h.set("Content-Security-Policy", CSP);
     } else if (type.startsWith("text/html")) {

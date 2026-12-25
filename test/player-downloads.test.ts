@@ -1,0 +1,700 @@
+// Films to take along (docs/player.md §2.4.6): what can be had, converting one after the other, breaks, room on the disk,
+// whose they are, and loading the file with `Range`.
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  type Download,
+  type DownloadOptions,
+  DownloadOptionsSchema,
+  type DownloadRequest,
+  DownloadSchema,
+  DownloadsSchema,
+} from "../src/player/contracts.ts";
+import { DISK_FREE, fileName, KEEP_LOADED_MS, KEEP_MS, MAX_WAITING } from "../src/player/downloads.ts";
+import { PLAYING_MS } from "../src/player/playing.ts";
+import { choicesOf, parseRange } from "../src/player/routes/downloads.ts";
+import { harness, hex, IDS, testSettings, USERS } from "./fakes/jellyfin.ts";
+import { readMp4 } from "./fakes/mp4.ts";
+
+type Harness = ReturnType<typeof harness>;
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+const WHOLE = "V0.0;V0.1;;V1.0;V1.1;;V2.0;V2.1;;V3.0;V3.1;;V4.0;V4.1;;";
+const SMALL: DownloadRequest = { itemId: IDS.film, mediaSourceId: IDS.source, maxBitrate: 1_000_000 };
+const ORIGINAL: DownloadRequest = { ...SMALL, maxBitrate: null };
+
+const downloads = (h: Harness) => h.player.services.downloads;
+const files = (h: Harness) => {
+  const dir = join(h.dir, "downloads");
+  return existsSync(dir) ? readdirSync(dir).filter((f) => f !== "downloads.json") : [];
+};
+const ask = (h: Harness, cookie: string, body: DownloadRequest = SMALL) => h.post("/api/downloads", body, cookie);
+async function asked(h: Harness, cookie: string, body?: DownloadRequest): Promise<Download> {
+  const res = await ask(h, cookie, body);
+  if (res.status !== 200) throw new Error(`refused: ${res.status} ${await res.text()}`);
+  return DownloadSchema.parse(await res.json());
+}
+async function shown(h: Harness, cookie: string, id: string): Promise<Download> {
+  const res = await h.get(`/api/downloads/${id}`, cookie);
+  if (res.status !== 200) throw new Error(`gone: ${res.status}`);
+  return DownloadSchema.parse(await res.json());
+}
+const listed = async (h: Harness, cookie: string) =>
+  DownloadsSchema.parse(await (await h.get("/api/downloads", cookie)).json()).downloads;
+const load = (h: Harness, cookie: string, id: string, headers: Record<string, string> = {}) =>
+  h.request(`/api/downloads/${id}/file`, { headers: { ...(cookie ? { Cookie: cookie } : {}), ...headers } });
+const remove = (h: Harness, cookie: string, id: string) =>
+  h.request(`/api/downloads/${id}`, {
+    method: "DELETE",
+    headers: { Cookie: cookie, "Content-Type": "application/json", Origin: "http://player.test" },
+    body: "{}",
+  });
+const refusal = async (res: Response) => ({ status: res.status, ...((await res.json()) as object) });
+
+/** Holds the encoder at piece `n` until it is let go. */
+function holdAt(h: Harness, n: number) {
+  let go = () => {};
+  const gate = new Promise<void>((r) => {
+    go = r;
+  });
+  const there = new Promise<void>((r) => {
+    h.jf.state.onPiece = async (k) => {
+      if (k !== n) return undefined;
+      r();
+      await gate;
+      return undefined;
+    };
+  });
+  return {
+    there,
+    go: () => {
+      h.jf.state.onPiece = null;
+      go();
+    },
+  };
+}
+/** What Jellyfin was asked to convert, request by request. */
+const conversions = (h: Harness) =>
+  h.jf.state.playbackBodies.filter(
+    (b) => (b as { DeviceProfile?: { Name?: string } }).DeviceProfile?.Name === "Loge download",
+  ) as Record<string, unknown>[];
+
+describe("what can be had", () => {
+  it("offers sizes below the file's own, the original, and the household's language", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    expect(await (await h.get("/api/config")).json()).toMatchObject({ downloads: true });
+    const res = await h.get(`/api/items/${IDS.film}/downloads`, cookie);
+    const o: DownloadOptions = DownloadOptionsSchema.parse(await res.json());
+    expect(o.choices.map((c) => [c.maxBitrate, c.height, c.exact, c.container])).toEqual([
+      [null, 1080, true, "mkv"],
+      [2_000_000, 720, false, "mp4"],
+      [1_000_000, 480, false, "mp4"],
+    ]);
+    expect(o.choices[0]?.bytes).toBe(4_200_000_000);
+    // 90 minutes at 1 Mbit/s, and a little for the file itself
+    expect(o.choices[2]?.bytes).toBe(688_500_000);
+    expect(o.audioIndex).toBe(1);
+    expect(o.suggestedSubtitle).toBe(3);
+    const english = await h.get(`/api/items/${IDS.film}/downloads?audio=en`, cookie);
+    expect(((await english.json()) as DownloadOptions).audioIndex).toBe(2);
+  });
+
+  it("touches no subtitle unless one is asked for", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    await h.get(`/api/items/${IDS.film}/downloads`, cookie);
+    const d = await asked(h, cookie);
+    await downloads(h).idle();
+    expect(d).toMatchObject({ subtitle: null, burnedIn: false, subtitleUrl: null });
+    expect(h.jf.state.playbackBodies.length).toBeGreaterThanOrEqual(3);
+    for (const b of h.jf.state.playbackBodies) expect(b).toMatchObject({ SubtitleStreamIndex: -1 });
+    expect(h.jf.calls.filter((c) => c.path.includes("/Subtitles/"))).toEqual([]);
+  });
+
+  it("takes a size from the list only, and a track the version has", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    for (const [body, detail] of [
+      [{ ...SMALL, maxBitrate: 1_234_567 }, "maxBitrate"],
+      [{ ...SMALL, audioIndex: 3 }, "audioIndex"],
+      [{ ...SMALL, subtitleIndex: 1 }, "subtitleIndex"],
+    ] as const)
+      expect(await refusal(await ask(h, cookie, body))).toMatchObject({ status: 400, error: "bad-request", detail });
+    expect(files(h)).toEqual([]);
+  });
+
+  it("one size per picture, none that is hardly smaller, and no conversion without a length", () => {
+    const o = { height: 1080, bitrate: 20_000_000, seconds: 100, size: null, ext: "mkv", convert: true };
+    const caps = (x: Partial<typeof o>) => choicesOf({ ...o, ...x }).map((c) => c.maxBitrate);
+    expect(caps({})).toEqual([null, 8_000_000, 2_000_000, 1_000_000]);
+    expect(caps({ height: 720, bitrate: 5_000_000 })).toEqual([null, 2_000_000, 1_000_000]);
+    expect(caps({ height: 480, bitrate: 1_000_000 })).toEqual([null]);
+    expect(caps({ convert: false })).toEqual([null]);
+    expect(caps({ seconds: 0 })).toEqual([null]);
+    // guessed from the bitrate when the source does not say
+    expect(choicesOf(o)[0]).toMatchObject({ bytes: 250_000_000, exact: false });
+  });
+
+  it("follows what Jellyfin lets the account do", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    h.jf.state.policy = { EnableVideoPlaybackTranscoding: false };
+    const o = (await (await h.get(`/api/items/${IDS.film}/downloads`, cookie)).json()) as DownloadOptions;
+    expect(o.choices.map((c) => c.maxBitrate)).toEqual([null]);
+    expect((await ask(h, cookie)).status).toBe(400);
+    h.jf.state.policy = { EnableContentDownloading: false };
+    for (const res of [await h.get(`/api/items/${IDS.film}/downloads`, cookie), await ask(h, cookie, ORIGINAL)])
+      expect(await refusal(res)).toMatchObject({ status: 403, error: "forbidden", detail: "downloads" });
+  });
+
+  it("is off with no room given to it", async () => {
+    const h = harness({ downloads: { maxBytes: 0 } });
+    const cookie = await h.login();
+    expect(await (await h.get("/api/config")).json()).toMatchObject({ downloads: false });
+    expect((await h.get(`/api/items/${IDS.film}/downloads`, cookie)).status).toBe(503);
+    expect((await ask(h, cookie)).status).toBe(503);
+  });
+
+  it("a title is a series, unknown, or not for this profile: not found", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    h.jf.state.hidden.add(`ada:${IDS.film}`);
+    for (const id of [IDS.series, IDS.film, "0".repeat(32), "nonsense"])
+      expect((await h.get(`/api/items/${id}/downloads`, cookie)).status, id).toBe(404);
+    expect((await ask(h, cookie)).status).toBe(404);
+    expect((await h.get(`/api/items/${IDS.film}/downloads`)).status).toBe(401);
+  });
+});
+
+describe("converting", () => {
+  it("makes one MP4 of all pieces, and stops the encoder", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const d = await asked(h, cookie, { ...SMALL, audioIndex: 2 });
+    expect(["queued", "converting"]).toContain(d.state);
+    expect(d.url).toBeNull();
+    await downloads(h).idle();
+    const ready = await shown(h, cookie, d.id);
+    expect(ready).toMatchObject({
+      state: "ready",
+      progress: 1,
+      exact: true,
+      height: 480,
+      fileName: "Invented Film (2001) 480p.mp4",
+      contentType: "video/mp4",
+      url: `/api/downloads/${d.id}/file`,
+      audio: { language: "en" },
+    });
+    const res = await load(h, cookie, d.id);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-disposition")).toContain("attachment");
+    const film = Buffer.from(await res.arrayBuffer());
+    expect(film.length).toBe(ready.bytes);
+    expect(readMp4(film)).toMatchObject({ picture: WHOLE, sound: "A0.0;A1.0;A2.0;A3.0;A4.0;", seconds: 5400 });
+    expect(conversions(h)).toHaveLength(1);
+    expect(conversions(h)[0]).toMatchObject({ AudioStreamIndex: 2, MaxStreamingBitrate: 1_000_000 });
+    expect(h.jf.state.encoders.size).toBe(0);
+    // the token is in no address, and the conversion is not taken for something the user plays
+    const pieces = h.jf.calls.filter((c) => c.path.includes("/hls1/"));
+    expect(pieces).toHaveLength(6);
+    for (const p of pieces) {
+      expect(p.query.get("ApiKey")).toBeNull();
+      expect(p.query.get("DeviceId")).toBe(`loge-download-${d.id}`);
+    }
+  });
+
+  it("asking for the same again gives the one that is there", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const a = await asked(h, cookie);
+    await downloads(h).idle();
+    expect((await asked(h, cookie)).id).toBe(a.id);
+    expect((await asked(h, cookie, { ...SMALL, audioIndex: 2 })).id).not.toBe(a.id);
+    expect(await listed(h, cookie)).toHaveLength(2);
+  });
+
+  it("a text subtitle is a file of its own or part of the picture, an image always the latter", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const own = await asked(h, cookie, { ...SMALL, subtitleIndex: 3 });
+    const burnt = await asked(h, cookie, { ...SMALL, subtitleIndex: 3, burnIn: true });
+    const image = await asked(h, cookie, { ...SMALL, subtitleIndex: 4 });
+    await downloads(h).idle();
+    expect(own).toMatchObject({ burnedIn: false, subtitleUrl: `/api/downloads/${own.id}/subtitle.vtt` });
+    expect(burnt).toMatchObject({ burnedIn: true, subtitleUrl: null });
+    expect(image).toMatchObject({ burnedIn: true, subtitleUrl: null });
+    expect(conversions(h).map((b) => b.SubtitleStreamIndex)).toEqual([-1, 3, 4]);
+    const vtt = await h.get(own.subtitleUrl ?? "", cookie);
+    expect([vtt.status, await vtt.text()]).toEqual([200, expect.stringContaining("WEBVTT")]);
+    expect((await h.get(`/api/downloads/${burnt.id}/subtitle.vtt`, cookie)).status).toBe(404);
+  });
+
+  it("one at a time, whoever asks, in the order they came", async () => {
+    const h = harness();
+    const [ada, ben] = [await h.login("ada"), await h.login("ben")];
+    const hold = holdAt(h, 2);
+    const first = await asked(h, ada);
+    const second = await asked(h, ben);
+    await hold.there;
+    expect(await shown(h, ada, first.id)).toMatchObject({ state: "converting", progress: 0.4 });
+    expect(await shown(h, ben, second.id)).toMatchObject({ state: "queued", waiting: "queue" });
+    hold.go();
+    await downloads(h).idle();
+    expect((await shown(h, ben, second.id)).state).toBe("ready");
+    expect(h.jf.state.mostEncoders).toBe(1);
+  });
+
+  it("only so many of one user wait", async () => {
+    const h = harness({ downloads: { maxBytes: 1e12 } });
+    const cookie = await h.login();
+    const hold = holdAt(h, 0);
+    const { id, ...d } = await asked(h, cookie);
+    const one = downloads(h).get(USERS.ada.id, id);
+    if (!one) throw new Error("gone");
+    for (let i = 1; i < MAX_WAITING; i++)
+      await downloads(h).add(USERS.ada.id, { ...one, item: { ...d.item, id: hex(0x900 + i) } });
+    const more = await ask(h, cookie, { ...SMALL, audioIndex: 2 });
+    expect(await refusal(more)).toMatchObject({ status: 429, error: "queue-full" });
+    expect(await listed(h, cookie)).toHaveLength(MAX_WAITING);
+    // somebody else still may, and an original does not wait
+    expect((await ask(h, await h.login("ben"))).status).toBe(200);
+    expect((await ask(h, cookie, ORIGINAL)).status).toBe(200);
+    for (const e of await listed(h, cookie)) await remove(h, cookie, e.id);
+    hold.go();
+    await downloads(h).close();
+  });
+});
+
+describe("breaks", () => {
+  it("goes on after the last piece it has when the source breaks off", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    let refuse = true;
+    h.jf.state.onPiece = (n) => (n === 3 && refuse ? 500 : undefined);
+    const d = await asked(h, cookie);
+    await downloads(h).idle();
+    expect(await shown(h, cookie, d.id)).toMatchObject({ state: "queued", waiting: "retry", progress: 0.6 });
+    expect(h.jf.state.encoders.size).toBe(0);
+    refuse = false;
+    h.advance(MINUTE);
+    downloads(h).tick();
+    await downloads(h).idle();
+    expect((await shown(h, cookie, d.id)).state).toBe("ready");
+    expect(h.jf.state.given).toEqual([0, 1, 2, 3, 4]);
+    expect(readMp4(Buffer.from(await (await load(h, cookie, d.id)).arrayBuffer())).picture).toBe(WHOLE);
+  });
+
+  it("starts over when the encoder makes something else than before", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    let refuse = true;
+    h.jf.state.onPiece = (n) => (n === 3 && refuse ? 500 : undefined);
+    const d = await asked(h, cookie);
+    await downloads(h).idle();
+    refuse = false;
+    h.jf.state.encoding = "two";
+    for (let i = 0; i < 2; i++) {
+      h.advance(MINUTE);
+      downloads(h).tick();
+      await downloads(h).idle();
+    }
+    expect((await shown(h, cookie, d.id)).state).toBe("ready");
+    expect(h.jf.state.given.slice(-5)).toEqual([0, 1, 2, 3, 4]);
+    expect(readMp4(Buffer.from(await (await load(h, cookie, d.id)).arrayBuffer())).picture).toBe(WHOLE);
+  });
+
+  it("ends with the last piece there is when the list promised one more", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    h.jf.state.pieces = 20;
+    h.jf.state.onPiece = (n) => (n === 19 ? 404 : undefined);
+    const d = await asked(h, cookie);
+    await downloads(h).idle();
+    // it may as well be the source that broke off
+    expect((await shown(h, cookie, d.id)).waiting).toBe("retry");
+    for (let i = 0; i < 2; i++) {
+      h.advance(2 * MINUTE);
+      downloads(h).tick();
+      await downloads(h).idle();
+    }
+    expect((await shown(h, cookie, d.id)).state).toBe("ready");
+    const film = readMp4(Buffer.from(await (await load(h, cookie, d.id)).arrayBuffer()));
+    expect(film.sound.split(";")).toHaveLength(20);
+  });
+
+  it("gives up after a while, but not because Jellyfin is away", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    h.jf.state.onPiece = () => 500;
+    const d = await asked(h, cookie);
+    await downloads(h).idle();
+    const again = async (times: number) => {
+      for (let i = 0; i < times; i++) {
+        h.advance(6 * MINUTE);
+        downloads(h).tick();
+        await downloads(h).idle();
+      }
+    };
+    h.jf.setDown(true);
+    await again(20);
+    h.jf.setDown(false);
+    expect((await shown(h, cookie, d.id)).state).toBe("queued");
+    await again(8);
+    expect(await shown(h, cookie, d.id)).toMatchObject({ state: "failed", error: "source", url: null });
+    expect(files(h)).toEqual([]);
+    // and asked for again it gets a new chance
+    h.jf.state.onPiece = null;
+    const e = await asked(h, cookie);
+    await downloads(h).idle();
+    expect((await shown(h, cookie, e.id)).state).toBe("ready");
+    expect(await listed(h, cookie)).toHaveLength(1);
+  });
+
+  it("a restart keeps what is there, and waits for the user", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const done = await asked(h, cookie, { ...SMALL, audioIndex: 2 });
+    await downloads(h).idle();
+    const hold = holdAt(h, 3);
+    const d = await asked(h, cookie);
+    await hold.there;
+    await h.restart();
+    hold.go();
+    await new Promise((r) => setTimeout(r, 5));
+    h.jf.state.given.length = 0;
+    expect(h.jf.state.encoders.size).toBe(0);
+    // nobody's Jellyfin token is on the disk
+    const onDisk = readFileSync(join(h.dir, "downloads", "downloads.json"), "utf8");
+    for (const t of h.jf.tokens.keys()) expect(onDisk).not.toContain(t);
+    downloads(h).tick();
+    await downloads(h).idle();
+    expect(downloads(h).shown(downloads(h).get(USERS.ada.id, d.id) as never)).toMatchObject({
+      state: "queued",
+      waiting: "sign-in",
+      progress: 0.6,
+    });
+    expect((await load(h, cookie, done.id)).status).toBe(200);
+    expect(await listed(h, cookie)).toHaveLength(2);
+    await downloads(h).idle();
+    expect((await shown(h, cookie, d.id)).state).toBe("ready");
+    expect(h.jf.state.given).toEqual([3, 4]);
+    expect(readMp4(Buffer.from(await (await load(h, cookie, d.id)).arrayBuffer())).picture).toBe(WHOLE);
+  });
+
+  it("called off in the middle, nothing is left of it", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const hold = holdAt(h, 2);
+    const d = await asked(h, cookie);
+    await hold.there;
+    expect(files(h)).toHaveLength(1);
+    expect((await remove(h, cookie, d.id)).status).toBe(200);
+    await downloads(h).idle();
+    hold.go();
+    expect(files(h)).toEqual([]);
+    expect(h.jf.state.encoders.size).toBe(0);
+    expect(await listed(h, cookie)).toEqual([]);
+    expect((await h.get(`/api/downloads/${d.id}`, cookie)).status).toBe(404);
+  });
+
+  it("makes way for a film that Jellyfin converts, and goes on at the same piece", async () => {
+    const h = harness();
+    const [ada, ben] = [await h.login("ada"), await h.login("ben")];
+    const hold = holdAt(h, 2);
+    const d = await asked(h, ada);
+    await hold.there;
+    const profile = { Name: "test", MaxStreamingBitrate: 1, DirectPlayProfiles: [] };
+    const res = await h.post(
+      `/api/items/${IDS.streamFilm}/play`,
+      { mediaSourceId: IDS.streamSource, subtitleIndex: -1, profile, maxBitrate: 8_000_000 },
+      ben,
+    );
+    const play = (await res.json()) as { playSessionId: string; method: string };
+    expect([res.status, play.method]).toEqual([200, "Transcode"]);
+    await downloads(h).idle();
+    hold.go();
+    expect(h.jf.state.encoders.size).toBe(0);
+    expect(await shown(h, ada, d.id)).toMatchObject({ state: "queued", waiting: "playback", progress: 0.4 });
+    const report = (event: string) =>
+      h.post(
+        `/api/items/${IDS.streamFilm}/progress`,
+        {
+          event,
+          mediaSourceId: IDS.streamSource,
+          playSessionId: play.playSessionId,
+          positionTicks: 1,
+          isPaused: false,
+          method: "Transcode",
+          audioIndex: null,
+          subtitleIndex: -1,
+        },
+        ben,
+      );
+    h.advance(PLAYING_MS - 1000);
+    expect((await report("progress")).status).toBe(200);
+    h.advance(PLAYING_MS - 1000);
+    downloads(h).tick();
+    expect((await shown(h, ada, d.id)).waiting).toBe("playback");
+    await new Promise((r) => setTimeout(r, 5));
+    h.jf.state.given.length = 0;
+    await report("stop");
+    await downloads(h).idle();
+    expect((await shown(h, ada, d.id)).state).toBe("ready");
+    expect(h.jf.state.given).toEqual([2, 3, 4]);
+  });
+});
+
+describe("room", () => {
+  const size = 688_500_000;
+
+  it("says no before it starts when the limit or the disk is too small", async () => {
+    let free = 1e12;
+    const h = harness({ downloads: { maxBytes: size + 1000 } }, { free: () => free });
+    const cookie = await h.login();
+    expect(await refusal(await ask(h, cookie, { ...SMALL, maxBitrate: 2_000_000 }))).toMatchObject({
+      status: 507,
+      error: "no-space",
+      detail: "limit",
+    });
+    free = DISK_FREE + size;
+    expect(await refusal(await ask(h, cookie))).toMatchObject({ status: 507, detail: "disk" });
+    expect(await listed(h, cookie)).toEqual([]);
+    expect(conversions(h)).toEqual([]);
+    // the original takes no room here
+    expect((await ask(h, cookie, ORIGINAL)).status).toBe(200);
+  });
+
+  it("stops when the disk fills up meanwhile, and gives the room back", async () => {
+    let free = 1e12;
+    const h = harness({}, { free: () => free });
+    const cookie = await h.login();
+    h.jf.state.onPiece = (n) => {
+      if (n === 2) free = DISK_FREE - 1;
+      return undefined;
+    };
+    const d = await asked(h, cookie);
+    await downloads(h).idle();
+    expect(await shown(h, cookie, d.id)).toMatchObject({ state: "failed", error: "storage" });
+    expect(files(h)).toEqual([]);
+    expect(h.jf.state.encoders.size).toBe(0);
+  });
+
+  it("what waits counts with its full size; what was loaded to its end goes for something new", async () => {
+    const h = harness({ downloads: { maxBytes: size + 1000 } });
+    const cookie = await h.login();
+    const hold = holdAt(h, 1);
+    const a = await asked(h, cookie);
+    await hold.there;
+    expect((await ask(h, cookie, { ...SMALL, audioIndex: 2 })).status).toBe(507);
+    hold.go();
+    await downloads(h).idle();
+    // the finished file is far smaller than reckoned
+    const settings = h.player.settings;
+    settings.save(testSettings({ downloads: { maxBytes: size + 100 } }));
+    expect((await ask(h, cookie, { ...SMALL, audioIndex: 2 })).status).toBe(507);
+    expect(files(h)).toEqual([`${a.id}.mp4`]);
+    // a look at the end of the file is not the whole file
+    const bytes = (await shown(h, cookie, a.id)).bytes as number;
+    await (await load(h, cookie, a.id, { Range: `bytes=${bytes - 10}-` })).arrayBuffer();
+    expect((await ask(h, cookie, { ...SMALL, audioIndex: 2 })).status).toBe(507);
+    await (await load(h, cookie, a.id)).arrayBuffer();
+    const b = await asked(h, cookie, { ...SMALL, audioIndex: 2 });
+    await downloads(h).idle();
+    expect(files(h)).toEqual([`${b.id}.mp4`]);
+  });
+
+  it("cleans up by itself: loaded after a day, not loaded after three, never come back after a week", async () => {
+    const h = harness();
+    const [ada, ben] = [await h.login("ada"), await h.login("ben")];
+    const loaded = await asked(h, ada);
+    const not = await asked(h, ada, { ...SMALL, audioIndex: 2 });
+    await downloads(h).idle();
+    await (await load(h, ada, loaded.id)).arrayBuffer();
+    expect((await shown(h, ada, loaded.id)).expiresAt).toBe(h.now() + KEEP_LOADED_MS);
+    h.jf.state.onPiece = () => 500;
+    const never = await asked(h, ben);
+    await downloads(h).idle();
+    await h.restart(); // ben does not come again
+    h.advance(KEEP_LOADED_MS + 1);
+    downloads(h).tick();
+    expect(files(h).map((f) => f.slice(0, 16))).not.toContain(loaded.id);
+    expect(files(h)).toContain(`${not.id}.mp4`);
+    h.advance(KEEP_MS);
+    downloads(h).tick();
+    expect(files(h)).not.toContain(`${not.id}.mp4`);
+    expect(downloads(h).get(USERS.ben.id, never.id)).not.toBeNull();
+    h.advance(4 * DAY);
+    downloads(h).tick();
+    expect(downloads(h).get(USERS.ben.id, never.id)).toBeNull();
+    expect(files(h)).toEqual([]);
+  });
+});
+
+describe("loading the file", () => {
+  async function ready(h: Harness, cookie: string) {
+    const d = await asked(h, cookie);
+    await downloads(h).idle();
+    const whole = Buffer.from(await (await load(h, cookie, d.id)).arrayBuffer());
+    return { d, whole };
+  }
+
+  it("goes on where the line broke", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const { d, whole } = await ready(h, cookie);
+    const first = await load(h, cookie, d.id);
+    const etag = first.headers.get("etag") ?? "";
+    expect(first.headers.get("accept-ranges")).toBe("bytes");
+    expect(first.headers.get("content-length")).toBe(String(whole.length));
+    // a browser that may not keep anything starts from the beginning
+    expect(first.headers.get("cache-control")).toBe("private, no-cache");
+    await first.body?.cancel();
+    const rest = await load(h, cookie, d.id, { Range: "bytes=100-", "If-Range": etag });
+    expect(rest.status).toBe(206);
+    expect(rest.headers.get("content-range")).toBe(`bytes 100-${whole.length - 1}/${whole.length}`);
+    expect(Buffer.concat([whole.subarray(0, 100), Buffer.from(await rest.arrayBuffer())]).equals(whole)).toBe(true);
+    const other = await load(h, cookie, d.id, { Range: "bytes=100-", "If-Range": '"another"' });
+    expect(other.status).toBe(200);
+    await other.body?.cancel();
+    const beyond = await load(h, cookie, d.id, { Range: `bytes=${whole.length}-` });
+    expect([beyond.status, beyond.headers.get("content-range")]).toEqual([416, `bytes */${whole.length}`]);
+    // and the same after a restart
+    await h.restart();
+    expect((await load(h, cookie, d.id, { Range: "bytes=5-9", "If-Range": etag })).status).toBe(206);
+  });
+
+  it("reads ranges as browsers write them", () => {
+    expect(parseRange(undefined, 100)).toBeNull();
+    expect(parseRange("bytes=0-0", 100)).toEqual({ start: 0, end: 0 });
+    expect(parseRange("bytes=90-500", 100)).toEqual({ start: 90, end: 99 });
+    expect(parseRange("bytes=-10", 100)).toEqual({ start: 90, end: 99 });
+    expect(parseRange("bytes=-500", 100)).toEqual({ start: 0, end: 99 });
+    expect(parseRange("bytes=100-", 100)).toBe("none");
+    for (const odd of ["bytes=-", "bytes=9-5", "bytes=0-1,5-6", "items=0-1", "bytes=a-b"])
+      expect(parseRange(odd, 100), odd).toBeNull();
+  });
+
+  it("an original comes from Jellyfin, whole or in parts", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const d = await asked(h, cookie, ORIGINAL);
+    expect(d).toMatchObject({ state: "ready", bytes: 100, exact: true, fileName: "Invented Film (2001) 1080p.mkv" });
+    const whole = await (await load(h, cookie, d.id)).text();
+    expect(whole).toBe("0123456789".repeat(10));
+    const rest = await load(h, cookie, d.id, { Range: "bytes=95-" });
+    expect([rest.status, await rest.text()]).toEqual([206, "56789"]);
+    expect(files(h)).toEqual([]);
+    expect(conversions(h)).toEqual([]);
+  });
+
+  it("belongs to one user, and only as long as the title does", async () => {
+    const h = harness();
+    const [ada, ben] = [await h.login("ada"), await h.login("ben")];
+    const { d } = await ready(h, ada);
+    expect(await listed(h, ben)).toEqual([]);
+    expect((await h.get(`/api/downloads/${d.id}`, ben)).status).toBe(404);
+    expect((await load(h, ben, d.id)).status).toBe(404);
+    expect((await remove(h, ben, d.id)).status).toBe(404);
+    expect((await load(h, "", d.id)).status).toBe(401);
+    h.jf.state.hidden.add(`ada:${IDS.film}`);
+    h.advance(DAY / 2);
+    expect((await load(h, ada, d.id)).status).toBe(404);
+  });
+});
+
+describe("for an app", () => {
+  const sign = async (h: Harness, device = "Dora's phone") => {
+    const res = await h.request("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client: "app", device, username: "ada", password: USERS.ada.password }),
+    });
+    return ((await res.json()) as { token: string }).token;
+  };
+  const call = (h: Harness, token: string, path: string, method = "GET", body?: unknown) =>
+    h.request(path, {
+      method,
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      ...(method === "GET" ? {} : { body: JSON.stringify(body ?? {}) }),
+    });
+  const get = async (h: Harness, token: string, id: string) =>
+    (await (await call(h, token, `/api/downloads/${id}`)).json()) as Download;
+
+  it("gives an address that needs nothing else, for this file and this device", async () => {
+    const h = harness();
+    const [phone, tablet] = [await sign(h), await sign(h, "Tablet")];
+    const a = (await (
+      await call(h, phone, "/api/downloads", "POST", { ...SMALL, subtitleIndex: 3 })
+    ).json()) as Download;
+    const b = (await (await call(h, phone, "/api/downloads", "POST", { ...SMALL, audioIndex: 2 })).json()) as Download;
+    await downloads(h).idle();
+    const { url, subtitleUrl } = await get(h, phone, a.id);
+    expect(url).toMatch(/^\/jf\/t\/[^/]+\/downloads\/[^/]+\/file$/);
+    const res = await h.request(url ?? "", { headers: { Range: "bytes=0-9" } });
+    expect([res.status, (await res.arrayBuffer()).byteLength]).toEqual([206, 10]);
+    expect(await (await h.request(subtitleUrl ?? "")).text()).toContain("WEBVTT");
+    // the ticket opens nothing else
+    expect((await h.request((url ?? "").replace(a.id, b.id))).status).toBe(401);
+    expect((await h.request((url ?? "").replace("/jf/t/", "/jf/t/x"))).status).toBe(401);
+    // a long download outlives the tickets of films, and a restart of the server
+    h.advance(DAY / 2);
+    await h.restart();
+    expect((await h.request(url ?? "")).status).toBe(401);
+    expect((await get(h, phone, a.id)).url).toBe(url);
+    expect((await h.request(url ?? "")).status).toBe(200);
+    // the same person's other device has an address of its own
+    const other = (await get(h, tablet, a.id)).url;
+    expect(other).not.toBe(url);
+    await call(h, phone, "/api/auth/logout", "POST");
+    expect((await h.request(url ?? "")).status).toBe(401);
+    expect((await h.request(other ?? "")).status).toBe(200);
+    expect(h.log.lines.join("\n")).not.toContain((url ?? "").split("/")[3]);
+  });
+
+  it("reports later what was watched on the way, unless the title was played since", async () => {
+    const h = harness();
+    const token = await sign(h);
+    const report = (at: number) =>
+      call(h, token, `/api/items/${IDS.film}/progress`, "POST", {
+        event: "stop",
+        mediaSourceId: IDS.source,
+        playSessionId: "watched-on-the-train",
+        positionTicks: 1234,
+        isPaused: false,
+        method: "DirectPlay",
+        audioIndex: null,
+        subtitleIndex: -1,
+        at,
+      });
+    const told = () => h.jf.calls.filter((c) => c.path === "/Sessions/Playing/Stopped").length;
+    expect((await report(h.now())).status).toBe(200);
+    expect(told()).toBe(1);
+    h.jf.state.lastPlayed = new Date(h.now() + 1000).toISOString();
+    expect((await report(h.now())).status).toBe(200);
+    expect(told()).toBe(1);
+  });
+});
+
+it("a file name every system takes", () => {
+  const item = {
+    id: "x",
+    kind: "Movie" as const,
+    name: 'What: a "Night"?',
+    year: 2020,
+    seriesName: null,
+    season: null,
+    episode: null,
+    poster: null,
+    runtimeTicks: null,
+  };
+  const name = (over: object, maxBitrate: number | null = 1) =>
+    fileName({ item: { ...item, ...over }, height: 480, maxBitrate, ext: "mkv" });
+  expect(name({})).toBe("What a Night (2020) 480p.mp4");
+  expect(name({ name: "Harbor (2020)" }, null)).toBe("Harbor (2020) 480p.mkv");
+  expect(name({ name: "Low Water", seriesName: "Tide Station", season: 1, episode: 2 })).toBe(
+    "Tide Station S01E02 Low Water 480p.mp4",
+  );
+  expect(name({ name: "../..", year: null })).toBe("Film 480p.mp4");
+});

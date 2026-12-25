@@ -415,7 +415,7 @@ every container of Loge's.
 
 `node scripts/find-loge.ts` searches like an app and prints what answers.
 
-### 2.4.3 Downloads: a film for the way
+### 2.4.6 Downloads: a film for the way
 
 For somebody whose line is too slow to watch, but good enough to load a film beforehand: Loge makes a small file of a film
 or an episode, the device loads it, however long that takes, and plays it without a connection. What follows is the
@@ -431,29 +431,35 @@ own first language in front of the household's.
   "mediaSourceId": "…",
   "choices": [
     { "maxBitrate": null, "height": 1080, "bytes": 8400000000, "exact": true, "container": "mkv" },
-    { "maxBitrate": 4000000, "height": 720, "bytes": 3600000000, "exact": false, "container": "mp4" },
+    { "maxBitrate": 2000000, "height": 720, "bytes": 1800000000, "exact": false, "container": "mp4" },
     { "maxBitrate": 1000000, "height": 480, "bytes": 900000000, "exact": false, "container": "mp4" }
   ],
   "audio": [{ "index": 1, "language": "en", "…": "as in play" }],
   "subtitles": [{ "index": 3, "language": "de", "isText": true, "…": "" }],
   "audioIndex": 2,
-  "subtitleIndex": -1
+  "suggestedSubtitle": 3
 }
 ```
 
-`maxBitrate: null` is the file as it is, with all its tracks. The others are the steps of 2.7e (1080p · 8, 720p · 4 and 2,
-480p · 1 Mbit/s), as far as they are smaller than the file. `bytes` is an upper limit where `exact` is false: quiet films
-come out smaller. `audioIndex` and `subtitleIndex` are what the household's languages lead to (2.8); -1 is no subtitle.
+`maxBitrate: null` is the file as it is, with all its tracks. The others are steps of 2.7e, the smallest one of
+each picture (1080p · 8, 720p · 2, 480p · 1 Mbit/s), as far as they are smaller than the file. `bytes` is an upper limit where `exact` is false: quiet films
+come out smaller. `audioIndex` is what the household's languages lead to (2.8); null is the file's own default.
+
+**A download has no subtitles unless somebody asks for them** (decided on 2026-12-25): the page has a box "With subtitles",
+which is off. Only when it is ticked does the choice appear, and `suggestedSubtitle` is what it starts with: the
+household's first language that the file has, else its first subtitle; null when there is none, and then there is no box.
+There is none for the original either, which has all its tracks. Until then the server does not touch a subtitle, also not
+to answer this question.
 
 **2. Ask for it.**
 
 ```
 POST /api/downloads
-{ "itemId": "…", "mediaSourceId": "…", "maxBitrate": 1000000, "audioIndex": 2, "subtitleIndex": 3, "burnIn": false }
+{ "itemId": "…", "mediaSourceId": "…", "maxBitrate": 1000000, "audioIndex": 2 }
 ```
 
-The answer is the download as in step 3. Asking for the same again gives the one that is there; if it had failed, it starts
-anew. A text subtitle comes as a file of its own (`subtitleUrl`), which the app shows itself. With `burnIn: true` it becomes
+With subtitles there is `"subtitleIndex": 3` too, and maybe `"burnIn": true`; left out it is -1, none. The answer is the
+download as in step 3. Asking for the same again gives the one that is there; if it had failed, it starts anew. A text subtitle comes as a file of its own (`subtitleUrl`), which the app shows itself. With `burnIn: true` it becomes
 part of the picture; that is what the web player asks for, and what always happens to an image subtitle (`isText: false`).
 With `maxBitrate: null` nothing is burnt in, and `audioIndex` changes nothing.
 
@@ -465,10 +471,10 @@ With `maxBitrate: null` nothing is burnt in, and `audioIndex` changes nothing.
   "id": "…", "state": "converting", "waiting": null, "error": null,
   "item": { "id": "…", "kind": "Movie", "name": "The Paper Harbor", "year": 2021, "seriesName": null, "season": null, "episode": null, "poster": "/jf/Items/…", "runtimeTicks": 72000000000 },
   "mediaSourceId": "…", "maxBitrate": 1000000, "height": 480,
-  "audio": { "index": 2, "…": "" }, "subtitle": { "index": 3, "…": "" }, "burnedIn": false,
+  "audio": { "index": 2, "…": "" }, "subtitle": null, "burnedIn": false,
   "progress": 0.42, "secondsLeft": 540, "bytes": 900000000, "exact": false,
   "fileName": "The Paper Harbor (2021) 480p.mp4", "contentType": "video/mp4",
-  "url": null, "subtitleUrl": "/jf/t/…", "createdAt": 1766650000000, "expiresAt": null
+  "url": null, "subtitleUrl": null, "createdAt": 1766650000000, "expiresAt": null
 }
 ```
 
@@ -487,13 +493,14 @@ is another file, which starts from the beginning. `url` and `subtitleUrl` carry 
 them to the phone's download service as they are. It opens this one download and nothing else, does not run out while the
 download exists and the device is signed in, and is still the same after a restart of the server. Only one request with the
 app's token has to come first then; until it does, the answer is 401. The app that gets one asks `GET /api/downloads/<id>` and
-tries again. The address without a ticket, `/api/downloads/<id>/file` (and `/subtitle`), with the app's token works as well.
+tries again. The address without a ticket, `/api/downloads/<id>/file` (and `/subtitle.vtt`), with the app's token works as well.
 What 401 and 403 mean is in 2.4.1, step 4: a profile without a real password loads at home only.
 
 **5. Done.** `DELETE /api/downloads/<id>` (`{}` as the body) once the file is safe on the device. That makes room on the server.
 It also calls off one that is not ready. The file on the device is the app's, and plays without asking anybody: a
 sign-out or a title that is taken away does not reach it. What was watched on the way can be reported afterwards with
-`POST /api/items/<id>/progress`, which takes any `playSessionId`.
+`POST /api/items/<id>/progress`, `"event": "stop"`, any `playSessionId` and `"at"`, the time it was watched (ms). When the
+title was played somewhere else after that, the report is dropped, and the answer is the same.
 
 | Status, `error` | `detail` | |
 |---|---|---|

@@ -114,10 +114,13 @@ export function WideCard({
   item,
   play = false,
   inSeries = false,
+  action,
 }: {
   item: MediaCard;
   play?: boolean;
   inSeries?: boolean;
+  /** a round button beside the title */
+  action?: ReactNode;
 }) {
   const tr = useT();
   const image = item.thumb ?? item.backdrop;
@@ -146,8 +149,8 @@ export function WideCard({
         )}
         <Progress value={item.progress} />
       </div>
-      <p className="mt-2 truncate text-sm font-semibold">{title}</p>
-      <p className="truncate text-xs text-ink-3">{sub}</p>
+      <p className={cn("mt-2 truncate text-sm font-semibold", Boolean(action) && "pr-12")}>{title}</p>
+      <p className={cn("truncate text-xs text-ink-3", Boolean(action) && "pr-12")}>{sub}</p>
     </>
   );
   return (
@@ -166,6 +169,7 @@ export function WideCard({
           {inner}
         </Link>
       )}
+      {action && <div className="absolute right-0 -bottom-1">{action}</div>}
     </li>
   );
 }
