@@ -26,6 +26,7 @@ import {
   type Trial,
   updatesDir,
   vacant,
+  write,
 } from "./journal.ts";
 import * as program from "./program.ts";
 import { compare, type Package, readRelease, type Source } from "./release.ts";
@@ -173,6 +174,12 @@ export async function perform(
       // A window that stays does not keep the old version away: another process can have its number by now, and every later
       // start would wait for that one again. Where an open window does hold the program (Windows), the swap itself says so.
       if (!(await gone([...j.wait, ...(trial?.wait ?? [])], t.goneMs, t.pollMs))) log("Loge's window did not close");
+      // Waited for once: when the swap is refused now, the next try does not wait for the same numbers again (#87).
+      if (j.wait.length) {
+        j = { ...j, wait: [] };
+        write(f.journal, j);
+      }
+      if (trial?.wait.length) write(f.trial, { ...trial, wait: [] });
       await alone([]);
     }
     try {

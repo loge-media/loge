@@ -41,9 +41,12 @@ static int cli(int argc, char **argv) {
 @property(strong) WKUserContentController *scripts;
 @property(strong) NSButton *back;
 @property(strong) NSEvent *down;
-@property(copy) NSString *home, *watch, *player, *splash, *reopen;
+@property(copy) NSString *home, *watch, *player, *splash, *reopen, *version;
+/** what the launcher said last while a new version proves itself (splash.html, "checking") */
+@property(copy) NSDictionary *progress;
 @property pid_t pid;
-@property BOOL starting, quitting, buttons, updating;
+/** hidden: closed while Loge started, to come back when it is opened again */
+@property BOOL starting, quitting, buttons, updating, hidden, checking;
 @property(strong) dispatch_source_t ended;
 - (void)finish;
 @end
@@ -53,8 +56,18 @@ static const CGFloat BAR = 52;
 
 @implementation Loge
 
-/** `Loge start --window …` with the arguments, the way the command line runs it. */
-- (void)run:(NSArray<NSString *> *)args wait:(NSTimeInterval)seconds done:(void (^)(int code, NSString *out, NSString *err))done {
+/** A line {"progress": {…}} of the launcher, which comes before its answer; nil for any other. */
+static NSDictionary *progressIn(NSData *line) {
+  id v = [NSJSONSerialization JSONObjectWithData:line options:0 error:nil];
+  id p = [v isKindOfClass:NSDictionary.class] ? v[@"progress"] : nil;
+  return [p isKindOfClass:NSDictionary.class] ? p : nil;
+}
+
+/** `Loge start --window …` with the arguments, the way the command line runs it; `progress` gets the lines before its answer. */
+- (void)run:(NSArray<NSString *> *)args
+        wait:(NSTimeInterval)seconds
+    progress:(void (^)(NSDictionary *p))progress
+        done:(void (^)(int code, NSString *out, NSString *err))done {
   NSTask *t = [NSTask new];
   t.executableURL = [NSURL fileURLWithPath:resource(@"runtime/node")];
   t.arguments = [@[ @"--disable-warning=ExperimentalWarning", resource(@"app/src/desktop/main.ts") ] arrayByAddingObjectsFromArray:args];
@@ -72,14 +85,23 @@ static const CGFloat BAR = 52;
       dispatch_async(dispatch_get_main_queue(), ^{ done(-1, @"", e.localizedDescription); });
       return;
     }
-    // the first line only: what it starts in the background keeps the pipe open
-    __block NSMutableData *line = [NSMutableData data];
+    // up to its answer only: what it starts in the background keeps the pipe open
+    __block NSData *line = nil;
     dispatch_semaphore_t got = dispatch_semaphore_create(0);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-      for (NSData *d; (d = [out.fileHandleForReading availableData]).length;) {
-        [line appendData:d];
-        if (memchr(d.bytes, '\n', d.length)) break;
+      NSMutableData *buf = [NSMutableData data];
+      for (NSData *d; !line && (d = [out.fileHandleForReading availableData]).length;) {
+        [buf appendData:d];
+        for (const char *nl; !line && (nl = memchr(buf.bytes, '\n', buf.length));) {
+          NSUInteger n = (NSUInteger)(nl - (const char *)buf.bytes);
+          NSData *one = [buf subdataWithRange:NSMakeRange(0, n)];
+          [buf replaceBytesInRange:NSMakeRange(0, n + 1) withBytes:NULL length:0];
+          NSDictionary *p = progress ? progressIn(one) : nil;
+          if (p) dispatch_async(dispatch_get_main_queue(), ^{ progress(p); });
+          else line = one;
+        }
       }
+      if (!line) line = buf;
       dispatch_semaphore_signal(got);
     });
     __block NSData *text;
@@ -134,8 +156,9 @@ static const CGFloat BAR = 52;
   c.allowsAirPlayForMediaPlayback = YES;
   if (@available(macOS 12.3, *)) c.preferences.elementFullscreenEnabled = YES;
   // Jellyfin's web app tells Safari by this; the panel tells the window by the last word (web/src/lib/edition.ts)
-  NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"0";
-  c.applicationNameForUserAgent = [NSString stringWithFormat:@"Version/18.0 Safari/605.1.15 LogeDesktop/%@", version];
+  // read once: after a failed update the app at this path is the version before (finish)
+  self.version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"0";
+  c.applicationNameForUserAgent = [NSString stringWithFormat:@"Version/18.0 Safari/605.1.15 LogeDesktop/%@", self.version];
   [c.userContentController addScriptMessageHandler:self name:@"loge"];
   self.scripts = c.userContentController;
   [self tell:YES];
@@ -198,6 +221,9 @@ static const CGFloat BAR = 52;
 /** "Back" may bring a page as it was left, without running its scripts again: before full screen, or in it. */
 - (void)webView:(WKWebView *)w didFinishNavigation:(WKNavigation *)n {
   [self tell:self.buttons];
+  // a line that came while the start page loaded
+  if (self.checking && self.progress)
+    [self.web evaluateJavaScript:[NSString stringWithFormat:@"window.progress?.(%@)", scripted(self.progress)] completionHandler:nil];
 }
 
 /** In full screen the title bar only comes down over the page when the pointer is at the top. */
@@ -255,28 +281,56 @@ static const CGFloat BAR = 52;
   return m;
 }
 
+/** JSON that can stand in a script: nothing in it may end the script. */
+static NSString *scripted(NSDictionary *d) {
+  NSData *json = [NSJSONSerialization dataWithJSONObject:d options:0 error:nil];
+  return [[[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] stringByReplacingOccurrencesOfString:@"<" withString:@"\\u003c"];
+}
+
 - (void)show:(NSString *)state detail:(NSString *)detail {
-  NSData *json = [NSJSONSerialization dataWithJSONObject:@{@"state" : state, @"detail" : detail ?: @""} options:0 error:nil];
-  // nothing in it may end the script
-  NSString *v = [[[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] stringByReplacingOccurrencesOfString:@"<"
-                                                                                                             withString:@"\\u003c"];
-  [self.web loadHTMLString:[self.splash stringByReplacingOccurrencesOfString:@"/*STATE*/ null" withString:v] baseURL:nil];
+  [self show:state detail:detail with:nil];
+}
+
+- (void)show:(NSString *)state detail:(NSString *)detail with:(NSDictionary *)more {
+  NSMutableDictionary *d = [NSMutableDictionary dictionaryWithDictionary:more ?: @{}];
+  d[@"state"] = state;
+  d[@"detail"] = detail ?: @"";
+  self.checking = [state isEqualToString:@"checking"];
+  [self.web loadHTMLString:[self.splash stringByReplacingOccurrencesOfString:@"/*STATE*/ null" withString:scripted(d)] baseURL:nil];
+}
+
+/** A new version proves itself: what it waits for, on the page that is there, or on a new one. */
+- (void)checking:(NSDictionary *)p {
+  self.progress = p;
+  if (self.quitting || self.updating) return;
+  if (!self.checking) return [self show:@"checking" detail:@"" with:p];
+  [self.web evaluateJavaScript:[NSString stringWithFormat:@"window.progress?.(%@)", scripted(p)] completionHandler:nil];
 }
 
 - (void)start {
   if (self.starting || self.quitting) return;
   self.starting = YES;
+  self.progress = nil;
   [self show:@"starting" detail:@""];
   [self run:@[ @"start", @"--window" ]
        wait:900 // the first start after an update has to prove itself, or the version before it comes back
+   progress:^(NSDictionary *p) { [self checking:p]; }
        done:^(int code, NSString *out, NSString *err) {
          self.starting = NO;
-         // closed while it started: only now is there a Loge to stop
+         self.progress = nil;
          NSDictionary *w = code == 0 ? [NSJSONSerialization JSONObjectWithData:[out dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil] : nil;
          NSDictionary *u = [w isKindOfClass:NSDictionary.class] ? w[@"update"] : nil;
          if ([u isKindOfClass:NSDictionary.class]) return [self update:u];
+         BOOL up = [w isKindOfClass:NSDictionary.class] && [w[@"open"] isKindOfClass:NSString.class];
+         if (up) self.pid = [w[@"pid"] intValue];
+         // closed while it started: only now is there a Loge to stop
          if (self.quitting) return [self finish];
-         if (![w isKindOfClass:NSDictionary.class] || ![w[@"open"] isKindOfClass:NSString.class]) {
+         if (self.hidden) {
+           self.hidden = NO;
+           [NSApp terminate:nil];
+           return;
+         }
+         if (!up) {
            [self show:@"failed" detail:err.length ? err : [NSString stringWithFormat:@"exit code %d", code]];
            return;
          }
@@ -284,7 +338,6 @@ static const CGFloat BAR = 52;
          self.watch = w[@"watch"];
          self.player = w[@"player"];
          self.reopen = w[@"reopen"];
-         self.pid = [w[@"pid"] intValue];
          [self follow:self.pid];
          [self.web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:w[@"open"]]]];
        }];
@@ -415,6 +468,35 @@ static void outside(NSURL *u) {
   }
 }
 
+/**
+ * While Loge starts, the first start after an update included, closing the window only hides it: opening Loge brings it back
+ * with what it waits for. When the start is over, Loge quits.
+ */
+- (BOOL)windowShouldClose:(NSWindow *)w {
+  if (!self.starting || self.quitting) return YES;
+  self.hidden = YES;
+  [w orderOut:nil];
+  return NO;
+}
+
+/** The icon in the Dock, or the app opened once more. */
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)a hasVisibleWindows:(BOOL)visible {
+  [self showAgain];
+  return NO;
+}
+
+/** ⌘-Tab, too, finds the window that was closed while Loge started. */
+- (void)applicationDidBecomeActive:(NSNotification *)n {
+  if (self.hidden) [self showAgain];
+}
+
+- (void)showAgain {
+  if (self.quitting) return;
+  self.hidden = NO;
+  if (self.window.isMiniaturized) [self.window deminiaturize:nil];
+  [self.window makeKeyAndOrderFront:nil];
+}
+
 /** One window: closing it quits, as in System Settings. Loge runs as long as its window. */
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)a {
   return YES;
@@ -431,8 +513,11 @@ static void outside(NSURL *u) {
   return NSTerminateLater;
 }
 
+/** Ends this window's Loge only: after a failed update the version before runs from this very path, and must go on (#86). */
 - (void)finish {
-  [self run:@[ @"stop" ] wait:60 done:^(int code, NSString *out, NSString *err) { [NSApp replyToApplicationShouldTerminate:YES]; }];
+  NSMutableArray *args = [NSMutableArray arrayWithObjects:@"stop", @"--version", self.version, nil];
+  if (self.pid > 0) [args addObjectsFromArray:@[ @"--pid", [NSString stringWithFormat:@"%d", self.pid] ]];
+  [self run:args wait:60 progress:nil done:^(int code, NSString *out, NSString *err) { [NSApp replyToApplicationShouldTerminate:YES]; }];
 }
 
 - (BOOL)applicationSupportsSecureRestorableState:(NSApplication *)a {
