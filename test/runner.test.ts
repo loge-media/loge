@@ -2,7 +2,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { Runner, type RunSummary, recordCliRun, recoverInterruptedRun } from "../src/panel/runner.ts";
+import { LockedError } from "../src/lock.ts";
+import { Runner, type RunSummary, recordCliRun, recoverInterruptedRun, seenAtStart } from "../src/panel/runner.ts";
 import { Store } from "../src/secrets.ts";
 
 const store = () => new Store(mkdtempSync(join(tmpdir(), "loge-runner-")));
@@ -124,31 +125,89 @@ describe("a state.json that cannot be written (#57)", () => {
   });
 });
 
-describe("a run whose lock another run took over", () => {
-  it("does not overwrite the result the other run saved meanwhile, and still tells its own page", async () => {
-    const s = store();
-    s.set("panel.lastRun", { ...ok, id: "older", kind: "apply", at: "2026-11-01T10:00:00.000Z" });
+describe("the last run when two runs met", () => {
+  const lockStep = {
+    service: "loge",
+    step: "lock",
+    status: "failed" as const,
+    detail: "another run took over the run lock (cli apply on elsewhere); this run stopped",
+  };
+  const lost = { seconds: 9, failed: 1, changed: 1, results: [lockStep] };
+  const good = { ...ok, results: [] };
+  const bad = {
+    seconds: 3,
+    failed: 1,
+    changed: 0,
+    results: [{ service: "app", step: "x", status: "failed" as const }],
+  };
+  /** Start a panel run whose job gets `during`, and resolve its summary when it ends. */
+  type Result = Omit<RunSummary, "id" | "kind" | "at" | "source" | "rev">;
+  const panel = (s: Store, kind: string, during: (end: (r: Result) => void) => void) => {
     const r = new Runner(s);
-    const lost = { seconds: 9, failed: 1, changed: 0, results: [] };
-    const done = new Promise<RunSummary | null>((res) => {
-      r.start("apply", async () => {
-        recordCliRun(s, { ...ok, results: [] }); // the run that took the lock over ends first
-        return lost;
-      });
+    return new Promise<RunSummary | null>((res) => {
+      r.start(kind, () => new Promise((end) => during(end)));
       r.subscribe((e) => e.event === "done" && res(e.data));
     });
-    const summary = await done;
+  };
+
+  it("A: the panel Apply loses its lock to loge apply and ends first; the CLI's result follows it", async () => {
+    const s = store();
+    let cliSeen: ReturnType<typeof seenAtStart> | undefined;
+    const summary = await panel(s, "apply", (end) => {
+      cliSeen = seenAtStart(s); // loge apply starts and takes the lock over
+      end(lost);
+    });
     expect(summary).toMatchObject({ failed: 1 });
+    expect(s.get<RunSummary>("panel.lastRun")).toMatchObject({ source: "panel", failed: 1 });
+    recordCliRun(s, good, new Date(), cliSeen); // then it ends well
     expect(s.get<RunSummary>("panel.lastRun")).toMatchObject({ source: "cli", failed: 0 });
     expect(s.get<RunSummary>("panel.lastApply")).toMatchObject({ source: "cli", failed: 0 });
-    expect(s.get("panel.currentRun")).toBeUndefined();
+  });
 
-    // the command line likewise
-    const before = { last: "", apply: "" }; // what it saw: nothing yet
-    const t = store();
-    recordCliRun(t, { ...ok, results: [] }, new Date(), before);
-    expect(t.get<RunSummary>("panel.lastRun")).toMatchObject({ source: "cli" });
-    recordCliRun(t, { ...lost }, new Date(), before);
-    expect(t.get<RunSummary>("panel.lastRun")).toMatchObject({ failed: 0 });
+  it("the run that took the lock over ends first: the stopped one does not overwrite it", async () => {
+    const s = store();
+    s.set("panel.lastRun", { ...ok, id: "older", kind: "apply", at: "2026-11-01T10:00:00.000Z" });
+    const summary = await panel(s, "apply", (end) => {
+      recordCliRun(s, bad, new Date(), seenAtStart(s)); // took the lock over, and ended with a failure of its own
+      end(lost);
+    });
+    expect(summary).toMatchObject({ failed: 1, changed: 1 }); // its own page still gets it
+    expect(s.get<RunSummary>("panel.lastRun")).toMatchObject({ source: "cli", results: bad.results });
+    expect(s.get<RunSummary>("panel.lastApply")).toMatchObject({ source: "cli", results: bad.results });
+    expect(s.get("panel.currentRun")).toBeUndefined();
+  });
+
+  it("a run that never got the lock is no stopped run: its refusal is saved like any result", async () => {
+    const s = store();
+    const summary = await panel(s, "apply", () => {
+      recordCliRun(s, good, new Date(), seenAtStart(s));
+      throw new LockedError({ owner: "cli apply", host: "h", pid: 1, since: "", beat: "", token: "x" });
+    });
+    expect(summary?.results).toEqual([
+      { service: "loge", step: "apply", status: "failed", detail: expect.any(String) },
+    ]);
+    expect(s.get<RunSummary>("panel.lastRun")).toMatchObject({ source: "panel", failed: 1 });
+  });
+
+  it("B: loge apply starts while a final test probes playback and ends after it; its result is saved", async () => {
+    const s = store();
+    let cliSeen: ReturnType<typeof seenAtStart> | undefined;
+    await panel(s, "test", (end) => {
+      cliSeen = seenAtStart(s); // the test gave its lock back before the probe
+      end(good);
+    });
+    expect(s.get<RunSummary>("panel.lastRun")).toMatchObject({ kind: "test" });
+    recordCliRun(s, bad, new Date(), cliSeen);
+    expect(s.get<RunSummary>("panel.lastRun")).toMatchObject({ source: "cli", failed: 1 });
+  });
+
+  it("C: loge apply runs whole during the probe; the final test's result that ends after it is saved", async () => {
+    const s = store();
+    await panel(s, "test", (end) => {
+      const seen = seenAtStart(s);
+      recordCliRun(s, good, new Date(), seen);
+      end(bad);
+    });
+    expect(s.get<RunSummary>("panel.lastRun")).toMatchObject({ kind: "test", failed: 1 });
   });
 });

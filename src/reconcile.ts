@@ -128,7 +128,20 @@ export async function reconcile(
       const had = cur ? cur.Image : ctx.store.get<string>(imageKey(svc.id));
       if (beforeImageChange && had !== svc.spec.image) {
         await beforeImageChange(svc, cur?.Id);
-        lockCheck(); // the copy of its volumes may have taken long
+        try {
+          lockCheck(); // the copy of its volumes may have taken long
+        } catch (e) {
+          // the copy stops the container, and after the lock is gone this run starts nothing: say so
+          if (e instanceof LockLostError && cur)
+            e.done.push({
+              service: svc.id,
+              step: "container",
+              status: "failed",
+              detail:
+                "its volumes were copied first, then another run took over the run lock: if the copy stopped it, it stays stopped until you run Apply again",
+            });
+          throw e;
+        }
       }
       if (cur) {
         ctx.log(`recreate ${name} (spec changed)`);

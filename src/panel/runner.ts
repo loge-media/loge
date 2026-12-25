@@ -40,14 +40,20 @@ const mark = (store: Store, key: string): string => {
 };
 export const seenAtStart = (store: Store) => ({ last: mark(store, LAST), apply: mark(store, LAST_APPLY) });
 
+/** The run stopped because another run took its lock over (src/engine.ts); one that never got the lock does not. */
+const lostItsLock = (s: RunSummary) =>
+  s.results.some((r) => r.service === "loge" && r.step === "lock" && r.status === "failed");
+
 /**
  * The Apply's own copy first: a restart between the two writes then leaves `LAST` behind, which recovery repairs.
- * `seen`: what the run saw when it started. A result saved since then comes from a run that took this one's lock over
- * (runs never overlap otherwise); it describes the stack as it is now and stays.
+ * `seen`: what the run saw when it started. A run that lost its lock does not overwrite a result saved since then: that
+ * is the run that took the lock over, and it describes the stack as it is now. Any other run's result is saved as ever
+ * (a `loge apply` may end while a final test probes playback, after the test gave its lock back).
  */
 function setLast(store: Store, s: RunSummary, seen?: ReturnType<typeof seenAtStart>) {
-  if (s.kind === "apply" && (!seen || mark(store, LAST_APPLY) === seen.apply)) store.set(LAST_APPLY, s);
-  if (!seen || mark(store, LAST) === seen.last) store.set(LAST, s);
+  const keep = (key: string, saw: string) => seen !== undefined && lostItsLock(s) && mark(store, key) !== saw;
+  if (s.kind === "apply" && !keep(LAST_APPLY, seen?.apply ?? "")) store.set(LAST_APPLY, s);
+  if (!keep(LAST, seen?.last ?? "")) store.set(LAST, s);
 }
 
 /** At panel start: a run that a restart cut off becomes a failed last run, so no older green result stays on show. */

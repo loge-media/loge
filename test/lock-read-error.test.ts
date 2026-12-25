@@ -46,5 +46,7 @@ it("refuses instead of looping for ever when an existing lock file cannot be rea
   const dir = mkdtempSync(join(tmpdir(), "loge-lock-eio-"));
   writeFileSync(join(dir, "run.lock"), "{}");
   broken.on = true;
-  expect(() => acquireRunLock(dir, "cli apply")).toThrow(/^cannot read the run lock /);
+  expect(() => acquireRunLock(dir, "cli apply")).toThrow(
+    /^cannot read the run lock .+run\.lock \(EIO\): give it to the user Loge runs as, or remove it while no Apply/,
+  );
 });

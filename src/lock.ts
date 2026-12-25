@@ -80,6 +80,19 @@ export interface RunLock {
   check(): void;
 }
 
+/** Why the lock file cannot be read, and the way out. */
+function unreadableLock(path: string): Error {
+  let why = "it keeps changing";
+  try {
+    readFileSync(path, "utf8");
+  } catch (e) {
+    why = (e as NodeJS.ErrnoException).code ?? (e as Error).message;
+  }
+  return new Error(
+    `cannot read the run lock ${path} (${why}): give it to the user Loge runs as, or remove it while no Apply, job, update or import is going`,
+  );
+}
+
 /** Remove a stale lock, but only the one we saw (another process may have taken it over meanwhile). */
 function removeStale(path: string, seen: string, now: number): void {
   const guard = `${path}.takeover`;
@@ -134,7 +147,7 @@ export function acquireRunLock(
     const cur = read(path);
     if (!cur) {
       // released in between; a file that exists but cannot be read must not keep this loop going for ever
-      if (attempt >= 3) throw new Error(`cannot read the run lock ${path}`);
+      if (attempt >= 3) throw unreadableLock(path);
       continue;
     }
     if (!stale(cur, now()) || attempt >= 3) throw new LockedError(cur.info ?? unknownHolder(cur.mtime));

@@ -466,7 +466,15 @@ describe("reconcile when the run lock is taken over", () => {
     ).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(LockLostError);
     expect(copied).toEqual(["app"]);
-    expect(calls).toEqual([]); // the old container stays, no new one
+    expect(calls).toEqual([]); // the old container stays, no new one, and nothing starts it
+    expect((err as LockLostError).done).toEqual([
+      {
+        service: "app",
+        step: "container",
+        status: "failed",
+        detail: expect.stringMatching(/stays stopped until you run Apply again$/),
+      },
+    ]);
   });
 
   it("stops no container of a plugin that was turned off once the lock went", async () => {
