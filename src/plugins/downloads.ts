@@ -58,7 +58,8 @@ export const downloads: Plugin = {
             health: "/",
             spec: {
               image: need("qbittorrent"),
-              env: { ...lsio, WEBUI_PORT: "8081", TORRENTING_PORT: "6881" },
+              // not TORRENTING_PORT: the image would set that port again at every start, over the user's own (see preseedQbit)
+              env: { ...lsio, WEBUI_PORT: "8081" },
               mounts: [`${vol("qbittorrent")}:/config`, ...st.mounts],
             },
           };
