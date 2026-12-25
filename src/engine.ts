@@ -142,7 +142,7 @@ async function runLocked(
   const noImage = config.plugins.includes("player") ? ownImageMissing() : undefined;
   if (noImage) results.push({ service: "player", step: "container", status: "skipped", detail: noImage });
   // not a failure and nothing Loge changes: a line the result shows (and the panel as a warning)
-  const old = oldDockerNote((await docker.info().catch(() => undefined))?.ServerVersion);
+  const old = oldDockerNote(await docker.info().catch(() => undefined));
   if (old) {
     log(`warning: ${old}`);
     results.push({ service: "docker", step: "version", status: "ok", detail: `${WARNING}${old}` });

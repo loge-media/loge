@@ -540,7 +540,7 @@ describe("loge doctor", () => {
     });
     const d = find(await run(s.dir, s.containers, { docker: old }), "Docker");
     expect(d?.ok).toBe(true);
-    expect(d?.detail).toMatch(/Warning: Docker 27\.5\.1 is older than 28: a device on your LAN can reach/);
+    expect(d?.detail).toMatch(/Warning: Docker 27\.5\.1 is older than 28 /);
     expect(find(await run(s.dir, s.containers), "Docker")?.detail).not.toContain("Warning");
   });
 

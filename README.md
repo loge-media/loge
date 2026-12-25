@@ -19,7 +19,7 @@ Status: early. License: AGPL-3.0. Design notes: [docs/player.md](docs/player.md)
 
 Needs Docker 20.10 or newer (Engine API 1.41+); Loge speaks the daemon's own API version up to 1.47. Use Docker 28 or
 newer if you can: older versions let a device on your LAN reach container ports directly, past Loge's Caddy (Apply and
-`loge doctor` warn about it; the services keep their own login either way).
+`loge doctor` warn about it and say what helps; the services keep their own login either way).
 
 ```sh
 docker run -d --name loge --restart unless-stopped -p 8080:8080 \

@@ -112,13 +112,14 @@ async function collect(
     if (!opts.where && where !== "host") where = (await onNetwork(docker)) ? "network" : "outside";
     // Docker does not report free space; its root dir can only be measured where it is visible, on the host.
     const space = info.DockerRootDir && where === "host" ? freeBytes(info.DockerRootDir) : undefined;
+    const old = oldDockerNote(info);
     const low = space !== undefined && space < LOW_BYTES;
     add(
       "Docker",
       !low,
       `Docker ${info.ServerVersion}, API ${api}${info.DockerRootDir ? `, root dir ${info.DockerRootDir}` : ""}${
         space === undefined ? "" : ` (${gb(space)} free${low ? ": almost full" : ""})`
-      }${oldDockerNote(info.ServerVersion) ? `. Warning: ${oldDockerNote(info.ServerVersion)}` : ""}`,
+      }${old ? `. Warning: ${old}` : ""}`,
       low ? "storage" : "system",
     );
   } catch (e) {

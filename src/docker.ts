@@ -25,16 +25,31 @@ export function pickApiVersion(server: { ApiVersion: string; MinAPIVersion?: str
   return v;
 }
 
+/** Docker on a Synology: `docker info` says "Synology NAS" there, with its data in /volume1/@docker. */
+const synologyDocker = (i: { OperatingSystem?: string; DockerRootDir?: string }): boolean =>
+  /synology/i.test(i.OperatingSystem ?? "") || /^\/volume\d+\/@docker/.test(i.DockerRootDir ?? "");
+
 /**
  * What an Engine older than 28 means for Loge (undefined for 28 and newer, or a version that cannot be read). Before
- * Docker 28 a device on the same LAN could reach a container's ports directly by adding a route to Docker's network
- * (and ports published on 127.0.0.1 from a neighbour), so Loge's Caddy on the host ports was not the only way in. The
- * services keep their own login behind Caddy, so such a visitor meets that login, not an open service.
+ * Docker 28 a device on the same LAN could add a route to Docker's network and reach a container by its own address:
+ * always on the ports that are published (also those published on 127.0.0.1 only), and on every other port too where the
+ * host's firewall forwards by default (`iptables -P FORWARD ACCEPT`). So Loge's Caddy was not
+ * the only way in. Tried on 24.0.2 with both policies. Release notes, 28.0.0, "Networking" (moby#48724, moby#49325):
+ * https://docs.docker.com/engine/release-notes/28/#2800
+ * The services keep their own login behind Caddy, so such a visitor meets that login. FlareSolverr has none to ask for.
+ *
+ * A Synology gets no newer Docker than its Container Manager brings, so "update" would lead nowhere there.
  */
-export function oldDockerNote(serverVersion: string | undefined): string | undefined {
-  const major = Number(/^(\d+)\./.exec(serverVersion ?? "")?.[1]);
-  if (!Number.isInteger(major) || major >= 28) return undefined;
-  return `Docker ${serverVersion} is older than 28: a device on your LAN can reach the services' container ports directly, past Loge's Caddy and its session check (it then meets each service's own login). Update Docker when you can.`;
+export function oldDockerNote(
+  info: { ServerVersion?: string; OperatingSystem?: string; DockerRootDir?: string } | undefined,
+): string | undefined {
+  const version = info?.ServerVersion;
+  const major = Number(/^(\d+)\./.exec(version ?? "")?.[1]);
+  if (!info || !Number.isInteger(major) || major >= 28) return undefined;
+  const what = `Docker ${version} is older than 28 and does not shield the services' own container ports (not the ones Loge publishes) from your home network: a device there that knows or guesses a container's internal address may reach a service directly, past Loge's sign-in. The services still ask for their own login; only the helper FlareSolverr has none.`;
+  return synologyDocker(info)
+    ? `${what} Container Manager decides which Docker a Synology has, so there may be no update. If you do not trust every device in your network, use DSM's firewall (Control Panel → Security → Firewall) to allow only the ports Loge publishes.`
+    : `${what} Update Docker to 28 or newer when you can.`;
 }
 
 /** How long a Docker call may stay silent (no bytes either way) before it is given up: 60 s, `DOCKER_TIMEOUT_MS` on slow hosts. */
