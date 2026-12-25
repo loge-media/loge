@@ -37,6 +37,9 @@ export const PASSWORD_EPOCH = "panel.passwordEpoch";
 /** state.json: the count the player confirmed last. */
 const TOLD_EPOCH = "player.passwordEpoch";
 
+/** state.json: the ways to the player that the last Apply set up (src/addresses.ts). */
+export const ADDRESSES = "player.addresses";
+
 /** The Loge password was changed, and the player still lets in who signed in with an old one. */
 export const playerBehind = (store: Pick<Store, "get">): boolean =>
   (store.get<number>(PASSWORD_EPOCH) ?? 0) !== (store.get<number>(TOLD_EPOCH) ?? 0);
@@ -111,6 +114,8 @@ export function settingsFor(
     loge: ctx.native ? null : { url: `http://${PANEL}`, epoch: ctx.store.get<number>(PASSWORD_EPOCH) ?? 0 },
     panelUrl:
       c.access.domain && c.access.mode === "domain" ? `https://${c.access.hosts.panel}.${c.access.domain}` : null,
+    // Loge Desktop answers on its own computer only
+    addresses: ctx.native ? [] : (ctx.store.get(ADDRESSES) ?? []),
   });
 }
 

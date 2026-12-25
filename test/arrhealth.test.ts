@@ -75,6 +75,40 @@ describe("downloadHealthResult()", () => {
     expect(r).toEqual({ status: "ok", detail: `${WARNING}Sonarr: Indexers unavailable due to failures: x` });
   });
 
+  it("does not fail for missing indexers when no source is set up", () => {
+    const none = (app: "radarr" | "sonarr") => ({
+      app,
+      items: [
+        { source: "IndexerRssCheck", type: "error", message: "No indexers available with RSS sync enabled" },
+        { source: "IndexerSearchCheck", type: "warning", message: "No indexers available with Automatic Search" },
+      ],
+    });
+    const health = [
+      { app: "prowlarr" as const, items: [{ source: "IndexerCheck", type: "error", message: "No indexers enabled" }] },
+      none("radarr"),
+      none("sonarr"),
+    ];
+    const same = (r: string) => r;
+    expect(downloadHealthResult(health, disks(2 * TB), roots, same, true)).toEqual({
+      status: "ok",
+      detail: "Prowlarr, Radarr, Sonarr healthy; no source is set up, so nothing is downloaded",
+    });
+    // picked in Loge, but gone from the apps: still an error
+    expect(downloadHealthResult(health, disks(2 * TB), roots).status).toBe("failed");
+    // anything else still counts
+    const broken = { source: "RootFolderCheck", type: "error", message: "Missing root folder" };
+    health[1]?.items.push(broken);
+    expect(downloadHealthResult(health, disks(2 * TB), roots, same, true)).toEqual({
+      status: "failed",
+      detail: "Radarr: Missing root folder",
+    });
+    // an indexer the user added in the app itself, which does not answer
+    const down = { source: "IndexerSearchCheck", type: "warning", message: "All search-capable indexers are down" };
+    expect(downloadHealthResult([{ app: "sonarr", items: [down] }], [], roots, same, true).detail).toContain(
+      down.message,
+    );
+  });
+
   it("names at most three errors", () => {
     const items = [1, 2, 3, 4, 5].map((n) => ({ type: "error", message: `e${n}` }));
     expect(downloadHealthResult([{ app: "prowlarr", items }], [], roots).detail).toBe(
@@ -129,6 +163,7 @@ describe("download-health job", () => {
         mode: "download",
         content: ["movies", "series"],
         plugins: ["core", "downloads"],
+        sources: { indexers: ["example-indexer"] },
       });
       const store = new Store(mkdtempSync(join(tmpdir(), "loge-arrhealth-")));
       const secrets = new Secrets(store, config);

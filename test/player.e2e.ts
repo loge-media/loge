@@ -965,6 +965,17 @@ describe("the Loge player in a browser", () => {
     await closeAll();
   });
 
+  it("opens as always from the code in the panel, read with a phone's camera", async () => {
+    const { page, urls } = await open();
+    await page.goto(`${base}/#loge=1&id=${"9f2c".repeat(8)}&at=https://loge-test.tail1234.ts.net:7443`);
+    await page.locator('input[name="password"]').fill(USERS.ada.password);
+    await page.locator('input[name="username"]').fill(USERS.ada.name);
+    await page.locator('button[type="submit"]').click();
+    await page.getByRole("heading", { name: "Continue watching" }).waitFor();
+    expect(urls.filter((u) => new URL(u).origin !== base && !u.startsWith("data:"))).toEqual([]);
+    await closeAll();
+  });
+
   it("shows Requests only with the feature requests, listing the user's own requests from Seerr", async () => {
     await configure({ features: ["films", "series", "streaming", "keep"] });
     const without = await signedIn("ben");

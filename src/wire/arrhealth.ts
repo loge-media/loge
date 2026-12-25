@@ -41,24 +41,38 @@ const CHOSEN: Record<string, (app: App) => string> = {
     `no source reports new releases by itself (RSS), so ${app === "radarr" ? "films" : "new episodes"} come only when they are searched for; add a source with RSS on Sources to change that`,
 };
 
+/**
+ * What the apps say only because no indexer is set up: Prowlarr and the *arr apps call that an error, and the *arr apps
+ * warn about searching on top. Indexers that are there but do not answer are something else and stay.
+ */
+function noIndexer(items: HealthItem[]): HealthItem[] {
+  const missing = items.filter(
+    (i) => i.type === "error" && (i.source === "IndexerCheck" || i.source === "IndexerRssCheck"),
+  );
+  return missing.length ? [...missing, ...items.filter((i) => i.source === "IndexerSearchCheck")] : [];
+}
+
 /** At most three sentences, then "and N more". */
 const some = (xs: string[]) => (xs.length > 3 ? [...xs.slice(0, 3), `and ${xs.length - 3} more`] : xs).join("; ");
 
 /**
  * The job's verdict from the apps' health lists and disk entries. `roots` are the media folders Loge set up, as the
  * apps see them; disks that hold none of them (`/config`, ...) are left out. `show` turns a root into the folder name
- * the user knows (the host path).
+ * the user knows (the host path). `noSource`: no indexer is set up, because the user watches only their own files.
  */
 export function downloadHealthResult(
   health: { app: App; items: HealthItem[] }[],
   disks: DiskSpace[],
   roots: string[],
   show: (root: string) => string = (r) => r,
+  noSource = false,
 ): { status: "ok" | "failed"; detail: string } {
   const errors: string[] = [];
   const warnings: string[] = [];
   for (const { app, items } of health) {
+    const expected = noSource ? noIndexer(items) : [];
     for (const i of items) {
+      if (expected.includes(i)) continue;
       const chosen = i.type === "error" ? CHOSEN[i.source ?? ""] : undefined;
       if (chosen) warnings.push(`${NAMES[app]}: ${chosen(app)}`);
       else if (i.type === "error") errors.push(`${NAMES[app]}: ${i.message}`);
@@ -77,7 +91,8 @@ export function downloadHealthResult(
   }
   if (errors.length) return { status: "failed", detail: some(errors) };
   if (warnings.length) return { status: "ok", detail: `${WARNING}${some(warnings)}` };
-  return { status: "ok", detail: `${health.map((h) => NAMES[h.app]).join(", ")} healthy` };
+  const fine = `${health.map((h) => NAMES[h.app]).join(", ")} healthy`;
+  return { status: "ok", detail: noSource ? `${fine}; no source is set up, so nothing is downloaded` : fine };
 }
 
 export async function downloadHealth(ctx: Ctx): Promise<Outcome> {
@@ -91,7 +106,8 @@ export async function downloadHealth(ctx: Ctx): Promise<Outcome> {
   const roots = media.map((app) => (app === "radarr" ? st.movies : st.tv));
   // Sonarr and Radarr see the media folder as /media (storageLayout)
   const host = ctx.config.storage.media.replace(/\/+$/, "");
-  const r = downloadHealthResult(health, disks, roots, (root) => host + root.replace(/^\/media/, ""));
+  const show = (root: string) => host + root.replace(/^\/media/, "");
+  const r = downloadHealthResult(health, disks, roots, show, !ctx.config.sources.indexers.length);
   if (r.status === "failed") throw new Error(r.detail);
   return ok(r.detail);
 }

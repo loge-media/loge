@@ -12,8 +12,19 @@ import {
   type Ok,
   type PlayerSettings,
   type Profiles,
+  type Proof,
+  ProofRequestSchema,
 } from "../contracts.ts";
-import { addressFor, noteVisitor, placeOf, profileNamed, profileOf, showsProfiles, usable } from "../household.ts";
+import {
+  addressFor,
+  noteVisitor,
+  placeOf,
+  profileNamed,
+  profileOf,
+  showsProfiles,
+  straightFromHome,
+  usable,
+} from "../household.ts";
 import { fail, readJson, UpstreamError, upstreamFail } from "../http.ts";
 import { browserFamily, type Device, type JellyfinUser } from "../jellyfin.ts";
 import { limitKey } from "../net.ts";
@@ -22,6 +33,9 @@ import type { LoginAttempt } from "../ratelimit.ts";
 import { forget } from "../security.ts";
 import type { AppEnv, Services } from "../services.ts";
 import { authOf, newDeviceId, type Session, writeSession } from "../session.ts";
+
+/** From one address: an app asks after its start and after a change of network, and Docker may hide who is who. */
+const PROOFS_PER_MINUTE = 120;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -234,6 +248,23 @@ export function authRoutes(s: Services): Hono<AppEnv> {
     const on = deviceOf(c, body.data);
     if (!on) return fail(c, "forbidden", { detail: "origin" });
     return redeem(c, body.data.code, on);
+  });
+
+  // An app at an address in the home network, before it sends its token there (docs/player.md §2.4.3).
+  routes.post("/proof", async (c) => {
+    const net = c.get("net");
+    const budget = s.proofLimit.take(limitKey(net.ip), 1, PROOFS_PER_MINUTE);
+    if (budget.blocked) return fail(c, "rate-limited", { retryAfter: budget.retryAfterS });
+    const body = await readJson(c, ProofRequestSchema);
+    if (!body.ok) return body.res;
+    if (!straightFromHome(c, await s.proxies.addresses())) return fail(c, "forbidden", { detail: "not-direct" });
+    // Another device at home could call itself Loge and pass the question on under its own address: that one gets nothing.
+    const own = c.get("settings").addresses.filter((a) => a.kind === "home");
+    if (own.length && !own.some((a) => a.url === net.origin)) return fail(c, "forbidden", { detail: "address" });
+    // Not a 401, which would mean "forget the token": the app cannot know yet who is talking.
+    const proof = s.apps.prove(body.data.device, net.origin, body.data.challenge);
+    if (!proof) return fail(c, "not-found", { detail: "device" });
+    return c.json({ proof } satisfies Proof);
   });
 
   // These need a session; server.ts asks for one on every route not in PUBLIC_API.

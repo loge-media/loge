@@ -34,6 +34,8 @@ function Test() {
             }
           : undefined
       }
+      // Sources applies what changed, and leads back here
+      skip={wizard && !desktop ? { apply: () => nav({ to: "/sources" }) } : undefined}
       passed={desktop ? undefined : <WatchOnTv />}
     />
   );

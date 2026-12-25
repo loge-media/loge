@@ -6,7 +6,7 @@ import { type Service, specHash, volumesOf } from "../src/catalog.ts";
 import { configSchema, parseConfig } from "../src/config.ts";
 import { Secrets } from "../src/ctx.ts";
 import { activePlugins, jobs, services, siteHosts, steps } from "../src/plugins/index.ts";
-import { arrApps, pluginProblems, unavailable } from "../src/plugins/meta.ts";
+import { arrApps, goOnWithout, META, PLUGIN_IDS, pluginProblems, unavailable } from "../src/plugins/meta.ts";
 import { Store } from "../src/secrets.ts";
 import { profileFor, subtitleLanguages } from "../src/wire/bazarr.ts";
 import { recyclarrYaml } from "../src/wire/recyclarr.ts";
@@ -21,6 +21,42 @@ const raw = {
 };
 const all = parseConfig(raw);
 const secrets = new Secrets(new Store(dir), all);
+
+describe("going on without a service that does not start", () => {
+  const on = all.plugins;
+  const video = ["movies", "series"] as const;
+
+  it("names every container of a plugin it can switch off", () => {
+    const made = services(all, secrets);
+    for (const id of PLUGIN_IDS) {
+      const { skippable, kind } = META[id];
+      if (!skippable) continue;
+      expect(kind).toBe("optional");
+      expect(made.filter((s) => s.plugin === id).map((s) => s.id)).toEqual(skippable);
+      // switching it off leaves a configuration that is still valid
+      expect(
+        pluginProblems(
+          all.plugins.filter((p) => p !== id),
+          all.mode,
+          all.content,
+        ),
+      ).toEqual([]);
+    }
+  });
+
+  it("offers it only when nothing else failed and something is left", () => {
+    expect(goOnWithout(["audiobookshelf"], on, video)).toEqual(["audiobooks"]);
+    expect(goOnWithout(["bazarr", "seerr", "bazarr"], on, video)).toEqual(["requests", "subtitles"]);
+    expect(goOnWithout(["audiobookshelf", "radarr"], on, video)).toBeUndefined();
+    for (const needed of ["jellyfin", "caddy", "player", "loge", "storage"])
+      expect(goOnWithout([needed], [...on, "player"], video)).toBeUndefined();
+    expect(goOnWithout([], on, video)).toBeUndefined();
+    // switched off already: an older result says nothing about now
+    expect(goOnWithout(["audiobookshelf"], ["core", "downloads"], video)).toBeUndefined();
+    // audiobooks are all the user wanted
+    expect(goOnWithout(["audiobookshelf"], ["core", "audiobooks"], [])).toBeUndefined();
+  });
+});
 
 describe("what the user watches", () => {
   const films = parseConfig({ ...raw, content: ["movies"], plugins: ["core", "downloads", "streaming", "requests"] });

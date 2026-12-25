@@ -472,6 +472,7 @@ export function testSettings(over: Partial<PlayerSettings> = {}): PlayerSettings
     hiddenIsHome: false,
     loge: null,
     panelUrl: "http://panel.test/",
+    addresses: [],
     ...over,
   };
 }

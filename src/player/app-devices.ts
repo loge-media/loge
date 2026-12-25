@@ -9,6 +9,7 @@ import { z } from "zod";
 import { writeDurable } from "../fsutil.ts";
 import type { Device } from "./contracts.ts";
 import type { Logger } from "./log.ts";
+import { proofOf } from "./proof.ts";
 import { createSealer } from "./seal.ts";
 import { SESSION_MAX_AGE_MS, type Session, SessionSchema } from "./session.ts";
 
@@ -120,6 +121,13 @@ export class AppDevices {
       this.#tryWrite("last-used");
     }
     return { id: entry.id, session: open.session, ended: open.end.signal };
+  }
+
+  /** Shows a device that this is the server it signed in to (proof.ts). Null for one that is not signed in here. */
+  prove(id: string, origin: string, challenge: string): string | null {
+    const entry = [...this.#entries.values()].find((e) => e.id === id);
+    if (!entry || this.#expired(entry, this.#now())) return null;
+    return proofOf(Buffer.from(entry.hash, "hex"), { origin, device: id, challenge });
   }
 
   /** The session of a device whose token was seen since the start, for a ticket made with it (tickets.ts). */

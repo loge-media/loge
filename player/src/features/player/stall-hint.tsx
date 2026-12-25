@@ -153,6 +153,8 @@ export function StallHint({
       since = Date.now();
       lineAt = 0;
       startBuffer = bufferedEnd(el);
+      // Only moving on from here ends it: after a jump, the event for the new position can come later than this one.
+      lastTime = el.currentTime;
       window.clearTimeout(timer);
       timer = window.setTimeout(check, SHOW_MS);
     };

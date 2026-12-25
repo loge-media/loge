@@ -15,6 +15,7 @@ function Install() {
       kind="apply"
       label="Install"
       intro="Loge now downloads the services (Docker images, a few hundred megabytes each), starts them and connects them to each other. The first run takes a few minutes."
+      skip={cfg.setupDone ? undefined : {}}
       next={{ label: next === "/sources" ? "Continue to sources" : "Continue", go: () => nav({ to: next }) }}
     />
   );

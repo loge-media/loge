@@ -730,6 +730,15 @@ function sourcesCheck(config: Config): DoctorCheck | undefined {
     bad.push("the debrid account's key file is missing: enter the key again");
   if (streaming && !s.streamAddons.length)
     bad.push("streaming is on, but no stream add-on is set up, so nothing would play");
+  // "Only my own files for now" on Sources: chosen, so nothing is wrong
+  const ownFiles = !streaming && !ownIndexers && !s.debrid && !s.indexers.length;
+  if (ownFiles)
+    return {
+      name: "Sources",
+      area: "sources",
+      ok: true,
+      detail: "none: only your own files are shown. Downloads and requests find nothing until you add one on Sources",
+    };
   if (downloads && !ownIndexers && !s.indexers.length)
     bad.push("downloads are on, but no indexer is set up, so nothing is found");
   const counts = [

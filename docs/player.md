@@ -276,10 +276,8 @@ Without `minClientApi` the server is older than this contract and has no sign-in
 the server. New optional fields do not raise either number; an app ignores fields it does not know.
 
 `serverId` is a random name for the installation, the same under its address at home, on the tailnet and on an own
-domain (null before the first Apply). After a change of network the app asks for it before it sends its token to an
-address on the local network, where another device may answer in a network that is not home. That guards against a
-mix-up, not against somebody who copies the name; only HTTPS does. It changes when the session secret does, which signs
-everybody out anyway.
+domain (null before the first Apply). Everybody can read it, so it only helps against a mix-up: whether an address may get the
+token is decided by 2.4.3. It changes when the session secret does, which signs everybody out anyway.
 
 **2. Sign in.** `GET /api/profiles` gives the tiles, `{ "profiles": [{ "name": "Mia", "ask": true }] }`, or an empty list
 where the visitor has to type a login. Then, for the Loge login, a profile and a Jellyfin account alike:
@@ -387,8 +385,8 @@ over mDNS/DNS-SD ("Bonjour"), which iOS, macOS and Android can search without ex
 
 There is no user name, key, computer name or release in it. An app shows what it found, then asks `GET /api/health` at that
 address and compares `serverId` before it sends anything else. A device in the same network can claim to be a Loge, as it can
-with any mDNS service. So the app must never send a saved token to an address only because it was announced: only when
-the `serverId` is the one the token belongs to, and even then the first sign-in at a new address is the user's decision.
+with any mDNS service, and it can copy a `serverId`. So the app must never send a saved token to an address because it was
+announced, but only after the proof in 2.4.3. A first sign-in at an announced address is the user's decision.
 
 **Where it runs.** mDNS does not cross into a Docker network. A second container from Loge's own image, `loge-discovery`,
 therefore runs `loge announce` (`src/announce/`) on the host's network. It is the only one: `containerSpec` refuses it for
@@ -414,6 +412,179 @@ that does not know it stops it, and the next update removes or renews it. It car
 every container of Loge's.
 
 `node scripts/find-loge.ts` searches like an app and prints what answers.
+
+### 2.4.3 The same server, at home and on the way
+
+The search in 2.4.2 ends at the front door. On the way the app reaches the server under another address, and nobody types
+that one either: the server tells the app, once it is signed in.
+
+**The list.** `GET /api/addresses`, with the token (or a browser's session):
+
+```json
+{
+  "serverId": "9f2c…",
+  "addresses": [
+    { "kind": "home", "url": "http://192.168.1.10:8090" },
+    { "kind": "tailnet", "url": "https://loge-test.tail1234.ts.net:7443" }
+  ]
+}
+```
+
+| `kind` | What it is | When it is there |
+|---|---|---|
+| `home` | this host in its home network, plain HTTP; one for each network card the search (2.4.2) speaks on | always, unless Loge cannot know it (Docker Desktop, a rented server) |
+| `tailnet` | the name Tailscale Serve publishes, HTTPS | access mode Tailscale, and Loge's entry is in Serve |
+| `domain` | `play.<domain>`, HTTPS | access mode "own domain" |
+
+- The order is the order to try. Home comes first: no detour, full quality, and profiles with a PIN work only there (2.4).
+- It has what the last Apply set up, not what `loge.yaml` asks for. With "I already have a reverse proxy" Loge does not
+  know the outer address: the app keeps the one it signed in at.
+- A new address from the router is noticed within a quarter of an hour, everything else with the Apply that changes it.
+  The app hears of it when it next asks. 8 addresses at most; an app skips a `kind` it does not know.
+- 404 means a server from before this section. It has no proof either: the app says that this Loge needs an update.
+- None of it is in `/api/health` or in the search.
+
+**Who gets the token.** At a hotel `192.168.1.10` is somebody else's device, and it can say `"serverId": "9f2c…"`, because
+everybody can read that. So there are two ways, and no third:
+
+- **HTTPS**, to an address from the list or the one the app signed in at. The certificate says who answers.
+- **Plain HTTP**, only after the proof below.
+
+HTTPS alone would have been simpler, but at home it would not do: a phone there may have Tailscale switched off, a home
+without Tailscale has no HTTPS at all, and over the tailnet a visitor is not at home for Loge.
+
+**The proof.** The server shows that it knows the token before the app sends it. Without `Authorization` and `Origin`:
+
+```
+POST /api/auth/proof
+Content-Type: application/json
+
+{ "device": "<device.id from the sign-in>", "challenge": "<32 new random bytes, base64url, 43 characters>" }
+```
+
+```json
+{ "proof": "<base64url without padding, 43 characters>" }
+```
+
+```
+key   = SHA-256(token)                                 the token as it is, with loge_app_; 32 raw bytes
+text  = "loge-proof-v1" LF origin LF device LF challenge
+proof = HMAC-SHA-256(key, text)
+```
+
+`origin` is the address the app asks, exactly as it will use it: `http://192.168.1.10:8090`, lower case, without a slash at
+the end, without the port when it is 80. The app works out the same value and compares. To check an implementation
+(`test/app-addresses.test.ts` has the same):
+
+```
+token      loge_app_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA      (43 times A)
+origin     http://192.168.1.10:8090
+device     abcdefghijklmnop
+challenge  BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB               (43 times B)
+key        54c85a126553325fa1487dd29387b7e34c10a611a3413b19d4ccac85fb443f48   (hex)
+proof      2rdBchSGlQt-t0npJ4lk0FR9SGZdx5jmQA2GgSYZ610
+```
+
+| Answer | What it means for the app |
+|---|---|
+| 200, and the proof is right | the server: the token may go there |
+| 200, and it is wrong | another device: nothing more goes there |
+| 404 with `detail: "device"` | the server does not know this sign-in any more, or a stranger says so. Keep the token; when no other address works, offer to sign in again |
+| 403 `origin` | a server from before this section, or a stranger: no token. "This Loge needs an update" |
+| 403 `not-direct`, 403 `address` | not on this way, or not under this name (somebody typed `http://nas:8090`): try the next address of the list |
+| 429, no answer, anything else | as if the address did not answer |
+
+Whatever an address says before its proof counts for nothing, a 401 included: no stranger can sign the app out.
+
+**What the server does for it.** It answers only to devices in the home network, over plain HTTP, and only under a `home`
+address from the list. Somebody in the hotel could otherwise pass the question on to the real server, through the own
+domain, say, and hand the app the right answer. The domain and the tailnet are HTTPS and refuse; a request that another
+proxy passed on refuses; a device at home that calls itself Loge has another address, which is in the text. Where Loge does
+not know its own address (Docker Desktop) that last check is left to the app. The key is what `devices.json` holds anyway,
+so sign-ins from before this section work.
+
+**What it does not do.** Plain HTTP stays readable: somebody who can listen in on the home network, or take over the
+server's address there, gets the token as before. Only HTTPS helps against that. And a reverse proxy of the user's own that
+replaces `Host` with the address behind it and says nothing about the visitor (nginx without `proxy_set_header Host
+$host`) makes the internet look like home; the player recognises only the older ones, by their HTTP/1.0. The panel says so
+where such a proxy is set up.
+
+**Changing over.**
+
+1. *When to look*: after the start, on return from the background, after a change of network, and when a request gets no
+   answer. Until the look is over, no request with the token goes out over plain HTTP, also not to the address used last.
+2. *How*: all addresses at once, 3 s each. `GET /api/health` without the token, the same `serverId`, and for plain HTTP the
+   proof. The first in the list that is good wins; when a later one is ready first, wait 1 s for the earlier ones.
+   At home, add what the search (2.4.2) finds with this `serverId`: with the proof the person need not be asked.
+3. *Then* ask `GET /api/addresses` and replace the saved list, also when it got shorter.
+4. *None is good*: keep the token and the list, say so ("Not at home? Switch on Tailscale."), look again as in 1.
+5. A redirect is not followed with a token, and `403 home-only` after a change means what it says in 2.4.1.
+
+**A film that is running** keeps its address as long as that one answers. Coming home does not interrupt it: the app
+changes over when the film has ended or was stopped. When the address stops answering, the film goes on from the
+buffer while the app looks. With the new address it asks for `play` again, as for a ticket that is over: same place, version,
+sound and subtitle, and in "Auto" the line is timed again, because it is another one. A ticket belongs to the server and
+not to an address, but the stream was chosen for the old line. Reports go to the address the app uses now. Nothing found
+within two minutes: the film ends, its place is kept.
+
+### 2.4.4 A code for the phone, and the name "loge"
+
+**The code** is under Settings → Access → "Loge on a phone", made in the browser. It is an ordinary link to the player:
+
+```
+http://192.168.1.10:8090/#loge=1&id=<serverId>&at=https://loge-test.tail1234.ts.net:7443
+```
+
+| Part | |
+|---|---|
+| before the `#` | the first address, `/` as its path. With an own domain that one, because it works from everywhere |
+| `loge=1` | the version of this format; for another one the app asks for an update of itself |
+| `id` | `serverId`, 32 characters 0-9 a-f |
+| `at` | one more address, as often as there are more; may be percent-encoded |
+
+- **An ordinary camera** opens the player in the browser, where the person signs in as always. Nothing behind the `#` is
+  sent to anybody, and the page ignores it.
+- **The app** takes an address only as `https://host[:port]`, or as `http://` with an IPv4 address of a home network
+  (10/8, 172.16/12, 192.168/16), and 8 at most. Anything else in it: "not a Loge code".
+- There is no password, name or token in it. It is no secret, and no proof either: anybody can print one. So the app shows
+  the address and the person confirms, and **a code never moves a token**: also when `id` is the known server's, its
+  addresses get the token only by the rules in 2.4.3 (from the server's own list, or with the proof).
+
+**The name.** In a tailnet with MagicDNS a machine called `loge` answers to `loge`. The app may try that, on the page where it
+asks for a server and only there:
+
+1. Nobody is signed in and no server is known. Look up `loge`, and find its full name: the canonical name of the answer, or
+   the name for its address. It has to be `loge.<something>.ts.net`; anything else is dropped.
+2. `GET https://loge.<something>.ts.net:7443/api/health` with the usual check of the certificate, never with plain HTTP: in a
+   foreign network anybody can answer to `loge`.
+3. A Loge there is one more line in the list of what was found, with its full name. The person picks it; nothing happens by
+   itself, and nothing is said when there is none.
+
+7443 is the default; with another port the code helps. Loge renames no machine: the panel only says that the name exists.
+
+### 2.4.5 What the app has to do
+
+The job for Android and iOS, with the rules above. `test/fakes/app-client.ts` is a small app that keeps them.
+
+1. **Keep** with the token, in the key store: `device.id`, `serverId`, the address of the sign-in, and the list. A token
+   from before without `device.id`: ask for a new sign-in.
+2. **After each sign-in** and each look, ask for `/api/addresses`. The address that has just issued the token may get this
+   one request without a proof.
+3. **One gate for the token**, on the native side: HTTPS to an address from the list or that of the sign-in, or plain HTTP
+   with a proof made since the last start, return from the background or change of network. Everything with the token goes
+   through it: API, pictures, speed, reports. Films too, for their address has a ticket. Where the system allows it, tie the
+   connection to the network the proof was made on.
+4. **Look** and change over as in 2.4.3; one address at a time for the whole app.
+5. **Films**: stay, or `play` again at the same place, as above. A film handed on to a television needs an address the
+   television reaches: `home`, or `domain`.
+6. **The connect page**: the search, the code (camera permission only when the person taps "Scan code"), the name `loge`,
+   and typing. All four lead to the same confirmation with the address in it. When the person types a name and a password
+   and an https address of the same code or list answers, sign in there; profiles need the address at home.
+7. **Replace** the older rule "the token stays when `serverId` is the same": the id alone no longer moves it.
+8. **Test** with a stranger: a server at the known address with the same `serverId`, which makes up a proof, answers 404 or
+   401, or passes the question on. It must see `/api/health` and `/api/auth/proof` and nothing else, and the app must still
+   be signed in afterwards. Then: home → mobile with Tailscale → home, in the middle of a film; Tailscale off; the server
+   with a new address at home.
 
 ### 2.5 How the player gets URLs and keys
 
