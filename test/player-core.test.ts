@@ -2,8 +2,9 @@
 // host names, sign-in with its limits, the hand-off from the panel, and browser reports.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
-import { PublicConfigSchema } from "../src/player/contracts.ts";
+import { PublicConfigSchema, SPEED_MAX_BYTES } from "../src/player/contracts.ts";
 import { type Cidr, inCidr, limitKey, parseCidr, TrustedProxies } from "../src/player/net.ts";
 import { LoginLimiter } from "../src/player/ratelimit.ts";
 import { tokenMatches } from "../src/player/routes/internal.ts";
@@ -720,6 +721,22 @@ describe("sessions are required by default", () => {
     expect(checked.length).toBeGreaterThan(12);
     expect(h.jf.calls).toHaveLength(0);
     expect(h.seerr.calls).toHaveLength(0);
+  });
+
+  it("answers with bytes to time the line, as many as asked for and no more than its limit", async () => {
+    const h = harness();
+    expect((await h.get("/api/speed?bytes=1000")).status).toBe(401);
+    const cookie = await h.login();
+    const res = await h.get("/api/speed?bytes=65536", cookie);
+    expect(res.status).toBe(200);
+    // neither kept nor made smaller on the way
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("content-length")).toBe("65536");
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    expect(bytes).toHaveLength(65536);
+    expect(gzipSync(bytes).length).toBeGreaterThan(65536);
+    for (const q of ["", "?bytes=0", "?bytes=-1", "?bytes=1.5", "?bytes=x", `?bytes=${SPEED_MAX_BYTES + 1}`])
+      expect((await h.get(`/api/speed${q}`, cookie)).status, q).toBe(400);
   });
 
   it("a path nobody registered needs a session too: 401 signed out, 404 signed in", async () => {

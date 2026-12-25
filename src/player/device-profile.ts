@@ -50,14 +50,26 @@ export interface ProbeEnv {
 }
 
 /**
- * The bitrate the player asks for by default, in bits/s. High enough that a 4K remux from the library plays
- * directly on a home network; on a slower connection the stall hint offers "lower quality", which restarts with
- * one of `LOWER_BITRATES`. Jellyfin only transcodes when a version needs more than the cap.
+ * The bitrate the player asks for without a limit, in bits/s. High enough that a 4K remux from the library plays
+ * directly on a home network. Jellyfin only transcodes when a version needs more than the cap.
  */
 export const MAX_BITRATE = 120_000_000;
 
-/** The steps "lower quality" walks down, highest first. */
-export const LOWER_BITRATES = [20_000_000, 8_000_000, 4_000_000, 2_000_000] as const;
+/** The qualities to pick from, highest first; "lower quality" walks down the same steps. */
+export const QUALITY_STEPS = [20_000_000, 8_000_000, 4_000_000, 2_000_000, 1_000_000] as const;
+
+/**
+ * The tallest picture worth encoding at this bitrate. Jellyfin has a table of its own, which leaves 1080p at bitrates
+ * where it is blocky and costs a server without hardware more than it can do.
+ */
+export function heightFor(bitrate: number): number {
+  if (bitrate >= 25_000_000) return 2160;
+  if (bitrate >= 7_000_000) return 1080;
+  if (bitrate >= 1_800_000) return 720;
+  if (bitrate >= 800_000) return 480;
+  return 360;
+}
+const WIDTHS: Record<number, number> = { 1080: 1920, 720: 1280, 480: 854, 360: 640 };
 
 /** Direct download of a whole file (a `stream.<ext>` without transcoding) may use this much. */
 const MAX_STATIC_BITRATE = 100_000_000;
@@ -139,6 +151,8 @@ export interface TranscodingProfile {
   Context: "Streaming" | "Static";
   BreakOnNonKeyFrames?: boolean;
   MaxAudioChannels?: string;
+  /** Only for what Jellyfin encodes; the same in a codec profile would also keep a taller file from playing directly. */
+  Conditions?: ProfileCondition[];
 }
 
 export interface ProfileCondition {
@@ -172,8 +186,11 @@ export interface DeviceProfile {
   SubtitleProfiles: SubtitleProfile[];
 }
 
-/** The `DeviceProfile` for these caps, capped at `maxBitrate` (bits/s). */
-export function buildProfile(caps: Caps, maxBitrate: number = MAX_BITRATE): DeviceProfile {
+/**
+ * The `DeviceProfile` for these caps, capped at `maxBitrate` (bits/s). `encodeHeight`: what has to be encoded is no
+ * taller. Not for a version that fits the cap: Jellyfin then re-encodes a picture it could have copied.
+ */
+export function buildProfile(caps: Caps, maxBitrate: number = MAX_BITRATE, encodeHeight?: number): DeviceProfile {
   const v = caps.video;
   const videoCodecs = ["h264"];
   if (v.hevc.decode) videoCodecs.push("hevc");
@@ -215,6 +232,7 @@ export function buildProfile(caps: Caps, maxBitrate: number = MAX_BITRATE): Devi
     IsRequired: false,
   };
   const maxWidth = maxHeight(caps) >= 2160 ? 3840 : 1920;
+  const encodeWidth = encodeHeight && WIDTHS[encodeHeight];
 
   const codecProfiles: CodecProfile[] = [
     {
@@ -278,6 +296,13 @@ export function buildProfile(caps: Caps, maxBitrate: number = MAX_BITRATE): Devi
         Context: "Streaming",
         BreakOnNonKeyFrames: true,
         MaxAudioChannels: String(caps.maxAudioChannels),
+        ...(encodeWidth
+          ? {
+              Conditions: [
+                { Condition: "LessThanEqual", Property: "Width", Value: String(encodeWidth), IsRequired: false },
+              ],
+            }
+          : {}),
       },
     ],
     CodecProfiles: codecProfiles,

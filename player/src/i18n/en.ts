@@ -316,7 +316,12 @@ export const en = {
   "player.methodDirect": "Direct",
   "player.methodTranscode": "Server converts",
   "player.methodRemux": "Video copied, audio adjusted",
-  "player.lowered": "Lower quality",
+
+  "quality.menu": "Quality",
+  "quality.auto": "Auto",
+  "quality.autoNow": "now up to {step}",
+  "quality.original": "Original",
+  "quality.originalHint": "the file as it is",
 
   "track.unknown": "Unknown language",
   "track.forced": "forced",
@@ -337,11 +342,17 @@ export const en = {
     "Converting runs at {speed} real time. A version that needs no converting, or a lower quality, helps.",
   "stall.detail.server-slow-software":
     "Converting runs at {speed} real time, without hardware acceleration. A version that needs no converting, or a lower quality, helps.",
+  "stall.detail.server-slow-ready":
+    "Converting runs at only {speed} real time. A smaller version is ready and needs no converting.",
+  "stall.detail.server-slow-end":
+    "Converting runs at only {speed} real time: this server is too slow for this film, whatever the quality. There is no smaller version that is ready.",
   "stall.detail.device-bandwidth": "This device receives {have}; this version needs {need}.",
   "stall.detail.device-fill": "The server delivers, but less arrives here than this version needs ({need}).",
   "stall.detail.device-fill-unknown": "The server delivers, but too little arrives here.",
+  "stall.detail.device-or-source": "Too little arrives here. Either your connection or the stream's source is slow.",
   "stall.detail.unknown": "Connection and server look normal. If it goes on, another version helps.",
   "stall.lower": "Lower quality",
+  "stall.smaller": "Smaller version: {version}",
   "stall.other": "Other version",
   "unit.mbit": "{n} Mbit/s",
   "unit.times": "{n}×",

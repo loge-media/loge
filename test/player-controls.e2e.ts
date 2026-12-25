@@ -75,7 +75,7 @@ const FILM = `(() => {
   own("pause", { value() { if (!film.paused) { film.paused = true; say(this, "pause"); } } });
   Element.prototype.requestFullscreen = function () { film.full++; return Promise.resolve(); };
   setInterval(() => {
-    if (film.paused) return;
+    if (film.paused || film.stuck) return;
     film.time += 0.25;
     const el = document.querySelector("video");
     if (el) say(el, "timeupdate");
@@ -386,6 +386,243 @@ for (const engine of [chromium, webkit]) {
         }
       }
       expect((await film(page)).paused).toBe(false);
+    });
+
+    /** The caps the player asked Jellyfin for, newest last. */
+    const caps = () => jf.state.playbackBodies.map((b) => (b as { MaxStreamingBitrate?: number }).MaxStreamingBitrate);
+    const kept = (page: Page) => page.evaluate("localStorage.getItem('loge-player-quality')");
+    const quality = (page: Page) => page.getByRole("button", { name: "Quality" });
+    const focusedStep = (page: Page) => page.locator("[role=menuitemradio]:focus").textContent({ timeout: 2_000 });
+    const step = (page: Page, name: string) => page.getByRole("menuitemradio", { name, exact: true });
+
+    it("the quality is picked with a mouse, applies from where the film is, and is kept on this device", async () => {
+      const page = await watch(DESK);
+      // another sound and a subtitle than the film starts with
+      await page.getByRole("button", { name: "Audio and subtitles" }).click();
+      await page
+        .getByRole("menuitem", { name: /^English/ })
+        .first()
+        .click();
+      await expect.poll(() => (jf.state.playbackBodies.at(-1) as Record<string, unknown>).AudioStreamIndex).toBe(2);
+      await expect.poll(async () => (await film(page)).paused, { timeout: 10_000 }).toBe(false);
+      await page.getByRole("button", { name: "Audio and subtitles" }).click();
+      await page.getByRole("menuitem", { name: /^English · SUBRIP/i }).click();
+      await page.evaluate("window.film.time = 120");
+      await quality(page).click();
+      await expect.poll(() => step(page, "720p · 2 Mbit/s").getAttribute("aria-checked")).toBe("false");
+      expect(await page.getByRole("menuitemradio", { name: /^Auto/ }).getAttribute("aria-checked")).toBe("true");
+      const asked = jf.state.playbackBodies.length;
+      await step(page, "720p · 2 Mbit/s").click();
+      await expect.poll(() => caps().slice(asked)).toEqual([2_000_000]);
+      const body = jf.state.playbackBodies.at(-1) as Record<string, unknown>;
+      expect(Number(body.StartTimeTicks)).toBeGreaterThan(1_190_000_000);
+      expect([body.AudioStreamIndex, body.SubtitleStreamIndex]).toEqual([2, 3]);
+      expect(await kept(page)).toBe("2000000");
+      // the next film starts with it, without timing the line
+      const timed: string[] = [];
+      page.on("request", (r) => {
+        if (r.url().includes("/api/speed")) timed.push(r.url());
+      });
+      const before = jf.state.playbackBodies.length;
+      await page.reload();
+      await expect.poll(() => caps().slice(before)).toEqual([2_000_000]);
+      expect(timed).toEqual([]);
+      // The file as it is: it plays that way already, so nothing starts again.
+      await quality(page).click();
+      await page.getByRole("menuitemradio", { name: /^Original/ }).click();
+      await expect.poll(() => kept(page)).toBe("original");
+      await page.waitForTimeout(300);
+      expect(caps().slice(before)).toEqual([2_000_000]);
+    });
+
+    it("the quality is picked with a finger, and every button fits on a phone", async () => {
+      for (const width of [390, 360]) {
+        const page = await watch({ ...PHONE, viewport: { width, height: 760 } });
+        const right = await page.evaluate(`Math.max(...[...document.querySelectorAll("[data-remote-row] button")]
+          .filter((b) => b.offsetParent).map((b) => b.getBoundingClientRect().right))`);
+        expect(right).toBeLessThanOrEqual(width);
+        const button = await quality(page).boundingBox();
+        expect(Math.min(button?.width ?? 0, button?.height ?? 0)).toBeGreaterThan(41);
+        await rest(page);
+        await page.touchscreen.tap(PICTURE.x, PICTURE.y);
+        await shown(page);
+        await quality(page).tap();
+        await step(page, "480p · 1 Mbit/s").tap();
+        await expect.poll(() => caps().at(-1)).toBe(1_000_000);
+        await page.context().close();
+      }
+    });
+
+    it("the quality is picked with the keyboard", async () => {
+      const page = await watch(DESK);
+      await quality(page).focus();
+      await page.keyboard.press("Enter");
+      await expect.poll(() => page.getByRole("menuitemradio").count()).toBe(7);
+      await page.keyboard.press("End");
+      await page.keyboard.press("ArrowUp");
+      await expect.poll(() => focusedStep(page)).toBe("720p · 2 Mbit/s");
+      await page.keyboard.press("Enter");
+      await expect.poll(() => caps().at(-1)).toBe(2_000_000);
+    });
+
+    it("a television's remote reaches the buttons and picks a quality with arrows, OK and Back", async () => {
+      const userAgent =
+        "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/108.0 Safari/537.36";
+      const page = await watch({ viewport: { width: 1920, height: 1080 }, userAgent });
+      const focused = () => page.evaluate("document.activeElement.getAttribute('aria-label')");
+      const back = `window.dispatchEvent(Object.defineProperty(new KeyboardEvent("keydown", { key: "GoBack", bubbles: true, cancelable: true }), "keyCode", { value: 461 }))`;
+      // without a button in focus, the arrows jump in the film and OK pauses it
+      await page.keyboard.press("ArrowRight");
+      await expect.poll(async () => (await film(page)).jumps.length).toBe(1);
+      await page.keyboard.press("Enter");
+      await expect.poll(async () => (await film(page)).paused).toBe(true);
+      await page.keyboard.press("Enter");
+      await expect.poll(async () => (await film(page)).paused).toBe(false);
+      await page.keyboard.press("ArrowDown");
+      for (let i = 0; i < 12 && (await focused()) !== "Quality"; i++) await page.keyboard.press("ArrowRight");
+      expect(await focused()).toBe("Quality");
+      expect((await film(page)).jumps).toHaveLength(1);
+      // Back closes the menu and stays in the film
+      await page.keyboard.press("Enter");
+      await step(page, "720p · 4 Mbit/s").waitFor();
+      await expect.poll(() => page.evaluate("!!document.activeElement.closest('[role=menu]')")).toBe(true);
+      await page.evaluate(back);
+      await expect.poll(() => page.getByRole("menuitemradio").count()).toBe(0);
+      expect(page.url()).toContain("/watch/");
+      await expect.poll(focused).toBe("Quality");
+      await page.keyboard.press("Enter");
+      await step(page, "720p · 4 Mbit/s").waitFor();
+      for (let i = 0; i < 8; i++) {
+        if ((await focusedStep(page)) === "720p · 4 Mbit/s") break;
+        await page.keyboard.press("ArrowDown");
+      }
+      await page.keyboard.press("Enter");
+      await expect.poll(() => caps().at(-1)).toBe(4_000_000);
+      await expect.poll(() => page.getByRole("menuitemradio").count()).toBe(0);
+      await page.evaluate(back);
+      await expect.poll(() => page.url()).not.toContain("/watch/");
+    });
+
+    /**
+     * The film on a line of `mbit` (0 = no answer), in these versions. `health` is what the server says of its encoder.
+     * Returns what was asked for: version and cap.
+     */
+    async function slowly(
+      page: Page,
+      versions: Record<string, unknown>[],
+      { mbit, health = null }: { mbit: number; health?: Record<string, unknown> | null },
+    ) {
+      const plays: { id: string; cap: number }[] = [];
+      await page.route("**/api/speed?*", async (route) => {
+        const bytes = Number(new URL(route.request().url()).searchParams.get("bytes"));
+        if (!mbit) return route.abort();
+        await new Promise((ok) => setTimeout(ok, (bytes * 8) / (mbit * 1000)));
+        await route
+          .fulfill({ body: Buffer.alloc(bytes), contentType: "application/octet-stream" })
+          .catch(() => undefined);
+      });
+      await page.route(`**/api/items/${IDS.film}`, async (route) => {
+        const item = await (await route.fetch()).json();
+        const [first] = item.versions;
+        await route.fulfill({
+          json: { ...item, lastVersion: null, versions: versions.map((v) => ({ ...first, origin: "stream", ...v })) },
+        });
+      });
+      await page.route(`**/api/items/${IDS.film}/play`, async (route) => {
+        const { mediaSourceId, maxBitrate } = route.request().postDataJSON();
+        plays.push({ id: mediaSourceId, cap: maxBitrate });
+        const play = await (
+          await route.fetch({ postData: { ...route.request().postDataJSON(), mediaSourceId: IDS.source } })
+        ).json();
+        const bitrate = Number(versions.find((v) => v.id === mediaSourceId)?.bitrate);
+        const converts = bitrate > maxBitrate;
+        await route.fulfill({
+          json: {
+            ...play,
+            ...{ remote: true, bitrate: Math.min(bitrate, maxBitrate), videoTranscode: converts },
+            method: converts ? "Transcode" : "DirectPlay",
+          },
+        });
+      });
+      await page.route("**/play-health?*", (route) => route.fulfill({ json: { transcode: health } }));
+      return plays;
+    }
+    const FHD = { id: "a".repeat(32), name: "FHD", height: 1080, bitrate: 9_000_000, sizeGb: 6 };
+    const HD = { id: "b".repeat(32), name: "HD", height: 720, bitrate: 1_800_000, sizeGb: 1.3 };
+    const rewatch = async (page: Page, plays: unknown[]) => {
+      await page.reload();
+      await expect.poll(() => plays.length, { timeout: 8_000 }).toBe(1);
+      await expect.poll(async () => (await film(page)).paused).toBe(false);
+    };
+    const stall = (page: Page) =>
+      page.evaluate(`document.querySelector("video").dispatchEvent(new Event("waiting")); window.film.stuck = true`);
+
+    it("starts the version that is ready and gets through a slow line, and the best one on a fast line", async () => {
+      const page = await watch(DESK);
+      const slow = await slowly(page, [FHD, HD], { mbit: 3 });
+      await rewatch(page, slow);
+      expect(slow[0]?.id).toBe(HD.id);
+      expect(slow[0]?.cap).toBeLessThan(2_300_000);
+      await page.unrouteAll();
+      const fast = await slowly(page, [FHD, HD], { mbit: 400 });
+      await rewatch(page, fast);
+      expect(fast).toEqual([{ id: FHD.id, cap: 120_000_000 }]);
+    });
+
+    it("says that the line is slow, not the source, and offers a lower quality for a stream from the internet", async () => {
+      const page = await watch(DESK);
+      await page.evaluate("localStorage.setItem('loge-player-quality', 'original')");
+      const plays = await slowly(page, [FHD], { mbit: 3 });
+      await rewatch(page, plays);
+      await stall(page);
+      await page.getByText("Your connection is too slow").waitFor({ timeout: 12_000 });
+      await page.getByRole("button", { name: "Lower quality" }).click();
+      await expect.poll(() => plays.at(-1)).toEqual({ id: FHD.id, cap: 2_000_000 });
+    });
+
+    it("says that the source is slow when the line has room, and offers no lower quality", async () => {
+      const page = await watch(DESK);
+      await page.evaluate("localStorage.setItem('loge-player-quality', 'original')");
+      const plays = await slowly(page, [FHD, HD], { mbit: 60 });
+      await rewatch(page, plays);
+      await stall(page);
+      await page.getByText("The source is too slow").waitFor({ timeout: 12_000 });
+      expect(await page.getByRole("button", { name: "Lower quality" }).count()).toBe(0);
+      expect(await page.getByRole("button", { name: /^(Smaller version|Other version)/ }).count()).toBe(1);
+    });
+
+    it("a server that cannot keep up: one try with less, then it says so, and a ready version ends it", async () => {
+      const page = await watch(DESK);
+      await page.evaluate("localStorage.setItem('loge-player-quality', '8000000')");
+      const health = { speed: 0.4, videoDirect: false, hardware: false };
+      const alone = await slowly(page, [FHD], { mbit: 60, health });
+      await rewatch(page, alone);
+      await stall(page);
+      await page.getByText(/server can.t keep up/).waitFor({ timeout: 12_000 });
+      await page.getByRole("button", { name: "Lower quality" }).click();
+      await expect.poll(() => alone.length).toBe(2);
+      expect(alone[1]).toEqual({ id: FHD.id, cap: 4_000_000 });
+      await expect.poll(async () => (await film(page)).paused).toBe(false);
+      await stall(page);
+      await page.getByText(/server can.t keep up/).waitFor({ timeout: 12_000 });
+      // it has been tried: no way down, and nothing happens by itself
+      expect(await page.getByRole("button", { name: "Lower quality" }).count()).toBe(0);
+      await page.waitForTimeout(4_000);
+      expect(alone).toHaveLength(2);
+    });
+
+    it("a server that cannot keep up: offers the smaller version that is ready", async () => {
+      const page = await watch(DESK);
+      await page.evaluate("localStorage.setItem('loge-player-quality', '8000000')");
+      const health = { speed: 0.4, videoDirect: false, hardware: false };
+      const plays = await slowly(page, [FHD, HD], { mbit: 60, health });
+      await page.goto(`${base}/watch/${IDS.film}?v=${FHD.id}`);
+      await expect.poll(() => plays.length, { timeout: 8_000 }).toBe(1);
+      expect(plays[0]?.id).toBe(FHD.id);
+      await expect.poll(async () => (await film(page)).paused).toBe(false);
+      await stall(page);
+      await page.getByRole("button", { name: "Smaller version: 720p · 1.8 Mbit/s" }).click({ timeout: 12_000 });
+      await expect.poll(() => plays.at(-1)?.id).toBe(HD.id);
     });
 
     it("keys work as before: Space pauses, a held arrow on the time line jumps once, on release", async () => {

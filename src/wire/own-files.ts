@@ -97,6 +97,7 @@ export function ownFilms(names: string[]) {
   const part = (numbers: string[]) => PARTS.flatMap((p) => numbers.map((n) => quote(`${p} ${n}`)));
   const without = (a: string, b: string) => `negate(${b}, ${a})`;
   const another = marked("own: another part");
+  const last = without(own, without(marked("own: the film"), another));
   const unclear = without(own, without(marked("own: the year", "own: the film", "own: translated"), another));
 
   return {
@@ -145,10 +146,10 @@ export function ownFilms(names: string[]) {
           `negate(${inFile([...[-1, 0, 1].map(year), ...CUTS.map((c) => `join(' ', [title, ${quote(c)}])`)])}, ${marked("own: a year")})`,
       ),
       exclude(without(another, marked("own: the year"))),
-      // passthrough: the last ones would be the first to go when there are more than 20 streams
-      exclude(`pin(passthrough(${without(own, without(marked("own: the film"), another))}, 'limit'), 'bottom')`),
+      exclude(`pin(${last}, 'bottom')`),
       exclude(`count(negate(${marked(UNCLEAR)}, streams)) > 0 ? [] : ${marked(UNCLEAR)}`),
     ],
+    last,
   };
 }
 

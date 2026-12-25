@@ -8,7 +8,15 @@ import {
   PlayResponseSchema,
   SearchSchema,
 } from "../src/player/contracts.ts";
-import { DtoSchema, dedupeByProvider, originalLanguage, toCard, toVersions } from "../src/player/jellyfin-map.ts";
+import {
+  DtoSchema,
+  dedupeByProvider,
+  originalLanguage,
+  streamBitrate,
+  toCard,
+  toVersions,
+  videoTranscodeLikely,
+} from "../src/player/jellyfin-map.ts";
 import { cleanQuery, matchMedia, mediaUrl, stripPlaylist, stripToken } from "../src/player/media-paths.ts";
 import { streamExt } from "../src/player/routes/media.ts";
 import { harness, hex, IDS, LOCAL_PATH, SECRET_PATH } from "./fakes/jellyfin.ts";
@@ -321,6 +329,35 @@ describe("mapping", () => {
     expect(unsure("🎬 Harbor 2 (2004)", {}, "🔍Public")).toBe(false);
     expect(unsure("🎬 Harbor", {}, "📌 In your account 🔍Public")).toBe(false);
     expect(unsure("🎬 Harbor 2 (2004)", { Type: "Episode" })).toBe(false);
+  });
+
+  it("says what a file needs: from Jellyfin for a file on the server, from its name for a stream", () => {
+    const rate = (item: Record<string, unknown>, source: Record<string, unknown>) =>
+      toVersions(DtoSchema.parse({ Id: hex(1), Type: "Movie", ...item, MediaSources: [{ Id: hex(2), ...source }] }))[0]
+        ?.bitrate;
+    const hour = 36_000_000_000;
+    const local = { LocationType: "FileSystem", RunTimeTicks: hour };
+    expect(rate(local, { Protocol: "File", Name: "Harbor", Bitrate: 9_500_000, Size: 1e9 })).toBe(9_500_000);
+    expect(rate(local, { Protocol: "File", Name: "Harbor", Size: 900_000_000, RunTimeTicks: hour })).toBe(2_000_000);
+    const remote = { LocationType: "Remote", RunTimeTicks: hour };
+    expect(rate(remote, { Protocol: "Http", Name: "💿 HD\n📦 1 GB 📊 2.1 Mbps", Bitrate: 90_000_000 })).toBe(2_100_000);
+    expect(rate(remote, { Protocol: "Http", Name: "Harbor 720p 0.9 GB" })).toBe(2_000_000);
+    expect(rate(remote, { Protocol: "Http", Name: "Harbor 720p" })).toBeNull();
+  });
+
+  it("a file that needs more than the cap is converted, not copied", () => {
+    const source = DtoSchema.parse({
+      Id: hex(1),
+      MediaSources: [
+        {
+          ...{ Id: hex(2), Name: "Harbor", Bitrate: 10_000_000 },
+          TranscodingUrl: "/videos/x/master.m3u8?VideoBitrate=1800000&TranscodeReasons=ContainerBitrateExceedsLimit",
+        },
+      ],
+    }).MediaSources?.[0];
+    if (!source) throw new Error("no source");
+    expect(videoTranscodeLikely(source)).toBe(true);
+    expect(streamBitrate(source, true)).toBe(1_800_000);
   });
 
   it("shows a file's name without what it was found for", () => {

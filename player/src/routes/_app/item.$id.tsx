@@ -2,7 +2,7 @@ import { Menu } from "@base-ui/react/menu";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, Navigate } from "@tanstack/react-router";
 import { Check, ChevronDown, HardDrive, Heart, Inbox, Play, Star } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ItemDetail, Person, Season, Version } from "../../../../src/player/contracts.ts";
 import { SuggestionRow } from "../../features/home/suggestions.tsx";
 import {
@@ -19,7 +19,9 @@ import { useWarmStream } from "../../features/item/use-warm-stream.ts";
 import { usePrefer } from "../../features/player/audio-preference.ts";
 import { chooseVersion } from "../../features/player/choose-version.ts";
 import { languageRank, resolvePrefer, versionLanguages } from "../../features/player/language.ts";
+import { lineSpeed } from "../../features/player/measure.ts";
 import { probeCaps } from "../../features/player/probe.ts";
+import { useCap, useQuality } from "../../features/player/quality.ts";
 import { SeasonPicker } from "../../features/requests/request-actions.tsx";
 import { BackButton } from "../../features/shell/back-button.tsx";
 import { useConfig } from "../../features/shell/config.ts";
@@ -72,6 +74,12 @@ function Detail({ item }: { item: ItemDetail }) {
   const prefer = usePrefer(config.language.audio);
   const isSeries = item.kind === "Series";
   const [caps] = useState(probeCaps);
+  // "Play" chooses by what the line carries, so it is timed while the page is read.
+  const auto = useQuality((s) => s.quality === "auto");
+  useEffect(() => {
+    if (auto) void lineSpeed();
+  }, [auto]);
+  const maxBitrate = useCap();
   const choose = (x: ItemDetail) =>
     chooseVersion(x.versions, {
       prefer,
@@ -79,6 +87,7 @@ function Detail({ item }: { item: ItemDetail }) {
       caps,
       runtimeTicks: x.runtimeTicks,
       last: x.lastVersion,
+      maxBitrate,
     });
   // Only what the user picked here. The page shows a kept answer first, and which version was played last (or which
   // ones there are) can be different in the fresh one.

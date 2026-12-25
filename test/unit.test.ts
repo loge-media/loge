@@ -16,7 +16,7 @@ import { services } from "../src/plugins/index.ts";
 import { portHint } from "../src/reconcile.ts";
 import { Store } from "../src/secrets.ts";
 import { cmpVersion } from "../src/version.ts";
-import { buildConfig, catalogLanguage, languageRanking } from "../src/wire/aiostreams.ts";
+import { buildConfig, catalogLanguage, cutList, languageRanking } from "../src/wire/aiostreams.ts";
 import { qbitHash } from "../src/wire/downloads.ts";
 import { recyclarrYaml } from "../src/wire/recyclarr.ts";
 
@@ -146,7 +146,6 @@ describe("aiostreams config", () => {
     const keys = c.sortCriteria.global.map((k) => k.key);
     expect(keys.indexOf("streamExpressionScore")).toBe(keys.indexOf("resolution") + 1);
     expect(c.deduplicator).toMatchObject({ enabled: true, cached: "single_result" });
-    expect(c.resultLimits).toEqual({ global: 20, resolution: 10 });
     // without a debrid key nothing is "cached", so the reserve takes any release
     expect(buildConfig(de, presets, undefined).rankedStreamExpressions?.at(-1)?.expression).toBe(
       "slice(negate(language(streams, 'Original', 'English'), language(streams, 'German')), 0, 3)",
@@ -165,6 +164,22 @@ describe("aiostreams config", () => {
     );
     expect(one.rankedStreamExpressions).toBeUndefined();
     expect(one.sortCriteria.global.map((k) => k.key)).not.toContain("streamExpressionScore");
+  });
+
+  // what the list looks like is checked in the real AIOStreams: scripts/smoke-streams.ts
+  it("keeps places for 720p on top of the list (1080p and 4K took every row)", () => {
+    const c = buildConfig(example, presets, "k");
+    const small = "bitrate(resolution(streams, '720p'), 1, '4 Mbps')";
+    const places = (c.excludedStreamExpressions ?? []).map((e) => e.expression);
+    expect(places[0]).toBe("passthrough(slice(resolution(streams, '720p'), 0, 2), 'excluded')");
+    expect(places[1]).toBe(`passthrough(slice(${small}, 0, 3), 'excluded')`);
+    expect(places).toContain(`passthrough(slice(language(${small}, 'English'), 0, 2), 'excluded')`);
+    // an expression among the excluded ones takes out what it returns, unless that is kept like this
+    for (const e of places.slice(0, -2)) expect(e).toMatch(/^passthrough\(.*, 'excluded'\)$/);
+    expect(JSON.stringify(places)).not.toContain("Unknown");
+    // then the list is cut: 10 per resolution, 20 in all. Not by AIOStreams' own limits, which take the places again.
+    expect(places.slice(-2)).toEqual(["negate(perGroup(streams, 'resolution', 10), streams)", "slice(streams, 20)"]);
+    expect(c).not.toHaveProperty("resultLimits");
   });
 
   it("takes a file from the debrid account only when its name proves the episode (#127)", () => {
@@ -212,6 +227,9 @@ describe("aiostreams config", () => {
     expect(c.seasonEpisodeMatching?.addons).toEqual(["s0", "s3"]);
     const ranked = c.rankedStreamExpressions ?? [];
     const excluded = c.excludedStreamExpressions ?? [];
+    // then the cut, which leaves out the files that go to the end
+    const last = "negate(negate(rseMatched(streams, 'own: another part'), rseMatched(streams, 'own: the film'))";
+    expect(excluded.splice(5)).toEqual(cutList(["German"], `${last}, rseMatched(streams, 'own film'))`));
     expect(excluded).toHaveLength(5);
     // only their films: every expression starts from this mark, and the marks do not change the order
     expect(ranked[0]?.expression).toBe(
@@ -231,7 +249,7 @@ describe("aiostreams config", () => {
     expect(two.sortCriteria.global.map((k) => k.key)).toContain("streamExpressionScore");
     // without such an add-on nothing changes
     const none = buildConfig({ ...cfg, sources: { ...cfg.sources, streamAddons: ["addon-a", "search"] } }, more, "k");
-    expect(none).not.toHaveProperty("excludedStreamExpressions");
+    expect(none.excludedStreamExpressions).toEqual(cutList(["German"]));
     expect(none).not.toHaveProperty("rankedStreamExpressions");
   });
 

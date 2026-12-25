@@ -1,11 +1,12 @@
 // "Why is it hanging?" Pure: tests run it under Node, and the stall hint turns the answer into words.
 //
 // A stall has three usual causes, and the player can tell them apart:
-//  - this device's connection: it receives less than the stream needs (hls.js measures it; otherwise the buffer
-//    fills slower than real time while the server keeps up),
+//  - this device's connection: what it receives from the server is less than the stream needs. The line is timed while the
+//    film waits (line.ts), because neither the buffer nor hls.js can say who is slow: with a slow encoder or a slow source
+//    little arrives as well,
 //  - the server: Jellyfin's encoder runs below real time,
-//  - the source: a stream from the internet that arrives slowly. Jellyfin then copies the video and still can't keep
-//    up, or the source is remote and both the device and the server look fine.
+//  - the source: a stream from the internet that arrives slowly at the server. Jellyfin then copies the video and still
+//    can't keep up, or the file is only passed on, the line has room to spare and the buffer does not fill.
 import type { PlayHealth } from "../../../../src/player/contracts.ts";
 
 export type StallCause = "offline" | "device" | "server" | "source" | "unknown";
@@ -13,22 +14,24 @@ export type StallCause = "offline" | "device" | "server" | "source" | "unknown";
 /** Which explanation fits; the SPA's catalogue has one sentence for each. */
 export type StallReason =
   | "offline"
-  /** the encoder copies the video (or the source is remote) and still runs below real time */
+  /** the server only copies the video and still runs below real time */
   | "source-slow-to-server"
-  /** nothing to measure on the server, the device receives enough: the remote source is slow */
+  /** nothing to measure on the server, the device could receive enough: the remote source is slow */
   | "source-slow"
   | "server-slow"
-  /** hls.js measured less bandwidth than the stream needs */
+  /** the line carries less than the stream needs */
   | "device-bandwidth"
   /** the buffer fills slower than real time while the server keeps up */
   | "device-fill"
+  /** as "device-fill", but the source of the stream may be the slow one */
+  | "device-or-source"
   | "unknown";
 
 export interface StallFacts {
   online: boolean;
   /** What the stream needs, bits/s. */
   bitrate: number | null;
-  /** What this device receives, bits/s (hls.js estimate), if known. */
+  /** What the line between this device and the server carries, bits/s, if it could be told. */
   bandwidth: number | null;
   /** Media seconds buffered per wall second while waiting; < 1 means delivery is slower than real time. */
   fillRate: number | null;
@@ -48,57 +51,61 @@ export interface Diagnosis {
   bitrate: number | null;
   /** A lower quality would help: the device or the server is too slow for this one. */
   lower: boolean;
-  /** Another version (another source, or one that needs no encoding) would help. */
+  /** Another version (another source, a smaller one, or one that needs no encoding) would help. */
   other: boolean;
 }
 
-function result(
-  cause: StallCause,
-  reason: StallReason,
-  f: StallFacts,
-  lower: boolean,
-  other: boolean,
-  extra: Partial<Pick<Diagnosis, "speed" | "hardware" | "bandwidth">> = {},
-): Diagnosis {
-  return {
-    cause,
-    reason,
-    speed: extra.speed ?? null,
-    hardware: extra.hardware ?? null,
-    bandwidth: extra.bandwidth ?? null,
-    bitrate: f.bitrate,
-    lower,
-    other,
-  };
+/** Below this share of real time something is too slow. */
+const TOO_SLOW = 0.95;
+/** The line has to carry this much more than the average of a film. */
+const ROOM = 1.1;
+
+/** What the whole line carries: what the timing got, and what the waiting film took of it at the same time. */
+export function wholeLine(timed: number | null, fillRate: number | null, bitrate: number | null): number | null {
+  if (timed === null) return null;
+  return Math.round(timed + Math.max(0, fillRate ?? 0) * (bitrate ?? 0));
 }
 
 export function diagnose(f: StallFacts): Diagnosis {
-  if (!f.online) return result("offline", "offline", f, false, false);
-
   const t = f.server;
-  if (t && t.speed !== null && t.speed < 0.95) {
-    if (t.videoDirect || f.remote) return result("source", "source-slow-to-server", f, false, true, { speed: t.speed });
-    return result("server", "server-slow", f, true, true, { speed: t.speed, hardware: t.hardware });
+  const result = (
+    cause: StallCause,
+    reason: StallReason,
+    helps: { lower?: boolean; other?: boolean },
+    extra: Partial<Pick<Diagnosis, "speed" | "hardware" | "bandwidth">> = {},
+  ): Diagnosis => ({
+    ...{ cause, reason, speed: null, hardware: null, bandwidth: null, bitrate: f.bitrate, ...extra },
+    lower: helps.lower === true,
+    other: helps.other === true,
+  });
+
+  if (!f.online) return result("offline", "offline", {});
+
+  // Jellyfin does not wait for the device, so a slow encoder is never the line's fault.
+  if (t && t.speed !== null && t.speed < TOO_SLOW) {
+    // Hardware is quick: when it still waits, then for the file.
+    if (t.videoDirect || (f.remote && t.hardware)) {
+      return result("source", "source-slow-to-server", { other: true }, { speed: t.speed });
+    }
+    return result("server", "server-slow", { lower: true, other: true }, { speed: t.speed, hardware: t.hardware });
   }
 
-  if (f.bandwidth !== null && f.bitrate !== null && f.bandwidth < f.bitrate * 1.1) {
-    return result("device", "device-bandwidth", f, true, false, { bandwidth: f.bandwidth });
+  const { bandwidth, bitrate, fillRate } = f;
+  if (bandwidth !== null && bitrate !== null && bandwidth < bitrate * ROOM) {
+    return result("device", "device-bandwidth", { lower: true, other: true }, { bandwidth });
   }
+  const roomy = bandwidth !== null && bitrate !== null;
+  const slow = fillRate !== null && fillRate < 0.9;
 
+  if (t === null && f.remote) {
+    // Passed on as it is. A lower quality reads the same file from the same source, so it only helps a slow line.
+    if (roomy) return result("source", "source-slow", { other: true });
+    if (slow) return result("unknown", "device-or-source", { lower: true, other: true });
+    return result("unknown", "unknown", { other: true });
+  }
   // The server keeps up (or isn't encoding) but the buffer still fills slower than real time.
   const serverFine = t === null || (t !== undefined && t.speed !== null && t.speed >= 1.1);
-  if (f.fillRate !== null && f.fillRate < 0.9 && serverFine && !(f.remote && t === null)) {
-    return result("device", "device-fill", f, true, false);
-  }
+  if (slow && serverFine && !roomy) return result("device", "device-fill", { lower: true, other: true });
 
-  // A remote source played straight through (nothing to measure on the server) with a device that receives enough.
-  if (f.remote && (t === null || t === undefined)) return result("source", "source-slow", f, false, true);
-
-  return result("unknown", "unknown", f, false, true);
-}
-
-/** The cap for "lower quality": the first step clearly below what the stream needs now, or null at the bottom. */
-export function lowerBitrate(steps: readonly number[], current: number, needs: number | null): number | null {
-  const now = Math.min(needs ?? current, current);
-  return steps.find((b) => b < now * 0.8) ?? null;
+  return result("unknown", "unknown", { other: true });
 }

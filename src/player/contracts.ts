@@ -398,6 +398,8 @@ export const VersionSchema = z.object({
   unsure: z.boolean(),
   /** the file's own length; null until Jellyfin has looked into it */
   runtimeTicks: z.number().int().nullable(),
+  /** what the file needs on average, bits per second with sound; null when unknown */
+  bitrate: z.number().int().nullable(),
 });
 export type Version = z.infer<typeof VersionSchema>;
 
@@ -493,6 +495,9 @@ export const PlayResponseSchema = z.object({
   remote: z.boolean(),
 });
 export type PlayResponse = z.infer<typeof PlayResponseSchema>;
+
+/** The most `GET /api/speed?bytes=` answers with. */
+export const SPEED_MAX_BYTES = 2 * 1024 * 1024;
 
 /** What Jellyfin's encoder does for one playback; `transcode: null` when nothing is encoded for it. */
 export const PlayHealthSchema = z.object({

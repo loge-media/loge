@@ -1,8 +1,9 @@
 // The watch page's decisions that need no DOM: where to start, which versions to try, how a subtitle switch is done,
 // what a playback report says and where Back leads. Pure: tests run it under Node.
-import type { ItemDetail, PlayResponse, ProgressRequest, Version } from "../../../../src/player/contracts.ts";
+import type { ItemDetail, PlayResponse, ProgressRequest, Track, Version } from "../../../../src/player/contracts.ts";
 import { sameLength } from "../../../../src/player/runtime.ts";
 import { type ChoiceInput, playOrder } from "./choose-version.ts";
+import { audioLanguage } from "./language.ts";
 
 /** Jellyfin's ticks per second. */
 export const TICKS = 10_000_000;
@@ -94,6 +95,29 @@ export function subtitleSwitch(
   if (burned) return "restart";
   if (next === -1) return "track";
   return play.subtitles.find((s) => s.index === next)?.url ? "track" : "restart";
+}
+
+/** The audio language and the subtitle that are on, for going on with them in another file. */
+export interface Tracks {
+  audio: string | null;
+  /** null = no subtitle */
+  subtitle: Pick<Track, "language" | "isForced" | "isText"> | null;
+}
+
+/** The same subtitle in another file: -1 when none is on, null when the file has none like it (or does not say yet). */
+export function sameSubtitle(subtitles: readonly Track[], was: Tracks["subtitle"]): number | null {
+  if (!was) return -1;
+  const same = subtitles.filter((s) => s.language === was.language && s.isForced === was.isForced);
+  return (same.find((s) => s.isText === was.isText) ?? same[0])?.index ?? null;
+}
+
+/** Whether a file that was opened goes on in the same languages. */
+export function keepsTracks(
+  play: Pick<PlayResponse, "audio" | "audioIndex" | "subtitles" | "subtitleIndex">,
+  was: Tracks,
+): boolean {
+  if (was.audio !== null && audioLanguage(play.audio, play.audioIndex) !== was.audio) return false;
+  return play.subtitleIndex === sameSubtitle(play.subtitles, was.subtitle);
 }
 
 /** A playback report for Jellyfin, with the subtitle that is actually on screen. */

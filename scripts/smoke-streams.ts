@@ -148,6 +148,8 @@ const EPISODES: Record<string, boolean> = {
 /** One question to AIOStreams: a film (or episode 3 of the series), an own file, and what the public add-on finds. */
 interface Question {
   title: string;
+  /** Data rates in Mbit/s, by file name. The film is 100 minutes long. */
+  rates?: Record<string, number>;
   year: number;
   unknown?: true;
   file?: string;
@@ -188,10 +190,11 @@ const server = createServer((req, res) => {
   if (!q) return send({}, 404);
   if (path.startsWith("/meta/") && !q.unknown) {
     const year = String(q.year);
-    return send({ meta: { id, type: path.split("/")[2], name: q.title, year, releaseInfo: year } });
+    return send({ meta: { id, type: path.split("/")[2], name: q.title, year, releaseInfo: year, runtime: "100 min" } });
   }
   if (path.startsWith("/own/")) return send({ streams: q.file ? [stream(q.file, 5e9)] : [] });
-  if (path.startsWith("/public/")) return send({ streams: q.others.map((f) => stream(f, 3e9)) });
+  if (path.startsWith("/public/"))
+    return send({ streams: q.others.map((f) => stream(f, q.rates?.[f] ? q.rates[f] * 7.5e8 : 3e9)) });
   send({}, 404);
 });
 await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
@@ -242,6 +245,7 @@ try {
   check(own.length === 2 && own.includes("library"), `the catalog has two add-ons for own files (${own.length})`);
 
   const example = loadConfig(new URL("../docs/example/loge.yaml", import.meta.url).pathname);
+  example.presets.language.prefer = ["original", "en", "de"];
   const account = own.find((id) => id !== "library") ?? "library";
   const streamAddons = [
     { type: account, options: { url: `${fake}/own/manifest.json` } },
@@ -299,6 +303,36 @@ try {
   const many = Array.from({ length: 25 }, (_, i) => `Public.Release.${i}.1080p.mkv`);
   const { files: full } = await ask({ ...harbor, file: "Der.Hafen.2003.1080p.mkv", others: many });
   check(full.endsWith("Der.Hafen.2003.1080p.mkv"), `a full list still has the own file, got "${full}"`);
+  // 1080p and 4K take every row of a full list. 720p for a slow line comes on top, in every language, and takes no row.
+  const rates: Record<string, number> = {};
+  const releases = (n: number, tag: string, rate: number) => {
+    for (let i = 0; i < n; i++) rates[`Harbor.2003.${tag}.WEB-DL.H264-g${i}.mkv`] = rate - i / 10;
+  };
+  releases(14, "English.1080p", 9);
+  releases(12, "English.2160p", 24);
+  const big = await ask({ ...harbor, others: Object.keys(rates), rates });
+  releases(6, "English.720p", 6);
+  releases(5, "English.HDTV.720p", 3);
+  releases(3, "German.720p", 2);
+  const withSmall = await ask({ ...harbor, others: Object.keys(rates), rates });
+  const rows = withSmall.files.split(",");
+  const hd = rows.filter((f) => f.includes(".720p."));
+  const best = (tag: string) =>
+    Object.keys(rates)
+      .filter((f) => f.includes(tag))
+      .slice(0, 10); // biggest first
+  check(big.files === `${[...best(".1080p."), ...best(".2160p.")]}`, `the best 10 in 1080p, then in 4K: ${big.files}`);
+  check(
+    rows.filter((f) => !f.includes(".720p.")).join() === big.files,
+    "with 720p the same 1080p and 4K versions are listed, in the same order",
+  );
+  const fullOwn = await ask({ ...harbor, file: "Der.Hafen.2003.1080p.mkv", others: Object.keys(rates), rates });
+  check(fullOwn.files === `${withSmall.files},Der.Hafen.2003.1080p.mkv`, "and the own file after all of them");
+  const slow = hd.filter((f) => (rates[f] ?? 9) <= 4);
+  check(slow.filter((f) => f.includes("English")).length >= 2, `English 720p for a slow line: ${hd}`);
+  check(slow.filter((f) => f.includes("German")).length === 2, `German 720p for a slow line: ${hd}`);
+  check(hd.length <= 9, `not more than its places (${hd.length})`);
+
   for (const [file, listed] of Object.entries(EPISODES)) {
     const { files } = await ask({ title: "Harbor Watch", year: 2010, file, others: [] }, "series", ":1:3");
     check(files === (listed ? file : ""), `episode 3: ${file} → ${listed ? "listed" : "gone"}, got "${files}"`);

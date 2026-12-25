@@ -21,6 +21,8 @@ export interface StreamName {
   /** "DV", "HDR10+", "HDR10", "HDR", or null */
   hdr: string | null;
   sizeGb: number | null;
+  /** bits per second, as AIOStreams writes it ("📊 4.2 Mbps") */
+  bitrate: number | null;
   /** two-letter codes in the order they appear, plus "multi" for multi-language releases */
   languages: string[];
 }
@@ -34,6 +36,9 @@ const HEIGHTS: Array<[RegExp, number | null]> = [
   [new RegExp(`${B}(4K|UHD)${E}`, "i"), 2160],
   [new RegExp(`${B}QHD${E}`, "i"), 1440],
   [new RegExp(`${B}FHD${E}`, "i"), 1080],
+  // Loge's format (src/wire/own-files.ts) has only these for the smaller ones. "HD" by itself is in "HD-Rip", too.
+  [/💿 HD(?![A-Za-z0-9])/u, 720],
+  [/💩 Low Quality/u, 480],
 ];
 
 const HDRS: Array<[RegExp, string]> = [
@@ -52,6 +57,19 @@ const SIZE_FACTOR: Record<string, number> = {
   mb: 0.001,
   mib: 0.001048576,
 };
+
+const BITRATE = /📊 (\d+(?:\.\d+)?) ([KMG])bps/u;
+const BIT_FACTOR: Record<string, number> = { K: 1e3, M: 1e6, G: 1e9 };
+
+const ENCODES: Array<[RegExp, string]> = [
+  [new RegExp(`${B}(HEVC|[hx]\\.?265)${E}`, "i"), "hevc"],
+  [new RegExp(`${B}(AVC|[hx]\\.?264)${E}`, "i"), "h264"],
+  [new RegExp(`${B}AV1${E}`, "i"), "av1"],
+];
+
+/** The video codec a stream's name gives, for as long as Jellyfin has not looked into the file. */
+export const codecInName = (name: string | null): string | null =>
+  ENCODES.find(([re]) => re.test(name ?? ""))?.[1] ?? null;
 
 /** Flags as releases use them: the country of the language, so GB and US both mean English. */
 const FLAGS: Record<string, string> = {
@@ -198,5 +216,8 @@ export function parseStreamName(raw: string | null | undefined): StreamName {
       ) / 10
     : null;
 
-  return { name, height, hdr, sizeGb, languages: streamLanguages(text) };
+  const rate = BITRATE.exec(text);
+  const bitrate = rate ? Math.round(Number(rate[1]) * (BIT_FACTOR[rate[2] ?? "M"] ?? 1e6)) : null;
+
+  return { name, height, hdr, sizeGb, bitrate, languages: streamLanguages(text) };
 }

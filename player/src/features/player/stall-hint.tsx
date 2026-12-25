@@ -1,20 +1,34 @@
 import type Hls from "hls.js";
 import { Loader2 } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
-import type { PlayResponse } from "../../../../src/player/contracts.ts";
+import type { PlayResponse, Version } from "../../../../src/player/contracts.ts";
 import type { MessageKey } from "../../i18n/en.ts";
 import { useT } from "../../i18n/index.ts";
 import type { Translator } from "../../i18n/translate.ts";
 import { api } from "../../lib/api.ts";
 import { logClientError } from "../../lib/client-log.ts";
+import { cn } from "../../lib/cn.ts";
 import { formatMbit, formatNumber } from "../../lib/format.ts";
-import { type Diagnosis, diagnose, type StallFacts } from "./diagnose.ts";
+import { resolutionLabel } from "../item/labels.ts";
+import { type Diagnosis, diagnose, type StallFacts, wholeLine } from "./diagnose.ts";
+import { measure, noteLine } from "./measure.ts";
+import { isTv } from "./remote.ts";
 
 /** A short wait (seek, start) needs no explanation. */
 const SHOW_MS = 2500;
 /** Long enough to measure the buffer and ask the server. */
 const DIAGNOSE_MS = 4500;
 const POLL_MS = 3000;
+/** The line is timed again when the film still waits after this long. */
+const LINE_MS = 15_000;
+
+/** The ways out of a stall that there are for this film. */
+export interface Offers {
+  lower?: () => void;
+  /** a version that is ready and needs less */
+  smaller?: { version: Version; run: () => void };
+  other?: () => void;
+}
 
 function bufferedEnd(el: HTMLVideoElement): number {
   const t = el.currentTime;
@@ -25,35 +39,46 @@ function bufferedEnd(el: HTMLVideoElement): number {
 }
 
 /** The sentence for a diagnosis, from the catalogue. */
-export function stallText(d: Diagnosis, tr: Translator): { title: string; detail: string } {
+export function stallText(d: Diagnosis, tr: Translator, offers: Offers = {}): { title: string; detail: string } {
   const { t } = tr;
   const speed = d.speed !== null ? t("unit.times", { n: formatNumber(d.speed, 1) }) : "";
   const need = d.bitrate !== null ? formatMbit(d.bitrate, tr) : "";
   const have = d.bandwidth !== null ? formatMbit(d.bandwidth, tr) : "";
   let key: MessageKey = `stall.detail.${d.reason}`;
   if (d.reason === "server-slow" && d.hardware === false) key = "stall.detail.server-slow-software";
+  if (d.reason === "server-slow" && offers.smaller) key = "stall.detail.server-slow-ready";
+  else if (d.reason === "server-slow" && !offers.lower) key = "stall.detail.server-slow-end";
   if (d.reason === "device-fill" && d.bitrate === null) key = "stall.detail.device-fill-unknown";
   return { title: t(`stall.${d.cause}.title`), detail: t(key, { speed, need, have }) };
 }
 
+/** A remote has no pointer: OK takes the first way out, unless the focus is somewhere already. */
+function remoteFocus(row: HTMLDivElement | null): void {
+  if (row && isTv(navigator.userAgent) && document.activeElement === document.body)
+    row.querySelector("button")?.focus();
+}
+
+/** "720p · 1.8 Mbit/s": what tells the offered version from the running one. */
+function sizeOf(v: Version, tr: Translator): string {
+  return [resolutionLabel(v.height), v.bitrate !== null ? formatMbit(v.bitrate, tr) : null].filter(Boolean).join(" · ");
+}
+
 /**
  * Spinner while the video waits, and after a few seconds the likely reason (device, server, source) with a way out:
- * a lower quality or another version.
+ * a lower quality, a smaller version that is ready, or another one.
  */
 export function StallHint({
   video,
   hls,
   itemId,
   play,
-  onLower,
-  onOther,
+  offers: offersFor,
 }: {
   video: RefObject<HTMLVideoElement | null>;
   hls: RefObject<Hls | null>;
   itemId: string;
   play: PlayResponse;
-  onLower: (() => void) | null;
-  onOther: (() => void) | null;
+  offers: (d: Diagnosis) => Offers;
 }) {
   const tr = useT();
   const { t } = tr;
@@ -72,6 +97,8 @@ export function StallHint({
     let timer = 0;
     let logged = false;
     let lastTime = el.currentTime;
+    let line: number | null = null;
+    let lineAt = 0;
 
     const check = async () => {
       if (!since) return;
@@ -82,21 +109,33 @@ export function StallHint({
         return;
       }
       const { play: p, itemId: id } = live.current;
-      const fillRate = (bufferedEnd(el) - startBuffer) / (elapsed / 1000);
-      const bw = hls.current?.bandwidthEstimate;
-      let server: StallFacts["server"];
-      if (p.method === "DirectPlay") server = null;
-      else
-        server = await api.playHealth(id, p.playSessionId, p.fps ?? null).then(
-          (h) => h.transcode,
-          () => undefined,
-        );
-      if (!since) return;
+      const stall = since;
+      const rate = (bufferedEnd(el) - startBuffer) / (elapsed / 1000);
+      const fillRate = Number.isFinite(rate) ? rate : null;
+      const again = Date.now() - lineAt > LINE_MS;
+      const [server, timed]: [StallFacts["server"], number | null] = await Promise.all([
+        p.method === "DirectPlay"
+          ? null
+          : api.playHealth(id, p.playSessionId, p.fps ?? null).then(
+              (h) => h.transcode,
+              () => undefined,
+            ),
+        again && navigator.onLine ? measure() : null,
+      ]);
+      if (since !== stall) return;
+      if (again) {
+        lineAt = Date.now();
+        line = wholeLine(timed, fillRate, p.bitrate);
+        // The next film starts with what this one has taught.
+        if (line !== null) noteLine(line);
+      }
+      // hls.js times its segments, and those of a server that converts come as slowly as it makes them.
+      const bw = p.videoTranscode ? null : hls.current?.bandwidthEstimate;
       const d = diagnose({
         online: navigator.onLine,
         bitrate: p.bitrate,
-        bandwidth: typeof bw === "number" && Number.isFinite(bw) && bw > 0 ? bw : null,
-        fillRate: Number.isFinite(fillRate) ? fillRate : null,
+        bandwidth: line ?? (typeof bw === "number" && Number.isFinite(bw) && bw > 0 ? bw : null),
+        fillRate,
         remote: p.remote,
         server,
       });
@@ -112,6 +151,7 @@ export function StallHint({
     const begin = () => {
       if (since) return;
       since = Date.now();
+      lineAt = 0;
       startBuffer = bufferedEnd(el);
       window.clearTimeout(timer);
       timer = window.setTimeout(check, SHOW_MS);
@@ -150,7 +190,20 @@ export function StallHint({
   }, [video, hls]);
 
   if (phase === "none") return null;
-  const text = why ? stallText(why, tr) : null;
+  const offers = why ? offersFor(why) : {};
+  const text = why ? stallText(why, tr, offers) : null;
+  const { lower, smaller, other } = offers;
+  // A server that is too slow is helped most by what it need not convert.
+  const smallerFirst = smaller && (why?.cause === "server" || !lower);
+  const smallerButton = smaller && (
+    <button
+      type="button"
+      className={cn("lg-btn lg-btn-sm", smallerFirst ? "lg-btn-primary" : "lg-btn-glass lg-glass")}
+      onClick={smaller.run}
+    >
+      {t("stall.smaller", { version: sizeOf(smaller.version, tr) })}
+    </button>
+  );
   return (
     <div className="pointer-events-none absolute inset-0 grid place-items-center p-6" role="status" aria-live="polite">
       <div className="pointer-events-auto flex max-w-[440px] flex-col items-center gap-3 rounded-xl bg-[rgba(0,0,0,0.7)] px-5 py-4 text-center backdrop-blur-md">
@@ -159,15 +212,21 @@ export function StallHint({
           <>
             <p className="font-semibold">{text.title}</p>
             <p className="text-sm text-ink-2">{text.detail}</p>
-            {((why.lower && onLower) || (why.other && onOther)) && (
-              <div className="mt-1 flex flex-wrap justify-center gap-2">
-                {why.lower && onLower && (
-                  <button type="button" className="lg-btn lg-btn-sm lg-btn-primary" onClick={onLower}>
+            {(lower || smaller || other) && (
+              <div ref={remoteFocus} data-remote-row className="mt-1 flex flex-wrap justify-center gap-2">
+                {smallerFirst && smallerButton}
+                {lower && (
+                  <button
+                    type="button"
+                    className={cn("lg-btn lg-btn-sm", smallerFirst ? "lg-btn-glass lg-glass" : "lg-btn-primary")}
+                    onClick={lower}
+                  >
                     {t("stall.lower")}
                   </button>
                 )}
-                {why.other && onOther && (
-                  <button type="button" className="lg-btn lg-btn-sm lg-btn-glass lg-glass" onClick={onOther}>
+                {!smallerFirst && smallerButton}
+                {other && (
+                  <button type="button" className="lg-btn lg-btn-sm lg-btn-glass lg-glass" onClick={other}>
                     {t("stall.other")}
                   </button>
                 )}

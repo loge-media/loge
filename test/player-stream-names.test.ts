@@ -2,7 +2,7 @@
 // formatter writes is still to be checked on a real install (docs/player.md §0.2, question 1).
 import { describe, expect, it } from "vitest";
 import { toIso1 } from "../src/player/languages.ts";
-import { parseStreamName } from "../src/player/stream-names.ts";
+import { codecInName, parseStreamName } from "../src/player/stream-names.ts";
 
 describe("stream names", () => {
   it.each([
@@ -33,7 +33,25 @@ describe("stream names", () => {
     ["  \n  ", null, null, null, null, []],
     ["DVD 576i", "DVD 576i", 576, null, null, []],
   ] as const)("%s", (raw, name, height, hdr, sizeGb, languages) => {
-    expect(parseStreamName(raw)).toEqual({ name, height, hdr, sizeGb, languages: [...languages] });
+    expect(parseStreamName(raw)).toEqual({ bitrate: null, name, height, hdr, sizeGb, languages: [...languages] });
+  });
+
+  it("reads the data rate, and the small pictures of Loge's own format", () => {
+    const small = "💿 HD\n🎬 Harbor (2003) \n🎥 WEB-DL 🎞️ AVC \n📦 1.4 GB 📊 2.1 Mbps ";
+    expect(parseStreamName(small)).toMatchObject({ height: 720, bitrate: 2_100_000, sizeGb: 1.4 });
+    expect(parseStreamName("💩 Low Quality\n📊 850 Kbps")).toMatchObject({ height: 480, bitrate: 850_000 });
+    // a release's own words
+    expect(parseStreamName("🚀 FHD\n🎥 HC HD-Rip").height).toBe(1080);
+    expect(parseStreamName("HC HD-Rip 12 Mbps")).toMatchObject({ height: null, bitrate: null });
+  });
+
+  it("reads the video codec for as long as nobody has looked into the file", () => {
+    expect(codecInName("🎞️ AVC")).toBe("h264");
+    expect(codecInName("Harbor.2003.1080p.x265-grp")).toBe("hevc");
+    expect(codecInName("Harbor.2003.H.264")).toBe("h264");
+    expect(codecInName("🎞️ AV1")).toBe("av1");
+    expect(codecInName("Harbor (2003)")).toBeNull();
+    expect(codecInName(null)).toBeNull();
   });
 
   it("does not take parts of words for codes", () => {

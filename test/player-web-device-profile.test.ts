@@ -3,8 +3,10 @@ import {
   browserFamily,
   buildProfile,
   decodesVideo,
+  heightFor,
   MAX_BITRATE,
   maxHeight,
+  QUALITY_STEPS,
   readCaps,
 } from "../src/player/device-profile.ts";
 import { desktop, env, hdrDesktop, phone } from "./player-web-fixtures.ts";
@@ -55,6 +57,14 @@ describe("device profile", () => {
     expect(p.DirectPlayProfiles[0]?.VideoCodec).toBe("h264");
     expect(p.TranscodingProfiles[0]).toMatchObject({ Protocol: "hls", Container: "mp4", VideoCodec: "h264" });
     expect(buildProfile(desktop, 8_000_000).MaxStreamingBitrate).toBe(8_000_000);
+    // what is encoded gets smaller, too; a taller file that is ready still plays as it is
+    const small = buildProfile(desktop, 2_000_000, heightFor(2_000_000));
+    expect(small.TranscodingProfiles[0]?.Conditions).toEqual([
+      { Condition: "LessThanEqual", Property: "Width", Value: "1280", IsRequired: false },
+    ]);
+    expect(small.CodecProfiles).toEqual(buildProfile(desktop).CodecProfiles);
+    expect(buildProfile(desktop, 2_000_000).TranscodingProfiles[0]).not.toHaveProperty("Conditions");
+    expect(QUALITY_STEPS.map(heightFor)).toEqual([1080, 1080, 720, 720, 480]);
   });
 
   it("never plays a file as it is for its second audio track, which a browser would leave silent", () => {
