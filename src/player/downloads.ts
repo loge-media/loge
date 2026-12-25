@@ -15,7 +15,7 @@ import { type JellyfinClient, plainId } from "./jellyfin.ts";
 import { PlaybackInfoSchema } from "./jellyfin-map.ts";
 import type { Logger } from "./log.ts";
 import { stripToken } from "./media-paths.ts";
-import { checkPiece, finish, HEAD_BYTES, head, Mp4Error, sameEncoding } from "./mp4.ts";
+import { checkPiece, finish, HEAD_BYTES, head, Mp4Error, sameEncoding, writeAll } from "./mp4.ts";
 import type { Playing } from "./playing.ts";
 import { authOf, type Session } from "./session.ts";
 
@@ -116,6 +116,8 @@ interface Run {
   /** for the time that is left: from the first piece on */
   since: number | null;
   from: number;
+  /** how many pieces there are by now; the entry knows only of the ones that are safe */
+  pieces: number | null;
 }
 /** What is only known while the process runs. */
 interface Trouble {
@@ -167,6 +169,9 @@ export class Downloads {
     this.#o = o;
     o.playing.onChange = () => this.kick();
     this.#load();
+    // what became old while nothing ran, and from now on
+    this.tick();
+    this.#start();
   }
 
   get enabled(): boolean {
@@ -177,16 +182,15 @@ export class Downloads {
 
   #load(): void {
     const file = join(this.#o.dir, "downloads.json");
+    if (!existsSync(file)) return; // nothing in this folder is known to be ours
     try {
-      if (existsSync(file))
-        for (const raw of FileSchema.parse(JSON.parse(readFileSync(file, "utf8"))).downloads) {
-          const e = EntrySchema.safeParse(raw); // one that is broken costs only itself
-          if (e.success) this.#entries.set(e.data.id, e.data);
-        }
+      for (const raw of FileSchema.parse(JSON.parse(readFileSync(file, "utf8"))).downloads) {
+        const e = EntrySchema.safeParse(raw); // one that is broken costs only itself
+        if (e.success) this.#entries.set(e.data.id, e.data);
+      }
     } catch {
       this.#o.logger.warn("downloads.ignored", { reason: "unreadable" });
     }
-    if (!existsSync(this.#o.dir)) return;
     for (const e of [...this.#entries.values()]) {
       if (e.maxBitrate === null) continue;
       const size = sizeOf(this.path(e));
@@ -212,7 +216,7 @@ export class Downloads {
       this.#unsaved = false;
       return true;
     } catch (err) {
-      this.#o.logger.warn("downloads.not-written", { detail: (err as Error).message });
+      this.#o.logger.warn("downloads.not-written", { detail: said(err) });
       return false;
     }
   }
@@ -335,7 +339,7 @@ export class Downloads {
     let freed = 0;
     for (;;) {
       const files = [...this.#entries.values()].filter((e) => e.maxBitrate !== null && !gone.includes(e));
-      const used = files.reduce((n, e) => n + (e.state === "ready" ? (e.bytes ?? 0) : promised(e)), 0);
+      const used = this.#used(files);
       const coming = files.reduce((n, e) => n + (e.state === "queued" ? promised(e) - e.end : 0), 0);
       const no =
         used + need > this.#o.maxBytes()
@@ -352,6 +356,12 @@ export class Downloads {
       gone.push(next);
       freed += next.bytes ?? 0;
     }
+  }
+
+  /** What converted files take, and will take. */
+  #used(entries: Entry[]): number {
+    const size = (e: Entry) => (e.state === "ready" ? (e.bytes ?? 0) : e.state === "queued" ? promised(e) : 0);
+    return entries.reduce((n, e) => n + (e.maxBitrate === null ? 0 : size(e)), 0);
   }
 
   get #recycle(): number {
@@ -421,10 +431,11 @@ export class Downloads {
       ? `${MEDIA_PREFIX}/t/${this.ticket(app, e.id)}/downloads/${e.id}`
       : `/api/downloads/${encodeURIComponent(e.id)}`;
     const converted = e.maxBitrate !== null;
+    const pieces = run?.pieces ?? e.pieces;
     let secondsLeft: number | null = null;
-    if (run?.since && e.total && e.pieces - run.from >= 5) {
-      const each = (this.#o.now() - run.since) / (e.pieces - run.from);
-      secondsLeft = Math.round(((e.total - e.pieces) * each) / 1000);
+    if (run?.since && e.total && pieces - run.from >= 5) {
+      const each = (this.#o.now() - run.since) / (pieces - run.from);
+      secondsLeft = Math.round(((e.total - pieces) * each) / 1000);
     }
     return {
       id: e.id,
@@ -438,7 +449,7 @@ export class Downloads {
       audio: e.audio,
       subtitle: e.subtitle,
       burnedIn: e.burnIn && e.subtitle !== null,
-      progress: e.state === "ready" ? 1 : e.total ? Math.min(1, e.pieces / e.total) : 0,
+      progress: e.state === "ready" ? 1 : e.total ? Math.min(1, pieces / e.total) : 0,
       secondsLeft,
       bytes: e.bytes ?? (e.estimate || null),
       exact: e.bytes !== null,
@@ -538,7 +549,15 @@ export class Downloads {
 
   async #convert(e: Entry): Promise<void> {
     const session = this.#sessions.get(e.userId) as Session;
-    const run: Run = { id: e.id, ctl: new AbortController(), why: null, started: this.#o.now(), since: null, from: 0 };
+    const run: Run = {
+      id: e.id,
+      ctl: new AbortController(),
+      why: null,
+      started: this.#o.now(),
+      since: null,
+      from: 0,
+      pieces: null,
+    };
     this.#run = run;
     const before = e.pieces;
     try {
@@ -546,7 +565,7 @@ export class Downloads {
       let bytes = 0;
       const file = await open(this.path(e), existsSync(this.path(e)) ? "r+" : "w+", 0o600);
       try {
-        if (e.pieces === 0) await file.write(head(), 0, HEAD_BYTES, 0);
+        if (e.pieces === 0) await writeAll(file, head(), 0);
         while (e.total === null || e.pieces < e.total) await this.#leg(e, session, run, file);
         if (e.subtitle?.isText && !e.burnIn) await this.#subtitle(e, session, run.ctl.signal);
         const end = await finish(file, e.end, Buffer.from(e.init ?? "", "base64"));
@@ -597,7 +616,7 @@ export class Downloads {
     }
     this.#o.logger.warn(reason ? "download.failed" : "download.interrupted", {
       reason: reason ?? (err instanceof UpstreamError ? err.kind : (err as Error).name),
-      detail: (err as Error).message,
+      detail: said(err),
       ...(status ? { upstreamStatus: status } : {}),
     });
     if (!reason) return;
@@ -613,55 +632,80 @@ export class Downloads {
     const { signal } = run.ctl;
     const encoder = await this.#encoder(e, session, signal);
     const first = e.pieces;
-    /** Jellyfin may start its encoder anew by itself, when that one was ended from outside (src/stream-space.ts). */
-    const compare = async () => {
-      const init = await this.#fetch(encoder.init, session, signal, MAX_PIECE_BYTES);
+    // `e` counts only pieces that were seen to belong to its header: these run ahead
+    let { pieces, end } = e;
+    let mixed = false;
+    /** Jellyfin starts its encoder anew by itself when that one was ended from outside (src/stream-space.ts). */
+    const compare = async (stop: AbortSignal) => {
+      const init = await this.#fetch(encoder.init, session, stop, MAX_PIECE_BYTES);
       if (e.init === null) e.init = init.toString("base64");
-      else if (!sameEncoding(Buffer.from(e.init, "base64"), init)) throw new OtherEncoding("other encoding");
+      else if (!sameEncoding(Buffer.from(e.init, "base64"), init)) {
+        mixed = true;
+        startOver(e);
+        throw new OtherEncoding("other encoding");
+      }
+    };
+    const safe = async (stop: AbortSignal) => {
+      await compare(stop);
+      await file.datasync();
+      e.pieces = pieces;
+      e.end = end;
+      if (this.#entries.has(e.id)) this.#save();
     };
     const wait = e.burnIn && e.subtitle?.isText ? SUBTITLE_TIMEOUT_MS : PIECE_TIMEOUT_MS;
+    const fetch = (n: number) =>
+      this.#fetch(encoder.pieces[n] as string, session, signal, MAX_PIECE_BYTES, n === first ? wait : undefined);
     let got = 0;
     let saved = this.#o.now();
     try {
       e.total = encoder.pieces.length;
-      while (e.pieces < e.total && got < this.#recycle) {
-        if ((await this.#free()) < DISK_FREE) throw new Failed("storage", "disk nearly full");
-        const url = encoder.pieces[e.pieces] as string;
+      while (pieces < e.total && got < this.#recycle) {
         let piece: Buffer;
         try {
-          piece = await this.#fetch(url, session, signal, MAX_PIECE_BYTES, e.pieces === first ? wait : undefined);
+          piece = await fetch(pieces);
         } catch (err) {
-          // The list goes by the length in the film's metadata; the last pieces may not exist. Not at the first refusal:
-          // it may as well be the source that broke off.
-          const refused = err instanceof UpstreamError && (err.kind === "status" || err.kind === "timeout");
-          if (refused && e.pieces && e.pieces >= e.total - 2 && (this.#trouble.get(e.id)?.tries ?? 0) >= 2) {
-            e.total = e.pieces;
-            break;
-          }
-          throw err;
+          // The list goes by the length in the film's metadata; the last pieces may not exist. It may as well be the
+          // source that broke off: so not at the first refusal, and only while the piece before them still comes.
+          const tries = this.#trouble.get(e.id)?.tries ?? 0;
+          if (!isRefusal(err) || !pieces || pieces < e.total - 2 || tries < 2) throw err;
+          await fetch(pieces - 1);
+          const really = await fetch(pieces).then(() => false, isRefusal);
+          if (!really) throw err;
+          e.total = pieces;
+          break;
         }
-        if (e.pieces === first) await compare();
-        checkPiece(piece);
-        await file.write(piece, 0, piece.length, e.end);
-        e.end += piece.length;
-        e.pieces++;
+        if (pieces === first) await compare(signal);
+        checkPiece(piece, Buffer.from(e.init as string, "base64"));
+        this.#fits(e, end, piece.length, await this.#free());
+        await writeAll(file, piece, end);
+        end += piece.length;
+        pieces++;
+        run.pieces = pieces;
         if (run.since === null) {
           run.since = this.#o.now();
-          run.from = e.pieces;
+          run.from = pieces;
         }
         got += piece.length;
         if (this.#o.now() - saved >= CHECKPOINT_MS) {
-          await compare();
-          await file.datasync();
-          if (this.#entries.has(e.id)) this.#save();
+          await safe(signal);
           saved = this.#o.now();
         }
       }
-      if (e.pieces > first) await compare();
+      if (pieces > e.pieces) await safe(signal);
     } finally {
-      await file.datasync().catch(() => null);
+      // broken or called off: what came last counts too if Jellyfin still says what it belongs to
+      if (pieces > e.pieces && !mixed && run.why !== "removed") await safe(AbortSignal.timeout(5000)).catch(() => null);
+      run.pieces = null;
       await encoder.stop();
     }
+  }
+
+  /** The disk and the limit, before a piece is written: the size was only an estimate. */
+  #fits(e: Entry, end: number, more: number, free: number): void {
+    if (free - more < DISK_FREE) throw new Failed("storage", "disk nearly full");
+    const others = this.#used([...this.#entries.values()].filter((x) => x.id !== e.id));
+    if (end + more > e.estimate && others + end + more > this.#o.maxBytes())
+      throw new Failed("storage", "bigger than thought");
   }
 
   /** The subtitle in a file of its own. It is not worth the film: when it cannot be had, there is none. */
@@ -673,7 +717,7 @@ export class Downloads {
     } catch (err) {
       const patience = err instanceof UpstreamError && err.kind === "status" ? 2 : MAX_TRIES - 1;
       if (signal.aborted || (this.#trouble.get(e.id)?.tries ?? 0) < patience) throw err;
-      this.#o.logger.warn("download.no-subtitle", { detail: (err as Error).message });
+      this.#o.logger.warn("download.no-subtitle", { detail: said(err) });
     }
   }
 
@@ -800,6 +844,16 @@ export class Downloads {
     });
   }
 }
+
+/** Jellyfin is there and does not give the piece. */
+const isRefusal = (err: unknown): boolean =>
+  err instanceof UpstreamError && (err.kind === "status" || err.kind === "timeout");
+
+/** For the log. The system's own messages name the file with its whole path. */
+const said = (err: unknown): string => {
+  const { code, syscall, message } = err as NodeJS.ErrnoException;
+  return syscall ? `${code} ${syscall}` : message;
+};
 
 const promised = (e: Entry): number => Math.max(e.estimate, e.end);
 

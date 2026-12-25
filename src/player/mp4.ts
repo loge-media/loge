@@ -70,13 +70,20 @@ export interface Init {
   tracks: Track[];
 }
 
-/** Whether a piece is whole. One that was cut off would make everything behind it unreadable. */
-export function checkPiece(buf: Buffer): void {
+/** Whether a piece is whole and fits its header. One that does not would make everything behind it unreadable. */
+export function checkPiece(buf: Buffer, initBytes: Buffer): void {
+  const init = readInit(initBytes);
   const all = boxes(buf);
-  const moofs = all.filter((b) => b.type === "moof");
-  if (!moofs.length) throw new Mp4Error("no moof");
-  // one that was cut off exactly between the list of its samples and the samples
-  if (moofs.some((m) => !all.some((b) => b.type === "mdat" && b.start === m.end))) throw new Mp4Error("no mdat");
+  let found = false;
+  all.forEach((b, i) => {
+    if (b.type !== "moof") return;
+    const data = all[i + 1];
+    // cut off exactly between the list of its samples and the samples
+    if (data?.type !== "mdat") throw new Mp4Error("no mdat");
+    readFragment(buf.subarray(b.start, b.end), b.start, { from: data.body, to: data.end }, init, emptySamples(init));
+    found = true;
+  });
+  if (!found) throw new Mp4Error("no moof");
 }
 
 /** The header of the pieces: which tracks there are and how they are encoded. */
@@ -191,8 +198,19 @@ class Samples {
   }
 }
 
-/** Where the samples of one fragment (`moof`, at `start` in the file) lie. */
-function readFragment(buf: Buffer, start: number, init: Init, all: Map<number, Samples>): void {
+const emptySamples = (init: Init) => new Map(init.tracks.map((t) => [t.id, new Samples()]));
+
+/** More than an hour of sound: no fragment of a few seconds has so many. */
+const MAX_SAMPLES = 200_000;
+
+/** Where the samples of one fragment (`moof`, at `start` in the file) lie; all of them within its data (`room`). */
+function readFragment(
+  buf: Buffer,
+  start: number,
+  room: { from: number; to: number },
+  init: Init,
+  all: Map<number, Samples>,
+): void {
   const moof = boxes(buf)[0] as Box;
   let next = start; // what a track without an address of its own follows on
   for (const traf of boxes(buf, moof.body, moof.end)) {
@@ -225,6 +243,7 @@ function readFragment(buf: Buffer, start: number, init: Init, all: Map<number, S
       const f = buf.readUInt32BE(trun.body) & 0xffffff;
       const signed = buf[trun.body] === 1;
       const count = buf.readUInt32BE(trun.body + 4);
+      if (count > MAX_SAMPLES) throw new Mp4Error("too many samples");
       at = trun.body + 8;
       if (f & 0x01) {
         base = (flags & 0x020000 ? start : base) + buf.readInt32BE(at);
@@ -236,6 +255,7 @@ function readFragment(buf: Buffer, start: number, init: Init, all: Map<number, S
         const s = f & 0x200 ? word() : size;
         const own = f & 0x400 ? word() : i === 0 && firstFlags !== undefined ? firstFlags : sampleFlags;
         const o = f & 0x800 ? (signed ? word() | 0 : word()) : 0;
+        if (base < room.from || base + s > room.to) throw new Mp4Error("sample outside its piece");
         samples.add(dts, { at: base, size: s, duration: d, offset: o, sync: !(own & 0x10000) });
         dts += d;
         base += s;
@@ -368,6 +388,25 @@ export function head(size = 0): Buffer {
   return Buffer.concat([ftyp, mdat]);
 }
 
+/** A disk that fills up may take only a part, without an error. */
+export async function writeAll(file: Pick<FileHandle, "write">, buf: Buffer, at: number): Promise<void> {
+  for (let done = 0; done < buf.length; ) {
+    const { bytesWritten } = await file.write(buf, done, buf.length - done, at + done);
+    if (!bytesWritten) throw Object.assign(new Error("nothing written"), { code: "ENOSPC" });
+    done += bytesWritten;
+  }
+}
+
+async function readAll(file: FileHandle, at: number, size: number): Promise<Buffer> {
+  const buf = Buffer.alloc(size);
+  for (let done = 0; done < size; ) {
+    const { bytesRead } = await file.read(buf, done, size - done, at + done);
+    if (!bytesRead) throw new Mp4Error("piece cut off");
+    done += bytesRead;
+  }
+  return buf;
+}
+
 /**
  * Makes the pieces in `file` (from HEAD_BYTES to `end`) a finished MP4. Called again after it was cut off, it does the
  * same again.
@@ -378,26 +417,31 @@ export async function finish(
   initBytes: Buffer,
 ): Promise<{ bytes: number; seconds: number }> {
   const init = readInit(initBytes);
-  const all = new Map(init.tracks.map((t) => [t.id, new Samples()]));
+  const all = emptySamples(init);
   const headBuf = Buffer.alloc(16);
+  let moof: { start: number; end: number } | null = null;
   for (let at = HEAD_BYTES; at < end; ) {
     const { bytesRead } = await file.read(headBuf, 0, 16, at);
     if (bytesRead < 8) throw new Mp4Error("piece cut off");
-    let size = headBuf.readUInt32BE(0);
-    if (size === 1) size = Number(headBuf.readBigUInt64BE(8));
-    if (size < 8 || at + size > end) throw new Mp4Error("piece cut off");
-    if (headBuf.toString("latin1", 4, 8) === "moof") {
-      const moof = Buffer.alloc(size);
-      await file.read(moof, 0, size, at);
-      readFragment(moof, at, init, all);
+    const long = headBuf.readUInt32BE(0) === 1;
+    const size = long ? Number(headBuf.readBigUInt64BE(8)) : headBuf.readUInt32BE(0);
+    const body = long ? 16 : 8;
+    if (size < body || at + size > end) throw new Mp4Error("piece cut off");
+    const type = headBuf.toString("latin1", 4, 8);
+    if (moof) {
+      if (type !== "mdat") throw new Mp4Error("no mdat");
+      const buf = await readAll(file, moof.start, moof.end - moof.start);
+      readFragment(buf, moof.start, { from: at + body, to: at + size }, init, all);
     }
+    moof = type === "moof" ? { start: at, end: at + size } : null;
     at += size;
   }
+  if (moof) throw new Mp4Error("no mdat");
   const { moov, seconds } = buildMoov(init, all);
   await file.truncate(end);
-  await file.write(moov, 0, moov.length, end);
-  const front = head(end - (HEAD_BYTES - 16));
-  await file.write(front, 0, front.length, 0);
+  await writeAll(file, moov, end);
+  await writeAll(file, head(end - (HEAD_BYTES - 16)), 0);
   await file.sync();
+  if ((await file.stat()).size !== end + moov.length) throw new Mp4Error("file cut off");
   return { bytes: end + moov.length, seconds };
 }

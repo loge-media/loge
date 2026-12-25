@@ -665,7 +665,8 @@ An original has nothing to wait for and is `ready` at once.
 
 **4. Load it.** `GET <url>` answers with the whole file, or with `Range` with a part of it, and has a `Content-Length` and an
 `ETag`. When the line breaks, the app goes on with `Range: bytes=<what it has>-` and `If-Range: <ETag>`: 206 is the rest, 200
-is another file, which starts from the beginning. `url` and `subtitleUrl` carry a ticket of their own kind, so an app hands
+is another file, which starts from the beginning. (A `HEAD` for an original has no `ETag`: only Jellyfin knows whether the
+file is still the same, and that is not asked for it.) `url` and `subtitleUrl` carry a ticket of their own kind, so an app hands
 them to the phone's download service as they are. It opens this one download and nothing else, does not run out while the
 download exists and the device is signed in, and is still the same after a restart of the server. Only one request with the
 app's token has to come first then; until it does, the answer is 401. The app that gets one asks `GET /api/downloads/<id>` and
@@ -684,7 +685,7 @@ title was played somewhere else after that, the report is dropped, and the answe
 
 | Status, `error` | `detail` | |
 |---|---|---|
-| 403 `forbidden` | `downloads` | this account may not download (Jellyfin's "Allow media downloads"), or not convert |
+| 403 `forbidden` | `downloads` | this account may not download (Jellyfin's "Allow media downloads"), or not convert; also for a file that is ready |
 | 404 `not-found` | | no such title or download for this user; somebody else's looks the same |
 | 422 `version-unavailable` | | the version does not open right now |
 | 429 `queue-full` | | 20 of this user are waiting already |
@@ -703,13 +704,16 @@ every break, has no length and no `Range`, and lies on the disk twice.
   minutes after the last sign of life. The player only knows of its own films: one in Jellyfin's apps does not pause it.
 - **After a break** (server restarted, Jellyfin gone, source gone) it goes on after the last piece that is safe on the disk. The
   Jellyfin token of a download is only in memory, so after a restart its user has to come by once.
+- **Jellyfin's conversion may end at any time**, for example when Loge makes room (2.7f): Jellyfin then starts another by
+  itself. Every 15 seconds, and at the end, the player asks for the header of the pieces again. Only what came before a header
+  that is still the same counts as safe; when it differs, the download starts over instead of mixing two encodings.
 - **Room.** Downloads have a volume of their own, `loge-player-cache`, which no update and no backup copies. They take at most
   `player.downloadsGb` in `loge.yaml` (20; 0 switches downloads off), reckoned with the full size before anything
   starts, and 5 GB of the disk stay free, also while it runs. Jellyfin's own pieces are thrown away after every
   gigabyte. When room is needed, files that were loaded completely go first.
 - **Cleaning up.** A ready file goes 24 hours after it was loaded to its end, otherwise 3 days after its last use; loading
   it slowly is use. One that failed goes after a day, one whose user never came back after 7 days, one that was called off at
-  once, and whatever else lies in the folder with the next start.
+  once, and with the next start whatever else of Loge's lies in the folder.
 - **Online sources** take the same way as when they play, and need the source the whole time.
 
 ### 2.5 How the player gets URLs and keys

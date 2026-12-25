@@ -131,6 +131,10 @@ export function fakeJellyfin() {
     pieces: 5,
     noSubtitles: false,
     encoding: "one",
+    /** the pieces' header cannot be had right now */
+    noInit: false,
+    /** what lies behind an original's address: its content, its date, a refusal, or a range nobody asked for */
+    original: {} as { data?: string; date?: string; status?: number; shift?: number },
     /** called for every piece before it is answered; a number is the status of a refusal */
     onPiece: null as ((n: number) => number | undefined | Promise<number | undefined>) | null,
     /** the pieces given out, and the encoders that run: device id → title */
@@ -381,7 +385,9 @@ export function fakeJellyfin() {
     c.body("JPEGDATA", 200, { "Content-Type": "image/jpeg", ETag: '"img1"' }),
   );
   media.get("/Videos/:id/:file{stream(\\.[a-z0-9]+)?}", (c) => {
-    const data = "0123456789".repeat(10);
+    if (state.original.status) return c.body(null, state.original.status as 404);
+    const data = state.original.data ?? "0123456789".repeat(10);
+    if (state.original.date) c.header("Last-Modified", state.original.date);
     const range = c.req.header("range");
     const q = new URL(c.req.url).searchParams;
     // a film that never ends, as long as somebody is there to take it
@@ -403,7 +409,7 @@ export function fakeJellyfin() {
     }
     if (range) {
       const m = /bytes=(\d+)-(\d*)/.exec(range);
-      const start = Number(m?.[1] ?? 0);
+      const start = Number(m?.[1] ?? 0) + (state.original.shift ?? 0);
       const end = m?.[2] ? Number(m[2]) : data.length - 1;
       return c.body(data.slice(start, end + 1), 206, {
         "Content-Type": type,
@@ -462,6 +468,7 @@ export function fakeJellyfin() {
     if (!device.startsWith("loge-download-")) return c.body("SEGMENT", 200, { "Content-Type": "video/mp4" });
     if (!user(c)) return c.body(null, 401);
     const n = Number.parseInt(c.req.param("seg"), 10);
+    if (n < 0 && state.noInit) return c.body(null, 500);
     if (n < 0) return c.body(new Uint8Array(initSegment(state.encoding)));
     state.encoders.set(device, c.req.param("id"));
     state.mostEncoders = Math.max(state.mostEncoders, state.encoders.size);

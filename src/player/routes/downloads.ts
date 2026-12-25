@@ -292,8 +292,13 @@ async function send(s: Services, c: Context<AppEnv>, id: string, what: string): 
   if (!e) return fail(c, "not-found");
   const ip = addressFor(c, session.userId);
   try {
-    // the title may have been taken away from this user since
-    if (!(await s.access.allowed(session, ip, e.item.id))) return fail(c, "not-found");
+    // the title, or loading anything at all, may have been taken away from this user since
+    const [title, may] = await Promise.all([
+      s.access.allowed(session, ip, e.item.id),
+      s.jellyfin.mayDownload(authOf(session, ip)),
+    ]);
+    if (!title) return fail(c, "not-found");
+    if (!may.load) return fail(c, "forbidden", { detail: "downloads" });
     return what === "file" ? await sendFile(s, c, e, ip) : await sendSubtitle(s, c, e, ip);
   } catch (err) {
     return jellyfinFail(s, c, err, "download file");
@@ -329,63 +334,78 @@ async function sendFile(s: Services, c: Context<AppEnv>, e: Entry, ip: string): 
   if (e.state !== "ready" || e.bytes === null) return fail(c, "not-found", { detail: "not-ready" });
   const { downloads } = s;
   const size = e.bytes;
-  const etag = `"${e.id}-${size}"`;
-  const ifRange = c.req.header("if-range");
-  const wanted = ifRange === undefined || ifRange.trim() === etag ? c.req.header("range") : undefined;
-  const range = parseRange(wanted, size);
-  for (const [k, v] of Object.entries(MEDIA_HEADERS)) c.header(k, v);
-  c.header("Accept-Ranges", "bytes");
-  c.header("ETag", etag);
-  // Not `no-store`: a browser would throw away what it has when the line breaks.
-  c.header("Cache-Control", "private, no-cache");
-  if (range === "none") {
-    c.header("Content-Range", `bytes */${size}`);
-    return c.body(null, 416);
-  }
-  const { start, end } = range ?? { start: 0, end: size - 1 };
   const shown = downloads.shown(e);
-  c.header("Content-Type", shown.contentType);
-  c.header(
-    "Content-Disposition",
-    `attachment; filename="${shown.fileName.replace(/[^\x20-\x7e]|["\\%]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(shown.fileName).replace(/['()*]/g, (x) => `%${x.charCodeAt(0).toString(16).toUpperCase()}`)}`,
-  );
-  c.header("Content-Length", String(end - start + 1));
-  if (range) c.header("Content-Range", `bytes ${start}-${end}/${size}`);
-  const status = range ? 206 : 200;
-  if (c.req.method === "HEAD") return c.body(null, status);
-
+  const asked = c.req.header("range");
+  const ifRange = c.req.header("if-range")?.trim();
   const ended = c.get("app")?.ended;
   const signals = [c.req.raw.signal, ...(ended ? [ended] : [])];
-  if (e.maxBitrate === null) {
-    const session = c.get("session");
+  const reading = (body: ReadableStream<Uint8Array>, start: number) => counted(body, () => downloads.reading(e, start));
+  /** Only for an answer that is sure: Hono would keep these headers for an error too. */
+  const answer = (etag: string | null, range: ReturnType<typeof parseRange>, body: ReadableStream | null) => {
+    for (const [k, v] of Object.entries(MEDIA_HEADERS)) c.header(k, v);
+    c.header("Accept-Ranges", "bytes");
+    if (etag) c.header("ETag", etag);
+    // Not `no-store`: a browser would throw away what it has when the line breaks.
+    c.header("Cache-Control", "private, no-cache");
+    if (range === "none") {
+      c.header("Content-Range", `bytes */${size}`);
+      return c.body(null, 416);
+    }
+    const { start, end } = range ?? { start: 0, end: size - 1 };
+    c.header("Content-Type", shown.contentType);
+    c.header(
+      "Content-Disposition",
+      `attachment; filename="${shown.fileName.replace(/[^\x20-\x7e]|["\\%]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(shown.fileName).replace(/['()*]/g, (x) => `%${x.charCodeAt(0).toString(16).toUpperCase()}`)}`,
+    );
+    c.header("Content-Length", String(end - start + 1));
+    if (range) c.header("Content-Range", `bytes ${start}-${end}/${size}`);
+    const status = range ? 206 : 200;
+    return body ? c.body(body, status) : c.body(null, status);
+  };
+
+  if (e.maxBitrate !== null) {
+    const etag = `"${e.id}-${size}"`;
+    const range = parseRange(ifRange === undefined || ifRange === etag ? asked : undefined, size);
+    if (c.req.method === "HEAD" || range === "none") return answer(etag, range, null);
+    const path = downloads.path(e);
+    if (!existsSync(path)) return fail(c, "not-found");
+    const { start, end } = range ?? { start: 0, end: size - 1 };
+    return answer(etag, range, reading(fileBody(path, start, end, signals), start));
+  }
+
+  // An original is not ours: another file may be in its place by now, even one of the same size. Its date tells, where
+  // there is one; a HEAD does not ask for it, and so has no ETag.
+  const first = parseRange(asked, size);
+  if (c.req.method === "HEAD" || first === "none") return answer(null, first, null);
+  const original = async (range: { start: number; end: number } | null) => {
+    const { start, end } = range ?? { start: 0, end: size - 1 };
     const res = await downloads.original(
-      session,
+      c.get("session"),
       ip,
       { itemId: e.item.id, sourceId: e.sourceId, ext: e.ext },
       `bytes=${start}-${end}`,
       signals,
     );
-    // Another file by now, or a source that cannot start in the middle: better an error than a broken film.
-    const total = Number(/\/(\d+)$/.exec(res.headers.get("content-range") ?? "")?.[1] ?? Number.NaN);
-    const whole = res.status === 200 && start === 0 && end === size - 1;
-    const same = res.status === 206 ? total === size : Number(res.headers.get("content-length")) === size;
-    if (!res.body || !(res.status === 206 || whole) || !same) {
+    // A source that cannot start in the middle, or gives something else: better an error than a broken film.
+    const part = res.status === 206 && res.headers.get("content-range") === `bytes ${start}-${end}/${size}`;
+    const whole = res.status === 200 && end - start + 1 === size && Number(res.headers.get("content-length")) === size;
+    if (!res.body || !(part || whole)) {
       await res.body?.cancel();
-      c.res = new Response(null);
       if (res.status === 401 || res.status === 404) throw new UpstreamError("jellyfin", "status", res.status);
-      return fail(c, "version-unavailable");
+      return null;
     }
-    return c.body(
-      counted(res.body, () => downloads.reading(e, start)),
-      status,
-    );
+    const date = Date.parse(res.headers.get("last-modified") ?? "");
+    return { body: res.body, start, etag: `"${e.id}-${size}${date ? `-${date}` : ""}"` };
+  };
+  let found = await original(first);
+  let range = first;
+  if (found && first && ifRange !== undefined && ifRange !== found.etag) {
+    await found.body.cancel();
+    range = null;
+    found = await original(null);
   }
-  const path = downloads.path(e);
-  if (!existsSync(path)) return fail(c, "not-found");
-  return c.body(
-    counted(fileBody(path, start, end, signals), () => downloads.reading(e, start)),
-    status,
-  );
+  if (!found) return fail(c, "version-unavailable");
+  return answer(found.etag, range, reading(found.body, found.start));
 }
 
 const CHUNK = 256 * 1024;
