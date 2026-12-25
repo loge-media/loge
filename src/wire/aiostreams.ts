@@ -5,7 +5,7 @@ import type { Config } from "../config.ts";
 import { type Ctx, done, type Outcome, ok } from "../ctx.ts";
 import { json } from "../http.ts";
 import { password } from "../secrets.ts";
-import { isOwnFiles, ownFilms } from "./own-files.ts";
+import { FORMAT, fromAddons, isOwnFiles, ownFilms } from "./own-files.ts";
 
 interface PresetMeta {
   ID: string;
@@ -104,15 +104,17 @@ export function buildConfig(c: Config, presets: PresetMeta[], debridKey: string 
   });
 
   // Only when it is in the list: AIOStreams drops an unknown id from a filter, and one without ids is for every add-on.
-  const own = list.filter((p) => isOwnFiles(find(p.type))).map((p) => p.instanceId);
-  const films = ownFilms();
+  const ownAddons = list.filter((p) => isOwnFiles(find(p.type)));
+  const own = ownAddons.map((p) => p.instanceId);
+  const ownNames = [...new Set(ownAddons.map((p) => String(p.options.name)))];
+  const films = own.length ? ownFilms(ownNames) : undefined;
 
   const q = c.presets.quality;
   const preferredResolutions =
     q === "4k" ? RES : ["1080p", "2160p", ...RES.filter((r) => r !== "1080p" && r !== "2160p")];
   const langs = (l: string[]) => l.map((x) => LANG[x]).filter((x): x is string => !!x);
   const languages = languageRanking(langs(c.presets.language.prefer), !!(c.sources.debrid && debridKey));
-  const rank = [...languages, ...(own.length ? films.ranked : [])];
+  const rank = [...languages, ...(films?.ranked ?? [])];
 
   return {
     services:
@@ -120,7 +122,7 @@ export function buildConfig(c: Config, presets: PresetMeta[], debridKey: string 
         ? [{ id: c.sources.debrid.provider, enabled: true, credentials: { apiKey: debridKey } }]
         : [],
     presets: list,
-    formatter: { id: "prism" },
+    formatter: FORMAT,
     // Only debrid/usenet links: nothing is ever streamed from (or uploaded to) a swarm.
     excludedStreamTypes: c.sources.debrid ? ["p2p"] : [],
     excludedQualities: ["CAM", "SCR", "TS", "TC"],
@@ -129,11 +131,11 @@ export function buildConfig(c: Config, presets: PresetMeta[], debridKey: string 
     // for every episode of a series (2026-12-22, #127). The other add-ons search for the episode and stay as they are:
     // they also find it under another numbering (S02E01 for the 13th episode), which this filter would drop.
     // Films: own-files.ts.
-    ...(own.length
+    ...(films
       ? {
           seasonEpisodeMatching: { enabled: true, strict: true, addons: own },
           excludedStreamExpressions: [
-            { expression: "seasonPack(library(streams), 'onlySeasons')", enabled: true },
+            { expression: `seasonPack(${fromAddons(ownNames)}, 'onlySeasons')`, enabled: true },
             ...films.excluded,
           ],
         }

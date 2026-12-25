@@ -15,14 +15,17 @@ import { isOwnFiles } from "../src/wire/own-files.ts";
 
 /**
  * first: listed like any other stream (here: before the public one, it is bigger)
- * last:  listed after the public ones, and Loge's player takes it for a file that may be another film
  * year:  listed after the public ones, and also when there is nothing else
+ * maybe: as "year", but Loge's player takes it for a file that may be another film and does not start it by itself
+ * last:  as "maybe", but not listed when there is nothing else
  * gone:  not listed
  */
-type Place = "first" | "last" | "year" | "gone";
+type Place = "first" | "year" | "maybe" | "last" | "gone";
 interface Film {
   title: string;
   year: number;
+  /** AIOStreams cannot look the film up. */
+  unknown?: true;
   /** File name, or "folder/file name" → place. */
   files: Record<string, Place>;
 }
@@ -56,6 +59,17 @@ const FILMS: Film[] = [
       // a translated name, a word before the year
       "Der.Hafen.2003.German.1080p.mkv": "year",
       "Harbor.German.2003.1080p.mkv": "year",
+      "Der.Hafen.2004.German.1080p.mkv": "maybe", // often the year it came to that country
+      // the first part of several, an own year for a new cut
+      "Harbor.1.2003.1080p.mkv": "year",
+      "Harbor.Chapter.One.2003.1080p.mkv": "year",
+      "Harbor.2003.Remastered.2019.1080p.mkv": "first",
+      "Harbor.Directors.Cut.2015.1080p.mkv": "last",
+      // the film's year, but something is off
+      "Harbor.Lights.2003.1080p.mkv": "maybe",
+      "Harbor.Part.Two.2003.1080p.mkv": "last",
+      "Der.Hafen.2.2003.1080p.mkv": "last",
+      "Harbor.Collection.2003.1080p/disc-b.mkv": "last",
       // no year
       "Harbor.1080p.WEB-DL.mkv": "last",
       "grp-harbor.1080p.mkv": "last",
@@ -75,7 +89,31 @@ const FILMS: Film[] = [
       "Harbor.2003.1080p.mkv": "gone",
       "Harbor.3.2009.1080p.mkv": "gone",
       "Harbor.3.1080p.mkv": "last",
+      "Harbor.Part.1.2006.1080p.mkv": "last",
     },
+  },
+  {
+    // two parts in one year
+    title: "Harbor: Vol. I",
+    year: 2003,
+    files: {
+      "Harbor.Vol.I.2003.1080p.mkv": "year",
+      "Harbor.Volume.1.2003.1080p.mkv": "year",
+      "Harbor.2003.1080p.mkv": "year",
+      "Harbor.Vol.II.2003.1080p.mkv": "last",
+      "Harbor.Volume.2.2004.1080p.mkv": "gone",
+    },
+  },
+  {
+    title: "Harbor: Low Tide",
+    year: 2003,
+    files: { "Harbor.High.Tide.2003.1080p.mkv": "maybe", "Harbor.High.Tide.2004.1080p.mkv": "last" },
+  },
+  {
+    title: "Harbor",
+    year: 2003,
+    unknown: true,
+    files: { "Harbor.2003.1080p.mkv": "last", "Harbor.2.2006.1080p.mkv": "last" },
   },
   {
     title: "Harbor 2049",
@@ -107,12 +145,13 @@ const EPISODES: Record<string, boolean> = {
   "Harbor.Watch.1080p.mkv": false,
 };
 
-/** One question to AIOStreams: a film (or episode 3 of the series), one own file, with or without a public stream. */
+/** One question to AIOStreams: a film (or episode 3 of the series), an own file, and what the public add-on finds. */
 interface Question {
   title: string;
   year: number;
-  file: string;
-  others: boolean;
+  unknown?: true;
+  file?: string;
+  others: string[];
 }
 /** Each has an id of its own: AIOStreams keeps the add-ons' answers for a while. */
 const questions: Question[] = [];
@@ -147,12 +186,12 @@ const server = createServer((req, res) => {
   const id = /tt9\d+/.exec(path)?.[0] ?? "";
   const q = questions[Number(id.slice(3))];
   if (!q) return send({}, 404);
-  if (path.startsWith("/meta/")) {
+  if (path.startsWith("/meta/") && !q.unknown) {
     const year = String(q.year);
     return send({ meta: { id, type: path.split("/")[2], name: q.title, year, releaseInfo: year } });
   }
-  if (path.startsWith("/own/")) return send({ streams: [stream(q.file, 5e9)] });
-  if (path.startsWith("/public/")) return send({ streams: q.others ? [stream(PUBLIC, 3e9)] : [] });
+  if (path.startsWith("/own/")) return send({ streams: q.file ? [stream(q.file, 5e9)] : [] });
+  if (path.startsWith("/public/")) return send({ streams: q.others.map((f) => stream(f, 3e9)) });
   send({}, 404);
 });
 await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
@@ -206,7 +245,8 @@ try {
   const account = own.find((id) => id !== "library") ?? "library";
   const streamAddons = [
     { type: account, options: { url: `${fake}/own/manifest.json` } },
-    { type: "custom", options: { name: "Public", manifestUrl: `${fake}/public/manifest.json` } },
+    // AIOStreams marks its streams as "in the account", as it does when that is so
+    { type: "custom", options: { name: "Public", manifestUrl: `${fake}/public/manifest.json`, libraryAddon: true } },
   ];
   const config = buildConfig({ ...example, sources: { ...example.sources, streamAddons } }, presets, "no-real-key");
   // the catalog for search is somebody's server on the internet, and says nothing about streams
@@ -234,21 +274,33 @@ try {
     return { files: `${files}`, unsure: `${files.filter((_, i) => toVersions(item)[i]?.unsure)}` };
   };
 
-  for (const { title, year, files } of FILMS) {
+  for (const { files, ...film } of FILMS) {
     for (const [path, place] of Object.entries(files)) {
       const file = path.split("/").at(-1);
-      const both = await ask({ title, year, file: path, others: true });
-      const alone = await ask({ title, year, file: path, others: false });
+      const both = await ask({ ...film, file: path, others: [PUBLIC] });
+      const alone = await ask({ ...film, file: path, others: [] });
       const want = `${place === "gone" ? [PUBLIC] : place === "first" ? [file, PUBLIC] : [PUBLIC, file]}`;
-      const wantAlone = place === "first" || place === "year" ? file : "";
-      const unsure = place === "last" ? file : "";
-      const ok = both.files === want && alone.files === wantAlone && both.unsure === unsure && !alone.unsure;
+      const wantAlone = place === "last" || place === "gone" ? "" : file;
+      const unsure = place === "last" || place === "maybe" ? file : "";
+      const unsureAlone = place === "maybe" ? file : "";
+      const ok =
+        both.files === want && alone.files === wantAlone && both.unsure === unsure && alone.unsure === unsureAlone;
       const got = ok ? "" : `, but got ${JSON.stringify({ both, alone })}`;
-      check(ok, `${title} (${year}): ${path} → ${place}${got}`);
+      check(ok, `${film.title} (${film.year}): ${path} → ${place}${got}`);
     }
   }
+  // Whatever another add-on finds stays as it is, also when the file is in the account.
+  const harbor = { title: "Harbor", year: 2003 };
+  for (const name of ["Harbor.German.DL.1080p.WEB.mkv", "Harbor.2.2004.1080p.mkv"]) {
+    const { files, unsure } = await ask({ ...harbor, others: [name] });
+    check(files === name && !unsure, `found by another add-on: ${name} → listed, got "${files}"`);
+  }
+  // Last in the list, but not the first to go when it is full.
+  const many = Array.from({ length: 25 }, (_, i) => `Public.Release.${i}.1080p.mkv`);
+  const { files: full } = await ask({ ...harbor, file: "Der.Hafen.2003.1080p.mkv", others: many });
+  check(full.endsWith("Der.Hafen.2003.1080p.mkv"), `a full list still has the own file, got "${full}"`);
   for (const [file, listed] of Object.entries(EPISODES)) {
-    const { files } = await ask({ title: "Harbor Watch", year: 2010, file, others: false }, "series", ":1:3");
+    const { files } = await ask({ title: "Harbor Watch", year: 2010, file, others: [] }, "series", ":1:3");
     check(files === (listed ? file : ""), `episode 3: ${file} → ${listed ? "listed" : "gone"}, got "${files}"`);
   }
 } catch (e) {

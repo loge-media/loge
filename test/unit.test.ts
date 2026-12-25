@@ -176,7 +176,7 @@ describe("aiostreams config", () => {
     expect(c.presets.find((p) => p.type === "library")?.instanceId).toBe("s1");
     expect(c.seasonEpisodeMatching).toEqual({ enabled: true, strict: true, addons: ["s1"] });
     expect(c.excludedStreamExpressions?.[0]).toEqual({
-      expression: "seasonPack(library(streams), 'onlySeasons')",
+      expression: "seasonPack(addon(streams, 'Library'), 'onlySeasons')",
       enabled: true,
     });
     // being in the account does not put a file first
@@ -215,11 +215,13 @@ describe("aiostreams config", () => {
     expect(excluded).toHaveLength(5);
     // only their films: every expression starts from this mark, and the marks do not change the order
     expect(ranked[0]?.expression).toBe(
-      "/* own film */ queryType == 'movie' or queryType == 'anime.movie' ? library(streams) : []",
+      "/* own film */ queryType == 'movie' or queryType == 'anime.movie' ? addon(streams, 'store', 'library') : []",
     );
     for (const e of [...ranked.slice(1), ...excluded.slice(1)])
       expect(e.expression).toMatch(/rseMatched\(streams, 'own/);
     expect(ranked.every((e) => e.score === 0)).toBe(true);
+    // not library(): it also finds what another add-on lists, once the file is in the account
+    expect(JSON.stringify(c)).not.toContain("library(streams");
     expect(c.sortCriteria.global.map((k) => k.key)).not.toContain("streamExpressionScore");
     // AIOStreams refuses the whole config when one is longer
     for (const e of [...ranked, ...excluded]) expect(e.expression.length).toBeLessThan(3000);

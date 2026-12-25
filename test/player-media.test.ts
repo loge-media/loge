@@ -247,19 +247,21 @@ describe("mapping", () => {
 
   it("knows a file from the debrid account by its title and year (a sequel started, 2026-12-25)", () => {
     // the texts are what AIOStreams writes for such files (scripts/smoke-streams.ts)
-    const unsure = (line: string, over: Record<string, unknown> = {}, from = "📌 Library 🔍Account") =>
+    const own = (english: string) => `📌 In your account 🔍Account \n🔎 Found by title: ${english}`;
+    const unsure = (line: string, over: Record<string, unknown> = {}, from = own("Harbor")) =>
       toVersions(
         DtoSchema.parse({
           ...{ Id: hex(1), Type: "Movie", LocationType: "Remote", Name: "Harbor", ProductionYear: 2003, ...over },
           MediaSources: [{ Id: hex(2), Protocol: "Http", Name: `🚀 FHD\n${line} \n📦 5 GB \n⚡Ready (TB) ${from} ` }],
         }),
       )[0]?.unsure;
-    const sure = (line: string, over?: Record<string, unknown>) => unsure(line, over) === false;
+    const sure = (line: string, over?: Record<string, unknown>, from?: string) => unsure(line, over, from) === false;
 
     expect(sure("🎬 Harbor (2003)")).toBe(true);
     expect(sure("🎬 Harbor (2004)")).toBe(true); // a year off
     expect(sure("🎬 Harbor German (2003)")).toBe(true);
     expect(sure("🎬 Der Hafen (2003)")).toBe(true); // a translation has the exact year
+    expect(unsure("🎬 Der Hafen (2004)")).toBe(true);
     // sequels, a remake, a film with a longer name, no year, a pack
     for (const line of ["Harbor 2 (2004)", "Harbor Ii (2003)", "Harbor Chapter 2 (2004)", "Harbor Low Tide (2004)"])
       expect(unsure(`🎬 ${line}`), line).toBe(true);
@@ -281,9 +283,47 @@ describe("mapping", () => {
     expect(sure("🎬 Harbor (2003)", { ProductionYear: null })).toBe(true);
     expect(unsure("🎬 Der Hafen (2003)", { ProductionYear: null })).toBe(true);
 
-    // the other add-ons were asked for this very film; an episode is checked in AIOStreams
+    // the first part is the film, also when only one of the names says so; another part is not, whatever the year
+    for (const line of ["Harbor 1", "Harbor I", "Harbor Chapter One", "Harbor Teil 1", "Harbor Vol 1"])
+      expect(sure(`🎬 ${line} (2003)`), line).toBe(true);
+    const parts = (n: string) => ({ Name: `Harbor: Vol. ${n}`, ProductionYear: 2003 });
+    expect(sure("🎬 Harbor Volume 1 (2003)", parts("I"))).toBe(true);
+    expect(sure("🎬 Harbor (2003)", parts("I"))).toBe(true);
+    expect(unsure("🎬 Harbor Vol Ii (2003)", parts("I"))).toBe(true);
+    expect(unsure("🎬 Harbor Vol I (2003)", parts("II"), own("Harbor: Vol. II"))).toBe(true);
+    expect(unsure("🎬 Der Hafen 2 (2003)")).toBe(true);
+    // two films of a series in one year
+    const low = { Name: "Harbor: Low Tide", ProductionYear: 2003 };
+    expect(unsure("🎬 Harbor High Tide (2003)", low, own("Harbor: Low Tide"))).toBe(true);
+    // the English title, which Jellyfin does not have
+    const hafen = { Name: "Der Hafen", OriginalTitle: "Le Port", ProductionYear: 2003 };
+    expect(sure("🎬 The Harbor Lights (2004)", hafen, own("The Harbor: Lights"))).toBe(true);
+    expect(unsure("🎬 The Harbor Lights (2004)", hafen)).toBe(true);
+    // ways to write a name; the year of a new cut
+    const hafen2 = { Name: "Häfen", ProductionYear: 2003 };
+    expect(sure("🎬 Haefen (2004)", hafen2)).toBe(true);
+    expect(sure("🎬 Har-bor (2003)")).toBe(true);
+    expect(sure("🎬 Harbor 2003 (2021)")).toBe(true);
+
+    // AIOStreams saw something in the names that is not in the text, such as a folder with two films
+    expect(unsure("🎬 Disc B (2003)", {}, `${own("Harbor")}\n❔ May be another film`)).toBe(true);
+    // the text from before "Found by title", which Jellyfin still has for a while
+    expect(unsure("🎬 Harbor 2 (2004)", {}, "📌 Library 🔍Account")).toBe(true);
+    expect(sure("🎬 Harbor (2003)")).toBe(true);
+
+    // the other add-ons were asked for this very film, also when its file is in the account; an episode is checked in
+    // AIOStreams
     expect(unsure("🎬 Harbor 2 (2004)", {}, "🔍Public")).toBe(false);
+    expect(unsure("🎬 Harbor", {}, "📌 In your account 🔍Public")).toBe(false);
     expect(unsure("🎬 Harbor 2 (2004)", { Type: "Episode" })).toBe(false);
+  });
+
+  it("shows a file's name without what it was found for", () => {
+    const Name = "🚀 FHD\n🎬 Der Hafen (2003) \n🔎 Found by title: The French Harbor\n❔ May be another film";
+    const item = { Id: hex(1), Type: "Movie", LocationType: "Remote", MediaSources: [{ Id: hex(2), Name }] };
+    const [v] = toVersions(DtoSchema.parse(item));
+    expect(v?.name).toBe("FHD 🎬 Der Hafen (2003)");
+    expect(v?.languages).toEqual([]);
   });
 
   it("has no version for a title nobody has a stream of, though Jellyfin lists the title as its own source", () => {

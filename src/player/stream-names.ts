@@ -6,6 +6,14 @@
 // names that reach Jellyfin. The table in test/player-stream-names.test.ts is built from common release styles.
 import { isoFromRelease3 } from "./languages.ts";
 
+/**
+ * What AIOStreams writes before the film's English title on a file from the user's own debrid account
+ * (src/wire/own-files.ts): "🔎 Found by title: Harbor".
+ */
+export const FOUND_BY_TITLE = "🔎 Found by title:";
+/** … and after it when even the year does not say that the file is the film. */
+export const MAYBE_ANOTHER = "❔ May be another film";
+
 export interface StreamName {
   /** the raw name without leading emoji, whitespace collapsed; null when nothing is left */
   name: string | null;
@@ -168,7 +176,8 @@ export function streamLanguages(raw: string): string[] {
 }
 
 export function parseStreamName(raw: string | null | undefined): StreamName {
-  const text = (raw ?? "").replace(/\s+/g, " ").trim();
+  // what follows is about the film, not the file
+  const text = ((raw ?? "").split(FOUND_BY_TITLE)[0] ?? "").replace(/\s+/g, " ").trim();
   const name = text.replace(LEADING, "").trim() || null;
 
   let height: number | null = null;
