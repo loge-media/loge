@@ -1,16 +1,32 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { versions } from "../src/catalog.ts";
 import { parseConfig } from "../src/config.ts";
 import { run } from "../src/engine.ts";
 import { lockHolder } from "../src/lock.ts";
 import { PROBE_MAX_MS } from "../src/storage.ts";
+import { type Plan, readPlan, writePlan } from "../src/update.ts";
 
 // NAS probe volumes the fake daemon holds (label loge.probe=true), and the ones a run removed
 const probes = vi.hoisted(() => ({ list: [] as { Name: string; CreatedAt: string }[], removed: [] as string[] }));
-// a run lock another process takes over at the first network call, and the Docker calls the fake saw
-const fake = vi.hoisted(() => ({ takeoverIn: undefined as string | undefined, calls: [] as string[] }));
+// a run lock another process takes over at the first network call (or the first container start), and the Docker
+// calls the fake saw
+const fake = vi.hoisted(() => ({
+  takeoverIn: undefined as string | undefined,
+  takeoverAt: "ensureNetwork" as "ensureNetwork" | "start",
+  calls: [] as string[],
+}));
+const takeover = vi.hoisted(() => async (at: string) => {
+  const { writeFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  if (!fake.takeoverIn || fake.takeoverAt !== at) return;
+  const now = new Date().toISOString();
+  const other = { owner: "cli apply", host: "elsewhere", pid: 1, since: now, beat: now, token: "theirs" };
+  writeFileSync(join(fake.takeoverIn, "run.lock"), JSON.stringify(other));
+  fake.takeoverIn = undefined;
+});
 
 vi.mock("../src/docker.ts", async (original) => ({
   ...(await original<typeof import("../src/docker.ts")>()),
@@ -21,12 +37,18 @@ vi.mock("../src/docker.ts", async (original) => ({
     }
     async ensureNetwork() {
       fake.calls.push("ensureNetwork");
-      if (!fake.takeoverIn) return;
-      const now = new Date().toISOString();
-      const other = { owner: "cli apply", host: "elsewhere", pid: 1, since: now, beat: now, token: "theirs" };
-      writeFileSync(join(fake.takeoverIn, "run.lock"), JSON.stringify(other));
-      fake.takeoverIn = undefined;
+      await takeover("ensureNetwork");
     }
+    async ensureVolume() {}
+    async create(spec: { name: string }) {
+      fake.calls.push(`create ${spec.name}`);
+      return `id-${spec.name}`;
+    }
+    async start(id: string) {
+      fake.calls.push(`start ${id}`);
+      await takeover("start");
+    }
+    async putArchive() {}
     async listContainers() {
       fake.calls.push("listContainers");
       return [];
@@ -142,7 +164,7 @@ it("removes NAS probe volumes an interrupted probe left behind at the start of a
     expect(result.results).toContainEqual({
       service: "loge",
       step: "cleanup",
-      status: "done",
+      status: "ok",
       detail: "removed 1 leftover NAS probe volume",
     });
   } finally {
@@ -177,6 +199,38 @@ it("stops a run whose lock another process took over, with a failed loge / lock 
     expect(lockHolder(dir)?.owner).toBe("cli apply"); // left to the run that took it over
   } finally {
     fake.takeoverIn = undefined;
+    vi.unstubAllGlobals();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("keeps in its result what a run did before its lock was taken over, and leaves the update plan alone", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "loge-engine-"));
+  vi.stubGlobal("fetch", async () => new Response("", { status: 503 }));
+  // an update whose Apply failed after the swap: a finished run would write its result into this plan
+  const plan = { kind: "update", from: "0.0.1", to: versions.loge, status: "failed", swapped: true, log: [] };
+  writePlan(dir, { ...plan, fromImage: "a", toImage: "b", container: "loge", backup: "b1", at: "t" } as Plan);
+  fake.takeoverIn = dir;
+  fake.takeoverAt = "start";
+  fake.calls = [];
+  try {
+    const cfg = parseConfig({ version: 1, storage: { media: "/srv/media", downloads: "/srv/media/dl" } });
+    const result = await run(dir, cfg, () => {});
+    const created = fake.calls.filter((c) => c.startsWith("create "));
+    expect(created).toHaveLength(1); // the takeover came at the first start: no second container
+    expect(result.results).toContainEqual({
+      service: created[0]?.slice("create loge-".length),
+      step: "container",
+      status: "done",
+      detail: "created",
+    });
+    expect(result.results.at(-1)).toMatchObject({ service: "loge", step: "lock", status: "failed" });
+    expect(result.changed).toBe(1);
+    expect(readPlan(dir)).toMatchObject({ status: "failed" });
+    expect(readPlan(dir)?.result).toBeUndefined();
+  } finally {
+    fake.takeoverIn = undefined;
+    fake.takeoverAt = "ensureNetwork";
     vi.unstubAllGlobals();
     rmSync(dir, { recursive: true, force: true });
   }

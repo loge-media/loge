@@ -5,6 +5,7 @@ import type { Service } from "../src/catalog.ts";
 import type { Ctx } from "../src/ctx.ts";
 import type { ContainerSummary, Docker } from "../src/docker.ts";
 import { StopWaiting, until } from "../src/http.ts";
+import { LockLostError } from "../src/lock.ts";
 import { crashLine, reconcile, waitHealthy } from "../src/reconcile.ts";
 
 const svc: Service = { id: "app", plugin: "core", spec: { image: "example/app:1" } };
@@ -420,5 +421,73 @@ Node.js v24.22.1
     expect(crashLine("one\ntwo\n")).toBe("two");
     expect(crashLine("Node.js v24.22.1")).toBe("Node.js v24.22.1");
     expect(crashLine("")).toBe("");
+  });
+});
+
+describe("reconcile when the run lock is taken over", () => {
+  const two: Service[] = [svc, { id: "other", plugin: "core", spec: { image: "example/other:1" } }];
+  /** A lockCheck that fails from its n-th call on, as LockLostError does once another run took the lock. */
+  const lostAt = (n: number) => {
+    let calls = 0;
+    return () => {
+      if (++calls >= n) throw new LockLostError(undefined);
+    };
+  };
+
+  it("stops before the next service and hands on what it did", async () => {
+    const { docker, calls } = fakeDocker();
+    const ctx = { ...ctxOf(docker), lockCheck: lostAt(2) } as Ctx;
+    const err = await reconcile(ctx, two, async () => {}).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LockLostError);
+    expect((err as LockLostError).done).toEqual([
+      { service: "app", step: "container", status: "done", detail: "created" },
+    ]);
+    expect(calls).toEqual(["create id1", "start id1"]); // nothing for "other"
+  });
+
+  it("does not recreate a container after the copy of its volumes, when the lock went meanwhile", async () => {
+    const { docker, calls, containers } = fakeDocker();
+    containers.push({
+      Id: "old",
+      Names: ["/loge-app"],
+      Image: "example/app:0",
+      Labels: { "loge.managed": "true", "loge.service": "app" },
+      State: "running",
+    } as ContainerSummary);
+    const copied: string[] = [];
+    const ctx = { ...ctxOf(docker), lockCheck: lostAt(2) } as Ctx;
+    const err = await reconcile(
+      ctx,
+      [svc],
+      async () => {},
+      async (s) => {
+        copied.push(s.id);
+      },
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LockLostError);
+    expect(copied).toEqual(["app"]);
+    expect(calls).toEqual([]); // the old container stays, no new one
+  });
+
+  it("stops no container of a plugin that was turned off once the lock went", async () => {
+    const { docker, containers } = fakeDocker();
+    const stopped: string[] = [];
+    (docker as unknown as { stop: (id: string) => Promise<void> }).stop = async (id) => {
+      stopped.push(id);
+    };
+    containers.push({
+      Id: "gone",
+      Names: ["/loge-gone"],
+      Image: "example/gone:1",
+      Labels: { "loge.managed": "true", "loge.service": "gone" },
+      State: "running",
+    } as ContainerSummary);
+    const ctx = { ...ctxOf(docker), lockCheck: lostAt(2) } as Ctx; // 1: before "app", 2: after the loop
+    const err = await reconcile(ctx, [svc], async () => {}).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LockLostError);
+    expect((err as LockLostError).done).toEqual([
+      { service: "app", step: "container", status: "done", detail: "created" },
+    ]);
+    expect(stopped).toEqual([]);
   });
 });

@@ -152,7 +152,7 @@ async function runLocked(
     results.push({
       service: "loge",
       step: "cleanup",
-      status: "done",
+      status: "ok", // like the probe volumes below: not a change a final test should fail on
       detail: `removed ${removed} leftover helper container${removed === 1 ? "" : "s"}`,
     });
   const probes = await cleanupProbes(docker, log);
@@ -160,7 +160,7 @@ async function runLocked(
     results.push({
       service: "loge",
       step: "cleanup",
-      status: "done",
+      status: "ok", // housekeeping, not a change to the stack: a final test that cleans up still passes
       detail: `removed ${probes} leftover NAS probe volume${probes === 1 ? "" : "s"}`,
     });
   const storage = await prepareStorage(ctx);
@@ -225,7 +225,7 @@ async function runLocked(
       // another process took the lock over (this one looked stale): stop before the two change the same containers
       if (!(e instanceof LockLostError)) throw e;
       log(e.message);
-      results.push({ service: "loge", step: "lock", status: "failed", detail: e.message });
+      results.push(...e.done, { service: "loge", step: "lock", status: "failed", detail: e.message });
     }
   const failed = results.filter((r) => r.status === "failed").length;
   // An install from 0.2.1 or older: once every step has passed, each service has its new login and the old password's

@@ -6,6 +6,7 @@ import { containerSpec, NETWORK, type Service, specHash, versions, volumesOf } f
 import { type Ctx, type StepResult, WARNING } from "./ctx.ts";
 import type { ContainerSummary } from "./docker.ts";
 import { http, StopWaiting, until } from "./http.ts";
+import { LockLostError } from "./lock.ts";
 import {
   checkStorage,
   dropStaleNasVolumes,
@@ -78,6 +79,15 @@ export async function reconcile(
 ): Promise<Reconciled> {
   const results: StepResult[] = [];
   const ids = new Map<string, string>();
+  // a lost run lock ends the run; what was done so far goes with it into the result
+  const lockCheck = () => {
+    try {
+      ctx.lockCheck?.();
+    } catch (e) {
+      if (e instanceof LockLostError) e.done.push(...results);
+      throw e;
+    }
+  };
   await ctx.docker.ensureNetwork(NETWORK, LABELS);
 
   // Pull in parallel, everything else in order.
@@ -85,7 +95,7 @@ export async function reconcile(
   const existing = await ctx.docker.listContainers("loge.managed=true");
 
   for (const [i, svc] of wanted.entries()) {
-    ctx.lockCheck?.(); // outside the try below: a lost lock ends the run, not just this service
+    lockCheck();
     const pulled = pulls[i];
     if (pulled?.status === "rejected") {
       results.push({
@@ -116,7 +126,10 @@ export async function reconcile(
         continue;
       }
       const had = cur ? cur.Image : ctx.store.get<string>(imageKey(svc.id));
-      if (beforeImageChange && had !== svc.spec.image) await beforeImageChange(svc, cur?.Id);
+      if (beforeImageChange && had !== svc.spec.image) {
+        await beforeImageChange(svc, cur?.Id);
+        lockCheck(); // the copy of its volumes may have taken long
+      }
       if (cur) {
         ctx.log(`recreate ${name} (spec changed)`);
         await ctx.docker.remove(cur.Id);
@@ -139,12 +152,14 @@ export async function reconcile(
       ids.set(svc.id, id);
       results.push({ service: svc.id, step: "container", status: "done", detail: cur ? "recreated" : "created" });
     } catch (e) {
+      if (e instanceof LockLostError) throw e;
       const msg = (e as Error).message;
       const hint = portConflict(msg) ? portHint(msg, await ctx.docker.listContainers().catch(() => [])) : "";
       results.push({ service: svc.id, step: "container", status: "failed", detail: missingFolder(msg) ?? hint + msg });
     }
   }
 
+  lockCheck();
   // NAS volumes of an older share or login, once no container uses them.
   await dropStaleNasVolumes(
     ctx.docker,

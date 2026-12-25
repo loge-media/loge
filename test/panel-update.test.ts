@@ -42,7 +42,7 @@ it("answers 409 to a job and to Apply during an update", async () => {
   }
 });
 
-it("refuses a service restart during an update and while another process holds the run lock", async () => {
+it("refuses a service restart during a panel run, an update and while another process holds the run lock", async () => {
   const restarted: string[] = [];
   const docker = {
     listContainers: async () => [
@@ -54,7 +54,7 @@ it("refuses a service restart during an update and while another process holds t
     },
   } as unknown as Docker;
   const dir = mkdtempSync(join(tmpdir(), "loge-panel-restart-"));
-  const { app, auth } = await createApp(dir, docker);
+  const { app, auth, runner } = await createApp(dir, docker);
   const H = { "Content-Type": "application/json", Host: "panel.test", Origin: "http://panel.test" };
   const cookieOf = (r: Response) =>
     r.headers
@@ -70,6 +70,12 @@ it("refuses a service restart during an update and while another process holds t
     "X-Loge-Token": ((await admin.json()) as { apiToken: string }).apiToken,
   };
   const restart = () => send("/api/services/prowlarr/restart", {}, me);
+
+  runner.kind = "apply"; // a panel run is going
+  const running = await restart();
+  expect(running.status).toBe(409);
+  expect(await running.json()).toEqual({ error: "a apply run is in progress" });
+  runner.kind = undefined;
 
   busy = true;
   const during = await restart();

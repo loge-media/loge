@@ -123,3 +123,32 @@ describe("a state.json that cannot be written (#57)", () => {
     expect(await run()).toMatchObject({ kind: "apply" });
   });
 });
+
+describe("a run whose lock another run took over", () => {
+  it("does not overwrite the result the other run saved meanwhile, and still tells its own page", async () => {
+    const s = store();
+    s.set("panel.lastRun", { ...ok, id: "older", kind: "apply", at: "2026-11-01T10:00:00.000Z" });
+    const r = new Runner(s);
+    const lost = { seconds: 9, failed: 1, changed: 0, results: [] };
+    const done = new Promise<RunSummary | null>((res) => {
+      r.start("apply", async () => {
+        recordCliRun(s, { ...ok, results: [] }); // the run that took the lock over ends first
+        return lost;
+      });
+      r.subscribe((e) => e.event === "done" && res(e.data));
+    });
+    const summary = await done;
+    expect(summary).toMatchObject({ failed: 1 });
+    expect(s.get<RunSummary>("panel.lastRun")).toMatchObject({ source: "cli", failed: 0 });
+    expect(s.get<RunSummary>("panel.lastApply")).toMatchObject({ source: "cli", failed: 0 });
+    expect(s.get("panel.currentRun")).toBeUndefined();
+
+    // the command line likewise
+    const before = { last: "", apply: "" }; // what it saw: nothing yet
+    const t = store();
+    recordCliRun(t, { ...ok, results: [] }, new Date(), before);
+    expect(t.get<RunSummary>("panel.lastRun")).toMatchObject({ source: "cli" });
+    recordCliRun(t, { ...lost }, new Date(), before);
+    expect(t.get<RunSummary>("panel.lastRun")).toMatchObject({ failed: 0 });
+  });
+});
