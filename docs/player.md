@@ -77,6 +77,7 @@ formatter), 4 (Seerr 3.5.0 user lookup and import), 7 (plain-HTTP behaviour in F
   device id is the one sealed in the session.
 - **D7 CSRF.** Writes need `Content-Type: application/json` and either `Sec-Fetch-Site: same-origin`, or no
   `Sec-Fetch-Site` and an `Origin` equal to `<proto>://<Host>`. `Origin: null` and a missing `Origin` are refused.
+  Loge's apps are no web pages and have a rule of their own (2.4.1).
   `allowedHosts` (optional; the desktop sets its own address at the start, 0.3a) answers 421 for any other `Host`.
 - **D8 Client address and limits.** `X-Forwarded-For` counts only from a trusted proxy (`caddy`, re-resolved every
   minute; the last good addresses are kept when a lookup fails; nobody when it never resolved). Limits: 4 failures
@@ -84,8 +85,9 @@ formatter), 4 (Seerr 3.5.0 user lookup and import), 7 (plain-HTTP behaviour in F
   signed in as that user; a failure waits a second. After that the player answers 429 without asking Jellyfin, so an
   adopted Jellyfin with a lockout of 5 or more is not triggered by guesses from outside. An address that signed in as
   that user in the last 30 days (kept in memory) is exempt from the per-name limits, so a stranger cannot lock a
-  household member out of their own devices; it keeps its own 4 per 15 minutes. The player sends Jellyfin
-  `X-Forwarded-For` with the address it worked out, so remote users still count as remote.
+  household member out of their own devices; it keeps its own 4 per 15 minutes. Visitors at home share per-name limits
+  of their own, which guesses from outside do not use up. The player sends Jellyfin `X-Forwarded-For` with the address
+  it worked out, so remote users still count as remote.
 - **D9 Language.** The server answers with codes and data; the SPA owns every sentence in an English and a German
   catalogue with the same keys, picked by the browser, then `locale.language`. Audio and subtitles follow
   `presets.language.prefer`; a device may override the first choice (an "Original / German" switch,
@@ -123,7 +125,7 @@ Built on 2026-12-22; how it looks from the outside is in [desktop.md](desktop.md
   server's `/api/open/player`) and hands it to `/internal/handoff` (D4); the browser gets
   `http://127.0.0.1:28090/auth/handoff#code=…`. A session the browser still has is used again.
 - "Home server" in the desktop window (open: not built) opens the server's player address (LAN, tailnet or own domain);
-  `GET /api/health` carries `apiVersion` for a later compatibility check.
+  `GET /api/health` carries `apiVersion` and `minClientApi` for a compatibility check (2.4.1).
 
 ### 0.4 Phase cut
 
@@ -256,6 +258,117 @@ compromised one could replay it against the player as that user.
 
 Known gap carried over from UX4: on the tailnet address the `/.loge/signin` page does not work yet (Caddy does not
 trust Tailscale's `X-Forwarded-Proto`). The player's own form works there.
+
+### 2.4.1 Loge's apps: the contract
+
+What an app on a phone or tablet may rely on (`src/player/contracts.ts` has the schemas). The app talks to the player's
+address only. It never gets a Jellyfin token.
+
+**1. Is this a Loge the app can talk to?** `GET /api/health`, no sign-in:
+
+```json
+{ "ok": true, "configured": true, "jellyfin": true, "seerr": null, "release": "0.3.0", "apiVersion": 1, "minClientApi": 1, "serverId": "9f2c…" }
+```
+
+The same body comes with status 503 when something behind the player is down. `apiVersion` is what the server speaks,
+`minClientApi` the oldest an app may have been built for. An app built for less has to ask for an update of itself.
+Without `minClientApi` the server is older than this contract and has no sign-in for apps: the app asks for an update of
+the server. New optional fields do not raise either number; an app ignores fields it does not know.
+
+`serverId` is a random name for the installation, the same under its address at home, on the tailnet and on an own
+domain (null before the first Apply). After a change of network the app asks for it before it sends its token to an
+address on the local network, where another device may answer in a network that is not home. That guards against a
+mix-up, not against somebody who copies the name; only HTTPS does. It changes when the session secret does, which signs
+everybody out anyway.
+
+**2. Sign in.** `GET /api/profiles` gives the tiles, `{ "profiles": [{ "name": "Mia", "ask": true }] }`, or an empty list
+where the visitor has to type a login. Then, for the Loge login, a profile and a Jellyfin account alike:
+
+```
+POST /api/auth/login
+Content-Type: application/json
+
+{ "client": "app", "device": "Mia's phone", "username": "Mia", "password": "4711" }
+```
+
+`device` is a name for the list in step 5, best the one people gave their phone. The player makes line breaks and other
+spaces a plain space and takes out what nobody can see (control characters, marks that turn the text around); joined emoji
+and Persian or Arabic text stay as they are. What is left has 1 to 64 characters, counted in UTF-16 units: a family emoji
+is 8 of them. The app cuts a longer name itself, otherwise the answer is 400. Without `device` it is "Loge app". The
+answer has the name as it is kept. A tile with `ask: false` opens with an empty password.
+With a one-time code from the panel it is `POST /api/auth/handoff` and
+`{ "client": "app", "device": "…", "code": "…" }`. Both answer:
+
+```json
+{ "token": "loge_app_…", "device": { "id": "…", "name": "Mia's phone", "createdAt": 1766650000000, "lastUsedAt": 1766650000000, "current": true }, "me": { "userId": "…", "name": "Mia", "…": "as GET /api/auth/me" } }
+```
+
+No cookie is set. The app keeps the token in the system's key store. These two requests must carry neither `Origin` nor
+`Sec-Fetch-Site`: that is how the player tells an app from a web page, which it holds to its own origin (D7). A token sent
+along counts for nothing here.
+
+**3. Every other request**, pictures below `/jf/` included, carries `Authorization: Bearer loge_app_…`. Never put the
+token in an address. Writes are `application/json`, an empty body is `{}`, `DELETE` too. The rule about the origin does
+not apply, and a cookie next to the token is ignored, also when the token is no good.
+
+**Films** play from an address alone, because a phone's video player cannot be made to send the token everywhere, and a
+television it hands the film on to never does. `POST /api/items/<id>/play` with the token answers with a ticket in `url`
+and in every `subtitles[].url`:
+
+```
+/jf/t/<ticket>/videos/<id>/master.m3u8?…
+```
+
+Playlists name the next address relative to their own, so the ticket goes along by itself. It is good for this version
+of this title only: the film, its playlists, segments and subtitles, with `GET` and `HEAD`; no pictures, nothing below
+`/api`. Use the addresses as they are: without `mediaSourceId` in the query the answer is 404. A cookie or token next to it
+does not count. It lasts an hour after its last use, 5 minutes after the app reported `stop`, and never longer than the
+device is signed in. `start` and `progress` reports with its `playSessionId` count as use, too, but not after `stop`. It
+is not stored: when it is over, for example after a long pause, or the player was restarted, the answer is 401 and the app
+calls `play` again. Treat the address like a password while it lasts; Loge logs it nowhere.
+
+**4. What an error means**
+
+| Status, `error` | `detail` | What to do |
+|---|---|---|
+| 400 `bad-request` | the fields, or `json` | the app sent something the player does not take, for example a `device` that is too long: trying again does not help |
+| 401 `invalid-credentials` | none | wrong name, password or PIN. Away from home also for the right PIN: the player does not say that it was right |
+| 401 `invalid-credentials` | `loge-login-unavailable` | the same, and the Loge login could not be checked |
+| 401 `unauthorized` | any | below `/api/`: this sign-in is over, forget the token and sign in again |
+| 403 `forbidden` | `home-only` | a profile without a real password, away from home: keep the token, it works again at home. Also in the middle of a film, which then ends with what is buffered |
+| 403 `forbidden` | `not-now` | Jellyfin allows this account nothing right now: outside its hours, or away from home without access from there. Keep the token, it works again by itself |
+| 403 `forbidden` | `origin` | the app sent `Origin`, or left out `client` |
+| 429 `rate-limited` | none or `loge-login-unavailable` | too many tries: wait `retryAfter` seconds |
+| 502, 503, 504 | | something behind the player is down: keep the token, try again |
+
+Only a 401 from `/api/` with this JSON body ends a sign-in. Anything else that says 401 may be a proxy, a hotel's Wi-Fi or
+another device at the same address. An error below `/jf/` never does: the app asks `GET /api/auth/me` and goes by that.
+
+**5. The devices of whoever is signed in**, from an app or a browser:
+
+- `GET /api/auth/devices` → `{ "devices": [{ "id", "name", "createdAt", "lastUsedAt", "current" }] }`, times in
+  milliseconds, last used first. Apps only; a browser's session is in its cookie and in no list.
+- `DELETE /api/auth/devices/<id>` signs one out, `{ "ok": true }`; 404 for one that is not theirs.
+- `POST /api/auth/logout` signs this one out, also away from home and while the answer to everything else is
+  `home-only` or `not-now`.
+
+**How the player keeps it** (`src/player/app-devices.ts`). 32 random bytes; the player stores their SHA-256 in
+`<data>/devices.json` (0600), with the name, the times and the Jellyfin session, which is encrypted with a key made from
+the token and the session secret. So the file, even with `settings.json` next to it, signs nobody in. A sign-in ends:
+
+- at once when it is signed out here or in the list, also in the middle of a film;
+- with the next request after a new Loge password, if it was made with the Loge login;
+- when Jellyfin says so with a 401 (user deleted or switched off, password changed): with the next request that reaches
+  Jellyfin, after five minutes at the latest. A 403 from Jellyfin opens nothing either, but the sign-in stays: that is
+  `not-now`, and Jellyfin is asked again with every request;
+- after 180 days without use, or when the same person signs in on a 31st device (the one unused for longest goes).
+
+A device signed out from another one after the player was restarted may stay in Jellyfin's own device list, because
+nobody can read its Jellyfin token any more. No token and no ticket is ever logged, by the player or by Caddy
+(`src/access.ts`).
+
+Limits for wrong passwords are the same as for the page (D8). They stop signing in only: an app that is signed in goes on
+while its user name is blocked, and a one-time code from the panel works then, too.
 
 ### 2.5 How the player gets URLs and keys
 

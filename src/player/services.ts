@@ -1,5 +1,6 @@
 // What every route of the player shares: the settings and what is derived from them, the upstream clients, the
 // limiters. Settings can change at run time (`PUT /internal/config`), so everything reads them per request.
+import type { AppDevices } from "./app-devices.ts";
 import type { Catalogue } from "./catalogue.ts";
 import type { PlayerSettings } from "./contracts.ts";
 import type { HandoffStore } from "./handoff.ts";
@@ -12,6 +13,7 @@ import type { LoginLimiter, WindowLimiter } from "./ratelimit.ts";
 import type { SeerrClient } from "./seerr.ts";
 import type { Session, SessionSealers, TokenChecker } from "./session.ts";
 import type { SettingsStore } from "./settings.ts";
+import type { Tickets } from "./tickets.ts";
 
 export interface Services {
   /** Loge Desktop: the only `Host` values it answers for, from its start on (the settings' list otherwise) */
@@ -37,6 +39,10 @@ export interface Services {
   tokens: TokenChecker;
   /** since the start: whether somebody came with an address of the home network, and with one of Docker's (household.ts) */
   visitors: { seen: boolean; hidden: boolean };
+  /** Loge's apps that are signed in (docs/player.md §2.4.1) */
+  apps: AppDevices;
+  /** the addresses their films play from */
+  tickets: Tickets;
   /** which titles a user may play */
   access: ItemAccess;
   logins: LoginLimiter;
@@ -54,5 +60,11 @@ export interface AppEnv {
     /** set for every `/api` route but the few that work without settings */
     settings: PlayerSettings;
     session: Session;
+    /** the app that asks, by its own token; unset for a browser */
+    app?: { id: string; ended: AbortSignal };
+    /** the device whose ticket is in the address (tickets.ts), null for a ticket that is no good; nothing else counts */
+    ticket?: string | null;
+    /** a sign-in without anything a browser would send: only an app may ask like this (security.ts) */
+    noBrowser?: true;
   };
 }

@@ -1,5 +1,6 @@
 import { Menu } from "@base-ui/react/menu";
-import { Check, Info, LogOut, Settings, SlidersHorizontal, Users } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Check, Info, LogOut, Settings, SlidersHorizontal, Smartphone, Users } from "lucide-react";
 import { type Me, UI_LANGUAGES } from "../../../../src/player/contracts.ts";
 import { desktop } from "../../../../web/src/lib/edition.ts";
 import { useLanguage, useT } from "../../i18n/index.ts";
@@ -10,6 +11,7 @@ import { useLogout } from "../auth/use-logout.ts";
 import { audioChoices, useAudioPreference } from "../player/audio-preference.ts";
 import { useAboutDialog } from "./about-store.ts";
 import { useConfig } from "./config.ts";
+import { devicesQuery, useDevicesDialog } from "./devices-dialog.tsx";
 
 export function Avatar({ name, className }: { name: string; className?: string }) {
   return (
@@ -38,6 +40,9 @@ export function UserMenu({ me }: { me: Me }) {
   const { t } = tr;
   const config = useConfig();
   const openAbout = useAboutDialog((s) => s.setOpen);
+  const openDevices = useDevicesDialog((s) => s.setOpen);
+  // only somebody who uses the app needs to hear of its devices
+  const devices = useQuery({ ...devicesQuery, enabled: !desktop });
   const logout = useLogout();
   const override = useLanguage((s) => s.override);
   const setOverride = useLanguage((s) => s.setOverride);
@@ -125,6 +130,12 @@ export function UserMenu({ me }: { me: Me }) {
                   <Settings aria-hidden="true" strokeWidth={1.8} />
                   {t("user.settings")}
                 </Menu.LinkItem>
+              )}
+              {!!devices.data?.devices.length && (
+                <Menu.Item className="lg-menu-item" onClick={() => openDevices(true)}>
+                  <Smartphone aria-hidden="true" strokeWidth={1.8} />
+                  {t("user.devices")}
+                </Menu.Item>
               )}
               <Menu.Item className="lg-menu-item" onClick={() => openAbout(true)}>
                 <Info aria-hidden="true" strokeWidth={1.8} />

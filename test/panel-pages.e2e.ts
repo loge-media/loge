@@ -960,14 +960,25 @@ it("starts with a profile for the owner, and says where profiles open without si
 
 it("says why the player shows no profiles where Docker hides the visitors' addresses", async () => {
   const api = answers();
-  Object.assign(api["GET /api/profiles"] as object, { hidden: true });
+  const list = [
+    { id: "doradora", state: "ready", lock: "password" },
+    { id: "miamiamia", state: "ready", lock: "pin" },
+  ];
+  Object.assign(api["GET /api/profiles"] as object, { hidden: true, list });
+  const { config } = api["GET /api/config"] as { config: Record<string, unknown> };
+  config.profiles = [{ id: "doradora", name: "Dora" }];
   const { page } = await open(390, api);
   await page.goto(`${url}/profiles`);
   const notice = page.locator("#addresses-hidden");
-  await notice.getByText("Docker hides who opens the player").waitFor();
+  await notice.getByText("Docker may be hiding who opens the player").waitFor();
   // and what to do about it
-  await notice.getByText("Give each profile a password with at least 8 characters").waitFor();
+  await notice.getByText("give each profile a password with at least 8 characters").waitFor();
   expect(await overflow(page)).toBe(0);
+  // done: every profile has one
+  list.pop();
+  await page.reload();
+  await page.getByText("Password, also away from home").first().waitFor();
+  expect(await notice.count()).toBe(0);
   await page.close();
 });
 
@@ -980,7 +991,7 @@ it("says after a new Loge password whether the player signed out, too", async ()
   await page.goto(`${url}/services`);
   await page.getByText("Change your Loge password").click();
   for (const [says, text] of [
-    ["signed-out", "So is the player, where you used this login."],
+    ["signed-out", "The first change also ends older sign-ins there with the login for apps."],
     ["waiting", "The player did not answer. Loge keeps trying"],
     [undefined, "Other browsers are signed out of the panel."],
   ] as const) {

@@ -1,7 +1,8 @@
 // The player's session: the Jellyfin user's token and who they are, in one sealed cookie (docs/player.md D6).
 // The browser never holds the token itself. `__Host-loge-player` on HTTPS, `loge-player` on plain HTTP, and only the
 // name that fits the scheme is read, so a cookie set over plain HTTP can't stand in for the Secure one. The token is
-// re-checked against Jellyfin's `/Users/Me` at most every five minutes: 401/403 ends the session, an outage does not.
+// re-checked against Jellyfin's `/Users/Me` at most every five minutes: 401 ends the session, an outage does not. A 403
+// ends a browser's, and only holds up an app's (security.ts).
 import { createHash, randomBytes } from "node:crypto";
 import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -32,7 +33,7 @@ export const SessionSchema = z.object({
   name: z.string().min(1).max(256),
   isAdmin: z.boolean(),
   deviceId: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/),
-  /** the browser family sent as `Device=`, so Jellyfin's device list stays the same for this sign-in */
+  /** the browser family (or the name of an app's device) sent as `Device=`, so Jellyfin's device list stays the same for this sign-in */
   device: z.string().min(1).max(64),
   /** when Jellyfin last confirmed the token (ms) */
   checkedAt: z.number().int().nonnegative(),
@@ -107,7 +108,12 @@ export function clearSession(c: Context, https: boolean, tag = ""): void {
   deleteCookie(c, cookieName(https, tag), { httpOnly: true, secure: https, sameSite: "Lax", path: "/" });
 }
 
-export type CheckResult = { status: "ok"; user: JellyfinUser } | { status: "revoked" } | { status: "unknown" };
+/** `refused`: Jellyfin knows the token, but the account may do nothing right now (`JellyfinClient.me`). */
+export type CheckResult =
+  | { status: "ok"; user: JellyfinUser }
+  | { status: "revoked" }
+  | { status: "refused" }
+  | { status: "unknown" };
 
 /**
  * Remembers tokens that ended (logout, a 401 from Jellyfin), so a copy of an old cookie stops working at once, also
@@ -154,6 +160,14 @@ export class TokenChecker {
   async #ask(session: Session, ip: string, now: number): Promise<CheckResult> {
     try {
       const result = await this.#jellyfin.me(authOf(session, ip));
+      if (!result.ok && !result.ended) {
+        this.#logger.info("session.refused", {
+          user: session.name,
+          upstream: "jellyfin",
+          upstreamStatus: result.status,
+        });
+        return { status: "refused" };
+      }
       if (!result.ok) {
         this.revoke(session.token, now);
         this.#logger.info("session.revoked", {

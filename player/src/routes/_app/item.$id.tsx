@@ -49,7 +49,9 @@ function ItemPage() {
           <Detail key={item.data.id} item={item.data} />
         </>
       ) : item.isError ? (
-        <div className="pt-40 pr-(--lg-gutter-r) pl-(--lg-gutter-l) text-ink-3">{errorText(item.error, tr)}</div>
+        <div className="pt-[calc(160px+var(--lg-topbar-inset))] pr-(--lg-gutter-r) pl-(--lg-gutter-l) text-ink-3">
+          {errorText(item.error, tr)}
+        </div>
       ) : (
         <PreviewPage preview={previewOf(id)} />
       )}
@@ -85,7 +87,7 @@ function Detail({ item }: { item: ItemDetail }) {
 
   return (
     <>
-      <section className="relative isolate flex min-h-[clamp(460px,72vh,760px)] items-end pt-40 pr-(--lg-gutter-r) pb-8 pl-(--lg-gutter-l)">
+      <section className="relative isolate flex min-h-[clamp(460px,72vh,760px)] items-end pt-[calc(160px+var(--lg-topbar-inset))] pr-(--lg-gutter-r) pb-8 pl-(--lg-gutter-l)">
         <div className="absolute inset-0 -z-10 overflow-hidden">
           {item.backdrop && (
             <img

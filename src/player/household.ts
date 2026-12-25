@@ -78,6 +78,13 @@ const trusted = (c: Context<AppEnv>, settings: PlayerSettings): boolean => {
   return place === "home" || (place === "tailnet" && settings.openProfiles === "tailnet");
 };
 
+/** Whether somebody signed in with this account may go on from where they are now: a PIN is for home (Jellyfin agrees). */
+export function reachable(c: Context<AppEnv>, userId: string): boolean {
+  const settings = c.get("settings");
+  const p = profileOf(settings, userId);
+  return !p || p.lock === "password" || trusted(c, settings);
+}
+
 /** Whether this visitor is shown the tiles. */
 export const showsProfiles = (c: Context<AppEnv>, settings: PlayerSettings): boolean =>
   settings.openProfiles !== "never" && settings.profiles.length > 0 && trusted(c, settings);

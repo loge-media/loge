@@ -1,16 +1,19 @@
 // The routes that work before sign-in: the shell's config, health, and browser error reports.
 import { type Context, Hono } from "hono";
-import { API_VERSION, ClientLogSchema, type Health, type Ok, type PublicConfig } from "../contracts.ts";
+import { API_VERSION, ClientLogSchema, type Health, MIN_CLIENT_API, type Ok, type PublicConfig } from "../contracts.ts";
 import { fail, readJson } from "../http.ts";
 import { scrubSecrets } from "../log.ts";
 import { limitKey } from "../net.ts";
+import { sessionOf } from "../security.ts";
+import { serverId } from "../server-id.ts";
 import type { AppEnv, Services } from "../services.ts";
-import { readSession, tokenHash } from "../session.ts";
+import { tokenHash } from "../session.ts";
 
 /** Report lines per minute: with a session, and per client address without one (the sign-in page can fail too). */
 export const CLIENT_LOG_PER_SESSION = 30;
 export const CLIENT_LOG_PER_IP = 10;
 const HEALTH_CACHE_MS = 10_000;
+const API = { apiVersion: API_VERSION, minClientApi: MIN_CLIENT_API };
 
 export function configRoute(s: Services) {
   return (c: Context<AppEnv>) => {
@@ -44,7 +47,7 @@ export function healthRoutes(s: Services): Hono<AppEnv> {
   const compute = async (): Promise<Health> => {
     const settings = s.settings.current();
     if (!settings) {
-      return { ok: false, configured: false, jellyfin: false, seerr: null, release: null, apiVersion: API_VERSION };
+      return { ok: false, configured: false, jellyfin: false, seerr: null, release: null, serverId: null, ...API };
     }
     const seerr = s.seerr();
     const [jellyfin, seerrOk] = await Promise.all([
@@ -65,7 +68,8 @@ export function healthRoutes(s: Services): Hono<AppEnv> {
       jellyfin,
       seerr: seerrOk,
       release: settings.release,
-      apiVersion: API_VERSION,
+      serverId: serverId(settings.session.secret),
+      ...API,
     };
   };
 
@@ -89,9 +93,7 @@ export function clientLogRoutes(s: Services): Hono<AppEnv> {
     const body = await readJson(c, ClientLogSchema);
     if (!body.ok) return body.res;
     const net = c.get("net");
-    const sealer = s.sealer();
-    const session = sealer ? readSession(c, sealer, net.https, s.now(), s.cookieTag) : null;
-    const usable = session && !s.tokens.isRevoked(session.token) ? session : null;
+    const usable = sessionOf(s, c);
     const budget = usable
       ? s.clientLog.take(`s:${tokenHash(usable.token)}`, body.data.entries.length, CLIENT_LOG_PER_SESSION)
       : s.clientLog.take(`ip:${limitKey(net.ip)}`, body.data.entries.length, CLIENT_LOG_PER_IP);

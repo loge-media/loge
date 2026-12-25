@@ -192,6 +192,10 @@ describe("Caddy in front of the player", () => {
     // the other services never hear of it, so without the player nothing about Caddy changes
     expect(file(lan).split("X-Loge-Proxied").length).toBe(2);
     expect(file(parseConfig(without(raw)))).not.toContain("@direct");
+    // the address of a film in Loge's app is good for the film, so Caddy's log does not have it
+    const filter = "log default {\n\tformat filter {\n\t\trequest>uri regexp /jf/t/[^/?]+ /jf/t/***\n\t}\n}";
+    for (const c of [lan, dom, ts]) expect(file(c)).toContain(filter.replace(/\n/g, "\n\t"));
+    expect(file(parseConfig(without(raw)))).not.toContain("log default");
   });
 
   it("keeps the player's cookies from every other service", () => {

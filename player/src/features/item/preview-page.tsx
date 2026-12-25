@@ -8,7 +8,7 @@ export function PreviewPage({ preview }: { preview: Preview | undefined }) {
   return (
     <section
       aria-busy="true"
-      className="relative isolate flex min-h-[clamp(460px,72vh,760px)] items-end pt-40 pr-(--lg-gutter-r) pb-8 pl-(--lg-gutter-l)"
+      className="relative isolate flex min-h-[clamp(460px,72vh,760px)] items-end pt-[calc(160px+var(--lg-topbar-inset))] pr-(--lg-gutter-r) pb-8 pl-(--lg-gutter-l)"
     >
       <div className="absolute inset-0 -z-10 overflow-hidden">
         {preview?.backdrop ? (

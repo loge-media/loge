@@ -244,6 +244,66 @@ describe("the Loge player in a browser", () => {
     }
   });
 
+  it("lists the devices signed in to the app, and signs one out", async () => {
+    await configure({ features: ALL });
+    const { page } = await signedIn();
+    const menu = page.getByRole("button", { name: "Account of ada" });
+    await menu.click();
+    await page.getByRole("menuitem", { name: "About Loge" }).waitFor();
+    // nobody uses the app: no word about it
+    expect(await page.getByRole("menuitem", { name: "Devices with the Loge app" }).count()).toBe(0);
+
+    const app = (path: string, init: RequestInit = {}) =>
+      fetch(`${base}/api/auth${path}`, { ...init, headers: { "Content-Type": "application/json", ...init.headers } });
+    const res = await app("/login", {
+      method: "POST",
+      body: JSON.stringify({ username: "ada", password: USERS.ada.password, client: "app", device: "Ada's phone" }),
+    });
+    expect(res.status).toBe(200);
+    const bearer = { Authorization: `Bearer ${((await res.json()) as { token: string }).token}` };
+    expect((await app("/me", { headers: bearer })).status).toBe(200);
+
+    await page.reload();
+    await menu.click();
+    await page.getByRole("menuitem", { name: "Devices with the Loge app" }).click();
+    const dialog = page.getByRole("dialog", { name: "Devices" });
+    await dialog.getByText("Ada's phone", { exact: true }).waitFor();
+    await dialog.getByRole("button", { name: "Sign out Ada's phone" }).click();
+    await dialog.getByText("No device is signed in to the Loge app any more.").waitFor();
+    expect((await app("/me", { headers: bearer })).status).toBe(401);
+    // the browser itself stays signed in
+    await page.reload();
+    await menu.waitFor();
+    await closeAll();
+  });
+
+  it("keeps the way back and the title below a phone's status bar", async () => {
+    await configure({ features: ALL });
+    const { page } = await signedIn("ada", { viewport: { width: 390, height: 844 } });
+    await page.goto(`${base}/item/${IDS.film}`);
+    const back = page.locator("a.lg-btn-glass, button.lg-btn-glass").first();
+    const heading = page.locator("h1").first();
+    await heading.waitFor();
+    const at = async () => {
+      const [b, h, bar] = await Promise.all([
+        back.boundingBox(),
+        heading.boundingBox(),
+        page.locator("header").first().boundingBox(),
+      ]);
+      if (!b || !h || !bar) throw new Error("not on screen");
+      return { back: b.y, end: b.y + b.height, title: h.y, bar: bar.y + bar.height };
+    };
+    const flat = await at();
+    expect(flat.back).toBe(88);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 59, topMax: 59 } });
+    await expect.poll(async () => (await at()).back).toBe(88 + 59 - 14);
+    const notch = await at();
+    expect(notch.back).toBeGreaterThanOrEqual(notch.bar);
+    expect(notch.title).toBeGreaterThan(notch.end);
+    await closeAll();
+  });
+
   it("opens a profile with one click, asks for a PIN where there is one, and switches back", async () => {
     const one = { requests: false, keep: false };
     await configure({

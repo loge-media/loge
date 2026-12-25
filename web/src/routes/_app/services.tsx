@@ -112,7 +112,8 @@ function Logins() {
   const [busy, setBusy] = useState(false);
   const l = login.data;
   const PLAYER_SAYS: Record<string, string> = {
-    "signed-out": "So is the player, where you used this login.",
+    "signed-out":
+      "So is the player, where you used this login. The first change also ends older sign-ins there with the login for apps.",
     waiting: "The player did not answer. Loge keeps trying: until then it stays open where you used the old password.",
   };
   const change = async (e: React.FormEvent) => {

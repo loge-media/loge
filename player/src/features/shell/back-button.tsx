@@ -14,7 +14,7 @@ export function BackButton() {
     <button
       type="button"
       onClick={back}
-      className="lg-btn lg-btn-sm lg-btn-glass lg-glass absolute top-(--lg-topbar-h) left-(--lg-gutter-l) z-1"
+      className="lg-btn lg-btn-sm lg-btn-glass lg-glass absolute top-[calc(var(--lg-topbar-h)+var(--lg-topbar-inset))] left-(--lg-gutter-l) z-1"
     >
       <ArrowLeft aria-hidden="true" strokeWidth={2} />
       <span>{t("player.back")}</span>

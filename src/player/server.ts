@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { AppDevices } from "./app-devices.ts";
 import { Catalogue } from "./catalogue.ts";
 import { HandoffStore } from "./handoff.ts";
 import { ownNetworks } from "./household.ts";
@@ -27,6 +28,7 @@ import type { AppEnv, Services } from "./services.ts";
 import { cookieTag, type SessionSealers, sessionSealers, TokenChecker } from "./session.ts";
 import { SettingsStore } from "./settings.ts";
 import { staticSite } from "./static.ts";
+import { Tickets } from "./tickets.ts";
 
 export interface PlayerOptions {
   dataDir: string;
@@ -121,6 +123,13 @@ export function createPlayer(opts: PlayerOptions): Player {
   };
 
   const services: Services = {
+    apps: new AppDevices({
+      dataDir: opts.dataDir,
+      now,
+      secret: () => settings.current()?.session.secret ?? null,
+      logger,
+    }),
+    tickets: new Tickets(now),
     ...(opts.desktop ? { hosts: opts.desktop.hosts, cookieTag: cookieTag(opts.token) } : {}),
     settings,
     logger,

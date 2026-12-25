@@ -17,6 +17,10 @@
 // Jellyfin may see more than 4 wrong passwords in a row when guesses from elsewhere and a member's own typos from a
 // known address add up (each known address adds at most 4). A known address's failures still count toward the name's
 // limits, so they stop the others sooner. The known addresses live in memory and start over with the process.
+//
+// Visitors at home (household.ts `placeOf`) have the per-name limits to themselves: whatever comes from outside does not
+// use them up, so nobody out there can keep a member from signing in at home, also right after a restart. They are not
+// exempt like a known address: one device at home can take many addresses, and a PIN of four digits is soon guessed.
 
 const MINUTE = 60_000;
 /** Answer when parallel attempts already fill a budget, or the limiter is full of active blocks. */
@@ -164,12 +168,14 @@ export class LoginLimiter {
 
   /**
    * Checks and reserves in one step. Attempts still waiting for Jellyfin count as failures, so a burst of parallel
-   * guesses can't get more of them past a limit than sequential ones would.
+   * guesses can't get more of them past a limit than sequential ones would. `home`: the visitor surely is at home.
    */
-  begin(ip: string, username: string): LoginGate {
+  begin(ip: string, username: string, home = false): LoginGate {
     const now = this.#now();
-    const name = normalize(username);
-    const pairKey = `${ip}\n${name}`;
+    const typed = normalize(username);
+    const pairKey = `${ip}\n${typed}`;
+    // the per-name limits: one count for home, one for everywhere else
+    const name = `${home ? "home" : "away"}\n${typed}`;
     const pair = this.#pairs.get(pairKey);
     const client = this.#ips.get(ip);
     // A known address is not stopped by the per-name limits (see the top of this file); its failures still count there.

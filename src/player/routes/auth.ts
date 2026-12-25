@@ -3,6 +3,8 @@
 // Jellyfin everything else, and every session is a Jellyfin session.
 import { type Context, Hono } from "hono";
 import {
+  type AppSignIn,
+  type Devices,
   HandoffLoginSchema,
   LoginRequestSchema,
   LogoutRequestSchema,
@@ -11,14 +13,15 @@ import {
   type PlayerSettings,
   type Profiles,
 } from "../contracts.ts";
-import { addressFor, noteVisitor, profileNamed, profileOf, showsProfiles, usable } from "../household.ts";
+import { addressFor, noteVisitor, placeOf, profileNamed, profileOf, showsProfiles, usable } from "../household.ts";
 import { fail, readJson, UpstreamError, upstreamFail } from "../http.ts";
 import { browserFamily, type Device, type JellyfinUser } from "../jellyfin.ts";
 import { limitKey } from "../net.ts";
 import { askPanel } from "../panel.ts";
 import type { LoginAttempt } from "../ratelimit.ts";
+import { forget } from "../security.ts";
 import type { AppEnv, Services } from "../services.ts";
-import { authOf, clearSession, newDeviceId, type Session, writeSession } from "../session.ts";
+import { authOf, newDeviceId, type Session, writeSession } from "../session.ts";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -49,12 +52,16 @@ export function profileRoutes(s: Services): Hono<AppEnv> {
 export function authRoutes(s: Services): Hono<AppEnv> {
   const routes = new Hono<AppEnv>();
 
-  /** `loge`: the count of Loge passwords for a sign-in with one, null for any other (session.ts). */
+  /**
+   * For an app its own token in the answer, for a browser the cookie. `loge`: the count of Loge passwords for a sign-in
+   * with one, null for any other (session.ts).
+   */
   const signedIn = (
     c: Context<AppEnv>,
     token: string,
     user: JellyfinUser,
     device: Device,
+    app: boolean,
     loge: number | null,
   ): Response => {
     const settings = c.get("settings");
@@ -73,16 +80,26 @@ export function authRoutes(s: Services): Hono<AppEnv> {
       issuedAt: now,
       loge,
     };
+    const me = toMe(session, settings, showsProfiles(c, settings));
+    if (app) return c.json({ ...s.apps.add(session, device.device), me } satisfies AppSignIn);
     writeSession(c, sealer, c.get("net").https, session, s.cookieTag);
-    return c.json(toMe(session, settings, showsProfiles(c, settings)));
+    return c.json(me);
   };
 
+  /** The name of the device: what an app says it is, or the browser. Null for a caller that is neither (security.ts). */
+  const deviceOf = (c: Context<AppEnv>, body: { client?: "app" | undefined; device?: string | undefined }) =>
+    body.client === "app"
+      ? { app: true, name: body.device ?? "Loge app" }
+      : c.get("noBrowser")
+        ? null
+        : { app: false, name: browserFamily(c.req.header("user-agent")) };
+
   /** A code from the panel becomes a session: checked with Jellyfin once more. */
-  const redeem = async (c: Context<AppEnv>, code: string): Promise<Response> => {
+  const redeem = async (c: Context<AppEnv>, code: string, on: { app: boolean; name: string }): Promise<Response> => {
     const net = c.get("net");
     const handoff = s.handoffs.redeem(code);
     if (!handoff) return fail(c, "unauthorized", { detail: "code" });
-    const device = { device: browserFamily(c.req.header("user-agent")), deviceId: handoff.deviceId };
+    const device = { device: on.name, deviceId: handoff.deviceId };
     // the Loge password was changed after the panel made this code
     // (read anew: the panel may just have said so while handing over this very code)
     const loge = s.settings.current()?.loge;
@@ -111,7 +128,7 @@ export function authRoutes(s: Services): Hono<AppEnv> {
       return fail(c, "unauthorized", { detail: "token" });
     }
     s.logger.info("handoff.ok", { ip: net.ip, user: me.user.name });
-    return signedIn(c, handoff.token, me.user, device, handoff.loge ?? null);
+    return signedIn(c, handoff.token, me.user, device, on.app, handoff.loge ?? null);
   };
 
   /**
@@ -130,13 +147,16 @@ export function authRoutes(s: Services): Hono<AppEnv> {
     const body = await readJson(c, LoginRequestSchema);
     if (!body.ok) return body.res;
     const { username, password } = body.data;
+    const on = deviceOf(c, body.data);
+    if (!on) return fail(c, "forbidden", { detail: "origin" });
     const net = c.get("net");
     const ip = limitKey(net.ip);
 
     // Check and reserve in one step, so parallel guesses count while they wait for Jellyfin. A blocked attempt never
     // reaches Jellyfin, so guesses from addresses the user never signed in from do not set off an adopted Jellyfin's
-    // own lockout; an address they did sign in from is only held to its own limit (ratelimit.ts says why).
-    const gate = s.logins.begin(ip, username);
+    // own lockout; an address they did sign in from is only held to its own limit, and home has a count of its own
+    // (ratelimit.ts says why).
+    const gate = s.logins.begin(ip, username, placeOf(c, c.get("settings")) === "home");
     if (gate.blocked) {
       s.logger.warn("login.blocked", { ip: net.ip, reason: gate.reason });
       return fail(c, "rate-limited", { retryAfter: gate.retryAfterS });
@@ -148,7 +168,7 @@ export function authRoutes(s: Services): Hono<AppEnv> {
       // of the same name.
       const panel = await askPanel(s.fetch, settings.loge, s.token, username, password);
       if (panel.is === "code") {
-        const res = await redeem(c, panel.code);
+        const res = await redeem(c, panel.code, on);
         if (res.ok) attempt.succeed();
         // the password was right: what went wrong after that is not for the person to correct
         return res.status === 401 ? fail(c, "upstream-error", { upstream: "jellyfin", detail: "session" }) : res;
@@ -167,7 +187,7 @@ export function authRoutes(s: Services): Hono<AppEnv> {
       const unseen = panel.is === "unreachable" ? "loge-login-unavailable" : undefined;
       if (unseen) s.logger.warn("login.panel-unreachable", { ip: net.ip, upstream: "panel" });
 
-      const device = { device: browserFamily(c.req.header("user-agent")), deviceId: newDeviceId() };
+      const device = { device: on.name, deviceId: newDeviceId() };
       const profile = profileNamed(settings, username);
       if (profile && !usable(c, settings, profile)) {
         s.logger.warn("login.home-only", { ip: net.ip });
@@ -198,7 +218,7 @@ export function authRoutes(s: Services): Hono<AppEnv> {
       }
       attempt.succeed();
       s.logger.info("login.ok", { ip: net.ip, user: result.user.name, detail: device.device });
-      return signedIn(c, result.token, result.user, device, null);
+      return signedIn(c, result.token, result.user, device, on.app, null);
     } finally {
       // No verdict (an outage, a throw): the reservation counts nothing. A no-op once settled.
       attempt.release();
@@ -211,16 +231,19 @@ export function authRoutes(s: Services): Hono<AppEnv> {
     if (budget.blocked) return fail(c, "rate-limited", { retryAfter: budget.retryAfterS });
     const body = await readJson(c, HandoffLoginSchema);
     if (!body.ok) return body.res;
-    return redeem(c, body.data.code);
+    const on = deviceOf(c, body.data);
+    if (!on) return fail(c, "forbidden", { detail: "origin" });
+    return redeem(c, body.data.code, on);
   });
 
-  // These two need a session; server.ts asks for one on every route not in PUBLIC_API.
+  // These need a session; server.ts asks for one on every route not in PUBLIC_API.
   routes.post("/logout", async (c) => {
     const body = await readJson(c, LogoutRequestSchema);
     if (!body.ok) return body.res;
     const session = c.get("session");
     try {
-      const status = await s.jellyfin.logout(authOf(session, addressFor(c, session.userId)));
+      // Without the visitor's address: Jellyfin refuses some accounts everything from outside, also this.
+      const status = await s.jellyfin.logout(authOf(session));
       s.logger.info("logout", { user: session.name, upstream: "jellyfin", upstreamStatus: status });
     } catch (err) {
       // The cookie goes anyway; the device can still be removed in Jellyfin's dashboard.
@@ -231,7 +254,22 @@ export function authRoutes(s: Services): Hono<AppEnv> {
       });
     }
     s.tokens.revoke(session.token, s.now());
-    clearSession(c, c.get("net").https, s.cookieTag);
+    forget(s, c);
+    return c.json({ ok: true } satisfies Ok);
+  });
+
+  routes.get("/devices", (c) =>
+    c.json({ devices: s.apps.list(c.get("session").userId, c.get("app")?.id) } satisfies Devices),
+  );
+
+  routes.delete("/devices/:id", (c) => {
+    const { userId, name } = c.get("session");
+    const gone = s.apps.remove(c.req.param("id"), userId);
+    if (!gone) return fail(c, "not-found");
+    s.logger.info("device.signed-out", { user: name });
+    // best effort: nobody holds Jellyfin's token any more
+    if (gone.session) s.jellyfin.logout(authOf(gone.session, addressFor(c, userId))).catch(() => null);
+    if (!gone.saved) return fail(c, "internal", { detail: "not-saved" });
     return c.json({ ok: true } satisfies Ok);
   });
 
