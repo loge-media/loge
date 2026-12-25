@@ -3,11 +3,12 @@
 import { parseArgs } from "node:util";
 
 export const USAGE =
-  "usage: loge [serve|player|apply|doctor|adopt|password|job <id>|swap|export [--out FILE]|import FILE [--force]|help|version] [--data DIR] [--config FILE] [--skip-wire] [--json]";
+  "usage: loge [serve|player|announce|apply|doctor|adopt|password|job <id>|swap|export [--out FILE]|import FILE [--force]|help|version] [--data DIR] [--config FILE] [--skip-wire] [--json]";
 
 const COMMANDS: [string, string][] = [
   ["serve", "setup panel and controller (the default)"],
   ["player", "Loge's player app"],
+  ["announce", "tells the home network where the player is (its own container)"],
   ["apply", "one run of loge.yaml; exit code 1 if a step failed, 3 if another run holds the lock"],
   ["doctor", "read-only checks to paste into an issue (--json for a list)"],
   ["adopt", "which containers on this host Loge could adopt (changes nothing)"],

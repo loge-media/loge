@@ -59,6 +59,14 @@ function AccessPage() {
   // What stands at this host's front door already, and the host's address on the LAN: on the server itself the
   // browser's "127.0.0.1" is no address a TV could use.
   const front = useQuery(frontQuery);
+  // the apps find this server by themselves in the home network; how that goes on this host
+  const [findable, setFindable] = useState(init?.discovery ?? true);
+  const search = useQuery({
+    queryKey: ["discovery"],
+    queryFn: () => call(api.access.discovery.$get()),
+    enabled: player,
+    refetchInterval: (q) => (q.state.data?.state === "starting" ? 2_000 : 15_000),
+  });
   const local = isLocal(location.hostname);
   const host = shownHost(location.hostname, front.data?.lan) ?? HOST_PLACEHOLDER;
   const taken = front.data?.taken ?? [];
@@ -70,11 +78,13 @@ function AccessPage() {
       ? { socket: ts.data?.socket ?? init?.tailscale?.socket, ports: tsPorts }
       : undefined;
   const access = (): Access => {
-    if (mode !== "domain") return { mode, remote: remoteList, hosts, ...(tailscale ? { tailscale } : {}) };
+    if (mode !== "domain")
+      return { mode, remote: remoteList, discovery: findable, hosts, ...(tailscale ? { tailscale } : {}) };
     const ca = caKind === "le" ? undefined : caKind === "staging" ? STAGING : caUrl;
     return {
       mode,
       remote: remoteList,
+      discovery: findable,
       domain: domain.trim().toLowerCase(),
       ...(email ? { email: email.trim() } : {}),
       hosts,
@@ -418,6 +428,7 @@ function AccessPage() {
           </details>
         )}
       </section>
+      {player ? <Findable on={findable} set={setFindable} saved={init?.discovery ?? true} now={search.data} /> : null}
       {err ? <Notice kind="error">{err}</Notice> : null}
       <div className="actions">
         <button type="button" id="save" className="primary" onClick={save}>
@@ -425,5 +436,43 @@ function AccessPage() {
         </button>
       </div>
     </>
+  );
+}
+
+type Search = { state: string; text: string; addresses: string[] } | null | undefined;
+
+/** "Find Loge at home": the switch, and what the container behind it says (docs/player.md §2.4.2). */
+function Findable(p: { on: boolean; set: (on: boolean) => void; saved: boolean; now: Search }) {
+  const kind = p.now?.state === "on" ? "ok" : p.now?.state === "unsupported" ? "info" : "warn";
+  // what the page shows was saved, and it is not about to change: then the state on the host says something
+  const told = p.now && p.on && p.saved && p.now.state !== "off" && p.now.state !== "missing";
+  return (
+    <section className="card" id="findable">
+      <h2>Find Loge at home</h2>
+      {p.now?.state === "unsupported" ? null : (
+        <label className="check">
+          <input type="checkbox" id="discovery" checked={p.on} onChange={(e) => p.set(e.target.checked)} />
+          <span>
+            Loge's apps find this server by themselves, so nobody has to type its address.{" "}
+            <small className="muted">
+              A small container tells your home network the name "Loge", the address, the port and a random number. No
+              names, no keys, nothing to the internet. Switched off, the next Apply removes it.
+            </small>
+          </span>
+        </label>
+      )}
+      {told ? (
+        <Notice kind={kind}>
+          <span id="discovery-state">
+            {p.now?.text}
+            {p.now?.addresses.length ? ` Address: ${p.now.addresses.join(", ")}.` : ""}
+          </span>
+        </Notice>
+      ) : p.on && p.now && p.now.state !== "unsupported" ? (
+        <p className="muted" id="discovery-state">
+          Starts with the next Apply.
+        </p>
+      ) : null}
+    </section>
   );
 }

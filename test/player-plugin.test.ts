@@ -132,7 +132,8 @@ describe("spec hash", () => {
 
   it("is unchanged for every existing container, with and without the player switched on", () => {
     for (const c of [parseConfig(without(raw)), lan, dom, ts, proxy])
-      for (const s of svc(c).filter((x) => x.id !== "player" && x.id !== "caddy")) expect(specHash(s)).toBe(oldHash(s));
+      for (const s of svc(c).filter((x) => !["player", "discovery", "caddy"].includes(x.id)))
+        expect(specHash(s)).toBe(oldHash(s));
     // Caddy too, as long as the player is off: its Caddyfile does not change
     const off = parseConfig(without(raw));
     const caddy = byId(off, "caddy");

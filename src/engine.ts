@@ -4,6 +4,7 @@ import { adoptedHealth, type Endpoint, endpoints, endpointUrl, releaseAdopted, r
 import { NETWORK, type Service, versions } from "./catalog.ts";
 import { type Config, isAdopted, RUNS_IN_UTC, timeZoneProblem } from "./config.ts";
 import { type Ctx, finishServicePassword, SERVICE_PASSWORD, Secrets, type StepResult, WARNING } from "./ctx.ts";
+import { discoveryResult, lookAtHost } from "./discovery.ts";
 import { Docker, oldDockerNote } from "./docker.ts";
 import { cleanupHelpers } from "./helpers.ts";
 import { http, until } from "./http.ts";
@@ -30,7 +31,8 @@ export async function makeCtx(dataDir: string, config: Config, log: (m: string) 
   const store = new Store(dataDir);
   const secrets = new Secrets(store, config);
   const docker = new Docker();
-  if (config.plugins.includes("player")) await resolveOwnImage(docker).catch(() => undefined);
+  if (config.plugins.includes("player"))
+    await Promise.all([resolveOwnImage(docker), lookAtHost(docker)]).catch(() => undefined);
   const wanted = services(config, secrets);
   const inContainer = await attachSelf({ docker }).catch(() => false);
   const ids = new Map<string, string>();
@@ -115,7 +117,10 @@ async function runLocked(
   // the same for Loge's Tailscale Serve entries once loge.yaml no longer has the tailscale section
   released.push(...(await releaseServe(docker, store, config)));
   // the player runs from Loge's own image, which planning needs to know
-  if (config.plugins.includes("player")) await resolveOwnImage(docker);
+  if (config.plugins.includes("player")) {
+    await resolveOwnImage(docker);
+    await lookAtHost(docker).catch(() => undefined);
+  }
   const wanted = services(config, secrets);
   const ids = new Map<string, string>();
   const adopted = new Map<string, Endpoint>();
@@ -221,6 +226,8 @@ async function runLocked(
         const present = new Set([...wanted.map((s) => s.id), ...adoptedOk]);
         results.push(...(await wire(ctx, present, healthy)));
       }
+      if (config.plugins.includes("player") && config.access.discovery && !noImage)
+        results.push(await discoveryResult(ctx));
     } catch (e) {
       // another process took the lock over (this one looked stale): stop before the two change the same containers
       if (!(e instanceof LockLostError)) throw e;

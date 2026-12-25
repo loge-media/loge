@@ -112,9 +112,9 @@ async function main(): Promise<number> {
   }
   ({ values, positionals } = cli);
   const cmd = cli.cmd;
-  // serve and player install their own handlers below. swap, the update helper, keeps Node's default as before: the
-  // update plan (src/update.ts) handles an interrupted swap.
-  if (cmd !== "serve" && cmd !== "player" && cmd !== "swap") exitOnSignals();
+  // serve, player and announce install their own handlers below. swap, the update helper, keeps Node's default as
+  // before: the update plan (src/update.ts) handles an interrupted swap.
+  if (!["serve", "player", "announce", "swap"].includes(cmd)) exitOnSignals();
   if (cmd === "apply") return apply();
   if (cmd === "doctor") return runDoctor(values.data, { configPath: values.config, json: values.json });
   if (cmd === "job") return job(positionals[1]);
@@ -163,6 +163,17 @@ async function main(): Promise<number> {
       process.on(sig, () => {
         void p.close().finally(() => process.exit(0));
       });
+    return -1; // keeps running
+  }
+  if (cmd === "announce") {
+    // Loge can be found in the home network (docs/player.md §2.4.2); it says goodbye when its container is stopped
+    const [{ runAnnouncer }, { STATE_FILE }] = await Promise.all([
+      import("./announce/run.ts"),
+      import("./announce/state.ts"),
+    ]);
+    const a = runAnnouncer(process.env, STATE_FILE);
+    for (const sig of ["SIGTERM", "SIGINT"] as const)
+      process.on(sig, () => void a.stop().finally(() => process.exit(0)));
     return -1; // keeps running
   }
   if (cmd === "serve") {

@@ -96,6 +96,8 @@ export interface ContainerSpec {
   readOnly?: boolean;
   /** Linux capabilities dropped ("ALL") */
   capDrop?: string[];
+  /** no program in it gets more rights than it started with (setuid) */
+  noNewPrivileges?: boolean;
   /** in-memory mounts: container path → options ("rw,noexec,nosuid,size=16m") */
   tmpfs?: Record<string, string>;
   /** replaces the image's HEALTHCHECK (the player runs from the panel's image, whose check asks the panel) */
@@ -290,6 +292,10 @@ export class Docker {
     DiscoveredDevices?: { Source: string; ID: string }[];
     ServerVersion: string;
     DockerRootDir?: string;
+    OperatingSystem?: string;
+    KernelVersion?: string;
+    Name?: string;
+    SecurityOptions?: string[];
   }> {
     return this.call("GET", "/info");
   }
@@ -357,10 +363,14 @@ export class Docker {
         ...(spec.gpus ? { DeviceRequests: [{ Driver: spec.gpus, Count: -1, Capabilities: [["gpu"]] }] } : {}),
         ...(spec.readOnly ? { ReadonlyRootfs: true } : {}),
         ...(spec.capDrop?.length ? { CapDrop: spec.capDrop } : {}),
+        ...(spec.noNewPrivileges ? { SecurityOpt: ["no-new-privileges"] } : {}),
         ...(spec.tmpfs && Object.keys(spec.tmpfs).length ? { Tmpfs: spec.tmpfs } : {}),
         LogConfig: { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } },
       },
-      NetworkingConfig: { EndpointsConfig: { [spec.network]: { Aliases: spec.aliases } } },
+      // the host's own network has no names in it
+      ...(spec.network === "host"
+        ? {}
+        : { NetworkingConfig: { EndpointsConfig: { [spec.network]: { Aliases: spec.aliases } } } }),
     };
     const res = await this.call<{ Id: string }>(
       "POST",

@@ -26,8 +26,15 @@ export interface Service {
   health?: string;
   /** named volumes (created by Loge) that must belong to this uid:gid before the first start */
   ownVolumes?: string;
+  /** on the host's own network instead of Loge's: `loge-discovery` and no other (`containerSpec` refuses) */
+  hostNetwork?: boolean;
+  /** Loge runs without it: whatever goes wrong with its container is a warning, never a failed run */
+  optional?: boolean;
   spec: Omit<ContainerSpec, "labels" | "network" | "aliases" | "name">;
 }
+
+/** The one service that may be on the host's network: mDNS does not leave a Docker network. */
+const ON_HOST_NETWORK = "discovery";
 
 export const vol = (svc: string, what = "config") => `loge-${svc}-${what}`;
 
@@ -63,16 +70,20 @@ export function specHash(svc: Service): string {
     ...(s.capDrop?.length ? { capDrop: s.capDrop } : {}),
     ...(s.tmpfs && Object.keys(s.tmpfs).length ? { tmpfs: Object.entries(s.tmpfs).sort() } : {}),
     ...(s.healthcheck ? { healthcheck: s.healthcheck } : {}),
+    ...(s.noNewPrivileges ? { noNewPrivileges: true } : {}),
+    ...(svc.hostNetwork ? { hostNetwork: true } : {}),
   });
   return createHash("sha256").update(canonical).digest("hex").slice(0, 16);
 }
 
 export function containerSpec(svc: Service, hash: string): ContainerSpec {
+  if (svc.hostNetwork && (svc.id !== ON_HOST_NETWORK || svc.spec.mounts?.length || svc.hostPort || svc.ports))
+    throw new Error(`${svc.id} must not run on the host's network`);
   return {
     ...svc.spec,
     name: `loge-${svc.id}`,
-    network: NETWORK,
-    aliases: [svc.id],
+    network: svc.hostNetwork ? "host" : NETWORK,
+    aliases: svc.hostNetwork ? [] : [svc.id],
     ports: { ...(svc.hostPort && svc.port ? { [svc.hostPort]: `${svc.port}/tcp` } : {}), ...svc.ports },
     labels: {
       "loge.managed": "true",

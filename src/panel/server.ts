@@ -13,6 +13,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { PANEL_PORT } from "../access.ts";
 import { versions } from "../catalog.ts";
 import { type Config, loadConfig } from "../config.ts";
+import { lookAtHost } from "../discovery.ts";
 import { Docker } from "../docker.ts";
 import { makeCtx, run } from "../engine.ts";
 import { cleanupHelpers } from "../helpers.ts";
@@ -128,7 +129,7 @@ export async function createApp(
   const store = new Store(dataDir);
   // the player's container runs from Loge's own image: known before the Services page plans it (not awaited; a failed
   // lookup leaves it to the next run, which reports it). Loge Desktop has neither image nor Docker.
-  if (!desktop) resolveOwnImage(docker).catch(() => undefined);
+  if (!desktop) Promise.all([resolveOwnImage(docker), lookAtHost(docker)]).catch(() => undefined);
   const auth = await createAuth(dataDir, store, desktop && `loge-${desktop.id}`);
   const native = desktop?.native(auth, store);
   const caddy = desktop ? async () => [] : caddyAddresses(docker);

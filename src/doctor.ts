@@ -10,6 +10,7 @@ import { NETWORK, type Service, specHash, versions } from "./catalog.ts";
 import { type Config, loadConfig, RUNS_IN_UTC, redactMountError, timeZoneProblem } from "./config.ts";
 import { Secrets } from "./ctx.ts";
 import { AREAS, type Area, type DoctorCheck, type Fix, fixLabel } from "./diagnosis.ts";
+import { lookAtHost } from "./discovery.ts";
 import { type ContainerSummary, Docker, oldDockerNote } from "./docker.ts";
 import { FRONT } from "./front.ts";
 import { HELPER_LABEL, leftover } from "./helpers.ts";
@@ -188,7 +189,10 @@ async function collect(
     try {
       // `loge doctor` is a process of its own: without Loge's image planning leaves the player out, and a running player
       // would look switched off
-      if (config.plugins.includes("player")) await resolveOwnImage(docker).catch(() => undefined);
+      if (config.plugins.includes("player")) {
+        await resolveOwnImage(docker).catch(() => undefined);
+        await lookAtHost(docker).catch(() => undefined);
+      }
       wanted = services(config, new Secrets(store, config));
       if (store.missing.size)
         add(
@@ -451,7 +455,10 @@ async function serviceCheck(
 ): Promise<DoctorCheck> {
   const name = `Service ${svc.id}`;
   const area = "services";
-  if (!ct) return { name, area, ok: false, detail: "no container: run Apply", fix: { kind: "apply" } };
+  if (!ct)
+    return svc.optional
+      ? { name, area, ok: true, detail: "no container: run Apply (Loge works without it)", fix: { kind: "apply" } }
+      : { name, area, ok: false, detail: "no container: run Apply", fix: { kind: "apply" } };
   const bad: string[] = [];
   const good: string[] = [];
   // Apply when the container is not what loge.yaml asks for; a restart when it is, but stopped or not answering
@@ -479,6 +486,8 @@ async function serviceCheck(
     else if (await health(url + svc.health)) good.push("health URL answers");
     else bad.push(`health URL does not answer (${url}${svc.health})`);
   }
+  if (svc.optional && bad.length)
+    return { name, area, ok: true, detail: `${bad.join("; ")} (Loge works without it)`, fix: { kind: "apply" } };
   const fix: Fix | undefined = !bad.length
     ? undefined
     : outdated

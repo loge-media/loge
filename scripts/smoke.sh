@@ -678,9 +678,35 @@ EOF
   [ "$(app_me)" = 401 ] || fail "the app's token works after it was signed out"
   pass "the app signs in with a token of its own, which is in no log, and a browser can sign it out"
 
+  say "Loge can be found in the home network"
+  # the only one on the host's own network, and with nothing to give away
+  on_host="$(for ct in $(managed); do docker inspect -f '{{.HostConfig.NetworkMode}} {{.Name}}' "$ct"; done | sed -n 's|^host /||p')"
+  [ "$on_host" = loge-discovery ] || fail "on the host's network: ${on_host:-nothing}, expected loge-discovery alone"
+  look="$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}} {{json .HostConfig.CapDrop}} {{json .HostConfig.SecurityOpt}} {{json .Mounts}} {{.Config.User}}' loge-discovery)"
+  [ "$look" = 'true ["ALL"] ["no-new-privileges"] [] 1000:1000' ] || fail "loge-discovery has more than it needs: $look"
+  said "This server can be found in your home network." "the run says that Loge can be found"
+  lan_id="$(curl -fs http://127.0.0.1:8090/api/health | jq -r .serverId)"
+  node "$HERE/find-loge.ts" 4 >"$WORK/found.json" || fail "nothing answers a search for Loge"
+  jq -e --arg id "$lan_id" 'any(.[]; .port == 8090 and .txt.id == $id)' "$WORK/found.json" >/dev/null ||
+    fail "the search finds something else: $(cat "$WORK/found.json")"
+  addr="$(jq -r '.[0].address' "$WORK/found.json")"
+  [ "$(curl -fs "http://$addr:8090/api/health" | jq -r .serverId)" = "$lan_id" ] || fail "no Loge at the address found, $addr"
+  pass "a search finds Loge at an address where it answers"
+
   say "apply again with the player: nothing may change"
   expect 0 "second apply with the player" loge apply
   said "all green, 0 changed" "the second apply with the player changes nothing"
+
+  say "the search switched off: its container goes"
+  docker stop loge-discovery >/dev/null
+  code="$(docker inspect -f '{{.State.ExitCode}}' loge-discovery)"
+  [ "$code" = 0 ] || fail "loge-discovery was ended before it could sign off (exit $code)"
+  docker start loge-discovery >/dev/null
+  indata 'printf "access: { mode: lan, discovery: false }\n" >>/data/loge.yaml'
+  expect 0 "apply without the search" loge apply
+  [ -z "$(docker ps -aq --filter name=^/loge-discovery$)" ] || fail "loge-discovery is still there"
+  if node "$HERE/find-loge.ts" 3 >/dev/null; then fail "Loge still answers a search"; fi
+  pass "switched off, nothing answers and no container is left"
 }
 
 # ------------------------------------------------------------------ adopting a stack that is not Loge's (UX5)

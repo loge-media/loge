@@ -96,6 +96,8 @@ export const accessSchema = z
       .array(z.string().trim().refine(isAddress, "an IP address or a network like 192.168.7.0/24"))
       .max(32)
       .default([]),
+    /** Loge's apps find this server by themselves in the home network (docs/player.md §2.4.2); only with the player */
+    discovery: z.boolean().default(true),
     /** Caddy serves <hosts.x>.<domain> */
     domain: z
       .string()
@@ -114,6 +116,7 @@ export const accessSchema = z
   .default({
     mode: "lan",
     remote: [],
+    discovery: true,
     hosts: { jellyfin: "watch", seerr: "requests", panel: "loge", audiobooks: "books", player: "play" },
   });
 

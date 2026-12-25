@@ -87,6 +87,7 @@ const answers = (): Record<string, unknown> => ({
     hidden: false,
   },
   "GET /api/access/front": { taken: [], proxy: null, lan: null },
+  "GET /api/access/discovery": null,
   "GET /api/adopt": { found: [], configured: {}, suggested: {}, add: [], changes: [], problems: [] },
   "POST /api/adopt/check": { found: [], configured: {}, suggested: {}, add: [], changes: [], problems: [] },
   "GET /api/catalog/indexers": [],
@@ -387,6 +388,49 @@ it("names passed and failed checks, and shows the settings tab once the final te
   const box = await tab.boundingBox();
   expect(box && box.x >= 0 && box.x + box.width <= 390).toBe(true);
   await page.close();
+});
+
+it("lets the apps find Loge at home, says how that goes, and can switch it off", async () => {
+  for (const width of [320, 1280]) {
+    const { page, api } = await open(width);
+    const config = (api["GET /api/config"] as { config: { plugins: string[]; access?: object } }).config;
+    await page.goto(`${url}/access`);
+    await page.locator('input[name="mode"][value="lan"]').waitFor();
+    expect(await page.locator("#findable").count()).toBe(0); // without the player there is nothing to find
+
+    config.plugins = [...config.plugins, "player"];
+    const says = (state: string, text: string, addresses: string[] = []) => {
+      api["GET /api/access/discovery"] = { state, text, addresses };
+      return page.reload();
+    };
+    const box = page.locator("#discovery");
+    const line = page.locator("#discovery-state");
+    await says("on", "Loge's apps find this server.", ["192.168.1.10"]);
+    await line.filter({ hasText: "192.168.1.10" }).waitFor();
+    expect(await box.isChecked()).toBe(true);
+    expect(await page.locator("#findable .notice.ok").count()).toBe(1);
+    await says("taken", "Another program on this host keeps the port.");
+    await page.locator("#findable .notice.warn").waitFor();
+    expect(await page.locator("#findable .notice.error").count()).toBe(0);
+    await says("missing", "not running");
+    await line.filter({ hasText: "next Apply" }).waitFor();
+    // Docker Desktop: said as it is, not as something to repair
+    await says("unsupported", "The search does not work on this computer: Docker Desktop …");
+    await page.locator("#findable .notice.info").waitFor();
+    expect(await box.count()).toBe(0);
+
+    await says("on", "Loge's apps find this server.", ["192.168.1.10"]);
+    await box.focus();
+    await page.keyboard.press("Space");
+    expect(await box.isChecked()).toBe(false);
+    expect(await line.count()).toBe(0);
+    expect(await overflow(page)).toBe(0);
+    api["PUT /api/config"] = { ok: true };
+    const saved = page.waitForRequest((r) => r.method() === "PUT" && r.url().endsWith("/api/config"));
+    await page.locator("#save").click();
+    expect((await saved).postDataJSON().access).toMatchObject({ mode: "lan", discovery: false });
+    await page.close();
+  }
 });
 
 it("explains a word by click, touch and keyboard, inside the screen, without ticking the option it is in", async () => {
