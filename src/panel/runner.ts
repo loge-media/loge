@@ -33,10 +33,27 @@ const LAST = "panel.lastRun";
 /** The last Apply on its own: a final test after it must not make the wizard apply the same settings again. */
 const LAST_APPLY = "panel.lastApply";
 
-/** The Apply's own copy first: a restart between the two writes then leaves `LAST` behind, which recovery repairs. */
-function setLast(store: Store, s: RunSummary) {
-  if (s.kind === "apply") store.set(LAST_APPLY, s);
-  store.set(LAST, s);
+/** What a run saw in `key` when it started: compared at its end (see setLast). */
+const mark = (store: Store, key: string): string => {
+  const s = store.get<RunSummary>(key);
+  return s ? `${s.id ?? ""}@${s.at}` : "";
+};
+export const seenAtStart = (store: Store) => ({ last: mark(store, LAST), apply: mark(store, LAST_APPLY) });
+
+/** The run stopped because another run took its lock over (src/engine.ts); one that never got the lock does not. */
+const lostItsLock = (s: RunSummary) =>
+  s.results.some((r) => r.service === "loge" && r.step === "lock" && r.status === "failed");
+
+/**
+ * The Apply's own copy first: a restart between the two writes then leaves `LAST` behind, which recovery repairs.
+ * `seen`: what the run saw when it started. A run that lost its lock does not overwrite a result saved since then: that
+ * is the run that took the lock over, and it describes the stack as it is now. Any other run's result is saved as ever
+ * (a `loge apply` may end while a final test probes playback, after the test gave its lock back).
+ */
+function setLast(store: Store, s: RunSummary, seen?: ReturnType<typeof seenAtStart>) {
+  const keep = (key: string, saw: string) => seen !== undefined && lostItsLock(s) && mark(store, key) !== saw;
+  if (s.kind === "apply" && !keep(LAST_APPLY, seen?.apply ?? "")) store.set(LAST_APPLY, s);
+  if (!keep(LAST, seen?.last ?? "")) store.set(LAST, s);
 }
 
 /** At panel start: a run that a restart cut off becomes a failed last run, so no older green result stays on show. */
@@ -79,8 +96,10 @@ export function recordCliRun(
   store: Store,
   r: Omit<RunSummary, "id" | "kind" | "at" | "source">,
   at = new Date(),
+  /** seenAtStart() before the run: a result another run saved meanwhile stays */
+  seen?: ReturnType<typeof seenAtStart>,
 ): void {
-  setLast(store, { ...r, kind: "apply", source: "cli", at: at.toISOString() } satisfies RunSummary);
+  setLast(store, { ...r, kind: "apply", source: "cli", at: at.toISOString() } satisfies RunSummary, seen);
 }
 
 type Event = { event: "log"; data: string } | { event: "done"; data: RunSummary | null };
@@ -146,6 +165,10 @@ export class Runner {
     this.id = id;
     this.lines = [];
     const t0 = Date.now();
+    let seen: ReturnType<typeof seenAtStart> | undefined;
+    try {
+      seen = seenAtStart(this.store);
+    } catch {} // an unreadable state.json: the result is saved as before
     const log = (m: string) => {
       const line = `[${((Date.now() - t0) / 1000).toFixed(0).padStart(4)}s] ${m}`;
       this.lines.push(line);
@@ -174,7 +197,7 @@ export class Runner {
           at: new Date().toISOString(),
           ...(rev !== undefined ? { rev } : {}),
         };
-        if (this.save("run summary", () => setLast(this.store, summary))) {
+        if (this.save("run summary", () => setLast(this.store, summary, seen))) {
           this.unsaved.delete(LAST);
           if (kind === "apply") this.unsaved.delete(LAST_APPLY);
           this.save("end of the run", () => this.store.set(CURRENT, undefined));

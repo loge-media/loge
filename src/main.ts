@@ -16,7 +16,7 @@ import { runDoctor } from "./doctor.ts";
 import { run } from "./engine.ts";
 import { runJob } from "./jobs.ts";
 import { LockedError, lockHolder } from "./lock.ts";
-import { recordCliRun } from "./panel/runner.ts";
+import { recordCliRun, seenAtStart } from "./panel/runner.ts";
 import { jobs } from "./plugins/index.ts";
 import { report } from "./report.ts";
 import { Store } from "./secrets.ts";
@@ -35,11 +35,15 @@ async function apply(): Promise<number> {
     console.error(`no config at ${configPath} (see docs/example/loge.yaml, or start the panel: loge serve)`);
     return 2;
   }
+  let seen: ReturnType<typeof seenAtStart> | undefined;
+  try {
+    seen = seenAtStart(new Store(dataDir));
+  } catch {} // an unreadable state.json: the result is saved as before
   const log = (m: string) => console.log(`[${((Date.now() - t0) / 1000).toFixed(0).padStart(4)}s] ${m}`);
   // recorded before the run lock goes: an update that takes the lock next must not find this write half-way
   const record = (res: Awaited<ReturnType<typeof run>>) => {
     try {
-      recordCliRun(new Store(dataDir), res);
+      recordCliRun(new Store(dataDir), res, new Date(), seen);
     } catch (e) {
       console.error(`could not record this run in state.json: ${(e as Error).message}`);
     }

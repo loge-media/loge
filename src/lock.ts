@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import type { StepResult } from "./ctx.ts";
 
 export const BEAT_MS = 15_000;
 export const STALE_MS = 60_000;
@@ -26,6 +27,19 @@ export class LockedError extends Error {
       ? "?"
       : `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
     super(`${holder.owner} is running since ${hhmm}`);
+    this.holder = holder;
+  }
+}
+
+/** This run's lock was taken over by another process (it looked stale: a paused container, a clock step, a long block). */
+export class LockLostError extends Error {
+  readonly holder: LockInfo | undefined;
+  /** What the run had done before it stopped; reconcile and wire add theirs, so the result still shows it. */
+  readonly done: StepResult[] = [];
+  constructor(holder: LockInfo | undefined) {
+    super(
+      `another run took over the run lock${holder ? ` (${holder.owner} on ${holder.host})` : ""}; this run stopped`,
+    );
     this.holder = holder;
   }
 }
@@ -62,8 +76,21 @@ const unknownHolder = (mtime: number): LockInfo => {
 
 export interface RunLock {
   release(): void;
-  /** Throws when another process took the lock over (this one was suspended for longer than STALE_MS). */
+  /** Throws LockLostError when another process took the lock over (this one was suspended for longer than STALE_MS). */
   check(): void;
+}
+
+/** Why the lock file cannot be read, and the way out. */
+function unreadableLock(path: string): Error {
+  let why = "it keeps changing";
+  try {
+    readFileSync(path, "utf8");
+  } catch (e) {
+    why = (e as NodeJS.ErrnoException).code ?? (e as Error).message;
+  }
+  return new Error(
+    `cannot read the run lock ${path} (${why}): give it to the user Loge runs as, or remove it while no Apply, job, update or import is going`,
+  );
 }
 
 /** Remove a stale lock, but only the one we saw (another process may have taken it over meanwhile). */
@@ -118,16 +145,50 @@ export function acquireRunLock(
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
     }
     const cur = read(path);
-    if (!cur) continue; // released in between
+    if (!cur) {
+      // released in between; a file that exists but cannot be read must not keep this loop going for ever
+      if (attempt >= 3) throw unreadableLock(path);
+      continue;
+    }
     if (!stale(cur, now()) || attempt >= 3) throw new LockedError(cur.info ?? unknownHolder(cur.mtime));
     log(`taking over a stale run lock of ${cur.info ? `${cur.info.owner} on ${cur.info.host}` : "an unknown run"}`);
     removeStale(path, cur.raw, now());
   }
 
-  const ours = () => read(path)?.info?.token === token;
+  /**
+   * Whose the lock is now. Lost only when the file is gone or holds another token (also one being written: this run
+   * always replaces it whole). A file that cannot be read right now (EIO, EACCES, ESTALE on a NAS) says nothing.
+   */
+  const whose = (): { ours: true } | { ours: false; holder?: LockInfo } | { unreadable: string } => {
+    let raw: string;
+    try {
+      raw = readFileSync(path, "utf8");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return { ours: false };
+      return { unreadable: (e as Error).message };
+    }
+    let holder: LockInfo | undefined;
+    try {
+      holder = JSON.parse(raw) as LockInfo;
+    } catch {}
+    return holder?.token === token ? { ours: true } : { ours: false, holder };
+  };
+  const ours = () => {
+    const w = whose();
+    return "ours" in w && w.ours;
+  };
   const timer = setInterval(() => {
     try {
-      if (!ours()) return clearInterval(timer);
+      const w = whose();
+      // not written this time (it could overwrite a takeover we cannot see); the next beat tries again
+      if ("unreadable" in w) return log(`run lock: cannot read it (${w.unreadable}); trying again at the next beat`);
+      if (!w.ours) {
+        const now = w.holder;
+        log(
+          `run lock taken over by ${now ? `${now.owner} on ${now.host}` : "another run"}; this run stops at the next step`,
+        );
+        return clearInterval(timer);
+      }
       const tmp = `${path}.${token}`;
       writeFileSync(tmp, JSON.stringify(info()), { mode: 0o600 });
       renameSync(tmp, path);
@@ -145,7 +206,9 @@ export function acquireRunLock(
   };
   held.add(release);
   const check = () => {
-    if (!ours()) throw new Error("another run took over the run lock");
+    const w = whose();
+    if ("unreadable" in w) return log(`run lock: cannot read it (${w.unreadable}); going on`);
+    if (!w.ours) throw new LockLostError(w.holder);
   };
   return { release, check };
 }

@@ -6,7 +6,7 @@ import type { Config } from "./config.ts";
 import { loadConfig } from "./config.ts";
 import type { Ctx, Outcome, StepResult } from "./ctx.ts";
 import { makeCtx } from "./engine.ts";
-import { acquireRunLock, LockedError } from "./lock.ts";
+import { acquireRunLock, LockedError, type RunLock } from "./lock.ts";
 import { jobs } from "./plugins/index.ts";
 import type { Job } from "./plugins/types.ts";
 import type { Store } from "./secrets.ts";
@@ -60,7 +60,7 @@ async function runOnce(
   ctxOf: MakeCtx,
   onHang: (work: Promise<unknown>) => void,
 ): Promise<JobState> {
-  let lock: { release(): void };
+  let lock: RunLock;
   try {
     lock = acquireRunLock(dataDir, `job ${job.id}`, log);
   } catch (e) {
@@ -69,7 +69,7 @@ async function runOnce(
     throw e;
   }
   try {
-    return await runLocked(dataDir, store, job, log, ctxOf, onHang);
+    return await runLocked(dataDir, store, job, log, ctxOf, onHang, lock.check);
   } finally {
     lock.release();
   }
@@ -87,6 +87,7 @@ async function runLocked(
   log: (m: string) => void,
   ctxOf: MakeCtx,
   onHang: (work: Promise<unknown>) => void,
+  lockCheck: () => void = () => {},
 ): Promise<JobState> {
   const work = async (): Promise<Outcome> => {
     const config = loadConfig(join(dataDir, "loge.yaml"));
@@ -111,6 +112,13 @@ async function runLocked(
     state = { at: new Date().toISOString(), status: "failed", detail: (e as Error).message };
   } finally {
     clearTimeout(timer);
+  }
+  try {
+    lockCheck();
+  } catch (e) {
+    // another process took the lock over while this job ran (this one looked stale): its result says so
+    log((e as Error).message);
+    state = { at: new Date().toISOString(), status: "failed", detail: (e as Error).message };
   }
   store.set(KEY, { ...(store.get<Record<string, JobState>>(KEY) ?? {}), [job.id]: state });
   return state;

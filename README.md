@@ -60,6 +60,9 @@ An install from before 2026-12-23 runs the old, private name `ghcr.io/loge-media
 [docs/updates.md](docs/updates.md#image-name) for the switch.
 A Docker call that gets no answer for 60 s fails with "Docker did not answer …" instead of holding the run lock (pulls may
 stay silent for 10 minutes, helper containers for their own time limit); `DOCKER_TIMEOUT_MS` raises the 60 s on a slow host.
+A run whose lock looked stale for over a minute (a paused container, a clock step) and was taken over by another run
+stops before its next container or step with a failed "loge / lock" step (what it did until then stays in its result),
+so the two do not go on changing the same containers side by side.
 
 The panel writes `/data/loge.yaml`; secrets stay in `/data/secrets/` (0600). Everything the panel does can also run
 without it:

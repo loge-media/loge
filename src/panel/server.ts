@@ -23,6 +23,7 @@ import type { NativeHost } from "../native.ts";
 import { resolveOwnImage } from "../own-image.ts";
 import { attachSelf } from "../reconcile.ts";
 import { Store } from "../secrets.ts";
+import { cleanupProbes } from "../storage.ts";
 import { finishPlan, pendingPlan, readPlan, recoverSwap, startUpdateChecks, stepsFailed, swapping } from "../update.ts";
 import { buildApi, caddyAddresses, clientIpOf } from "./api.ts";
 import { API_TOKEN_HEADER, CLIENT_IP_HEADER, createAuth, type PanelAuth } from "./auth.ts";
@@ -208,11 +209,22 @@ export async function createApp(
   return { app, auth, runner, store, native };
 }
 
+/** What an interrupted run or probe left behind, removed when the panel starts. Errors are logged, never thrown. */
+export async function cleanupAtStart(
+  docker: Pick<Docker, "listContainers" | "remove" | "listVolumes" | "removeVolume">,
+  log: (m: string) => void,
+  now = Date.now(),
+): Promise<void> {
+  // helpers (a stuck port check would hold ports 80/443)
+  await cleanupHelpers(docker, log, now);
+  // NAS probe volumes (they hold the NAS password in their options)
+  await cleanupProbes(docker, log, now);
+}
+
 export async function serve(dataDir: string): Promise<void> {
   const docker = new Docker();
   await docker.ping();
-  // helpers an interrupted run left behind (a stuck port check would hold ports 80/443)
-  await cleanupHelpers(docker, (m) => console.log(m));
+  await cleanupAtStart(docker, (m) => console.log(m));
   await recoverSwap(docker, dataDir);
   try {
     recordRelease(new Store(dataDir));

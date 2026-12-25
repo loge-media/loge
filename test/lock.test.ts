@@ -2,11 +2,13 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { stringify } from "yaml";
 import type { Config } from "../src/config.ts";
+import type { Ctx } from "../src/ctx.ts";
 import { run } from "../src/engine.ts";
 import { jobStates, runJob } from "../src/jobs.ts";
-import { acquireRunLock, LockedError, lockHolder, STALE_MS } from "../src/lock.ts";
+import { acquireRunLock, BEAT_MS, LockedError, LockLostError, lockHolder, STALE_MS } from "../src/lock.ts";
 import type { Job } from "../src/plugins/types.ts";
 import { Store } from "../src/secrets.ts";
 
@@ -84,6 +86,58 @@ describe("run lock", () => {
     expect(readFileSync(join(dir, "run.lock"), "utf8")).toBe(other);
   });
 
+  it("tells the run that lost its lock to a takeover, and leaves the new holder's file", () => {
+    vi.useFakeTimers();
+    try {
+      const dir = tmp();
+      const lines: string[] = [];
+      const l = acquireRunLock(dir, "panel apply", (m) => lines.push(m));
+      l.check(); // ours: nothing thrown
+      const other = takeover(dir);
+      vi.advanceTimersByTime(BEAT_MS + 1);
+      expect(lines).toEqual(["run lock taken over by cli apply on elsewhere; this run stops at the next step"]);
+      let err: unknown;
+      try {
+        l.check();
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toBeInstanceOf(LockLostError);
+      expect((err as LockLostError).holder?.owner).toBe("cli apply");
+      expect((err as Error).message).toBe(
+        "another run took over the run lock (cli apply on elsewhere); this run stopped",
+      );
+      l.release();
+      expect(readFileSync(join(dir, "run.lock"), "utf8")).toBe(other);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("fails a job whose lock was taken over while it ran", async () => {
+    const dir = tmp();
+    writeFileSync(
+      join(dir, "loge.yaml"),
+      stringify({ version: 1, storage: { media: "/m", downloads: "/m/dl" }, admin: { passwordFile: "/x" } }),
+    );
+    const store = new Store(dir);
+    const job: Job = {
+      id: "favourites",
+      title: "Keep favourites",
+      everyMinutes: 60,
+      needs: [],
+      run: async () => {
+        takeover(dir);
+        return { status: "done" };
+      },
+    };
+    const ctx = async () => ({ container: () => ({}) }) as unknown as Ctx;
+    const s = await runJob(dir, store, job, () => {}, ctx);
+    expect(s).toMatchObject({ status: "failed", detail: expect.stringMatching(/^another run took over the run lock/) });
+    expect(jobStates(store).favourites).toEqual(s);
+    expect(lockHolder(dir)?.owner).toBe("cli apply");
+  });
+
   it("stops an engine run before it talks to Docker", async () => {
     const dir = tmp();
     const prev = process.env.DOCKER_SOCKET;
@@ -121,3 +175,18 @@ describe("run lock", () => {
     expect(jobStates(store).favourites).toBeUndefined();
   });
 });
+
+/** What a takeover does: another run's lock with a fresh beat. Returns the file's content. */
+function takeover(dir: string): string {
+  const now = new Date().toISOString();
+  const other = JSON.stringify({
+    owner: "cli apply",
+    host: "elsewhere",
+    pid: 1,
+    since: now,
+    beat: now,
+    token: "theirs",
+  });
+  writeFileSync(join(dir, "run.lock"), other);
+  return other;
+}
