@@ -17,7 +17,7 @@ import { HELPER_LABEL, leftover } from "./helpers.ts";
 import { redact } from "./http.ts";
 import { type JobState, jobStates } from "./jobs.ts";
 import { LockedError, lockHolder, lockProblem } from "./lock.ts";
-import { resolveOwnImage } from "./own-image.ts";
+import { ownImageName, resolveOwnImage } from "./own-image.ts";
 import type { Check, RunSummary } from "./panel/runner.ts";
 import { jobs, services } from "./plugins/index.ts";
 import type { Job } from "./plugins/types.ts";
@@ -25,6 +25,7 @@ import { quickHealth } from "./probe.ts";
 import { portOwner, selfId } from "./reconcile.ts";
 import { Store } from "./secrets.ts";
 import { nasVolumesFor } from "./storage.ts";
+import { LOW } from "./stream-space.ts";
 
 export type { DoctorCheck } from "./diagnosis.ts";
 
@@ -402,7 +403,12 @@ function dataCheck(dataDir: string, freeBytes: (path: string) => number | undefi
   }
   const space = freeBytes(dataDir);
   const low = space !== undefined && space < LOW_BYTES;
-  const size = space === undefined ? "" : `, ${gb(space)} free${low ? ": almost full" : ""}`;
+  // not a fault, and a small disk may always look like this: said, so that a hitch in a film finds its reason here
+  const tight = !low && space !== undefined && space < LOW;
+  const size =
+    space === undefined
+      ? ""
+      : `, ${gb(space)} free${low ? ": almost full" : tight ? ": little room, a film that Jellyfin has to convert can take several GB" : ""}`;
   if (locked.length)
     return {
       name,
@@ -476,12 +482,14 @@ async function serviceCheck(
     outdated = true;
     bad.push("differs from loge.yaml: run Apply");
   }
-  if (ct.Image === svc.spec.image) good.push(`image ${ct.Image}`);
+  const own = ownImageName(svc.spec.image);
+  const short = ct.Image.replace(/^sha256:/, "").slice(0, 12);
+  if (ct.Image === svc.spec.image)
+    good.push(own ? `image of ${own}, the same as the controller's (${short})` : `image ${ct.Image}`);
+  else if (own) good.push(`image of another Loge build (${short}), the controller runs ${own}`);
   // Docker lists the image by its ID once the tag points to a newer pull; the container was still made from that tag
   else if (/^(sha256:)?[0-9a-f]{12,64}$/.test(ct.Image))
-    good.push(
-      `image ${svc.spec.image} (an earlier pull of that tag, ${ct.Image.replace(/^sha256:/, "").slice(0, 12)})`,
-    );
+    good.push(`image ${svc.spec.image} (an earlier pull of that tag, ${short})`);
   else {
     outdated = true;
     bad.push(`image ${ct.Image}, this Loge pins ${svc.spec.image}`);

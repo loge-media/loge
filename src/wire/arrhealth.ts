@@ -32,6 +32,16 @@ function diskOf(folder: string, disks: DiskSpace[]): DiskSpace | undefined {
 }
 
 /**
+ * Errors of an app that follow from the sources the user picked, not from something broken: by the check's name, as the
+ * message is in the app's language. The check has a second result, all RSS sources failing for the moment, which is a
+ * warning already.
+ */
+const CHOSEN: Record<string, (app: App) => string> = {
+  IndexerRssCheck: (app) =>
+    `no source reports new releases by itself (RSS), so ${app === "radarr" ? "films" : "new episodes"} come only when they are searched for; add a source with RSS on Sources to change that`,
+};
+
+/**
  * What the apps say only because no indexer is set up: Prowlarr and the *arr apps call that an error, and the *arr apps
  * warn about searching on top. Indexers that are there but do not answer are something else and stay.
  */
@@ -63,7 +73,9 @@ export function downloadHealthResult(
     const expected = noSource ? noIndexer(items) : [];
     for (const i of items) {
       if (expected.includes(i)) continue;
-      if (i.type === "error") errors.push(`${NAMES[app]}: ${i.message}`);
+      const chosen = i.type === "error" ? CHOSEN[i.source ?? ""] : undefined;
+      if (chosen) warnings.push(`${NAMES[app]}: ${chosen(app)}`);
+      else if (i.type === "error") errors.push(`${NAMES[app]}: ${i.message}`);
       else if (i.type === "warning") warnings.push(`${NAMES[app]}: ${i.message}`);
     }
   }

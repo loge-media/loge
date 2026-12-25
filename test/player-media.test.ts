@@ -331,6 +331,36 @@ describe("mapping", () => {
     expect(unsure("🎬 Harbor 2 (2004)", { Type: "Episode" })).toBe(false);
   });
 
+  it("counts a film by its height where it is narrower than 16:9, by its width where it is wider", () => {
+    const height = (Width: number, Height?: number) =>
+      toVersions(
+        DtoSchema.parse({
+          Id: hex(1),
+          Type: "Movie",
+          LocationType: "FileSystem",
+          MediaSources: [
+            {
+              Id: hex(2),
+              Protocol: "File",
+              Name: "Harbor",
+              MediaStreams: [{ Type: "Video", Index: 0, Width, Height }],
+            },
+          ],
+        }),
+      )[0]?.height;
+    // 4:3, also cropped a little, and 1.66:1
+    expect([height(1440, 1080), height(1424, 1064), height(960, 720), height(2880, 2160)]).toEqual([
+      1080, 1080, 720, 2160,
+    ]);
+    expect(height(1792, 1080)).toBe(1080);
+    // wider than 16:9
+    expect([height(1920, 800), height(3840, 1600), height(2560, 1072), height(1280, 536)]).toEqual([
+      1080, 2160, 1440, 720,
+    ]);
+    // DVDs, held upright, and without a height
+    expect([height(720, 576), height(720, 480), height(1080, 1920), height(1920)]).toEqual([576, 480, 1080, 1080]);
+  });
+
   it("says what a file needs: from Jellyfin for a file on the server, from its name for a stream", () => {
     const rate = (item: Record<string, unknown>, source: Record<string, unknown>) =>
       toVersions(DtoSchema.parse({ Id: hex(1), Type: "Movie", ...item, MediaSources: [{ Id: hex(2), ...source }] }))[0]

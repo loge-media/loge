@@ -2,6 +2,7 @@
 // It is the controller's image **id**, so every update recreates them on the new release and a rollback puts them back.
 // Planning (`services()`) is synchronous, so the id is looked up once before a run and kept here.
 import { existsSync } from "node:fs";
+import { versions } from "./catalog.ts";
 import type { Docker } from "./docker.ts";
 import { selfId } from "./reconcile.ts";
 
@@ -29,6 +30,10 @@ export async function resolveOwnImage(docker: Pick<Docker, "inspect">): Promise<
   found = me.Image;
   return found;
 }
+
+/** "Loge 0.2.2" for the controller's own image, which Docker lists by its id only; undefined for any other image. */
+export const ownImageName = (image: string): string | undefined =>
+  image.startsWith("sha256:") && image === ownImage() ? `Loge ${versions.loge}` : undefined;
 
 /** Why the player has no container (for the run), or undefined when it has its image. */
 export const ownImageMissing = (): string | undefined =>

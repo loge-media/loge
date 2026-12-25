@@ -36,6 +36,16 @@ function client(ctx: Ctx, key: string) {
   };
 }
 
+/**
+ * The `languages-enabled` fields for a profile in `langs`. Bazarr replaces its list with these, so the languages that
+ * are enabled now go along: they are the user's (for a profile of their own), or those of an earlier preset.
+ */
+async function languageFields(b: ReturnType<typeof client>, langs: string[]): Promise<[string, string][]> {
+  const all = await b.get<{ code2: string; enabled: boolean }[]>("/system/languages");
+  const now = all.filter((l) => l.enabled).map((l) => l.code2);
+  return [...new Set([...now, ...langs])].map((l) => ["languages-enabled", l]);
+}
+
 /** Subtitle languages from the language preset: the named languages in order, English when none is named. */
 export function subtitleLanguages(c: Config): string[] {
   const named = [...c.presets.language.prefer, ...c.presets.language.require].filter(
@@ -127,6 +137,8 @@ export async function setup(ctx: Ctx): Promise<Outcome> {
     // its own login is on behind Loge's Caddy too (#27); the panel signs the browser in (src/panel/sso.ts)
     "auth-type": "form",
     "auth-username": user,
+    // on by default in Bazarr; off as for Sonarr, Radarr and Prowlarr (src/plugins/downloads.ts)
+    "analytics-enabled": false,
   };
   // Bazarr stores a base URL of "/" as "", and "None" as null.
   const norm = (k: string, v: unknown) =>
@@ -139,7 +151,9 @@ export async function setup(ctx: Ctx): Promise<Outcome> {
     const [sec = "", key = ""] = k.split("-");
     return norm(k, cur[sec]?.[key]) !== norm(k, v);
   });
-  const loginOk = ctx.store.get<string>("bazarr.login") === pwHash;
+  // a Bazarr that lost its config has another login type and no user: then the password goes along again
+  const known = cur.auth?.type === "form" && String(cur.auth.username) === user;
+  const loginOk = known && ctx.store.get<string>("bazarr.login") === pwHash;
   const profileOk =
     !!mine &&
     JSON.stringify(mine.items.map((i) => i.language)) === JSON.stringify(langs) &&
@@ -150,7 +164,7 @@ export async function setup(ctx: Ctx): Promise<Outcome> {
   const form: [string, string][] = Object.entries(fields).map(([k, v]) => [`settings-${k}`, String(v)]);
   if (!loginOk) form.push(["settings-auth-password", ctx.secrets.servicePassword()]);
   if (!profileOk) {
-    for (const l of langs) form.push(["languages-enabled", l]);
+    form.push(...(await languageFields(b, langs)));
     form.push(["languages-profiles", JSON.stringify([...profiles.filter((p) => p.name !== PROFILE), want])]);
   }
   await b.form("/system/settings", form);
@@ -210,7 +224,7 @@ export async function adopted(ctx: Ctx): Promise<Outcome> {
     // asked for in the panel ("Existing stack"), and only because there is none: Loge's profile, as in its own Bazarr
     const want = profileFor(ctx.config, 1);
     const langs = want.items.map((i) => i.language);
-    for (const l of langs) form.push(["languages-enabled", l]);
+    form.push(...(await languageFields(b, langs)));
     form.push(["languages-profiles", JSON.stringify([want])]);
     for (const [app, kind] of [
       ["sonarr", "serie"],

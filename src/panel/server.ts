@@ -25,6 +25,7 @@ import { resolveOwnImage } from "../own-image.ts";
 import { attachSelf } from "../reconcile.ts";
 import { Store } from "../secrets.ts";
 import { cleanupProbes } from "../storage.ts";
+import { diskOf, keepStreamSpace, StreamSpace } from "../stream-space.ts";
 import { finishPlan, pendingPlan, readPlan, recoverSwap, startUpdateChecks, stepsFailed, swapping } from "../update.ts";
 import { internalUrl, playerBehind, sync } from "../wire/player.ts";
 import { buildApi, caddyAddresses, clientIpOf } from "./api.ts";
@@ -277,7 +278,8 @@ export async function cleanupAtStart(
   await cleanupProbes(docker, log, now);
 }
 
-export async function serve(dataDir: string): Promise<void> {
+/** Runs the panel. Returns what is left to do before the process ends. */
+export async function serve(dataDir: string): Promise<() => Promise<void>> {
   const docker = new Docker();
   await docker.ping();
   await cleanupAtStart(docker, (m) => console.log(m));
@@ -294,7 +296,10 @@ export async function serve(dataDir: string): Promise<void> {
   startJobs(dataDir, store, () => runner.running || swapping());
   startUpdateChecks(docker, dataDir, store);
   const desired = new Desired(dataDir, store);
-  keepPlayerTold(dataDir, store, () => (desired.exists() ? desired.current() : undefined));
+  const config = () => (desired.exists() ? desired.current() : undefined);
+  keepPlayerTold(dataDir, store, config);
+  const space = new StreamSpace(docker, config, () => diskOf(dataDir));
+  keepStreamSpace(space);
   void finishUpdate(dataDir, docker, runner).catch((e: Error) => console.error(`update: ${e.message}`));
   nodeServe({ fetch: app.fetch, port: PANEL_PORT, hostname: "0.0.0.0" });
   console.log(`loge ${versions.loge}: panel on port ${PANEL_PORT}`);
@@ -303,6 +308,7 @@ export async function serve(dataDir: string): Promise<void> {
     const line = "=".repeat(56);
     console.log(`\n${line}\n  Setup token: ${token}\n  Open http://<this host>:${PANEL_PORT} and enter it.\n${line}\n`);
   }
+  return () => space.release();
 }
 
 const AGAIN_MS = 20_000;

@@ -177,6 +177,20 @@ describe("Gelato's libraries", () => {
     }
   });
 
+  it("on a server set up before the scan was part of it, starting the scan is not a change", async () => {
+    // the final test runs an Apply that must find nothing left to change
+    const { c, calls, known } = setup();
+    known.push("/config/gelato/movies", "/config/gelato/series");
+    await gelato(c, "http://aio/manifest.json");
+    known.length = 0; // everything is set, only the scan never ran
+    calls.length = 0;
+    expect(await gelato(c, "http://aio/manifest.json")).toEqual({
+      status: "ok",
+      detail: "manifest + stream libraries, library scan started",
+    });
+    expect(calls).toEqual([SCAN]);
+  });
+
   it("on a server starts no second scan while one runs, nor again within hours when one did not help", async () => {
     const { c, calls, task } = setup();
     task.running = true;

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { stringify } from "yaml";
-import { type Service, specHash } from "../src/catalog.ts";
+import { type Service, specHash, versions } from "../src/catalog.ts";
 import { type Config, PLAYER_TAILNET_PORT, parseConfig, tailnetPorts } from "../src/config.ts";
 import { Secrets } from "../src/ctx.ts";
 import type { Docker } from "../src/docker.ts";
@@ -466,6 +466,7 @@ describe("Open from the panel", () => {
   let config: Config = lan;
   let app: Awaited<ReturnType<typeof createApp>>["app"];
   let session = "";
+  let apiToken = "";
   const get = (path: string, headers: Record<string, string> = {}) => app.request(path, { headers });
 
   beforeAll(async () => {
@@ -484,6 +485,7 @@ describe("Open from the panel", () => {
       .getSetCookie()
       .map((c) => c.split(";")[0])
       .join("; ");
+    apiToken = (await made.auth.apiTokenFor(new Headers({ Host: "nas:8080" }), h.getSetCookie())) ?? "";
   });
 
   it("asks for the panel's login first", async () => {
@@ -491,6 +493,13 @@ describe("Open from the panel", () => {
     expect(r.status).toBe(302);
     expect(r.headers.get("location")).toBe(`/login?next=${encodeURIComponent("/api/open/player")}`);
     expect(signIn.player).not.toHaveBeenCalled();
+  });
+
+  it("is on the Services page with Loge's version, the others with their image", async () => {
+    const r = await get("/api/services", { Host: "nas:8080", Cookie: session, "X-Loge-Token": apiToken });
+    const list = (await r.json()) as { id: string; image: string }[];
+    expect(list.find((s) => s.id === "player")?.image).toBe(`Loge ${versions.loge}`);
+    expect(list.find((s) => s.id === "jellyfin")?.image).toBe(versions.images.jellyfin);
   });
 
   it("hands the session over by a code in the fragment, never through the apps' login", async () => {

@@ -223,13 +223,22 @@ export function sourceOrigin(item: Pick<Dto, "LocationType">, s: MediaSource): "
   return "local";
 }
 
-function widthClass(width: number): number {
-  if (width >= 3200) return 2160;
-  if (width >= 2200) return 1440;
-  if (width >= 1800) return 1080;
-  if (width >= 1200) return 720;
-  if (width >= 900) return 576;
-  return 480;
+/** Per class the width of a 16:9 picture and its height, with room below for one that was cropped a little. */
+const CLASSES = [
+  [2160, 3200, 2100],
+  [1440, 2200, 1400],
+  [1080, 1800, 1040],
+  [720, 1200, 700],
+  [576, 900, 560],
+] as const;
+
+/**
+ * The resolution a picture counts as. Its width decides for one wider than 16:9 (1920×800 is 1080p), its height for a
+ * narrower one (1440×1080 is 1080p too). A film held upright counts like the same one lying down.
+ */
+export function resolutionClass(width: number, height = 0): number {
+  const [long, short] = [Math.max(width, height), Math.min(width, height)];
+  return CLASSES.find(([, w, h]) => long >= w || short >= h)?.[0] ?? 480;
 }
 
 function hdrOf(video: MediaStream | undefined): string | null {
@@ -294,9 +303,8 @@ export function toVersions(item: Dto): Version[] {
     const origin = sourceOrigin(item, s);
     const parsed = parseStreamName(s.Name);
     const video = s.MediaStreams?.find((m) => m.Type === "Video");
-    // By width, so a 1920×802 scope film is 1080p. For streams the name wins: their media info is a guess until
-    // Jellyfin has probed them.
-    const fromVideo = video?.Width ? widthClass(video.Width) : (video?.Height ?? null);
+    // For streams the name wins: their media info is a guess until Jellyfin has probed them.
+    const fromVideo = video?.Width ? resolutionClass(video.Width, video.Height ?? 0) : (video?.Height ?? null);
     const height = origin === "stream" ? (parsed.height ?? fromVideo) : (fromVideo ?? parsed.height);
     const audio = tracks(s.MediaStreams, "Audio");
     const trackLangs = unique(audio.map((t) => t.language));

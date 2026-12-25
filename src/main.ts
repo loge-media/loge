@@ -193,9 +193,16 @@ async function main(): Promise<number> {
   }
   if (cmd === "serve") {
     // As PID 1 in its container Node ignores SIGTERM; without this `docker stop` waits for its timeout and kills.
-    for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => process.exit(0));
+    let release = async () => {};
+    for (const sig of ["SIGTERM", "SIGINT"] as const)
+      process.on(sig, () => {
+        setTimeout(() => process.exit(0), 3_000);
+        void release()
+          .catch(() => undefined)
+          .finally(() => process.exit(0));
+      });
     const { serve } = await import("./panel/server.ts");
-    await serve(values.data);
+    release = await serve(values.data);
     return -1; // keeps running
   }
   console.error(`unknown command "${cmd}"\n${USAGE}`);

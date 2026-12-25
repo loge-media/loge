@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import type { Config } from "../config.ts";
 import { type Ctx, done, type Outcome, ok } from "../ctx.ts";
-import { json } from "../http.ts";
+import { http, json } from "../http.ts";
 import { password } from "../secrets.ts";
 import { FORMAT, fromAddons, isOwnFiles, ownFilms } from "./own-files.ts";
 
@@ -272,6 +272,17 @@ function addonInError(msg: string, c: Config, presets: PresetMeta[]): string | u
   });
 }
 
+/**
+ * Whether AIOStreams still has the user Loge made: not after its volume was removed. Only its clear "no" counts; any
+ * other answer is an error, so that a passing one never leads to a second user.
+ */
+async function knowsUser(url: string, uuid: string): Promise<boolean> {
+  const res = await http(`${url}/api/v1/user?uuid=${encodeURIComponent(uuid)}`, { method: "HEAD" });
+  if (res.status === 200) return true;
+  if (res.status === 400) return false;
+  throw new Error(`AIOStreams answered ${res.status} when asked for Loge's user; try again`);
+}
+
 export async function user(ctx: Ctx): Promise<Outcome> {
   const A = ctx.url("aiostreams");
   const settings = await catalog(ctx);
@@ -293,7 +304,8 @@ export async function user(ctx: Ctx): Promise<Outcome> {
       ? `; left out for now (not answering, tried again within a day): ${resting().map(nameOf).join(", ")}`
       : "");
 
-  const state = ctx.store.get<{ uuid: string; encryptedPassword: string; hash: string }>("aiostreams");
+  const stored = ctx.store.get<{ uuid: string; encryptedPassword: string; hash: string }>("aiostreams");
+  const state = stored && (await knowsUser(A, stored.uuid)) ? stored : undefined;
   for (let attempt = 0; ; attempt++) {
     const config = buildConfig(ctx.config, settings.presets, key, resting());
     const hash = createHash("sha256").update(JSON.stringify(config)).digest("hex");
@@ -315,7 +327,10 @@ export async function user(ctx: Ctx): Promise<Outcome> {
         body: { config, password: pw },
       });
       ctx.store.set("aiostreams", { uuid: res.data.uuid, encryptedPassword: res.data.encryptedPassword, hash });
-      return done(`user ${res.data.uuid.slice(0, 8)} created (${config.presets.length - 1} stream add-ons)${note()}`);
+      const created = stored ? "created again, AIOStreams did not know the old one" : "created";
+      return done(
+        `user ${res.data.uuid.slice(0, 8)} ${created} (${config.presets.length - 1} stream add-ons)${note()}`,
+      );
     } catch (e) {
       const id = addonInError((e as Error).message, ctx.config, settings.presets);
       if (!id || resting().includes(id) || attempt >= 5) throw e;
