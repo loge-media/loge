@@ -218,6 +218,8 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
           index: x.IndexNumber ?? null,
         })),
         resumeTicks: d.UserData?.PlaybackPositionTicks || null,
+        lastVersion: isSeries ? null : s.lastPlayed.of(c.get("session").userId, d),
+        runtimeTicks: d.RunTimeTicks ? Math.round(d.RunTimeTicks) : null,
         playTarget: isSeries ? (target ? toCard(target, true) : null) : null,
         originalLanguage: originalLanguage(d),
         tmdbId: has(c, "requests") ? tmdbIdOf(d) : null,
@@ -395,6 +397,7 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
         fps: sourceFps(src),
         remote: src.Protocol === "Http" || src.IsRemote === true,
       };
+      s.lastPlayed.opened(info.PlaySessionId, src);
       s.logger.info("play.start", { user: session.name, playMethod: method, transcodeReasons: transcodeReasons(src) });
       return c.json(body);
     } catch (err) {
@@ -459,7 +462,10 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
           ? "/Sessions/Playing/Stopped"
           : "/Sessions/Playing/Progress";
     try {
-      await api.post(path, report);
+      if (!p.clip) {
+        await api.post(path, report);
+        s.lastPlayed.reported(api.userId, id, p.playSessionId, p.event);
+      }
       if (p.event === "stop") {
         // Never leave a transcode running on the server after the player closed.
         await api

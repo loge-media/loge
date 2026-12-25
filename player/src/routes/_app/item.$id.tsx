@@ -70,7 +70,14 @@ function Detail({ item }: { item: ItemDetail }) {
   const prefer = usePrefer(config.language.audio);
   const isSeries = item.kind === "Series";
   const [caps] = useState(probeCaps);
-  const choose = (x: ItemDetail) => chooseVersion(x.versions, { prefer, originalLanguage: x.originalLanguage, caps });
+  const choose = (x: ItemDetail) =>
+    chooseVersion(x.versions, {
+      prefer,
+      originalLanguage: x.originalLanguage,
+      caps,
+      runtimeTicks: x.runtimeTicks,
+      last: x.lastVersion,
+    });
   const [versionId, setVersionId] = useState<string | undefined>(() => choose(item)?.id);
   const [requestOpen, setRequestOpen] = useState(false);
   // The page may show a kept answer first; the versions of a stream can be others by now.

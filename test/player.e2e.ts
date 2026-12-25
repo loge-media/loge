@@ -29,6 +29,17 @@ const EXTRA_SOURCE = {
   ],
 };
 
+/** When set, the invented film's file has been swapped for another one, 1.3 times as long. */
+let swapped = false;
+const swap = <T extends { MediaSources: Record<string, unknown>[] }>(dto: T): T => ({
+  ...dto,
+  MediaSources: dto.MediaSources.slice(0, 1).map((m) => ({
+    ...m,
+    Id: hex(0x3c0),
+    ETag: hex(0x3c0),
+    RunTimeTicks: 1.3 * 54_000_000_000,
+  })),
+});
 /** When set, the invented film has only these versions. */
 let onlySources: unknown[] | null = null;
 /** A stream as the add-on for the user's own files names it. */
@@ -73,8 +84,14 @@ const upstreamFetch = (async (input: string | URL | Request, init?: RequestInit)
       resume.ticks = ((await req.clone().json()) as { PositionTicks: number }).PositionTicks;
     }
     const res = await jf.app.fetch(req);
+    if (swapped && url.pathname === `/Items/${IDS.film}/PlaybackInfo` && res.ok) {
+      return Response.json(swap((await res.json()) as { MediaSources: Record<string, unknown>[] }));
+    }
     if (req.method === "GET" && url.pathname === `/Items/${IDS.film}` && res.ok) {
-      const item = (await res.json()) as { MediaSources: unknown[]; UserData: Record<string, unknown> };
+      const item = (await res.json()) as {
+        MediaSources: Record<string, unknown>[];
+        UserData: Record<string, unknown>;
+      };
       const userData =
         resume.ticks === null
           ? item.UserData
@@ -82,7 +99,7 @@ const upstreamFetch = (async (input: string | URL | Request, init?: RequestInit)
       return Response.json({
         ...item,
         UserData: userData,
-        MediaSources: onlySources ?? [...item.MediaSources, EXTRA_SOURCE],
+        MediaSources: onlySources ?? (swapped ? swap(item).MediaSources : [...item.MediaSources, EXTRA_SOURCE]),
       });
     }
     return res;
@@ -593,6 +610,31 @@ describe("the Loge player in a browser", () => {
       expect(playbackSince(plays)[0]?.StartTimeTicks).toBe(stoppedAt);
     } finally {
       resume.track = false;
+      resume.ticks = null;
+      await closeAll();
+    }
+  });
+
+  it("does not use a resume point in a file of another length, and says so (2026-12-25)", async () => {
+    const starts = () => jf.state.playbackBodies.map((b) => (b as { StartTimeTicks: number }).StartTimeTicks);
+    try {
+      resume.ticks = 15_000_000;
+      const { page } = await signedIn();
+      const note = page.getByText("This version has a different length, so it starts at the beginning.");
+      let from = starts().length;
+      await page.goto(`${base}/watch/${IDS.film}`);
+      await expect.poll(() => starts().length).toBeGreaterThan(from);
+      await page.waitForTimeout(500);
+      expect(starts().slice(from).at(-1)).toBe(15_000_000);
+      expect(await note.count()).toBe(0);
+
+      swapped = true;
+      from = starts().length;
+      await page.goto(`${base}/watch/${IDS.film}`);
+      await note.waitFor();
+      expect(starts().slice(from).at(-1)).toBe(0);
+    } finally {
+      swapped = false;
       resume.ticks = null;
       await closeAll();
     }

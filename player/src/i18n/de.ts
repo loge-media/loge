@@ -284,6 +284,7 @@ export const de: Catalog = {
   "player.title": "Wiedergabe",
   "player.preparing": "Wird vorbereitet …",
   "player.nextVersion": "Diese Version ist nicht verfügbar – die nächste wird versucht …",
+  "player.otherLength": "Diese Version hat eine andere Länge und beginnt deshalb von vorn.",
   "player.noVersion": "Keine abspielbare Version gefunden.",
   "player.interrupted": "Die Wiedergabe wurde unterbrochen. Verbindung prüfen und nochmals versuchen.",
   "player.failed": "Das lässt sich nicht abspielen.",

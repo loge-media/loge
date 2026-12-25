@@ -5,6 +5,7 @@ import { ArrowLeft, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ItemDetail, PlayResponse, ProgressRequest, Version } from "../../../../src/player/contracts.ts";
 import { buildProfile, type Caps, LOWER_BITRATES, MAX_BITRATE } from "../../../../src/player/device-profile.ts";
+import { isClip, sameLength } from "../../../../src/player/runtime.ts";
 import { versionShort } from "../../features/item/labels.ts";
 import { itemQuery } from "../../features/item/queries.ts";
 import { usePrefer } from "../../features/player/audio-preference.ts";
@@ -15,6 +16,7 @@ import { probeCaps } from "../../features/player/probe.ts";
 import {
   backTarget,
   progressBody,
+  resumeFits,
   resumeSeconds,
   subtitleSwitch,
   TICKS,
@@ -212,7 +214,13 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       const list = versionsToTry(
         item.versions,
         opts.versionId ?? wantVersion,
-        { prefer: prefs, originalLanguage: item.originalLanguage, caps: caps.current },
+        {
+          prefer: prefs,
+          originalLanguage: item.originalLanguage,
+          caps: caps.current,
+          runtimeTicks: item.runtimeTicks,
+          last: item.lastVersion,
+        },
         opts.explicit === true,
       );
       // Only files that may be another film: the title's page says so and lets the user pick one.
@@ -225,10 +233,17 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       for (const [i, v] of list.entries()) {
         setPreparing(i === 0 ? t("player.preparing") : t("player.nextVersion"));
         try {
-          const play = await openVersion(item, v, opts, at, maxBitrate, prefs, caps.current);
+          let from = at;
+          let play = await openVersion(item, v, opts, from, maxBitrate, prefs, caps.current);
+          // The file's length is only known now. A resume point from another cut, or another film, is no use in it.
+          if (opts.atSeconds === undefined && from > 0 && !resumeFits(item, v.id, play.runtimeTicks)) {
+            from = 0;
+            play = await openVersion(item, v, opts, from, maxBitrate, prefs, caps.current);
+            toast(t("player.otherLength"));
+          }
           if (mine !== generation.current) return;
           showSubtitle(play.subtitleIndex);
-          setSession({ play, versionId: v.id, startSeconds: at, maxBitrate });
+          setSession({ play, versionId: v.id, startSeconds: from, maxBitrate });
           return;
         } catch (err) {
           if (mine !== generation.current) return;
@@ -264,7 +279,8 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       // Read before the stream is torn down (that resets currentTime to 0); the cleanup below reports first.
       if (el.readyState > 0) r.pos = el.currentTime;
       if (event === "stop") r.stopped = true;
-      const body = progressBody(event, play, r.pos, el.paused, subtitleRef.current);
+      const clip = isClip(play.runtimeTicks, item.runtimeTicks);
+      const body = progressBody(event, play, r.pos, el.paused, subtitleRef.current, clip);
       // keepalive: the last report outlives the page.
       if (leaving) return api.progressOnLeave(item.id, body);
       return api.progress(item.id, body).catch(() => undefined);
@@ -357,7 +373,7 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       el.removeAttribute("src");
       el.load();
     };
-  }, [session, item.id, qc]);
+  }, [session, item.id, item.runtimeTicks, qc]);
 
   // Text subtitles are <track>s; only the chosen one shows. Switching them needs no new stream.
   useEffect(() => {
@@ -395,9 +411,14 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
     el.pause();
     setSwitching(true);
     try {
-      const at = position();
+      let at = position();
       const maxBitrate = next.maxBitrate ?? MAX_BITRATE;
-      const play = await openVersion(item, v, next, at, maxBitrate, preferRef.current, caps.current);
+      let play = await openVersion(item, v, next, at, maxBitrate, preferRef.current, caps.current);
+      if (v.id !== current.versionId && !sameLength(play.runtimeTicks, current.play.runtimeTicks)) {
+        at = 0;
+        play = await openVersion(item, v, next, at, maxBitrate, preferRef.current, caps.current);
+        toast(trRef.current.t("player.otherLength"));
+      }
       if (mine !== generation.current) return;
       lastStart.current = { ...next, atSeconds: at };
       showSubtitle(play.subtitleIndex);

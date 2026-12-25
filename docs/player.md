@@ -413,6 +413,25 @@ asks AIOStreams again, for a title at most an hour later, when someone opens it;
 when none is left (tried on Jellyfin 12.2 with Gelato 0.26.27). The page then says that there is no version. With
 several users a version stays in the database until each of them has opened the title, but is not shown to those who have.
 
+### 2.7d Length, and the version to resume
+
+A wrong file can still have the right name, so the player also compares lengths (`src/player/runtime.ts`). Jellyfin says
+a stream is as long as the title until it has looked into the file, which happens when the file is first played. Until
+then the length is unknown, unless the add-on puts it in the stream's text.
+
+- **More than 10 % off:** the version goes behind the others, but only once another one is known to have the right
+  length. The title's own length may be off, and a longer cut stays in the menu either way.
+- **Less than half the title:** a sample, or a clip a service plays instead of the film. Jellyfin is not told that it was
+  played, or it would mark the title as watched.
+- **"Resume" takes the version played last,** on every device. Jellyfin keeps the position but not the file, and with
+  streams the title's id moves to another file when the list changes. So the player notes the file per user and title in
+  `last-played.json` on its volume: ids, a length and a time, no names; the oldest go after 5,000. When the title was
+  played somewhere else later, the version Jellyfin lists first counts, unless it may be another film.
+- **Another file than the last one,** because that is gone or the user picks one: the position is used when the lengths
+  are within 10 % of each other. Otherwise the file starts at the beginning, and the player says why.
+
+A file of another film that is about as long, or longer, still marks the title as watched when it is played to its end.
+
 ### 2.8 Language and text
 
 - **Audio and subtitles** follow `presets.language.prefer`, sent with the settings: the first listed language a version

@@ -1,6 +1,7 @@
 // The watch page's decisions that need no DOM: where to start, which versions to try, how a subtitle switch is done,
 // what a playback report says and where Back leads. Pure: tests run it under Node.
 import type { ItemDetail, PlayResponse, ProgressRequest, Version } from "../../../../src/player/contracts.ts";
+import { sameLength } from "../../../../src/player/runtime.ts";
 import { type ChoiceInput, playOrder } from "./choose-version.ts";
 
 /** Jellyfin's ticks per second. */
@@ -17,6 +18,19 @@ export function resumeSeconds(
 ): number {
   if (restart || !item.resumeTicks || item.progress == null || item.progress >= RESUME_LIMIT) return 0;
   return item.resumeTicks / TICKS;
+}
+
+/**
+ * Whether a resume point can be used in this file: it is the version it was made in, or one of about that length. When
+ * nobody knows which version that was, the title's own length has to do.
+ */
+export function resumeFits(
+  item: Pick<ItemDetail, "lastVersion" | "runtimeTicks">,
+  versionId: string,
+  runtimeTicks: number | null,
+): boolean {
+  if (item.lastVersion?.id === versionId) return true;
+  return sameLength(runtimeTicks, item.lastVersion?.runtimeTicks ?? item.runtimeTicks);
 }
 
 /**
@@ -62,6 +76,7 @@ export function progressBody(
   positionSeconds: number,
   isPaused: boolean,
   subtitleIndex: number,
+  clip = false,
 ): ProgressRequest {
   return {
     event,
@@ -72,6 +87,7 @@ export function progressBody(
     method: play.method,
     audioIndex: play.audioIndex,
     subtitleIndex,
+    ...(clip ? { clip } : {}),
   };
 }
 

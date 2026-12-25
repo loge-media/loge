@@ -279,6 +279,7 @@ export const en = {
   "player.title": "Playback",
   "player.preparing": "Getting ready …",
   "player.nextVersion": "That version isn't available – trying the next one …",
+  "player.otherLength": "This version has a different length, so it starts at the beginning.",
   "player.noVersion": "No playable version found.",
   "player.interrupted": "Playback was interrupted. Check the connection and try again.",
   "player.failed": "This can't be played.",

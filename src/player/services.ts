@@ -6,6 +6,7 @@ import type { HandoffStore } from "./handoff.ts";
 import type { Fetch } from "./http.ts";
 import type { ItemAccess } from "./item-access.ts";
 import type { JellyfinClient } from "./jellyfin.ts";
+import type { LastPlayed } from "./last-played.ts";
 import type { Logger } from "./log.ts";
 import type { Net, TrustedProxies } from "./net.ts";
 import type { LoginLimiter, WindowLimiter } from "./ratelimit.ts";
@@ -27,6 +28,8 @@ export interface Services {
   seerr: () => SeerrClient | null;
   /** popular titles from outside the library, for the suggestions */
   catalogue: Catalogue;
+  /** which version a resume point belongs to */
+  lastPlayed: LastPlayed;
   /** null before the first settings */
   sealer: () => SessionSealers | null;
   proxies: TrustedProxies;

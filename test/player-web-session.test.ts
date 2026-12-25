@@ -4,6 +4,7 @@ import {
   backTarget,
   MAX_TRIES,
   progressBody,
+  resumeFits,
   resumeSeconds,
   subtitleSwitch,
   TICKS,
@@ -20,6 +21,20 @@ describe("watch page decisions", () => {
     expect(resumeSeconds({ resumeTicks: 90 * TICKS, progress: 0.3 }, true)).toBe(0);
     expect(resumeSeconds({ resumeTicks: 90 * TICKS, progress: 0.97 }, undefined)).toBe(0);
     expect(resumeSeconds({ resumeTicks: null, progress: null }, undefined)).toBe(0);
+  });
+
+  it("uses a resume point only in the version it is from, or one of about that length", () => {
+    const min = (n: number) => n * 60 * TICKS;
+    const item = { runtimeTicks: min(101), lastVersion: { id: "long", runtimeTicks: min(122) } };
+    expect(resumeFits(item, "long", min(122))).toBe(true);
+    expect(resumeFits(item, "other", min(120))).toBe(true);
+    expect(resumeFits(item, "film", min(101))).toBe(false);
+    expect(resumeFits(item, "unknown", null)).toBe(true);
+    // the version is gone, its length is still known
+    expect(resumeFits({ ...item, lastVersion: { id: null, runtimeTicks: min(122) } }, "film", min(101))).toBe(false);
+    // nobody knows which version it was
+    expect(resumeFits({ ...item, lastVersion: null }, "film", min(104))).toBe(true);
+    expect(resumeFits({ ...item, lastVersion: null }, "long", min(122))).toBe(false);
   });
 
   it("falls back across versions only on the first start; an explicit switch asks for exactly one", () => {

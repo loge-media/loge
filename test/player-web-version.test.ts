@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { groupVersions } from "../player/src/features/item/labels.ts";
 import { chooseVersion, playOrder, rankVersions } from "../player/src/features/player/choose-version.ts";
+import { TICKS } from "../player/src/features/player/session.ts";
 import { desktop, hdrDesktop, phone, track, version } from "./player-web-fixtures.ts";
 
 const ids = (vs: { id: string }[]) => vs.map((v) => v.id);
@@ -77,6 +78,39 @@ describe("version choice", () => {
       ["version.groupUnknown", ["film"]],
       ["version.groupUnsure", ["sequel"]],
     ]);
+  });
+
+  it("puts a file of another length last once another one is known to fit, and never before", () => {
+    const min = (n: number) => n * 60 * TICKS;
+    const input = { prefer: ["en"], originalLanguage: null, caps: desktop, runtimeTicks: min(101) };
+    const long = version("long", { height: 1080, runtimeTicks: min(122) });
+    const unknown = version("unknown", { height: 720 });
+    const fitting = version("fitting", { height: 480, runtimeTicks: min(104) });
+    // Just played, its length is known now. The next start must not jump to a file nobody has looked into.
+    expect(ids(rankVersions([unknown, long], input))).toEqual(["long", "unknown"]);
+    expect(ids(rankVersions([long, unknown, fitting], input))).toEqual(["unknown", "fitting", "long"]);
+    // the fitting one does not lose its place when its length becomes known
+    const best = (runtimeTicks: number | null) => version("best", { height: 1080, runtimeTicks });
+    for (const known of [null, min(101)]) expect(chooseVersion([best(known), unknown], input)?.id).toBe("best");
+    // the title's own length is off: every file has the same one, and the picture decides
+    const all = [version("a", { height: 720, runtimeTicks: min(122) }), long];
+    expect(chooseVersion(all, input)?.id).toBe("long");
+    // nothing that may be another film proves a length
+    expect(chooseVersion([long, { ...fitting, unsure: true }], input)?.id).toBe("long");
+    expect(chooseVersion([long, fitting], { ...input, runtimeTicks: null })?.id).toBe("long");
+  });
+
+  it("resumes the version played last, whatever this device would pick", () => {
+    const versions = [version("best"), version("played", { height: 480 }), version("no-year", { unsure: true })];
+    const input = { prefer: ["en"], originalLanguage: null, caps: desktop };
+    const last = (id: string | null) => ({ ...input, last: { id, runtimeTicks: null } });
+    expect(chooseVersion(versions, last("played"))?.id).toBe("played");
+    expect(ids(playOrder(versions, undefined, last("played")))).toEqual(["played", "best"]);
+    expect(chooseVersion(versions, last("no-year"))?.id).toBe("no-year");
+    expect(ids(playOrder(versions, "best", last("played")))).toEqual(["best", "played"]);
+    // not in the list any more
+    expect(chooseVersion(versions, last("gone"))?.id).toBe("best");
+    expect(chooseVersion(versions, last(null))?.id).toBe("best");
   });
 
   it("tries the one asked for (?v=) first, then the ranking", () => {
