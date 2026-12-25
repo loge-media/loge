@@ -136,6 +136,8 @@ With an own domain, Loge's Caddy also serves `watch.<domain>` (Jellyfin), `reque
 
 With the player on, Loge's apps find the server by themselves in your home network: a small container without data or rights
 (`loge-discovery`) announces its address there. It can be switched off under Access; it does not work with Docker Desktop.
+An app that is signed in also learns the server's other addresses (Tailscale, own domain) and uses them on the way. Access
+shows a QR code with these addresses, for the first sign-in; it has no password in it.
 
 Jellyfin sees each visitor's real address through Caddy: devices at home play in full quality, visitors from the
 tailnet count as away from home ("Auto" in the apps adapts to the line). If a router on your LAN passes remote devices
@@ -143,7 +145,7 @@ on under its own address (a Tailscale subnet router), list that address under Ac
 
 With Tailscale on the host (offered only then; MagicDNS and HTTPS certificates on in the tailnet), Tailscale Serve
 publishes them on the machine's tailnet name instead: `https://<name>.<tailnet>.ts.net` (Jellyfin), `:8443` (Seerr),
-`:10443` (Audiobookshelf) and `:9443` (panel), for devices in your tailnet only. Loge adds only these entries to Serve
+`:10443` (Audiobookshelf), `:7443` (Loge's player) and `:9443` (panel), for devices in your tailnet only. Loge adds only these entries to Serve
 (you tick that in the panel) and removes them again when you switch to another way.
 
 These host ports are fixed for now. If one is already taken, the run names the container that holds it (or tells you how

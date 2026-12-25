@@ -1,5 +1,6 @@
 // One reconcile run: storage, containers, health, wiring. Used by the CLI (`apply`) and the panel.
 import { join } from "node:path";
+import { addressesResult } from "./addresses.ts";
 import { adoptedHealth, type Endpoint, endpoints, endpointUrl, releaseAdopted, resolveAdopted } from "./adopt.ts";
 import { NETWORK, type Service, versions } from "./catalog.ts";
 import { type Config, isAdopted, RUNS_IN_UTC, timeZoneProblem } from "./config.ts";
@@ -228,6 +229,9 @@ async function runLocked(
       }
       if (config.plugins.includes("player") && config.access.discovery && !noImage)
         results.push(await discoveryResult(ctx));
+      // last: the wiring published the name in the tailnet, and the search at home knows this host's addresses
+      if (!skipWire && health.some((h) => h.service === "player" && h.status === "ok"))
+        results.push(await addressesResult(ctx));
     } catch (e) {
       // another process took the lock over (this one looked stale): stop before the two change the same containers
       if (!(e instanceof LockLostError)) throw e;

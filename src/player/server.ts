@@ -19,7 +19,7 @@ import { LoginLimiter, WindowLimiter } from "./ratelimit.ts";
 import { authRoutes, profileRoutes } from "./routes/auth.ts";
 import { internalApp } from "./routes/internal.ts";
 import { mediaRoutes } from "./routes/media.ts";
-import { clientLogRoutes, configRoute, healthRoutes, speedRoute } from "./routes/misc.ts";
+import { addressesRoute, clientLogRoutes, configRoute, healthRoutes, speedRoute } from "./routes/misc.ts";
 import { passthrough } from "./routes/passthrough.ts";
 import { requestRoutes } from "./routes/requests.ts";
 import { suggestionRoutes } from "./routes/suggestions.ts";
@@ -70,8 +70,8 @@ export const MIN_TOKEN_LENGTH = 32;
 
 const API_PREFIX = "/api";
 /**
- * The `/api` paths that work signed out: the shell's config, health, sign-in and the hand-off, and browser reports
- * (the sign-in page can fail too). Exact paths, so nothing below them is public by accident.
+ * The `/api` paths that work signed out: the shell's config, health, sign-in and the hand-off, an app's question who is
+ * there, and browser reports (the sign-in page can fail too). Exact paths, so nothing below them is public by accident.
  */
 export const PUBLIC_API: ReadonlySet<string> = new Set([
   "/config",
@@ -79,6 +79,7 @@ export const PUBLIC_API: ReadonlySet<string> = new Set([
   "/health/live",
   "/auth/login",
   "/auth/handoff",
+  "/auth/proof",
   "/profiles",
   "/client-log",
 ]);
@@ -162,6 +163,7 @@ export function createPlayer(opts: PlayerOptions): Player {
     logins: new LoginLimiter({ now }),
     clientLog: new WindowLimiter({ now }),
     handoffLimit: new WindowLimiter({ now }),
+    proofLimit: new WindowLimiter({ now }),
     handoffs: new HandoffStore(now, (h) => {
       // Best effort: the code was never swapped, so nobody uses this Quick Connect session.
       jellyfin.logout({ token: h.token, device: "Loge", deviceId: h.deviceId }).then(
@@ -191,6 +193,7 @@ export function createPlayer(opts: PlayerOptions): Player {
   api.route("/auth", authRoutes(services));
   api.route("/profiles", profileRoutes(services));
   api.get("/speed", speedRoute());
+  api.get("/addresses", addressesRoute());
   api.route("/", mediaRoutes(services));
   api.route("/suggestions", suggestionRoutes(services));
   api.route("/requests", requestRoutes(services));

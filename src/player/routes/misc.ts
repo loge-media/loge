@@ -2,6 +2,7 @@
 import { randomBytes } from "node:crypto";
 import { type Context, Hono } from "hono";
 import {
+  type Addresses,
   API_VERSION,
   ClientLogSchema,
   type Health,
@@ -120,6 +121,17 @@ export function clientLogRoutes(s: Services): Hono<AppEnv> {
   });
 
   return routes;
+}
+
+/** `/api/addresses`: where an app that is signed in finds this server, at home and on the way (docs/player.md §2.4.3). */
+export function addressesRoute() {
+  return (c: Context<AppEnv>) => {
+    const settings = c.get("settings");
+    return c.json({
+      serverId: serverId(settings.session.secret),
+      addresses: settings.addresses,
+    } satisfies Addresses);
+  };
 }
 
 let noise: Uint8Array<ArrayBuffer> | undefined;
