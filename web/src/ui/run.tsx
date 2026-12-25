@@ -1,8 +1,9 @@
 // Starting an engine run and following it over SSE; the result table.
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { ApiError, api, apiToken, call, errText, type RunSummary, TOKEN_HEADER } from "../lib/api.ts";
+import { goOnWithout, META } from "../../../src/plugins/meta.ts";
+import { ApiError, api, apiToken, call, configQuery, errText, type RunSummary, TOKEN_HEADER } from "../lib/api.ts";
 import { detailText, statusText, stepText } from "../lib/runText.ts";
 import { Checks, Notice, Spinner } from "./form.tsx";
 import { PageHead } from "./page.tsx";
@@ -208,6 +209,9 @@ export function RunLog(p: { onDone: (s: RunSummary | null) => void }) {
   );
 }
 
+/** A plugin's title inside a sentence. */
+const inText = (title: string) => title.charAt(0).toLowerCase() + title.slice(1);
+
 /** Start (or re-attach to) a run and show its log and results. */
 export function RunPanel(p: {
   kind: "apply" | "test";
@@ -221,6 +225,11 @@ export function RunPanel(p: {
   next?: { label: string; go: () => void };
   /** a way on when nothing but optional checks failed (the final test: streaming that does not play yet) */
   without?: { label: string; note: string; go: () => void };
+  /**
+   * The setup: when nothing but optional services failed, offer to go on without them. They are switched off, then an
+   * Apply runs here and leads to `next` once it passed; or `apply` leads to the page that applies.
+   */
+  skip?: { apply?: () => void };
   /** a way back while no run goes (Sources: change what was picked) */
   back?: { label: string; go: () => void };
   /** part of another page: a card with a heading of its own instead of the page's */
@@ -236,6 +245,9 @@ export function RunPanel(p: {
   const [starting, setStarting] = useState(false);
 
   const nav = useNavigate();
+  const { data: cfg } = useSuspenseQuery(configQuery);
+  /** "Continue without …" was pressed: lead on by itself once that run passed */
+  const goOn = useRef(false);
   /** The run on screen. The server gives each run an id, so no other run's result can pass for this one's. */
   const run = useRef<{ kind: string; id: string | null }>({ kind: p.kind, id: null });
 
@@ -246,8 +258,11 @@ export function RunPanel(p: {
       setErr("");
       setSummary(s);
       setPhase("done");
+      if (goOn.current && s.failed === 0) p.next?.go();
+      goOn.current = false;
       return;
     }
+    goOn.current = false;
     setPhase("idle");
     if (run.current.kind === p.kind)
       setErr("There is no result for this run: it did not finish, or another run came after it. Run it again.");
@@ -276,6 +291,37 @@ export function RunPanel(p: {
     } finally {
       setStarting(false);
     }
+  };
+  const goOnWithoutThem = async () => {
+    if (starting || !off) return;
+    setStarting(true);
+    setErr("");
+    try {
+      const { config } = await qc.fetchQuery({ ...configQuery, staleTime: 0 });
+      const services = off.flatMap((id) => META[id].skippable ?? []);
+      const adopt = config.adopt ?? {};
+      await call(
+        api.config.$put({
+          json: {
+            plugins: (config.plugins ?? []).filter((id) => !off.includes(id)),
+            // the user's own container of such a service: it cannot stay adopted without the plugin, and is left alone
+            ...(services.some((s) => s in adopt)
+              ? { adopt: Object.fromEntries(Object.entries(adopt).filter(([s]) => !services.includes(s))) }
+              : {}),
+            ...(p.skip?.apply ? { step: "/apply" } : {}),
+          },
+        }),
+      );
+      await qc.invalidateQueries({ queryKey: ["config"] });
+    } catch (e) {
+      setErr(errText(e));
+      return;
+    } finally {
+      setStarting(false);
+    }
+    if (p.skip?.apply) return p.skip.apply();
+    goOn.current = true;
+    await start();
   };
   const auto = async () => {
     try {
@@ -348,6 +394,9 @@ export function RunPanel(p: {
   const failed = phase === "done" && !!summary && summary.failed > 0;
   const bad = summary?.checks?.filter((x) => !x.ok) ?? [];
   // `failed` counts the steps too: every single failure has to be an optional check
+  const failedSteps = failed ? summary.results.filter((r) => r.status === "failed").map((r) => r.service) : [];
+  const off = p.skip ? goOnWithout(failedSteps, cfg.config.plugins ?? [], cfg.config.content ?? []) : undefined;
+  const offTitles = new Intl.ListFormat("en").format((off ?? []).map((id) => inText(META[id].title)));
   const onlyOptional = failed && bad.length === summary.failed && bad.every((x) => x.optional);
 
   return (
@@ -370,6 +419,14 @@ export function RunPanel(p: {
             </p>
           </Notice>
         ) : null}
+        {off ? (
+          <Notice kind="warn">
+            <p id="skip-note">
+              Everything else works. You can go on without {offTitles} for now. Once the problem is solved, you can
+              switch this on again in the settings, under “What for”.
+            </p>
+          </Notice>
+        ) : null}
         {onlyOptional && p.without ? (
           <Notice kind="warn">
             <p id="without-note">{p.without.note}</p>
@@ -387,6 +444,11 @@ export function RunPanel(p: {
             <button type="button" id="run" className={ok ? "" : "primary"} onClick={start} disabled={starting}>
               {starting ? <Spinner /> : null}
               {phase === "done" ? (failed ? "Try again" : "Run again") : p.embedded ? "Apply now" : p.label}
+            </button>
+          ) : null}
+          {off ? (
+            <button type="button" id="skip" onClick={goOnWithoutThem} disabled={starting}>
+              Continue without {offTitles}
             </button>
           ) : null}
           {onlyOptional && p.without ? (

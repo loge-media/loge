@@ -567,6 +567,18 @@ it("says that torrents upload, wherever Loge would download without a debrid acc
   await page.close();
 });
 
+it("does not wait for a source that the user's own Sonarr and Radarr bring", async () => {
+  const { page, api } = await open(390);
+  const config = api["GET /api/config"] as { config: Record<string, unknown> };
+  const adopt = { sonarr: { container: "my-sonarr" }, radarr: { container: "my-radarr" } };
+  api["GET /api/config"] = { ...config, config: { ...config.config, adopt }, setupDone: false, touched: [] };
+  await page.goto(`${url}/sources`);
+  await page.getByText(/your own Sonarr and Radarr keep theirs/).waitFor();
+  expect(await page.locator("#save").isEnabled()).toBe(true);
+  expect(await page.getByText(/Nothing to watch from yet/).count()).toBe(0);
+  await page.close();
+});
+
 it("leads to a debrid account step by step, on a phone too", async () => {
   const { page, api, seen } = await open(320);
   const config = api["GET /api/config"] as { config: Record<string, unknown> };
