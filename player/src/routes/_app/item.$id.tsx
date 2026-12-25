@@ -176,6 +176,9 @@ function Detail({ item }: { item: ItemDetail }) {
           {!isSeries && version && versionLanguagesLine(version, tr) && (
             <p className="mt-3 text-sm text-ink-2">{versionLanguagesLine(version, tr)}</p>
           )}
+          {!isSeries && item.versions.length === 0 && (
+            <p className="mt-3 text-sm text-ink-2">{t("player.noVersion")}</p>
+          )}
           {unsureOnly && <p className="mt-3 max-w-[62ch] text-sm text-ink-2">{t("item.unsureOnly")}</p>}
           {missingFirst && firstChoice && (
             <p className="mt-3 text-sm text-ink-3">

@@ -257,7 +257,10 @@ export function tracks(streams: MediaStream[] | null | undefined, type: "Audio" 
 const unique = (xs: (string | null)[]): string[] => [...new Set(xs.filter((x): x is string => x !== null))];
 
 export function toVersions(item: Dto): Version[] {
-  return (item.MediaSources ?? []).map((s) => {
+  // A title of the catalogue that no add-on has a stream for: Jellyfin still lists one source, the title itself, without
+  // a name or tracks (seen on 12.2 with Gelato 0.26.27). It is no file.
+  const sources = (item.MediaSources ?? []).filter((s) => s.Name || s.MediaStreams?.length);
+  return sources.map((s) => {
     const origin = sourceOrigin(item, s);
     const parsed = parseStreamName(s.Name);
     const video = s.MediaStreams?.find((m) => m.Type === "Video");
@@ -280,7 +283,6 @@ export function toVersions(item: Dto): Version[] {
       languages: trackLangs.length > 0 ? trackLangs : origin === "stream" ? parsed.languages : [],
       unsure:
         item.Type === "Movie" &&
-        origin === "stream" &&
         unsureFilm({ titles: [item.Name, item.OriginalTitle], year: item.ProductionYear }, s.Name),
     };
   });

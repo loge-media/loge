@@ -409,7 +409,8 @@ film", and is only played when someone picks it. When there is nothing else, the
 `node scripts/smoke-streams.ts` runs all of this in the pinned AIOStreams, with made-up add-ons and titles.
 
 An installation gets the new expressions with the Apply after the update. Jellyfin keeps the versions it stored until it
-asks AIOStreams again, for a title at most an hour later, when someone opens it; the ones no longer listed go then. With
+asks AIOStreams again, for a title at most an hour later, when someone opens it; the ones no longer listed go then, also
+when none is left (tried on Jellyfin 12.2 with Gelato 0.26.27). The page then says that there is no version. With
 several users a version stays in the database until each of them has opened the title, but is not shown to those who have.
 
 ### 2.8 Language and text

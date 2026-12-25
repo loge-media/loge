@@ -286,6 +286,12 @@ describe("mapping", () => {
     expect(unsure("🎬 Harbor 2 (2004)", { Type: "Episode" })).toBe(false);
   });
 
+  it("has no version for a title nobody has a stream of, though Jellyfin lists the title as its own source", () => {
+    const source = { Id: hex(1), Protocol: "File", IsRemote: false, MediaStreams: [] };
+    const item = { Id: hex(1), Type: "Movie", LocationType: "Virtual", MediaSources: [source] };
+    expect(toVersions(DtoSchema.parse(item))).toEqual([]);
+  });
+
   it("picks a stream extension the pass-through accepts", () => {
     expect(streamExt("mkv")).toBe("mkv");
     expect(streamExt("mov,mp4,m4a,3gp,3g2,mj2")).toBe("mp4");
