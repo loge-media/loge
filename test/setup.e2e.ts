@@ -374,3 +374,111 @@ it.each(["download", "books", "hybrid"])("completes and persists the %s wizard",
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("gets through with an optional service that does not start, and with no source at all", async () => {
+  vi.clearAllMocks();
+  const dir = mkdtempSync(join(tmpdir(), "loge-wizard-"));
+  const { app, auth, store } = await createApp(dir, new Docker());
+  const server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });
+  await once(server, "listening");
+  const browser = await chromium.launch();
+  try {
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
+    const page = await browser.newPage();
+    page.setDefaultTimeout(8000);
+    await page.goto(url);
+    await createAdmin(page, auth.token() ?? "");
+    // everything before Install, as its pages save it
+    const saved = await page.evaluate(
+      async (json) => {
+        const headers = {
+          "Content-Type": "application/json",
+          "X-Loge-Token": localStorage.getItem("loge.api-token") ?? "",
+        };
+        return (await fetch("/api/config", { method: "PUT", headers, body: JSON.stringify(json) })).json();
+      },
+      {
+        storage: { media: "/srv/fixture", downloads: "/srv/fixture/downloads" },
+        content: ["movies", "series"],
+        mode: "download",
+        plugins: ["core", "downloads", "requests", "subtitles", "audiobooks"],
+        step: "/install",
+      },
+    );
+    expect(saved).toEqual({ valid: true });
+
+    const failing = (...services: string[]) => ({
+      changed: 0,
+      failed: services.length,
+      seconds: 1,
+      results: [
+        { service: "jellyfin", step: "health", status: "ok" as const },
+        ...services.map((service) => ({
+          service,
+          step: "health",
+          status: "failed" as const,
+          detail: `${service} exited with code 1`,
+        })),
+      ],
+    });
+    const plugins = () => loadConfig(join(dir, "loge.yaml")).plugins;
+    // a service Loge needs failed too: no way around it
+    vi.mocked(run).mockResolvedValueOnce(failing("audiobookshelf", "radarr"));
+    await page.goto(`${url}install`);
+    await page.locator("#run").click();
+    await page.locator("#run-failed").waitFor();
+    expect(await page.locator("#skip").count()).toBe(0);
+    // the optional one alone: the reason stays on screen, and one click goes on without it
+    vi.mocked(run).mockResolvedValueOnce(failing("audiobookshelf"));
+    await page.locator("#run").click();
+    await page.locator("#skip").waitFor();
+    expect(await page.locator("#skip").textContent()).toBe("Continue without audiobooks and podcasts");
+    await page.getByText("audiobookshelf exited with code 1").waitFor();
+    expect(await page.locator("#next").count()).toBe(0);
+    await page.locator("#skip").click();
+    await page.waitForURL("**/sources");
+    expect(plugins()).toEqual(["core", "downloads", "requests", "subtitles"]);
+    expect(run).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(run).mock.lastCall?.[1].plugins).not.toContain("audiobooks");
+
+    // no source, by accident: it says so and does not go on
+    await page.locator("#custom").click();
+    await page.locator("#indexers input").first().uncheck();
+    await page.getByText(/Nothing to watch from yet/).waitFor();
+    expect(await page.locator("#save").isDisabled()).toBe(true);
+    // on purpose
+    await page.locator('input[name="hasdebrid"][value="own"]').check();
+    await page
+      .locator("#own-files")
+      .getByText(/Movies and TV/)
+      .waitFor();
+    expect(await page.locator("#indexers, #torrentupload").count()).toBe(0);
+    await page.locator("#save").click();
+    await page.locator("#run-card #next").waitFor();
+    await page.getByText("Only your own files for now").waitFor();
+    expect(loadConfig(join(dir, "loge.yaml")).sources).toEqual({ indexers: [], streamAddons: [] });
+    // still the answer when coming back to change it
+    await page.locator("#back").click();
+    expect(await page.locator('input[name="hasdebrid"][value="own"]').isChecked()).toBe(true);
+    await page.reload();
+    await page.locator("#run-card #next").click();
+    await page.waitForURL("**/test");
+
+    // the final test too: applied on Sources, where another one fails, and back here
+    vi.mocked(run).mockResolvedValueOnce(failing("seerr")).mockResolvedValueOnce(failing("bazarr"));
+    await page.locator("#run").click();
+    await page.locator("#skip").click();
+    await page.waitForURL("**/sources");
+    await page.locator("#run-card #skip").click();
+    await page.waitForURL("**/test");
+    expect(plugins()).toEqual(["core", "downloads"]);
+    await page.locator("#run").click();
+    await page.locator("#next").click();
+    await page.waitForURL("**/services");
+    expect(store.get("panel.setupDone")).toBe(true);
+  } finally {
+    await browser.close();
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

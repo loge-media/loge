@@ -16,7 +16,16 @@ import type { ContainerSummary, Docker } from "./docker.ts";
 import { syncDir, writeDurable } from "./fsutil.ts";
 import { http } from "./http.ts";
 import { acquireRunLock, dropDeadLock, LockedError, type RunLock } from "./lock.ts";
-import { type Change, type ImageConfig, type Inspect, likeSpec, parseRef, repoOf, self } from "./releases.ts";
+import {
+  type Change,
+  endpointsOf,
+  type ImageConfig,
+  type Inspect,
+  likeSpec,
+  parseRef,
+  repoOf,
+  self,
+} from "./releases.ts";
 import { ensureImage } from "./storage.ts";
 import {
   backupData,
@@ -131,6 +140,10 @@ export function settlePlan(dataDir: string, res: { changed: number; failed: numb
   plan.result = { changed: res.changed, failed: res.failed };
   plan.detail = res.failed ? stepsFailed(plan, res.failed) : undefined;
   if (!res.failed) plan.status = "done";
+  amendPlan(dataDir, plan);
+}
+/** A closed plan that changed: saved, also in its entry of the history. */
+function amendPlan(dataDir: string, plan: Plan): void {
   writePlan(dataDir, plan);
   const { log: _, ...entry } = plan;
   writeHistory(
@@ -379,6 +392,47 @@ async function helperLock(dataDir: string, ms: number): Promise<RunLock> {
   }
 }
 
+type Endpoint = ReturnType<typeof endpointsOf>[number];
+const connect = (docker: Docker, id: string, e: Endpoint) =>
+  docker
+    .call("POST", `/networks/${encodeURIComponent(e.network)}/connect`, { Container: id, EndpointConfig: e.config })
+    .catch((x: Error) => {
+      throw new Error(`network ${e.network}: ${x.message}`);
+    });
+
+/**
+ * Start the old controller. Docker refuses that when one of its networks was removed while it was stopped, or when another
+ * container took its fixed address there. It then runs without that network: better than no Loge at all. Returns what it
+ * lost.
+ */
+async function startAgain(docker: Docker, old: Inspect): Promise<string[]> {
+  const off: Endpoint[] = [];
+  const last = (e: Endpoint) => Number(e.network === NETWORK); // the services are there
+  const all = endpointsOf(old).sort((a, b) => last(a) - last(b));
+  for (;;) {
+    let failed: unknown;
+    try {
+      await docker.start(old.Id);
+    } catch (e) {
+      failed = e;
+    }
+    const next = failed ? all.shift() : undefined;
+    if (next) {
+      const from = `/networks/${encodeURIComponent(next.network)}/disconnect`;
+      await docker.call("POST", from, { Container: old.Id, Force: true }).then(
+        () => off.push(next),
+        (e: Error) => console.error(`network ${next.network}: ${e.message}`),
+      );
+      continue;
+    }
+    // back on those that were not the reason, also when it does not start for another one
+    const lost: string[] = [];
+    for (const e of off) await connect(docker, old.Id, e).catch((x: Error) => lost.push(x.message));
+    if (failed) throw failed;
+    return lost;
+  }
+}
+
 /** Run by the helper container: replace the controller with the planned image, or put the old one back. */
 export async function swap(
   docker: Docker,
@@ -456,7 +510,12 @@ export async function swap(
     }
     // otherwise the plan stays open: the old controller tries again when it starts, before it reads the settings
     lock?.release();
-    await docker.start(old.Id);
+    const lost = await startAgain(docker, old);
+    if (lost.length) {
+      console.error(lost.join("; "));
+      plan.detail = `${plan.detail ?? why}; it is no longer connected to ${lost.join("; ")}`;
+      if (back) amendPlan(dataDir, plan);
+    }
     return 1;
   };
 
@@ -512,6 +571,8 @@ export async function swap(
         likeSpec(old, oldImage, plan.toImage),
       )
     ).Id;
+    // before the start: its panel must be reachable by the same names and addresses from the first moment on
+    for (const e of endpointsOf(old).slice(1)) await connect(docker, id, e);
     touched = true; // it may change the settings from its first second on
     await docker.start(id);
     log(`Loge ${plan.to} started (${plan.toImage}), waiting for its panel`);

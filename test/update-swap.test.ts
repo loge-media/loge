@@ -650,6 +650,117 @@ describe("the helper's swap", () => {
   });
 });
 
+describe("the controller's networks across a swap", () => {
+  const Networks = {
+    bridge: { IPAddress: "172.17.0.2" },
+    extra: { Aliases: ["second"] },
+    loge: { Aliases: ["loge-panel"] },
+    proxy: { Aliases: ["panel"], IPAMConfig: { IPv4Address: "172.30.1.50" }, IPAddress: "172.30.1.50" },
+  };
+  /** Docker that knows which networks a container is on; `refuse` fails a connect, and a start while connected. */
+  const networked = (mode: string, refuse: (network: string, id: string) => string | undefined = () => undefined) => {
+    const w = world();
+    const on = new Map<string, Set<string>>([["old", new Set(Object.keys(Networks))]]);
+    const bodies: Record<string, unknown> = {};
+    const call = w.raw.call;
+    w.raw.call = (async (m: string, p: string, body: Record<string, unknown>) => {
+      const [, network = "", what] = /^\/networks\/([^/]+)\/(connect|disconnect)$/.exec(p) ?? [];
+      if (what) {
+        const id = String(body.Container);
+        w.calls.push(`${what} ${id} ${network}`);
+        const no = what === "connect" ? refuse(network, id) : undefined;
+        if (no) throw new Error(no);
+        if (what === "connect") on.get(id)?.add(network);
+        else on.get(id)?.delete(network);
+        bodies[`${what} ${id} ${network}`] = body.EndpointConfig;
+        return undefined;
+      }
+      const x = await call(m, p);
+      if (p.startsWith("/containers/create")) {
+        bodies.create = body;
+        on.set("new", new Set([(body.HostConfig as { NetworkMode: string }).NetworkMode]));
+      }
+      if (p === "/containers/loge/json")
+        Object.assign(x as object, { HostConfig: { NetworkMode: mode }, NetworkSettings: { Networks } });
+      return x;
+    }) as typeof call;
+    w.raw.start = async (id: string) => {
+      w.calls.push(`start ${id}`);
+      for (const n of on.get(id) ?? []) {
+        const no = refuse(n, id);
+        if (no) throw new Error(no);
+      }
+      if (id === "new") throw new Error("exec format error"); // each of these swaps ends in the way back
+      w.up.add(id);
+    };
+    return { ...w, on, bodies };
+  };
+  const since = (calls: string[], what: string) => calls.slice(calls.indexOf(what) + 1);
+
+  it("creates the new one on the first and connects the others before it starts", async () => {
+    for (const kind of ["update", "rollback"] as const) {
+      const w = networked("proxy");
+      if (kind === "rollback") {
+        await updated();
+        rollback();
+      } else writePlan(dir, planOf());
+      expect(await swap(w.docker, dir, 100, FAST)).toBe(1);
+      expect(w.bodies.create).toMatchObject({
+        HostConfig: { NetworkMode: "proxy" },
+        NetworkingConfig: {
+          EndpointsConfig: { proxy: { Aliases: ["panel"], IPAMConfig: { IPv4Address: "172.30.1.50" } } },
+        },
+      });
+      const calls = since(w.calls, "create loge");
+      expect(calls.slice(0, 4)).toEqual(["connect new bridge", "connect new extra", "connect new loge", "start new"]);
+      expect(w.bodies["connect new bridge"]).toEqual({});
+      expect(w.bodies["connect new extra"]).toEqual({ Aliases: ["second"] });
+      // the old one is started with its own networks, which nobody touched
+      expect(calls.filter((c) => /connect/.test(c))).toHaveLength(3);
+      expect(calls.at(-1)).toBe("start old");
+    }
+  });
+
+  for (const [what, no] of [
+    ["was removed", "404 network proxy not found"],
+    ["gave its address to another container", "403 Address already in use"],
+  ] as const)
+    it(`a network that ${what} meanwhile: the old controller runs again, on the other networks`, async () => {
+      const w = networked("bridge", (n) => (n === "proxy" ? no : undefined));
+      put("loge.yaml", "mine");
+      writePlan(dir, planOf());
+      expect(await swap(w.docker, dir, 100, FAST)).toBe(1);
+      expect(w.calls).not.toContain("start new");
+      expect(since(w.calls, "connect new proxy").slice(0, 3)).toEqual(["remove new", "rename old loge", "start old"]);
+      expect(w.up.has("old")).toBe(true);
+      expect([...(w.on.get("old") ?? [])].sort()).toEqual(["bridge", "extra", "loge"]);
+      expect(w.bodies["connect old extra"]).toEqual({ Aliases: ["second"] });
+      // never off the services' network
+      expect(w.calls).not.toContain("disconnect old loge");
+      expect(get("loge.yaml")).toBe("mine");
+      for (const p of [readPlan(dir), history(dir)[0]])
+        expect(p).toMatchObject({
+          status: "failed",
+          detail: expect.stringMatching(
+            /did not start \(network proxy: .*runs again; .*no longer connected to network proxy/,
+          ),
+        });
+      expect(history(dir)).toHaveLength(1);
+      expect(lockHolder(dir)).toBeUndefined();
+    });
+
+  it("an old controller that does not start for another reason keeps its networks", async () => {
+    const w = networked("bridge");
+    writePlan(dir, planOf());
+    w.raw.start = async (id: string) => {
+      w.calls.push(`start ${id}`);
+      throw new Error("port is already allocated");
+    };
+    await expect(swap(w.docker, dir, 100, FAST)).rejects.toThrow("port is already allocated");
+    expect([...(w.on.get("old") ?? [])].sort()).toEqual(Object.keys(Networks));
+  });
+});
+
 describe("a helper that died (#52)", () => {
   const gone = (over: Record<string, unknown> = {}) => {
     const w = world();

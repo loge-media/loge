@@ -305,6 +305,15 @@ const SCAN_STARTED = "jellyfin.gelatoScanStarted";
 /** A scan that did not make them known would not do it again soon: the next one waits this long. */
 const RESCAN_AFTER_MS = 6 * 3_600_000;
 
+/** Whether Jellyfin scans its libraries right now. */
+async function scanning(ctx: Ctx, key: string): Promise<boolean> {
+  const tasks = await json<{ Key: string; State?: string }[]>(`${ctx.url("jellyfin")}/ScheduledTasks`, {
+    headers: jfHeaders(key),
+    timeoutMs: 10_000,
+  });
+  return tasks.find((t) => t.Key === "RefreshLibrary")?.State === "Running";
+}
+
 /**
  * Start Jellyfin's scan of all libraries and return without waiting: on a server with films the whole scan takes far
  * longer than an Apply may wait, while the stream folders are known within seconds of its start. "running" when Jellyfin
@@ -314,8 +323,7 @@ export async function startScan(ctx: Ctx, key?: string): Promise<"started" | "ru
   key ??= await apiKey(ctx);
   const J = ctx.url("jellyfin");
   const req = { headers: jfHeaders(key), timeoutMs: 10_000 };
-  const tasks = await json<{ Key: string; State?: string }[]>(`${J}/ScheduledTasks`, req);
-  if (tasks.find((t) => t.Key === "RefreshLibrary")?.State === "Running") return "running";
+  if (await scanning(ctx, key)) return "running";
   const at = ctx.store.get<number>(SCAN_STARTED);
   if (typeof at === "number" && Date.now() - at < RESCAN_AFTER_MS) return "recent";
   await json(`${J}/Library/Refresh`, { ...req, method: "POST" });
@@ -461,18 +469,58 @@ export async function transcoding(ctx: Ctx): Promise<Outcome> {
   return done(hw === "none" ? "software (CPU)" : hw);
 }
 
+/** What Jellyfin plays as a film or an episode; other files alone (notes, pictures) are no reason to scan. */
+const VIDEO = /\.(3gp|asf|avi|divx|flv|iso|m2ts|m4v|mk3d|mkv|mov|mp4|mpe?g|mts|ogm|ogv|strm|ts|vob|webm|wmv|wtv)$/i;
+/** How many folders `hasVideo` opens at most: only a library with no title yet is looked at, so this is plenty. */
+const LOOK_INTO = 40;
+
 /**
- * Jellyfin neither watches an empty library folder nor finds it when Sonarr or Radarr report an import into it, so the
- * very first film or series would only appear after the 12-hourly scan. When the *arr app has files and the library has
- * none, scan that library once; from then on the import reports work.
+ * Whether there is a video below a library folder, as Jellyfin itself sees it (also in the user's own Jellyfin, and on a
+ * NAS): the folder, a film's or show's folder in it, and a show's seasons.
+ */
+async function hasVideo(J: string, h: Record<string, string>, folder: string): Promise<boolean> {
+  let level = [folder];
+  let left = LOOK_INTO;
+  for (let depth = 0; depth < 3 && level.length; depth++) {
+    const below: string[] = [];
+    for (const path of level) {
+      if (left-- <= 0) return false;
+      const q = new URLSearchParams({ path, includeFiles: "true", includeDirectories: "true" });
+      const entries = await json<{ Name: string; Path: string; Type: string }[]>(
+        `${J}/Environment/DirectoryContents?${q}`,
+        { headers: h, timeoutMs: 20_000 },
+      ).catch(() => []); // gone meanwhile, or not readable for Jellyfin: nothing it could show either
+      if (entries.some((e) => e.Type === "File" && VIDEO.test(e.Name))) return true;
+      below.push(...entries.filter((e) => e.Type === "Directory" && !/^[.@#]/.test(e.Name)).map((e) => e.Path));
+    }
+    level = below;
+  }
+  return false;
+}
+
+/** When Loge last started a scan for files in a library that had no titles. */
+const FILES_SCAN = "jellyfin.filesScanStarted";
+/** Files Jellyfin makes no title of would start a scan every time: once it knows the folder, only this often. */
+const FILES_AGAIN_MS = 3_600_000;
+
+/**
+ * The first titles of a library that was empty: Jellyfin does not find them by itself before its 12-hourly scan, also
+ * with real-time monitoring on. It starts to watch a library's folder when a scan first takes the folder in, and a scan
+ * passes over an empty one ("is inaccessible or empty, skipping", Jellyfin 12.2). Until then it neither sees new files
+ * nor finds the folder when Sonarr or Radarr report an import into it. So while a library has no title and there are
+ * files, from the *arr app or copied there by the user, scan once; from then on Jellyfin watches the folder.
  */
 export async function firstImports(ctx: Ctx): Promise<Outcome> {
   const J = ctx.url("jellyfin");
-  const h = jfHeaders(await apiKey(ctx));
+  const key = await apiKey(ctx);
+  const h = jfHeaders(key);
   const st = storageLayout(ctx.config);
-  const folders = await virtualFolders(ctx);
-  const scanned: string[] = [];
+  const folders = await virtualFolders(ctx, key);
+  const scan: string[] = [];
   const apps = arrApps(ctx.config.content);
+  const scanned = ctx.store.get<number>(FILES_SCAN);
+  const again = typeof scanned !== "number" || Date.now() - scanned >= FILES_AGAIN_MS;
+  let files = false;
   for (const [app, path, type] of [
     ["radarr", st.movies, "Movie"],
     ["sonarr", st.tv, "Series"],
@@ -480,7 +528,7 @@ export async function firstImports(ctx: Ctx): Promise<Outcome> {
     if (!apps.includes(app)) continue;
     const at = jellyfinPath(ctx, path);
     const lib = at ? folders.find((f) => f.Locations.includes(at)) : undefined;
-    if (!lib) continue;
+    if (!at || !lib) continue;
     const n = await json<{ TotalRecordCount: number }>(
       `${J}/Items?ParentId=${lib.ItemId}&Recursive=true&IncludeItemTypes=${type}&Limit=0`,
       { headers: h },
@@ -493,10 +541,17 @@ export async function firstImports(ctx: Ctx): Promise<Outcome> {
         : (await c.get<{ statistics?: { episodeFileCount?: number } }[]>("/series")).some(
             (s) => (s.statistics?.episodeFileCount ?? 0) > 0,
           );
-    if (has) scanned.push(lib.Name);
+    if (has) scan.push(lib.Name);
+    else if ((again || !(await foldersKnown(ctx, [at], key))) && (await hasVideo(J, h, at))) {
+      scan.push(lib.Name);
+      files = true;
+    }
   }
-  if (!scanned.length) return ok("libraries up to date");
+  if (!scan.length) return ok("libraries up to date");
+  // asking again would stop the one that is going and start over
+  if (await scanning(ctx, key)) return ok(`Jellyfin is scanning its libraries (${scan.join(", ")} still empty)`);
   // A refresh of the one library item does not pick up new files there; the full library scan does.
   await json(`${J}/Library/Refresh`, { method: "POST", headers: h });
-  return done(`library scan for the first import into ${scanned.join(", ")}`);
+  if (files) ctx.store.set(FILES_SCAN, Date.now());
+  return done(`library scan for the first titles in ${scan.join(", ")}`);
 }
