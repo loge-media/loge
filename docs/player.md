@@ -883,8 +883,8 @@ finish a segment that is too short. With room on the disk none of this happens.
 - A film that is paused stays paused in front of a held conversion; Jellyfin ends it a minute after the app is gone.
 - Jumping back further than 12 minutes starts a new conversion there, like jumping ahead always did. Out of a held
   conversion a jump takes up to 5 seconds longer.
-- What a crash leaves behind Jellyfin deletes at its next start. It does not start with less than 2 GB free in its cache
-  folder, though: another reason not to let the disk run full.
+- What a crash leaves behind Jellyfin deletes when the first film is converted after its next start. With less than 2 GB
+  free it does not start at all, though: then the leftovers stay until there is room again.
 - `loge doctor` says when there is little room. Loge Desktop has the two switches and not the watch.
 
 ### 2.8 Language and text
