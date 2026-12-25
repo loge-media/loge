@@ -137,6 +137,8 @@ export async function setup(ctx: Ctx): Promise<Outcome> {
     // its own login is on behind Loge's Caddy too (#27); the panel signs the browser in (src/panel/sso.ts)
     "auth-type": "form",
     "auth-username": user,
+    // on by default in Bazarr; off as for Sonarr, Radarr and Prowlarr (src/plugins/downloads.ts)
+    "analytics-enabled": false,
   };
   // Bazarr stores a base URL of "/" as "", and "None" as null.
   const norm = (k: string, v: unknown) =>

@@ -435,15 +435,18 @@ export async function gelato(ctx: Ctx, manifest: string | undefined): Promise<Ou
   // After the configuration, which makes Gelato put its seed file into the folders (a scan passes over an empty one).
   // Also for a server set up before this, whose stream libraries were never scanned.
   const wanted = [...(apps.includes("radarr") ? [movies] : []), ...(apps.includes("sonarr") ? [series] : [])];
+  let note = "";
   if (!ctx.native && wanted.length && !(await foldersKnown(ctx, wanted))) {
     const scan = await startScan(ctx);
-    if (scan === "started") changes.push("library scan started");
+    // not a change: it changes no setting, and the final test of a server set up before this must find nothing to change
+    if (scan === "started") note = "library scan started";
     else
       ctx.log(
         `jellyfin: the stream libraries are not scanned yet (${scan === "running" ? "a library scan is running" : "Loge started a library scan less than six hours ago"})`,
       );
   }
-  return changes.length ? done(changes.join(", ")) : ok("manifest + stream libraries");
+  const say = (what: string) => [what, note].filter(Boolean).join(", ");
+  return changes.length ? done(say(changes.join(", "))) : ok(say("manifest + stream libraries"));
 }
 
 /**

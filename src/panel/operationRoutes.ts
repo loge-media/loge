@@ -15,6 +15,7 @@ import { fronted, opens } from "../front.ts";
 import { jobStates, runJob } from "../jobs.ts";
 import { LockedError } from "../lock.ts";
 import type { NativeService } from "../native.ts";
+import { ownImageName } from "../own-image.ts";
 import { activePlugins, jobs, links, pluginHosts, services } from "../plugins/index.ts";
 import { tailnetUrls } from "../plugins/tailnet.ts";
 import type { Link } from "../plugins/types.ts";
@@ -221,6 +222,7 @@ export function operationRoutes({
           ids.filter(Boolean).map(async (id) => {
             const w = wanted.find((x) => x.id === id);
             const ct = running.find((x) => x.Labels["loge.service"] === id);
+            const image = ct?.Image ?? w?.spec.image ?? "";
             const healthy =
               ct?.State === "running" && w?.health && ctx ? await quickHealth(ctx.url(id) + w.health) : null;
             return {
@@ -229,7 +231,7 @@ export function operationRoutes({
               wanted: !!w,
               state: ct?.State ?? "missing",
               status: ct?.Status ?? "",
-              image: ct?.Image ?? w?.spec.image ?? "",
+              image: ownImageName(image) ?? image,
               port: w?.hostPort ?? w?.lanPort ?? null,
               healthy,
               link: open.find((l) => l.service === id) ?? null,
