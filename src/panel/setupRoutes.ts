@@ -6,6 +6,7 @@ import { adoptReport } from "../adopt.ts";
 import { versions } from "../catalog.ts";
 import { type Config, parseConfig, tailscaleSchema } from "../config.ts";
 import { Secrets } from "../ctx.ts";
+import { discovery } from "../discovery.ts";
 import { detect } from "../hardware.ts";
 import { http } from "../http.ts";
 import { listNas, NFS_VERSIONS, nfsExports, SERVER_RE, SMB_VERSIONS, smbShares } from "../nas.ts";
@@ -179,6 +180,11 @@ export function setupRoutes({ desired, store, docker, dataDir, requireUser }: Ro
       // who holds ports 80/443 on this host, and whether a reverse proxy runs here (read-only)
       // and this host's address on the LAN, for the addresses the pages show when the panel is open on the host itself
       .get("/access/front", requireUser, async (c) => c.json({ ...(await frontDoor(docker)), lan: await lan() }))
+      // whether Loge's apps find this server by themselves in the home network
+      .get("/access/discovery", requireUser, async (c) => {
+        const cfg = desired.current();
+        return c.json(cfg?.plugins.includes("player") ? await discovery(docker, cfg) : null);
+      })
       // Tailscale on the host: usable?, and what Loge would add to its Serve config (nothing is changed here)
       .post(
         "/access/tailscale",

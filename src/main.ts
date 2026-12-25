@@ -165,6 +165,17 @@ async function main(): Promise<number> {
       });
     return -1; // keeps running
   }
+  if (cmd === "announce") {
+    // Loge can be found in the home network (docs/player.md §2.4.2); it says goodbye when its container is stopped
+    const [{ runAnnouncer }, { STATE_FILE }] = await Promise.all([
+      import("./announce/run.ts"),
+      import("./announce/state.ts"),
+    ]);
+    const a = runAnnouncer(process.env, STATE_FILE);
+    for (const sig of ["SIGTERM", "SIGINT"] as const)
+      process.on(sig, () => void a.stop().finally(() => process.exit(0)));
+    return -1; // keeps running
+  }
   if (cmd === "serve") {
     // As PID 1 in its container Node ignores SIGTERM; without this `docker stop` waits for its timeout and kills.
     for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => process.exit(0));

@@ -134,6 +134,9 @@ Apply there fails at their login step until you update again.
 With an own domain, Loge's Caddy also serves `watch.<domain>` (Jellyfin), `requests.<domain>` (Seerr), `books.<domain>`
 (Audiobookshelf) and `loge.<domain>` (panel) on ports 80/443; the download apps and Bazarr stay LAN-only.
 
+With the player on, Loge's apps find the server by themselves in your home network: a small container without data or rights
+(`loge-discovery`) announces its address there. It can be switched off under Access; it does not work with Docker Desktop.
+
 Jellyfin sees each visitor's real address through Caddy: devices at home play in full quality, visitors from the
 tailnet count as away from home ("Auto" in the apps adapts to the line). If a router on your LAN passes remote devices
 on under its own address (a Tailscale subnet router), list that address under Access → Advanced.

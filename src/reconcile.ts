@@ -4,6 +4,7 @@ import { hostname } from "node:os";
 import { PANEL_ALIAS } from "./access.ts";
 import { containerSpec, NETWORK, type Service, specHash, versions, volumesOf } from "./catalog.ts";
 import { type Ctx, type StepResult, WARNING } from "./ctx.ts";
+import { DISCOVERY } from "./discovery.ts";
 import type { ContainerSummary } from "./docker.ts";
 import { http, StopWaiting, until } from "./http.ts";
 import { LockLostError } from "./lock.ts";
@@ -98,12 +99,7 @@ export async function reconcile(
     lockCheck();
     const pulled = pulls[i];
     if (pulled?.status === "rejected") {
-      results.push({
-        service: svc.id,
-        step: "container",
-        status: "failed",
-        detail: String(pulled.reason?.message ?? pulled.reason),
-      });
+      results.push(problem(svc, String(pulled.reason?.message ?? pulled.reason)));
       continue;
     }
     const name = `loge-${svc.id}`;
@@ -168,7 +164,7 @@ export async function reconcile(
       if (e instanceof LockLostError) throw e;
       const msg = (e as Error).message;
       const hint = portConflict(msg) ? portHint(msg, await ctx.docker.listContainers().catch(() => [])) : "";
-      results.push({ service: svc.id, step: "container", status: "failed", detail: missingFolder(msg) ?? hint + msg });
+      results.push(problem(svc, missingFolder(msg) ?? hint + msg));
     }
   }
 
@@ -187,9 +183,17 @@ export async function reconcile(
       await ctx.docker.stop(c.Id);
       results.push({ service: svc, step: "container", status: "done", detail: "stopped (plugin off)" });
     }
+    // Stopped first, so that it can sign off in the home network; it has no data, so nothing is kept.
+    if (svc === DISCOVERY && !wanted.some((w) => w.id === svc)) await ctx.docker.remove(c.Id);
   }
   return { results, ids };
 }
+
+/** What a container that could not be started means for the run: nothing, when Loge runs without it. */
+const problem = (svc: Service, why: string): StepResult =>
+  svc.optional
+    ? { service: svc.id, step: "container", status: "ok", detail: `${WARNING}not running: ${why}` }
+    : { service: svc.id, step: "container", status: "failed", detail: why };
 
 /** States of a container that is up, or will be again by its restart policy. */
 const STOPPABLE = new Set(["running", "restarting"]);
@@ -299,7 +303,7 @@ export async function waitHealthy(
 ): Promise<StepResult[]> {
   return Promise.all(
     wanted
-      .filter((s) => ids.has(s.id))
+      .filter((s) => ids.has(s.id) && !s.optional)
       .map(async (svc): Promise<StepResult> => {
         const t0 = Date.now();
         const name = `loge-${svc.id}`;

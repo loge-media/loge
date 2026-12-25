@@ -370,6 +370,51 @@ nobody can read its Jellyfin token any more. No token and no ticket is ever logg
 Limits for wrong passwords are the same as for the page (D8). They stop signing in only: an app that is signed in goes on
 while its user name is blocked, and a one-time code from the panel works then, too.
 
+### 2.4.2 Finding the server at home
+
+Loge's apps find the server by themselves in the home network, so nobody types an address. The server announces itself
+over mDNS/DNS-SD ("Bonjour"), which iOS, macOS and Android can search without extra software.
+
+**What it says.** One service, and no more than an app needs:
+
+| Record | Value |
+|---|---|
+| service | `_loge._tcp.local` |
+| name | `Loge 9f2c`: the first four characters of `serverId` |
+| host, address | `loge-9f2c.local`, the IPv4 address of the network card the question came in on |
+| port | 8090, over HTTP |
+| TXT | `v=1` (the version of this record), `id=<serverId>`, `api=<apiVersion>` as in `GET /api/health` |
+
+There is no user name, key, computer name or release in it. An app shows what it found, then asks `GET /api/health` at that
+address and compares `serverId` before it sends anything else. A device in the same network can claim to be a Loge, as it can
+with any mDNS service. So the app must never send a saved token to an address only because it was announced: only when
+the `serverId` is the one the token belongs to, and even then the first sign-in at a new address is the user's decision.
+
+**Where it runs.** mDNS does not cross into a Docker network. A second container from Loge's own image, `loge-discovery`,
+therefore runs `loge announce` (`src/announce/`) on the host's network. It is the only one: `containerSpec` refuses it for
+any other service, and for this one with a mount or a port. It runs as user 1000 with a read-only file system, no
+capabilities, `no-new-privileges`, no mounts, no Docker socket and no secrets. It opens no port but UDP 5353.
+
+- One socket per network card with a private IPv4 address, bound to the group `224.0.0.251`. Docker's bridges, VPNs, the
+  tailnet and virtual machines' networks are left out, and a question from outside the card's network gets no answer.
+- It shares port 5353 with Avahi or systemd-resolved: what is sent to the host itself still goes to them.
+- It looks for new cards and addresses every 30 seconds. Stopped, it says goodbye, and the apps drop it at once.
+- IPv4 only, and only the network the host is in. A guest Wi-Fi or a VLAN sees it only when the router passes mDNS on.
+
+**When it does not work.** Loge never depends on it. If another program keeps port 5353 to itself, if the host has no
+address of a home network, or if the container cannot start, the run stays green with a warning, and Settings → Access says
+why. Docker Desktop, OrbStack, Colima, WSL and rootless Docker keep their containers off the home network. There Loge makes no
+container, and the page says that the search does not work on this computer.
+
+**Switching it off.** `access.discovery` in `loge.yaml` (on by default), or the box under Settings → Access. The next Apply
+stops the container, which signs off, and removes it. It only exists while the player is on.
+
+**Updates.** An installation from before gets the container with the Apply that follows the update. A rollback to a release
+that does not know it stops it, and the next update removes or renews it. It carries the label `loge.managed=true` like
+every container of Loge's.
+
+`node scripts/find-loge.ts` searches like an app and prints what answers.
+
 ### 2.5 How the player gets URLs and keys
 
 Not through the environment. Loge learns Jellyfin's and Seerr's API keys only during wiring, after the containers are

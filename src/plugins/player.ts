@@ -4,8 +4,11 @@
 // container publishes 8090 itself. Its internal listener (8091, the settings and the panel's hand-off) is never
 // published on a server and never routed by Caddy.
 import { existsSync } from "node:fs";
-import { vol } from "../catalog.ts";
+import { type Service, vol } from "../catalog.ts";
+import { DISCOVERY, hostProblem } from "../discovery.ts";
 import { ownImage } from "../own-image.ts";
+import { API_VERSION } from "../player/contracts.ts";
+import { serverId } from "../player/server-id.ts";
 import { hex } from "../secrets.ts";
 import * as wire from "../wire/player.ts";
 import { META } from "./meta.ts";
@@ -17,6 +20,33 @@ export const PLAYER_INTERNAL_PORT = 8091;
 const IDS = "1000:1000";
 
 const HEALTH = `fetch("http://127.0.0.1:${PLAYER_PORT}/api/health/live").then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))`;
+
+/**
+ * Says where the player is in the home network (docs/player.md §2.4.2). The only container on the host's own network: a
+ * search does not reach into a Docker network. So it gets nothing it could give away, and no right it does not need.
+ */
+const announcer = (image: string, id: string): Service => ({
+  id: DISCOVERY,
+  plugin: "player",
+  hostNetwork: true,
+  optional: true,
+  spec: {
+    image,
+    cmd: ["announce"],
+    user: IDS,
+    readOnly: true,
+    capDrop: ["ALL"],
+    noNewPrivileges: true,
+    tmpfs: { "/tmp": "rw,noexec,nosuid,size=1m" },
+    // the image's own check asks the panel, which on this network is another container's
+    healthcheck: { test: ["NONE"], intervalSeconds: 0, timeoutSeconds: 0, retries: 0 },
+    env: {
+      LOGE_ANNOUNCE_ID: id,
+      LOGE_ANNOUNCE_PORT: String(PLAYER_PORT),
+      LOGE_ANNOUNCE_API: String(API_VERSION),
+    },
+  },
+});
 
 export const player: Plugin = {
   id: "player",
@@ -53,6 +83,7 @@ export const player: Plugin = {
           mounts: [`${vol("player", "data")}:/data`],
         },
       },
+      ...(c.access.discovery && !hostProblem() ? [announcer(image, serverId(s.get(wire.SESSION, () => hex(32))))] : []),
     ];
   },
   steps: [
