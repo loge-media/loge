@@ -17,16 +17,11 @@ const ROMAN = ["", "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"];
 const WORDS = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 const PART = new Set(["part", "pt", "teil", "chapter", "kapitel", "vol", "volume", "episode"]);
 
-interface Title {
-  words: string[];
-  /** the same for "Spider-Man", "Spiderman" and "Spider Man" */
-  key: string;
-  /** the numbers in it but 1, which many names leave out: "2" for "Part II" */
-  numbers: string;
-}
-
-/** "Häfen: Part Two" → hafen 2, "Harbor Vol. 1" → harbor. */
-function read(title: string): Title {
+/**
+ * What counts of a title: "Häfen: Part Two" → hafen2, "Harbor Vol. 1" → harbor. The same for "Low-Tide", "Lowtide" and
+ * "Low Tide".
+ */
+function read(title: string): string {
   const raw = title
     .normalize("NFD")
     .replace(/[\p{M}'’]/gu, "")
@@ -37,7 +32,6 @@ function read(title: string): Title {
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean);
   const words: string[] = [];
-  const numbers: string[] = [];
   raw.forEach((w, i) => {
     if (PART.has(w) && i > 0 && i < raw.length - 1) return;
     const afterPart = PART.has(raw[i - 1] ?? "") && i > 1;
@@ -45,10 +39,9 @@ function read(title: string): Title {
     const spelt = WORDS.indexOf(w);
     const n = /^\d+$/.test(w) ? Number(w) : roman > 0 ? roman : afterPart && spelt > 0 ? spelt : 0;
     if (n === 1 && (afterPart || i === raw.length - 1) && i > 0) return;
-    if (n > 1) numbers.push(`${n}`);
     words.push(n ? `${n}` : spelt > 0 ? `${spelt}` : w);
   });
-  return { words, key: words.join(""), numbers: numbers.sort().join() };
+  return words.join("");
 }
 
 /** "Harbor German" → "Harbor": a language before the year is no part of the title. */
@@ -78,18 +71,10 @@ export function unsureFilm(film: Film, streamName: string | null | undefined): b
   if (!name || !year) return true;
   // "Harbor 2003 (2021)": the year of a new cut follows the film's
   if (film.year && name.endsWith(` ${film.year}`)) [name, year] = [name.slice(0, -5), `${film.year}`];
-  const known = [...film.titles, english].map((t) => read(t ?? "")).filter((t) => t.key);
+  const known = [...film.titles, english].map((t) => read(t ?? "")).filter(Boolean);
   const file = [read(name), read(withoutLanguages(name))];
-  const same = known.some((k) => file.some((f) => f.key === k.key));
-  if (!film.year) return !same;
-  const off = Math.abs(Number(year) - film.year);
-  if (same) return off > 1;
-  // Another name with exactly the film's year is a translation, unless it has another number, or words of a name the
-  // film is known by: "Harbor Lights" was found for "Harbor" because of them.
-  const [f] = file as [Title, Title];
-  return off > 0 || !known.some((k) => k.numbers === f.numbers) || known.some((k) => shares(f, k));
-}
-
-function shares(f: Title, k: Title): boolean {
-  return f.words[0] === k.words[0] || ` ${f.words.join(" ")} `.includes(` ${k.words.join(" ")} `);
+  // Any other name may be another film, also with exactly the film's year: of the files in a user's account a
+  // translation and a film with a similar name look the same.
+  if (!file.some((f) => known.includes(f))) return true;
+  return !!film.year && Math.abs(Number(year) - film.year) > 1;
 }

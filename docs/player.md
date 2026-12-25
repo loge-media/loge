@@ -408,12 +408,10 @@ The last line is for Jellyfin's own apps: they start the first version, whatever
 
 **2. "Play"** (`src/player/film-match.ts`). Only here is decided what Loge's player may start by itself. It knows the
 title in the user's language and the original one from Jellyfin, and AIOStreams adds the English one to the stream's text
-("🔎 Found by title: Harbor", or "❔ May be another film" for the last line of the table). A file is the film when
-
-- its name is one of these titles and the year is at most one off. "1", "I", "Part One" and "Teil 1" are the film itself,
-  and "ä" is also "ae" or "a";
-- or it has the film's exact year, the same part, and a name that has nothing to do with the titles: a translation.
-  "Harbor Lights (2003)" is not, it begins like the title.
+("🔎 Found by title: Harbor", or "❔ May be another film" for the last line of the table). A file is the film when its
+name is one of these titles and the year is at most one off. "1", "I", "Part One" and "Teil 1" are the film itself, and
+"ä" is also "ae" or "a". Any other name with the film's year may be a translation into a third language or another film
+of that year ("Harbor" found for "The Lights of Harbor"); nothing tells which, so it is not started.
 
 Every other file stands last in the version menu, under "May be another film", and is only played when someone picks it.
 When there is nothing else, the title's page says so and has no "Play".
