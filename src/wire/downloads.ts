@@ -91,25 +91,67 @@ export function qbitHash(password: string): string {
   return `@ByteArray(${salt.toString("base64")}:${hash.toString("base64")})`;
 }
 
-/** Written into the qBittorrent config volume before its first start (admin login, paths, no seeding beyond ratio 1). */
+/**
+ * qBittorrent.conf with Loge's way in (`login`, settings of the WebUI). Without a file: these and `session`, for a first
+ * start. With one, only the keys of `login` are set; every other line is the user's (or qBittorrent's own) and stays byte
+ * for byte, in its place.
+ */
+export function mergeQbitConf(
+  existing: string | undefined,
+  session: Record<string, string>,
+  login: Record<string, string>,
+): string {
+  const lines = existing?.trim()
+    ? existing.split("\n")
+    : ["[BitTorrent]", ...Object.entries(session).map(([k, v]) => `Session\\${k}=${v}`), ""];
+  // qBittorrent 5.3 moves "WebUI\X" of [Preferences] to "X" in a section of its own, once: from then on it reads only that
+  const moved = lines.some((l) => l.trim() === "[WebUI]");
+  const [section, prefix] = moved ? ["[WebUI]", ""] : ["[Preferences]", "WebUI\\"];
+  if (!lines.some((l) => l.trim() === section)) {
+    if (lines.at(-1) === "") lines.pop();
+    lines.push("", section, "");
+  }
+  const start = lines.findIndex((l) => l.trim() === section) + 1;
+  const next = lines.findIndex((l, i) => i >= start && /^\s*\[.+\]\s*$/.test(l));
+  const body = lines.splice(start, (next < 0 ? lines.length : next) - start);
+  const added: string[] = [];
+  for (const [k, value] of Object.entries(login)) {
+    const key = prefix + k;
+    const at = body.findIndex((l) => l.includes("=") && l.slice(0, l.indexOf("=")).trim() === key);
+    if (at < 0) added.push(`${key}=${value}`);
+    else body[at] = `${key}=${value}`;
+  }
+  lines.splice(start, 0, ...added, ...body);
+  return lines.join("\n");
+}
+
+/**
+ * Written into the qBittorrent config volume before each new container's first start: Loge's login, and for an empty
+ * volume the paths, the port for torrents and no seeding beyond ratio 1. A file that is there has the user's settings. If it cannot be read this
+ * throws, and nothing is overwritten.
+ */
 export async function preseedQbit(ctx: Ctx, id: string): Promise<void> {
   const st = storageLayout(ctx.config);
-  const conf = [
-    "[BitTorrent]",
-    `Session\\DefaultSavePath=${st.downloads}`,
-    `Session\\TempPath=${st.downloads}/incomplete`,
-    "Session\\GlobalMaxRatio=1",
-    "",
-    "[Preferences]",
-    "WebUI\\Port=8081",
-    `WebUI\\Username=${ctx.config.admin.user}`,
-    `WebUI\\Password_PBKDF2="${qbitHash(ctx.secrets.servicePassword())}"`,
-    "WebUI\\HostHeaderValidation=false",
-    "WebUI\\CSRFProtection=false",
-    "",
-  ].join("\n");
+  const path = "qBittorrent/qBittorrent.conf";
+  const existing = (await ctx.docker.readFile(id, `/config/${path}`))?.toString("utf8");
+  const content = mergeQbitConf(
+    existing,
+    {
+      DefaultSavePath: st.downloads,
+      TempPath: `${st.downloads}/incomplete`,
+      GlobalMaxRatio: "1",
+      Port: "6881",
+    },
+    {
+      Port: "8081",
+      Username: ctx.config.admin.user,
+      Password_PBKDF2: `"${qbitHash(ctx.secrets.servicePassword())}"`,
+      HostHeaderValidation: "false",
+      CSRFProtection: "false",
+    },
+  );
   const { uid, gid } = ctx.config.storage;
-  await ctx.docker.putArchive(id, "/config", tar([{ path: "qBittorrent/qBittorrent.conf", content: conf, uid, gid }]));
+  await ctx.docker.putArchive(id, "/config", tar([{ path, content, uid, gid }]));
 }
 
 export async function qbittorrent(ctx: Ctx): Promise<Outcome> {
@@ -123,18 +165,37 @@ export async function qbittorrent(ctx: Ctx): Promise<Outcome> {
   // qBittorrent 5 answers 204 on success, older versions 200 "Ok."
   const good = (r: { status: number; text: string }) =>
     r.status === 204 || (r.status === 200 && r.text.startsWith("Ok"));
+  const set = (cookie: string, prefs: Record<string, unknown>) =>
+    http(`${Q}/api/v2/app/setPreferences`, {
+      raw: new URLSearchParams({ json: JSON.stringify(prefs) }).toString(),
+      headers: { ...form, Cookie: cookie },
+    });
   const pw = ctx.secrets.servicePassword();
-  const res = await login(pw);
-  if (good(res)) return ok("login works");
-  // an install from 0.2.1 or older whose container was not made anew: in with the old password once, then change it
-  const legacy = ctx.secrets.legacyPassword();
-  const old = legacy === undefined ? undefined : await login(legacy);
-  if (!old || !good(old)) throw new Error(`qBittorrent login failed: ${res.status} ${res.text}`);
-  const set = await http(`${Q}/api/v2/app/setPreferences`, {
-    raw: new URLSearchParams({ json: JSON.stringify({ web_ui_password: pw }) }).toString(),
-    headers: { ...form, Cookie: cookieOf(old) },
+  const did: string[] = [];
+  let res = await login(pw);
+  if (!good(res)) {
+    // an install from 0.2.1 or older whose container was not made anew: in with the old password once, then change it
+    const legacy = ctx.secrets.legacyPassword();
+    const old = legacy === undefined ? undefined : await login(legacy);
+    if (!old || !good(old)) throw new Error(`qBittorrent login failed: ${res.status} ${res.text}`);
+    const r = await set(cookieOf(old), { web_ui_password: pw });
+    if (r.status === 200) res = await login(pw);
+    if (!good(res)) throw new Error(`qBittorrent did not take the new password (${r.status})`);
+    did.push("new password (the login for apps)");
+  }
+  // the downloads folder of the storage settings, which a container that is not made anew learns only here
+  const cookie = cookieOf(res);
+  const now = await json<{ save_path?: string; temp_path?: string }>(`${Q}/api/v2/app/preferences`, {
+    headers: { Referer: Q, Cookie: cookie },
   });
-  if (set.status !== 200 || !good(await login(pw)))
-    throw new Error(`qBittorrent did not take the new password (${set.status})`);
-  return done("new password (the login for apps)");
+  const want = storageLayout(ctx.config).downloads;
+  const plain = (p?: string) => (p ?? "").replace(/\/+$/, "");
+  if (plain(now.save_path) !== want) {
+    // the folder for unfinished downloads moves along while it is Loge's; one the user chose stays
+    const ours = plain(now.temp_path) === `${plain(now.save_path)}/incomplete`;
+    const r = await set(cookie, { save_path: want, ...(ours ? { temp_path: `${want}/incomplete` } : {}) });
+    if (r.status !== 200) throw new Error(`qBittorrent did not take the downloads folder ${want} (${r.status})`);
+    did.push(`downloads folder ${want}`);
+  }
+  return did.length ? done(did.join(", ")) : ok("login works");
 }

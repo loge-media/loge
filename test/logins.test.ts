@@ -402,6 +402,8 @@ describe("an install from 0.2.1 moves its services to the new login", () => {
         res.writeHead(200);
         return res.end();
       }
+      if (req.url === "/api/v2/app/preferences" && String(req.headers.cookie).includes("SID=1"))
+        return json(200, { save_path: "/media/downloads", temp_path: "/media/downloads/incomplete" });
       // Audiobookshelf
       if (req.url === "/status") return json(200, { isInit: true });
       if (req.url === "/login")
