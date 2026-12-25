@@ -531,9 +531,12 @@ for (const engine of [chromium, webkit]) {
       await page.route(`**/api/items/${IDS.film}/play`, async (route) => {
         const { mediaSourceId, maxBitrate } = route.request().postDataJSON();
         plays.push({ id: mediaSourceId, cap: maxBitrate });
-        const play = await (
-          await route.fetch({ postData: { ...route.request().postDataJSON(), mediaSourceId: IDS.source } })
-        ).json();
+        // the page may close (the test is over) while this answer is on its way
+        const play = await route
+          .fetch({ postData: { ...route.request().postDataJSON(), mediaSourceId: IDS.source } })
+          .then((r) => r.json())
+          .catch(() => undefined);
+        if (!play) return;
         const bitrate = Number(versions.find((v) => v.id === mediaSourceId)?.bitrate);
         const converts = bitrate > maxBitrate;
         await route.fulfill({
