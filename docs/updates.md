@@ -17,10 +17,14 @@ newer image; the services follow because their pinned image is part of the spec 
   1. stops the controller, takes over the run lock and copies `/data` (without `update/`, `backup/`, locks and temp files)
      to `/data/update/<from>-<time>/data`;
   2. renames it to `<name>-previous` and creates `<name>` from the same settings (env, mounts, ports, restart policy, user
-     labels; only what differs from the old image's defaults) with the new image;
+     labels; only what differs from the old image's defaults) with the new image. It is on the same networks before it
+     starts, with the aliases, the fixed address and the driver options set there; addresses Docker assigned are not kept.
+     A MAC address set by hand is not either: Docker does not tell it from an assigned one;
   3. waits up to 3 min for the new panel to answer with the new version, then removes `<name>-previous`;
   4. if it does not: logs the new container's last lines into the plan, removes it, restores `/data`, renames and starts the
-     old one again ("rolled back automatically").
+     old one again ("rolled back automatically"). If Docker refuses to start the old one because one of its networks was
+     removed meanwhile, or another container took its fixed address, it runs without that network and the Updates tab
+     names it: `docker network connect` brings it back.
 - **One thing at a time:** from the button until the new controller starts its own Apply, the run lock is held, first by
   the controller, then by the helper. Apply, jobs, `loge apply`, `loge job`, backups and a service's Restart button
   refuse meanwhile. `loge apply` saves its result in `state.json` before it lets go of the run lock. When a restore puts
