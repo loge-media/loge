@@ -59,15 +59,42 @@ export function PlayerControls(p: PlayerControlsProps) {
   const [scrub, setScrub] = useState<number | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const hideTimer = useRef(0);
+  /** what pressed the picture last; WebKit calls the `click` of a tap a mouse's, only the press tells them apart */
+  const press = useRef("");
+  const slider = useRef<HTMLInputElement>(null);
+  /** where the time line was moved to, until the film jumps there */
+  const pending = useRef<number | null>(null);
+  const keyed = useRef(false);
 
-  const poke = useCallback(() => {
-    setVisible(true);
+  const hideSoon = useCallback(() => {
     window.clearTimeout(hideTimer.current);
     hideTimer.current = window.setTimeout(() => {
       const el = video.current;
       if (el && !el.paused) setVisible(false);
     }, 3000);
   }, [video]);
+
+  const poke = useCallback(() => {
+    setVisible(true);
+    hideSoon();
+  }, [hideSoon]);
+
+  const jump = useCallback(() => {
+    if (pending.current !== null && video.current) video.current.currentTime = pending.current;
+    pending.current = null;
+    setScrub(null);
+  }, [video]);
+
+  // iOS moves the knob for a short tap only after `pointerup`, and VoiceOver moves it without any press: then the browser's
+  // own `change` (React's is `input`) is what ends it. A held key ends with `keyup`, not with every step.
+  useEffect(() => {
+    const el = slider.current;
+    const onChange = () => {
+      if (!keyed.current) jump();
+    };
+    el?.addEventListener("change", onChange);
+    return () => el?.removeEventListener("change", onChange);
+  }, [jump]);
 
   // `ready` re-subscribes once the stream is attached (the element is the same, its source is new).
   // biome-ignore lint/correctness/useExhaustiveDependencies: p.ready is the re-subscribe trigger
@@ -88,12 +115,15 @@ export function PlayerControls(p: PlayerControlsProps) {
     const events = ["timeupdate", "durationchange", "volumechange", "play", "playing", "loadedmetadata"] as const;
     for (const e of events) el.addEventListener(e, sync);
     el.addEventListener("pause", onPause);
+    // A film that starts by itself hides them, too, without waiting for the first move or tap.
+    el.addEventListener("playing", hideSoon);
     sync();
     return () => {
       for (const e of events) el.removeEventListener(e, sync);
       el.removeEventListener("pause", onPause);
+      el.removeEventListener("playing", hideSoon);
     };
-  }, [video, p.ready]);
+  }, [video, p.ready, hideSoon]);
 
   useEffect(() => {
     const onFs = () => setFullscreen(Boolean(document.fullscreenElement));
@@ -163,7 +193,9 @@ export function PlayerControls(p: PlayerControlsProps) {
   }, [video, toggle, seekBy, toggleFullscreen, poke, menuOpen, p.onBack]);
 
   const dur = duration || p.runtime;
-  const shown = visible || paused || menuOpen;
+  const shown = visible || paused || menuOpen || scrub !== null;
+  // Faded out they are still there: a tap then belongs to the picture below.
+  const takesTaps = shown ? "pointer-events-auto" : "pointer-events-none";
   const pos = scrub ?? time;
 
   return (
@@ -178,8 +210,13 @@ export function PlayerControls(p: PlayerControlsProps) {
         type="button"
         aria-label={paused ? t("player.play") : t("player.pause")}
         className="absolute inset-0 size-full"
-        onClick={(e) => {
-          if ((e.nativeEvent as PointerEvent).pointerType === "touch") {
+        onPointerDown={(e) => {
+          press.current = e.pointerType;
+        }}
+        onClick={() => {
+          const by = press.current;
+          press.current = ""; // the next click may come from a key or a screen reader, without a press
+          if (by === "touch") {
             if (shown && !paused) setVisible(false);
             else poke();
           } else toggle();
@@ -206,7 +243,7 @@ export function PlayerControls(p: PlayerControlsProps) {
           shown ? "opacity-100" : "opacity-0",
         )}
       >
-        <div className="pointer-events-auto flex min-w-0 items-center gap-3">
+        <div className={cn("flex min-w-0 items-center gap-3", takesTaps)}>
           <button
             type="button"
             onClick={p.onBack}
@@ -228,9 +265,10 @@ export function PlayerControls(p: PlayerControlsProps) {
           shown ? "opacity-100" : "opacity-0",
         )}
       >
-        <div className="pointer-events-auto flex items-center gap-3 text-xs text-[rgba(255,255,255,0.8)] tabular-nums">
+        <div className={cn("flex items-center gap-3 text-xs text-[rgba(255,255,255,0.8)] tabular-nums", takesTaps)}>
           <span className="w-12 text-right">{fmt(pos)}</span>
           <input
+            ref={slider}
             type="range"
             aria-label={t("player.position")}
             min={0}
@@ -239,23 +277,24 @@ export function PlayerControls(p: PlayerControlsProps) {
             value={Math.floor(Math.min(pos, dur || pos))}
             disabled={!p.ready || !dur}
             onChange={(e) => {
-              setScrub(Number(e.target.value));
+              pending.current = Number(e.target.value);
+              setScrub(pending.current);
               poke();
             }}
-            onPointerUp={() => {
-              if (scrub !== null && video.current) video.current.currentTime = scrub;
-              setScrub(null);
+            onPointerUp={jump}
+            onKeyDown={() => {
+              keyed.current = true;
             }}
             onKeyUp={() => {
-              if (scrub !== null && video.current) video.current.currentTime = scrub;
-              setScrub(null);
+              keyed.current = false;
+              jump();
             }}
             className="lg-range lg-range-video h-6 flex-1"
           />
           <span className="w-12">-{fmt(Math.max(0, dur - pos))}</span>
         </div>
 
-        <div className="pointer-events-auto mt-2 flex items-center gap-1 md:gap-2">
+        <div className={cn("mt-2 flex items-center gap-1 md:gap-2", takesTaps)}>
           <Ctl label={t("player.seekBack")} onClick={() => seekBy(-10)}>
             <RotateCcw aria-hidden="true" className="size-5" />
           </Ctl>

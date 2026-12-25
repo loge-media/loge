@@ -39,7 +39,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test
-      - run: pnpm exec playwright install --with-deps --only-shell chromium
+      - run: pnpm exec playwright install --with-deps --only-shell chromium webkit
       - run: pnpm test:e2e
 
   # The built image against the runner's real Docker daemon: apply, run lock, helper cleanup, doctor, export/import.
