@@ -24,7 +24,7 @@ describe("Store (#31)", () => {
     for (const p of [join(dir, "state.json"), join(dir, "secrets", "radarr.apikey")])
       expect(statSync(p).mode & 0o777).toBe(0o600);
     expect(readdirSync(join(dir, "secrets")).sort()).toEqual(["panel.secret", "radarr.apikey"]);
-    expect(readdirSync(dir).sort()).toEqual(["secrets", "state.json", "state.json.lock"]);
+    expect(readdirSync(dir).sort()).toEqual(["secrets", "state.json", "state.json.lock", "state.json.lock.next"]);
   });
 
   it("writes over a temp file a crash left behind", () => {
@@ -36,7 +36,7 @@ describe("Store (#31)", () => {
     store.set("k", 1);
     expect(readFileSync(join(dir, "secrets", "x"), "utf8")).toBe("whole\n");
     expect(store.get("k")).toBe(1);
-    expect(readdirSync(dir).sort()).toEqual(["secrets", "state.json", "state.json.lock"]);
+    expect(readdirSync(dir).sort()).toEqual(["secrets", "state.json", "state.json.lock", "state.json.lock.next"]);
   });
 
   it("refuses an empty secret file instead of making a new value", () => {
