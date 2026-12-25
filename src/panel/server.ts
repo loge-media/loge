@@ -14,7 +14,7 @@ import { PANEL_PORT } from "../access.ts";
 import { versions } from "../catalog.ts";
 import { type Config, loadConfig } from "../config.ts";
 import { Docker } from "../docker.ts";
-import { run } from "../engine.ts";
+import { makeCtx, run } from "../engine.ts";
 import { cleanupHelpers } from "../helpers.ts";
 import { recordRelease } from "../installed.ts";
 import { startJobs } from "../jobs.ts";
@@ -25,6 +25,7 @@ import { attachSelf } from "../reconcile.ts";
 import { Store } from "../secrets.ts";
 import { cleanupProbes } from "../storage.ts";
 import { finishPlan, pendingPlan, readPlan, recoverSwap, startUpdateChecks, stepsFailed, swapping } from "../update.ts";
+import { internalUrl, playerBehind, sync } from "../wire/player.ts";
 import { buildApi, caddyAddresses, clientIpOf } from "./api.ts";
 import { API_TOKEN_HEADER, CLIENT_IP_HEADER, createAuth, type PanelAuth } from "./auth.ts";
 import { Desired } from "./desired.ts";
@@ -43,6 +44,54 @@ export const AUTH_PATHS = new Set([SIGN_IN, CHANGE_PASSWORD, "/api/auth/sign-out
 const DESKTOP_AUTH_PATHS = new Set(["/api/auth/sign-out", "/api/auth/get-session"]);
 
 const DIST = fileURLToPath(new URL("../../web/dist/", import.meta.url));
+
+/** In the answer to a new Loge password: whether the player ended the sessions made with the old one. */
+export const PLAYER_HEADER = "x-loge-player";
+
+/**
+ * The player ends the sessions made with the old Loge password as soon as it hears of the new one. The answer is
+ * whether it did, nothing without a player. When it does not, the panel tries again every minute (`keepPlayerTold`).
+ */
+export async function tellPlayer(
+  dataDir: string,
+  config: Config | undefined,
+  warn: (m: string) => void = console.warn,
+): Promise<boolean | undefined> {
+  if (!config?.plugins.includes("player")) return undefined;
+  try {
+    const ctx = await makeCtx(dataDir, config, () => {});
+    await sync(ctx, internalUrl(ctx));
+    return true;
+  } catch (e) {
+    warn(`the player did not hear of the new Loge password yet: ${(e as Error).message}`);
+    return false;
+  }
+}
+
+/** Also for a change made by `loge password`, and after a restart. Returns a stop function. */
+export function keepPlayerTold(
+  dataDir: string,
+  store: Store,
+  config: () => Config | undefined,
+  tell = tellPlayer,
+  everyMs = 60_000,
+): () => void {
+  let running = false;
+  const t = setInterval(async () => {
+    if (running) return;
+    running = true;
+    try {
+      if (playerBehind(store) && (await tell(dataDir, config(), () => {})))
+        console.log("the player heard of the new Loge password: sessions made with the old one are over");
+    } catch (e) {
+      console.error(`player: ${(e as Error).message}`);
+    } finally {
+      running = false;
+    }
+  }, everyMs);
+  t.unref();
+  return () => clearInterval(t);
+}
 
 /** The answer for a connection stays the same as long as it is open. */
 const ownConnections = new WeakMap<object, boolean>();
@@ -174,13 +223,19 @@ export async function createApp(
       const headers = new Headers(c.req.raw.headers);
       headers.set(CLIENT_IP_HEADER, await clientIp(c));
       const res = await auth.auth.handler(new Request(c.req.raw, { headers }));
+      let told: boolean | undefined;
+      if (c.req.path === CHANGE_PASSWORD && res.ok) {
+        auth.passwordChanged();
+        told = await tellPlayer(dataDir, config());
+      }
       if ((c.req.path !== SIGN_IN && c.req.path !== CHANGE_PASSWORD) || !res.ok) return res;
       // the answer that sets a session (a sign-in; a password change ends the others and starts a new one) also
       // carries its API token (see API_TOKEN_HEADER); the cookie alone opens no API
       const token = await auth.apiTokenFor(c.req.raw.headers, res.headers.getSetCookie());
-      if (!token) return res;
+      if (!token && told === undefined) return res;
       const out = new Response(res.body, res);
-      out.headers.set(API_TOKEN_HEADER, token);
+      if (token) out.headers.set(API_TOKEN_HEADER, token);
+      if (told !== undefined) out.headers.set(PLAYER_HEADER, told ? "signed-out" : "waiting");
       return out;
     })
     // UX4: Caddy's session check, the panel's "Open" links and the sign-in page on Jellyfin's and Seerr's origin
@@ -237,6 +292,8 @@ export async function serve(dataDir: string): Promise<void> {
   if (recoverInterruptedRun(store)) console.log("panel: the last run was cut off by a restart; it shows as failed");
   startJobs(dataDir, store, () => runner.running || swapping());
   startUpdateChecks(docker, dataDir, store);
+  const desired = new Desired(dataDir, store);
+  keepPlayerTold(dataDir, store, () => (desired.exists() ? desired.current() : undefined));
   void finishUpdate(dataDir, docker, runner).catch((e: Error) => console.error(`update: ${e.message}`));
   nodeServe({ fetch: app.fetch, port: PANEL_PORT, hostname: "0.0.0.0" });
   console.log(`loge ${versions.loge}: panel on port ${PANEL_PORT}`);

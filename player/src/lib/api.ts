@@ -46,6 +46,8 @@ export class ApiError extends Error {
   readonly retryAfter: number | undefined;
   /** Which upstream failed, when the server said. */
   readonly upstream: "jellyfin" | "seerr" | undefined;
+  /** What exactly, when the server said: a short code, never a sentence. */
+  readonly detail: string | undefined;
 
   constructor(
     status: number,
@@ -58,6 +60,7 @@ export class ApiError extends Error {
     this.code = code;
     this.retryAfter = extra.retryAfter;
     this.upstream = extra.upstream;
+    this.detail = extra.detail;
   }
 }
 

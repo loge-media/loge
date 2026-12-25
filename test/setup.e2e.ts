@@ -264,7 +264,7 @@ it.each(["download", "books", "hybrid"])("completes and persists the %s wizard",
         await next("profiles");
         if (mode === "hybrid") {
           await page.locator("#new-person").fill("Mia");
-          await page.getByRole("button", { name: "Add", exact: true }).click();
+          await page.getByRole("button", { name: "Add me" }).click();
           await page.getByLabel("Name of Mia").waitFor();
         }
         // nothing runs on this host: no "Existing stack" step, straight to Install
@@ -343,7 +343,7 @@ it.each(["download", "books", "hybrid"])("completes and persists the %s wizard",
       await page.locator(video ? "#svc-radarr" : "#svc-audiobookshelf").waitFor();
       expect(store.get("panel.setupDone")).toBe(true);
       const cfg = loadConfig(join(dir, "loge.yaml"));
-      if (mode === "hybrid") expect(cfg.profiles).toMatchObject([{ name: "Mia", newTitles: "ask" }]);
+      if (mode === "hybrid") expect(cfg.profiles).toMatchObject([{ name: "Mia", newTitles: "auto" }]);
       expect(cfg.storage.media).toBe("/srv/fixture");
       expect(cfg.sources.indexers).toEqual(video ? ["Fixture video"] : []);
       expect(cfg.content).toEqual(video ? ["movies", "series"] : []);

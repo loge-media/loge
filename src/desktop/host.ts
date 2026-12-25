@@ -197,7 +197,8 @@ export function createHost(o: {
         if ((await http(`${player}/api/auth/me`, { headers, timeoutMs: 10_000 })).status === 200)
           return { url: `${player}/` };
       }
-      const { code } = await playerCode(c, user);
+      // the window is signed in without a password, so there is none to change
+      const { code } = await playerCode(c, user, null);
       // in the fragment: it stays out of logs and the Referer
       return { url: `${player}/auth/handoff#code=${encodeURIComponent(code)}` };
     },

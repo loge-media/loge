@@ -38,6 +38,11 @@ export const SessionSchema = z.object({
   checkedAt: z.number().int().nonnegative(),
   /** when this value was sealed (ms); drives the daily re-seal and the 180-day limit */
   issuedAt: z.number().int().nonnegative(),
+  /**
+   * Made with the Loge login: the panel's count of its passwords then. Null for any other sign-in, absent in a session
+   * from before there was a count, which can be either.
+   */
+  loge: z.number().int().nonnegative().nullable().optional(),
 });
 export type Session = z.infer<typeof SessionSchema>;
 

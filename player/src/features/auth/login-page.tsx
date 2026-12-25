@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Info } from "lucide-react";
 import { useState } from "react";
 import type { Me } from "../../../../src/player/contracts.ts";
+import { desktop } from "../../../../web/src/lib/edition.ts";
 import { useT } from "../../i18n/index.ts";
 import { api } from "../../lib/api.ts";
 import { Wordmark } from "../../ui/brand-mark.tsx";
@@ -76,7 +77,7 @@ export function LoginPage({ onSuccess }: { onSuccess: (me: Me) => void }) {
               </div>
             ) : (
               <>
-                <p className="mt-1 mb-5 text-md text-ink-3">{t("login.lead")}</p>
+                <p className="mt-1 mb-5 text-md text-ink-3">{t(desktop ? "login.leadDesktop" : "login.lead")}</p>
                 <LoginForm onSuccess={onSuccess} />
               </>
             )}

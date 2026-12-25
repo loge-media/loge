@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import type { PlayerSettings } from "../../src/player/contracts.ts";
+import { parseCidr } from "../../src/player/net.ts";
 import { createPlayer } from "../../src/player/server.ts";
 import { fakeCatalogue } from "./catalogue.ts";
 import { fakeSeerr } from "./seerr.ts";
@@ -446,6 +447,9 @@ export function testSettings(over: Partial<PlayerSettings> = {}): PlayerSettings
     requests: { newRequesters: "import" },
     profiles: [],
     awayAddresses: [],
+    openProfiles: "home",
+    hiddenIsHome: false,
+    loge: null,
     panelUrl: "http://panel.test/",
     ...over,
   };
@@ -459,7 +463,13 @@ export interface ReqOptions {
 
 export function harness(
   over: Partial<PlayerSettings> | null = {},
-  opts: { resolve?: (h: string) => Promise<string[]> } = {},
+  opts: {
+    resolve?: (h: string) => Promise<string[]>;
+    ownNetworks?: string[];
+    failureDelayMs?: number;
+    /** answers at http://loge-panel.test, the address in `loge.url` */
+    panel?: (req: Request) => Response | Promise<Response>;
+  } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "loge-player-"));
   const jf = fakeJellyfin();
@@ -473,6 +483,7 @@ export function harness(
     if (host === "jellyfin.test") return jf.app.fetch(req);
     if (host === "aiostreams.test") return catalogue.app.fetch(req);
     if (host === "seerr.test") return seerr.app.fetch(req);
+    if (host === "loge-panel.test" && opts.panel) return opts.panel(req);
     if (host === "image.tmdb.org") {
       tmdbCalls.push(req.url);
       return new Response("PNGDATA", { headers: { "Content-Type": "image/png" } });
@@ -486,7 +497,8 @@ export function harness(
     dist: join(dir, "no-dist"),
     fetch: fetchFn,
     now: () => t,
-    failureDelayMs: 0,
+    failureDelayMs: opts.failureDelayMs ?? 0,
+    ownNetworks: () => (opts.ownNetworks ?? []).map(parseCidr).filter((r) => r !== null),
     logSink: (line) => lines.push(line),
     ...(opts.resolve ? { resolve: opts.resolve } : {}),
   });

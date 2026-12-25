@@ -20,7 +20,7 @@ import { canonical, settingsHash } from "../src/player/settings-hash.ts";
 import { services, steps } from "../src/plugins/index.ts";
 import { entries } from "../src/plugins/tailnet.ts";
 import { Store } from "../src/secrets.ts";
-import { playerFeatures, SESSION, settingsFor, sync, TOKEN } from "../src/wire/player.ts";
+import { playerBehind, playerFeatures, SESSION, settingsFor, sync, TOKEN } from "../src/wire/player.ts";
 
 process.env.NODE_ENV = "production";
 
@@ -165,13 +165,33 @@ describe("Caddy in front of the player", () => {
     const s = site(file(lan), "http://:8090");
     expect(s).toContain("reverse_proxy player:8090 {");
     expect(s).toContain("@internal path_regexp (?i)^/internal(/|$)");
-    expect(s).toContain("respond @internal 404");
+    expect(s).toContain("handle @internal {\n\t\trespond 404\n\t}");
     expect(s).toContain(STRIP_PANEL);
     expect(s).not.toContain(STRIP_PLAYER);
     // no sign-in page of the panel and no session check on the player's origin
     expect(s).not.toContain("/.loge");
     expect(s).not.toContain("forward_auth");
-    expect(s.indexOf("respond @internal 404")).toBeLessThan(s.indexOf("reverse_proxy"));
+    expect(s.indexOf("respond 404")).toBeLessThan(s.indexOf("reverse_proxy"));
+  });
+
+  it("tells the player when somebody else's proxy is in front, except where Tailscale Serve is", () => {
+    // Only a request without any of these is direct; everything else gets the mark. It is a `header_up`: a
+    // `request_header` would come before Caddy removes the hop-by-hop headers (scripts/smoke.sh asks a real Caddy).
+    const signs = ["X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-IP", "Forwarded"];
+    for (const s of [site(file(lan), "http://:8090"), site(file(dom), "play.example.org")]) {
+      const direct = s.slice(s.indexOf("@direct {"), s.indexOf("handle @direct {"));
+      for (const h of [...signs, "CF-Connecting-IP", "True-Client-IP"])
+        expect(direct).toContain(`\tnot header ${h} *\n`);
+      const [, clean = "", rest = ""] = s.split("reverse_proxy player:8090 {");
+      expect(clean).not.toContain("X-Loge-Proxied");
+      expect(clean).toMatch(/\}\s+\}\s+handle \{\s+$/);
+      expect(rest).toContain("header_up X-Loge-Proxied 1\n");
+      expect(s).not.toContain("request_header");
+    }
+    expect(site(file(ts), "http://:48090")).not.toContain("X-Loge-Proxied");
+    // the other services never hear of it, so without the player nothing about Caddy changes
+    expect(file(lan).split("X-Loge-Proxied").length).toBe(2);
+    expect(file(parseConfig(without(raw)))).not.toContain("@direct");
   });
 
   it("keeps the player's cookies from every other service", () => {
@@ -187,7 +207,7 @@ describe("Caddy in front of the player", () => {
     const f = file(dom);
     const s = site(f, "play.example.org");
     expect(s).toContain("reverse_proxy player:8090 {");
-    expect(s).toContain("respond @internal 404");
+    expect(s).toContain("handle @internal {\n\t\trespond 404\n\t}");
     expect(site(f, "loge.example.org")).toContain(STRIP_PLAYER);
     expect(site(f, "watch.example.org")).toContain(STRIP_PLAYER);
   });
@@ -207,8 +227,8 @@ describe("Caddy in front of the player", () => {
     // inside the reverse_proxy, after Caddy's own X-Forwarded-* defaults
     const proxyBlock = s.slice(s.indexOf("reverse_proxy player:8090 {"));
     expect(proxyBlock).toContain("\t\theader_up X-Forwarded-Proto https\n");
-    expect(f.split("X-Forwarded-Proto").length).toBe(2);
-    expect(site(file(lan), "http://:8090")).not.toContain("X-Forwarded-Proto");
+    expect(f.split("header_up X-Forwarded-Proto").length).toBe(2);
+    expect(site(file(lan), "http://:8090")).not.toContain("header_up X-Forwarded-Proto");
     for (const port of [48096, 45055, 48080]) expect(site(f, `http://:${port}`), `:${port}`).not.toContain("Proto");
   });
 });
@@ -342,6 +362,41 @@ describe("the player's settings", () => {
     expect(canonical({ b: 1, a: [{ d: 1, c: 2 }] })).toBe('{"a":[{"c":2,"d":1}],"b":1}');
   });
 
+  it("say who may open a profile without signing in, and leave Tailscale out where Loge has no way in of its own", () => {
+    const own = (c: Config) => {
+      const s = new Store(mkdtempSync(join(tmpdir(), "loge-player-open-profiles-")));
+      return settingsFor({ config: c, store: s, secrets: new Secrets(s, c) });
+    };
+    const at = (mode: Record<string, unknown>, openProfiles?: string) =>
+      own(parseConfig({ ...raw, access: mode, ...(openProfiles ? { player: { openProfiles } } : {}) }));
+    const domain = { mode: "domain", domain: "example.org", email: "a@example.org" };
+    for (const m of [{ mode: "lan" }, domain, { mode: "tailscale" }]) {
+      expect(at(m).openProfiles, m.mode).toBe("home");
+      expect(at(m, "never").openProfiles, m.mode).toBe("never");
+      expect(at(m, "tailnet").openProfiles, m.mode).toBe(m.mode === "tailscale" ? "tailnet" : "home");
+      // where something is reachable from outside, a visitor whose address Docker hides is nobody known
+      expect(at(m).hiddenIsHome, m.mode).toBe(m.mode === "lan");
+    }
+    expect(() => at({ mode: "lan" }, "always")).toThrow(/openProfiles/);
+  });
+
+  it("do not call a hidden address home before the Apply that closes the way in from outside", () => {
+    const s = new Store(mkdtempSync(join(tmpdir(), "loge-player-home-only-")));
+    const ctx = { config: lan, store: s, secrets: new Secrets(s, lan) };
+    s.set("player.homeOnly", false); // as the last Apply left it, in another access mode
+    expect(settingsFor(ctx).hiddenIsHome).toBe(false);
+    s.set("player.homeOnly", true);
+    expect(settingsFor(ctx).hiddenIsHome).toBe(true);
+  });
+
+  it("name the panel for the Loge login with the count of its passwords, and never a password or its hash", () => {
+    const s = new Store(mkdtempSync(join(tmpdir(), "loge-player-panel-")));
+    const ctx = { config: lan, store: s, secrets: new Secrets(s, lan) };
+    expect(settingsFor(ctx).loge).toEqual({ url: "http://loge-panel:8080", epoch: 0 });
+    s.set("panel.passwordEpoch", 2);
+    expect(settingsFor(ctx).loge?.epoch).toBe(2);
+  });
+
   it("are sent once; a second run changes nothing", async () => {
     let stored: unknown = null;
     const seen: string[] = [];
@@ -371,6 +426,18 @@ describe("the player's settings", () => {
       expect((await sync(ctx, base)).status).toBe("ok");
       expect(seen.filter((l) => l.startsWith("PUT"))).toHaveLength(1);
       expect(seen.every((l) => l.endsWith("true"))).toBe(true);
+      // the player is behind from a new Loge password on until it took the settings
+      expect(playerBehind(store)).toBe(false);
+      store.set("panel.passwordEpoch", 7);
+      expect(playerBehind(store)).toBe(true);
+      await expect(sync(ctx, "http://127.0.0.1:9")).rejects.toThrow();
+      expect(playerBehind(store)).toBe(true);
+      expect((await sync(ctx, base)).status).toBe("done");
+      expect(playerBehind(store)).toBe(false);
+      // also when it knew already: a sign-in with the new password told it (src/player/routes/internal.ts)
+      store.set("player.passwordEpoch", 6);
+      expect((await sync(ctx, base)).status).toBe("ok");
+      expect(playerBehind(store)).toBe(false);
     } finally {
       server.close();
     }
@@ -393,6 +460,7 @@ describe("Open from the panel", () => {
   beforeAll(async () => {
     const d = mkdtempSync(join(tmpdir(), "loge-player-open-"));
     writeFileSync(join(d, "loge.yaml"), stringify(raw));
+    new Store(d).set("panel.passwordEpoch", 5);
     const made = await createApp(d, fakeDocker, {
       fromCaddy: async () => true,
       panelPort: async () => 8080,
@@ -420,7 +488,7 @@ describe("Open from the panel", () => {
     const to = r.headers.get("location") ?? "";
     expect(to).toBe(`http://nas:8090/auth/handoff#code=${"C".repeat(43)}`);
     expect(new URL(to).search).toBe("");
-    expect(signIn.player).toHaveBeenCalledWith("admin");
+    expect(signIn.player).toHaveBeenCalledWith("admin", 5);
     expect(signIn.app).not.toHaveBeenCalled();
     expect(signIn.jellyfin).not.toHaveBeenCalled();
   });

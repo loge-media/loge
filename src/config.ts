@@ -6,6 +6,7 @@ import { posix } from "node:path";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
 import { writeDurable } from "./fsutil.ts";
+import { OpenProfilesSchema } from "./player/contracts.ts";
 import { parseCidr } from "./player/net.ts";
 import { arrApps, CONTENT_IDS, PLUGIN_IDS, pluginProblems } from "./plugins/meta.ts";
 
@@ -228,6 +229,11 @@ export const configSchema = z.object({
   /** B2.3, the player */
   player: z
     .object({
+      /**
+       * Where the player starts with the profiles instead of a login, and opens one without a PIN: `home` (default),
+       * `tailnet` (also through Loge's own Tailscale address, access mode "tailscale" only) or `never`.
+       */
+      openProfiles: OpenProfilesSchema.optional(),
       /** what happens when a household member without a Seerr user asks for a title (D11) */
       newRequesters: z.enum(["import", "auto", "admin"]).default("import"),
       /**

@@ -55,6 +55,19 @@ const IDENTITY = [
   "Tailscale-Headers-Info",
 ];
 
+/** For the player: the request shows signs of another proxy or a tunnel in front of Loge's Caddy (`FOREIGN_PROXY`). */
+export const PROXIED_HEADER = "X-Loge-Proxied";
+/** What such proxies set. No browser sends any of it by itself, and Caddy replaces the first three with its own. */
+const FOREIGN_PROXY = [
+  "X-Forwarded-For",
+  "X-Forwarded-Host",
+  "X-Forwarded-Proto",
+  "X-Real-IP",
+  "Forwarded",
+  "CF-Connecting-IP",
+  "True-Client-IP",
+];
+
 /**
  * Who the visitor is, as passed on to a service or the panel.
  * - On a listener for Tailscale Serve (`serve`): Serve is the only one who connects there, so its `X-Forwarded-For` is
@@ -86,17 +99,37 @@ function siteBody(target: string, gate: Gate | undefined, encode: boolean, serve
   // would say `http`: the player would set a cookie without Secure and refuse a same-origin Origin of `https://…`.
   // Serve terminates TLS for every visitor, so on its listener the scheme is HTTPS (only here: the other services'
   // blocks stay as they were).
-  if (gate === "player")
-    return [
-      ...out,
-      "@internal path_regexp (?i)^/internal(/|$)",
-      "respond @internal 404",
+  if (gate === "player") {
+    const to = (mark: string[]) => [
       `reverse_proxy ${target} {`,
       `\t${STRIP_PANEL_COOKIES}`,
       ...who,
       ...(serve ? ["\theader_up X-Forwarded-Proto https"] : []),
+      ...mark,
       "}",
     ];
+    const internal = "@internal path_regexp (?i)^/internal(/|$)";
+    if (serve) return [...out, internal, "respond @internal 404", ...to([])];
+    const handle = (matcher: string, lines: string[]) => [
+      `handle ${matcher ? `${matcher} ` : ""}{`,
+      ...lines.map((l) => `\t${l}`),
+      "}",
+    ];
+    return [
+      ...out,
+      internal,
+      ...handle("@internal", ["respond 404"]),
+      // Another proxy or a tunnel in front: the visitor's address below is that proxy's, which looks like home. The
+      // player is told that somebody else stands in between, and shows no profiles (src/player/household.ts). As a
+      // `header_up` the mark is set after Caddy has removed the hop-by-hop headers, so it always arrives. Whatever is
+      // not surely direct gets it.
+      "@direct {",
+      ...FOREIGN_PROXY.map((h) => `\tnot header ${h} *`),
+      "}",
+      ...handle("@direct", to([])),
+      ...handle("", to([`\theader_up ${PROXIED_HEADER} 1`])),
+    ];
+  }
   const proxy = [`reverse_proxy ${target} {`, `\t${STRIP_PANEL_COOKIES}`, ...noPlayer, ...who, "}"];
   if (gate !== "session" && gate !== "signin") return [...out, ...proxy];
   const inner =

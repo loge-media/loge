@@ -48,7 +48,11 @@ export const en = {
   "meta.season": "Season {n}",
 
   "login.title": "Welcome",
-  "login.lead": "Sign in with your Jellyfin user name and password.",
+  "login.lead":
+    "Sign in with your Loge login, or with your profile's name and password. A Jellyfin account works, too.",
+  "login.leadDesktop": "Sign in with your Jellyfin user name and password.",
+  "login.logeUnavailable":
+    "Wrong user name or password. Loge itself isn't answering right now, so your Loge login can't be checked.",
   "login.headline": "Your cinema at home.",
   "login.sub": "Films and series from your household's library, on every screen.",
   "login.username": "User name",
@@ -68,7 +72,7 @@ export const en = {
   "profiles.open": "Open",
   "profiles.opening": "Opening …",
   "profiles.back": "Other profile",
-  "profiles.other": "Sign in with another account",
+  "profiles.other": "Sign in with a login",
   "profiles.all": "Back to the profiles",
   "profiles.wrong": "That PIN isn't right.",
   "login.failed": "Signing in didn't work. Please try again.",

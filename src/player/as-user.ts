@@ -2,6 +2,7 @@
 import type { Context } from "hono";
 import { z } from "zod";
 import type { Feature } from "./contracts.ts";
+import { addressFor } from "./household.ts";
 import { fail, type Query, UpstreamError, upstreamFail } from "./http.ts";
 import { type Dto, parseItems } from "./jellyfin-map.ts";
 import { endSession } from "./security.ts";
@@ -21,7 +22,7 @@ export type AsUser = ReturnType<typeof asUser>;
 
 export function asUser(s: Services, c: Context<AppEnv>) {
   const session = c.get("session");
-  const auth = authOf(session, c.get("net").ip);
+  const auth = authOf(session, addressFor(c, session.userId));
   const get = (path: string, query: Query = {}, timeoutMs?: number) =>
     s.jellyfin.call("GET", path, auth, {
       query: { userId: session.userId, ...query },

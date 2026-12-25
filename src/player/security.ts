@@ -1,10 +1,12 @@
 // The player's own guards (docs/player.md §0.3 D6, D7): who is asking and over what, the host names it answers for,
 // CSRF for writes, the session, and the headers on every answer.
 import type { Context, MiddlewareHandler } from "hono";
+import { addressFor } from "./household.ts";
 import { fail } from "./http.ts";
 import { type Net, netOf, TrustedSet } from "./net.ts";
 import type { AppEnv, Services } from "./services.ts";
 import {
+  authOf,
   CHECK_EVERY_MS,
   clearSession,
   hasSessionCookie,
@@ -35,6 +37,7 @@ export function netMiddleware(s: Services): MiddlewareHandler<AppEnv> {
     const settings = s.settings.current();
     const trusted = s.proxies.empty ? NOBODY : await s.proxies.addresses();
     c.set("net", netOf(c, trusted, settings?.cookies.secure ?? "auto"));
+    c.set("ownNetworks", s.ownNetworks);
     await next();
   };
 }
@@ -139,10 +142,19 @@ export function requireSession(s: Services): MiddlewareHandler<AppEnv> {
       if (hasSessionCookie(c, net.https, s.cookieTag)) clearSession(c, net.https, s.cookieTag);
       return fail(c, "unauthorized");
     }
+    // Made with a Loge password that has been changed since: whoever still has the device is out. A session from before
+    // the count started may be one of those, so the first change (from 0) ends it, too.
+    const epoch = c.get("settings").loge?.epoch;
+    const made = session.loge === undefined ? 0 : session.loge;
+    if (made !== null && epoch !== undefined && made !== epoch) {
+      s.jellyfin.logout(authOf(session, net.ip)).catch(() => null);
+      s.logger.info("session.ended", { user: session.name, reason: "loge-password-changed" });
+      return endSession(s, c, session);
+    }
     let current: Session = session;
     let dirty = false;
     if (now - session.checkedAt > CHECK_EVERY_MS) {
-      const result = await s.tokens.check(session, net.ip, now);
+      const result = await s.tokens.check(session, addressFor(c, session.userId), now);
       if (result.status === "revoked") {
         clearSession(c, net.https, s.cookieTag);
         return fail(c, "unauthorized");
@@ -160,8 +172,8 @@ export function requireSession(s: Services): MiddlewareHandler<AppEnv> {
 }
 
 /** After Jellyfin answered 401 to the session's token: the token is dead, so the session ends here too. */
-export function endSession(s: Services, c: Context<AppEnv>): Response {
-  s.tokens.revoke(c.get("session").token, s.now());
-  clearSession(c, c.get("net").https);
+export function endSession(s: Services, c: Context<AppEnv>, session = c.get("session")): Response {
+  s.tokens.revoke(session.token, s.now());
+  clearSession(c, c.get("net").https, s.cookieTag);
   return fail(c, "unauthorized");
 }

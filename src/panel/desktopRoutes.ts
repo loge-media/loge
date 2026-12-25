@@ -20,6 +20,7 @@ export const SERVER_ONLY = [
   "/backup",
   "/doctor",
   "/profiles",
+  "/player",
 ];
 
 export function desktopRoutes({ native, auth, runner, requireUser }: Routes) {

@@ -84,6 +84,7 @@ const answers = (): Record<string, unknown> => ({
     newTitles: true,
     ownSeerr: false,
     player: true,
+    hidden: false,
   },
   "GET /api/access/front": { taken: [], proxy: null, lan: null },
   "GET /api/adopt": { found: [], configured: {}, suggested: {}, add: [], changes: [], problems: [] },
@@ -916,6 +917,82 @@ it("shows a pasted Jellyfin key as saved, and a port one of Loge's services need
   await page.locator("#jellyfin-key").fill("fixture-key");
   await page.locator("#save").click();
   await expect.poll(() => page.locator("#jellyfin-key").inputValue()).toBe("");
+  await page.close();
+});
+
+it("starts with a profile for the owner, and says where profiles open without signing in", async () => {
+  const api = answers();
+  const { config } = api["GET /api/config"] as { config: Record<string, unknown> };
+  config.player = { newRequesters: "admin", openProfiles: "tailnet" };
+  config.access = { mode: "lan" };
+  const { page } = await open(390, api);
+  let sent: unknown;
+  page.on("request", (r) => {
+    if (r.method() === "PUT") sent = r.postDataJSON();
+  });
+  await page.goto(`${url}/profiles`);
+  // the history of the administrator does not move along: said before the profile is made
+  await page.locator("#start-with-you").getByText("your own profile starts with an empty history").waitFor();
+  expect(await page.locator("#addresses-hidden").count()).toBe(0);
+  const choice = page.getByRole("radiogroup", { name: "Open profiles without signing in" });
+  // without Loge's own way into the tailnet it means "at home", and there is nothing to choose
+  await expect.poll(() => choice.getByRole("radio", { name: /^At home/ }).isChecked()).toBe(true);
+  expect(await choice.getByRole("radio").count()).toBe(2);
+  await page.getByLabel("Name of a new person").fill("Dora");
+  await page.getByRole("button", { name: "Add me" }).click();
+  await page.locator("#save").click();
+  await page.locator("#to-apply").waitFor();
+  expect(sent).toMatchObject({ profiles: [{ name: "Dora", newTitles: "auto" }] });
+  expect(sent).not.toHaveProperty("player");
+
+  config.access = { mode: "tailscale" };
+  config.player = { newRequesters: "admin" };
+  await page.goto(`${url}/profiles`);
+  const tailnet = choice.getByRole("radio", { name: /Tailscale/ });
+  await tailnet.check();
+  await choice.getByText("also people you shared this machine with").waitFor();
+  expect(await overflow(page)).toBe(0);
+  await page.locator("#save").click();
+  await page.locator("#to-apply").waitFor();
+  expect(sent).toMatchObject({ player: { newRequesters: "admin", openProfiles: "tailnet" } });
+  await page.close();
+});
+
+it("says why the player shows no profiles where Docker hides the visitors' addresses", async () => {
+  const api = answers();
+  Object.assign(api["GET /api/profiles"] as object, { hidden: true });
+  const { page } = await open(390, api);
+  await page.goto(`${url}/profiles`);
+  const notice = page.locator("#addresses-hidden");
+  await notice.getByText("Docker hides who opens the player").waitFor();
+  // and what to do about it
+  await notice.getByText("Give each profile a password with at least 8 characters").waitFor();
+  expect(await overflow(page)).toBe(0);
+  await page.close();
+});
+
+it("says after a new Loge password whether the player signed out, too", async () => {
+  const { page } = await open(390);
+  let player: string | undefined;
+  await page.route("**/api/auth/change-password", (route) =>
+    route.fulfill({ json: { token: null, user: {} }, headers: player ? { "x-loge-player": player } : {} }),
+  );
+  await page.goto(`${url}/services`);
+  await page.getByText("Change your Loge password").click();
+  for (const [says, text] of [
+    ["signed-out", "So is the player, where you used this login."],
+    ["waiting", "The player did not answer. Loge keeps trying"],
+    [undefined, "Other browsers are signed out of the panel."],
+  ] as const) {
+    player = says;
+    await page.locator("#pw-current").fill("the old password");
+    await page.locator("#pw-new").fill("a better password");
+    await page.locator("#pw-again").fill("a better password");
+    await page.locator("#pw-change").click();
+    const notice = page.locator("#panel-password").getByText("Password changed.");
+    await expect.poll(() => notice.textContent()).toContain(text);
+    expect(/player/i.test((await notice.textContent()) ?? "")).toBe(says !== undefined);
+  }
   await page.close();
 });
 
