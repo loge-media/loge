@@ -218,6 +218,7 @@ export const de: Catalog = {
   "version.groupPreferred": "In deinen Sprachen",
   "version.groupOther": "Andere Sprachen",
   "version.groupUnknown": "Ohne Sprachangabe",
+  "version.groupUnsure": "Vielleicht ein anderer Film",
   "version.menu": "Version",
   "version.count_one": "{n} Version",
   "version.count_other": "{n} Versionen",
@@ -238,6 +239,8 @@ export const de: Catalog = {
   "item.favouriteTitle": "Als Favorit markieren",
   "item.favouriteOnTitle": "Ein Favorit. Nochmals drücken, um ihn zu entfernen.",
   "item.saveFailed": "Das konnte nicht gespeichert werden. Bitte nochmals versuchen.",
+  "item.unsureOnly":
+    "Loge startet hier nichts von selbst: Die Namen der gefundenen Dateien belegen nicht, dass es dieser Film ist. Unter «Version» kannst du eine auswählen.",
   "item.streamOnly": "Nur als Stream verfügbar.",
   "item.streamOnlyKeep": "Nur als Stream verfügbar. «Behalten» lädt ihn auf deinen Server.",
   "item.noPreferred": "Keine Version auf {language}.",

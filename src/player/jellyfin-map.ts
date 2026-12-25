@@ -4,6 +4,7 @@
 import { z } from "zod";
 import type { ItemKind, MediaCard, Person, Track, Version } from "./contracts.ts";
 import { MEDIA_PREFIX } from "./contracts.ts";
+import { unsureFilm } from "./film-match.ts";
 import { plainId } from "./jellyfin.ts";
 import { toIso1 } from "./languages.ts";
 import { parseStreamName } from "./stream-names.ts";
@@ -54,6 +55,7 @@ const PersonDtoSchema = z.object({ Id: z.string(), Name: Str, Role: Str, Type: S
 export const DtoSchema = z.object({
   Id: z.string(),
   Name: Str,
+  OriginalTitle: Str,
   Type: Str,
   ProductionYear: Num,
   Overview: Str,
@@ -255,7 +257,10 @@ export function tracks(streams: MediaStream[] | null | undefined, type: "Audio" 
 const unique = (xs: (string | null)[]): string[] => [...new Set(xs.filter((x): x is string => x !== null))];
 
 export function toVersions(item: Dto): Version[] {
-  return (item.MediaSources ?? []).map((s) => {
+  // A title of the catalogue that no add-on has a stream for: Jellyfin still lists one source, the title itself, without
+  // a name or tracks (seen on 12.2 with Gelato 0.26.27). It is no file.
+  const sources = (item.MediaSources ?? []).filter((s) => s.Name || s.MediaStreams?.length);
+  return sources.map((s) => {
     const origin = sourceOrigin(item, s);
     const parsed = parseStreamName(s.Name);
     const video = s.MediaStreams?.find((m) => m.Type === "Video");
@@ -276,6 +281,9 @@ export function toVersions(item: Dto): Version[] {
       audio,
       subtitles: tracks(s.MediaStreams, "Subtitle"),
       languages: trackLangs.length > 0 ? trackLangs : origin === "stream" ? parsed.languages : [],
+      unsure:
+        item.Type === "Movie" &&
+        unsureFilm({ titles: [item.Name, item.OriginalTitle], year: item.ProductionYear }, s.Name),
     };
   });
 }

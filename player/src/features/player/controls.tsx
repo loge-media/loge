@@ -19,7 +19,7 @@ import type { Track, Version } from "../../../../src/player/contracts.ts";
 import { useT } from "../../i18n/index.ts";
 import { cn } from "../../lib/cn.ts";
 import { formatClock } from "../../lib/format.ts";
-import { groupVersions, trackLabel, versionLong } from "../item/labels.ts";
+import { groupVersions, namesGroups, trackLabel, versionLong } from "../item/labels.ts";
 
 // The player's own controls for desktop and phone: tap or move to show, hidden after 3 s of playback, big touch
 // targets, keyboard (Space/K, ←/→, ↑/↓, M, F, Esc). The <video> has no native controls.
@@ -412,7 +412,7 @@ function VersionMenu(p: PlayerControlsProps & { onOpenChange: (open: boolean) =>
           <Menu.Popup className="lg-menu lg-popover max-h-[60vh] w-[min(380px,92vw)] overflow-y-auto">
             {groups.map((g) => (
               <Menu.Group key={g.label}>
-                {groups.length > 1 && (
+                {namesGroups(groups) && (
                   <Menu.GroupLabel className="px-3 pt-2 pb-1 text-xs font-semibold text-ink-3 uppercase">
                     {t(g.label)}
                   </Menu.GroupLabel>

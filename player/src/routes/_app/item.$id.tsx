@@ -5,7 +5,13 @@ import { Check, ChevronDown, HardDrive, Heart, Inbox, Play, Star } from "lucide-
 import { useState } from "react";
 import type { ItemDetail, Person, Season, Version } from "../../../../src/player/contracts.ts";
 import { SuggestionRow } from "../../features/home/suggestions.tsx";
-import { groupVersions, versionDetail, versionLanguagesLine, versionShort } from "../../features/item/labels.ts";
+import {
+  groupVersions,
+  namesGroups,
+  versionDetail,
+  versionLanguagesLine,
+  versionShort,
+} from "../../features/item/labels.ts";
 import { previewOf } from "../../features/item/preview.ts";
 import { PreviewPage } from "../../features/item/preview-page.tsx";
 import { itemQuery, similarQuery } from "../../features/item/queries.ts";
@@ -77,6 +83,8 @@ function Detail({ item }: { item: ItemDetail }) {
   const playTarget = isSeries ? item.playTarget : item;
   const keep = config.features.includes("keep") && item.kind === "Movie";
   const streamOnly = !isSeries && item.versions.length > 0 && !item.versions.some((v) => v.origin === "local");
+  // Files of the user's account whose names prove nothing: the user picks one, or none.
+  const unsureOnly = item.versions.length > 0 && item.versions.every((v) => v.unsure);
   const resolved = resolvePrefer(prefer, item.originalLanguage);
   const firstChoice = resolved[0];
   // Only said when the versions name their languages: without that, nothing is known to be missing.
@@ -132,7 +140,7 @@ function Detail({ item }: { item: ItemDetail }) {
           )}
 
           <div className="mt-6 flex flex-wrap items-center gap-2.5">
-            {playTarget && (isSeries || item.versions.length > 0) ? (
+            {playTarget && (isSeries || version) ? (
               <Link
                 to="/watch/$id"
                 params={{ id: playTarget.id }}
@@ -147,7 +155,7 @@ function Detail({ item }: { item: ItemDetail }) {
                 </span>
               </Link>
             ) : null}
-            {!isSeries && item.versions.length > 1 && (
+            {!isSeries && (item.versions.length > 1 || unsureOnly) && (
               <VersionMenu
                 versions={item.versions}
                 value={version?.id}
@@ -170,6 +178,10 @@ function Detail({ item }: { item: ItemDetail }) {
           {!isSeries && version && versionLanguagesLine(version, tr) && (
             <p className="mt-3 text-sm text-ink-2">{versionLanguagesLine(version, tr)}</p>
           )}
+          {!isSeries && item.versions.length === 0 && (
+            <p className="mt-3 text-sm text-ink-2">{t("player.noVersion")}</p>
+          )}
+          {unsureOnly && <p className="mt-3 max-w-[62ch] text-sm text-ink-2">{t("item.unsureOnly")}</p>}
           {missingFirst && firstChoice && (
             <p className="mt-3 text-sm text-ink-3">
               {t("item.noPreferred", { language: languageName(firstChoice, tr.lang) })}
@@ -248,7 +260,7 @@ function VersionMenu({
             <Menu.RadioGroup value={value} onValueChange={(v) => onChange(String(v))}>
               {groups.map((g) => (
                 <Menu.Group key={g.label}>
-                  {groups.length > 1 && (
+                  {namesGroups(groups) && (
                     <Menu.GroupLabel className="px-3 pt-2 pb-1 font-mono text-2xs font-medium tracking-eyebrow text-ink-3 uppercase">
                       {t(g.label)}
                     </Menu.GroupLabel>
@@ -270,7 +282,10 @@ function VersionMenu({
                             </span>
                           )}
                         </span>
-                        <span className="block truncate text-xs text-ink-3">{versionDetail(v, tr)}</span>
+                        {/* a name the user has to judge is shown whole: its part and year come last */}
+                        <span className={cn("block text-xs text-ink-3", v.unsure ? "break-words" : "truncate")}>
+                          {versionDetail(v, tr)}
+                        </span>
                       </span>
                     </Menu.RadioItem>
                   ))}

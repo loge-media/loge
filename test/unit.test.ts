@@ -175,14 +175,64 @@ describe("aiostreams config", () => {
     // for that add-on alone: the others also find an episode under another numbering
     expect(c.presets.find((p) => p.type === "library")?.instanceId).toBe("s1");
     expect(c.seasonEpisodeMatching).toEqual({ enabled: true, strict: true, addons: ["s1"] });
-    expect(c.excludedStreamExpressions).toEqual([
-      { expression: "seasonPack(library(streams), 'onlySeasons')", enabled: true },
-    ]);
+    expect(c.excludedStreamExpressions?.[0]).toEqual({
+      expression: "seasonPack(addon(streams, 'Library'), 'onlySeasons')",
+      enabled: true,
+    });
     // being in the account does not put a file first
     expect(c.sortCriteria.global.map((k) => k.key)).not.toContain("library");
     // left out for now, or not picked: no filter at all, because one without its add-on would be for every add-on
     expect(buildConfig(cfg, more, "k", ["library"])).not.toHaveProperty("seasonEpisodeMatching");
     expect(buildConfig(example, more, "k")).not.toHaveProperty("seasonEpisodeMatching");
+  });
+
+  // what they do to file names is checked in the real AIOStreams: scripts/smoke-streams.ts
+  it("checks films from the debrid account by title and year (a sequel started, 2026-12-25)", () => {
+    const own = (ID: string, DESCRIPTION: string) => ({
+      ID,
+      NAME: ID,
+      DESCRIPTION,
+      SUPPORTED_RESOURCES: ["stream"],
+      OPTIONS: [],
+    });
+    const more = [
+      ...presets,
+      own("library", "Browse and stream from your service library."),
+      own("store", "Access your debrid library through catalogs and streams."),
+      own("search", "Access a crowdsourced torrent library."),
+    ];
+    const lang = { require: [], prefer: ["de"] as Lang[] };
+    const cfg = {
+      ...example,
+      presets: { ...example.presets, language: lang },
+      sources: { ...example.sources, streamAddons: ["store", "addon-a", "search", "library"] },
+    };
+    const c = buildConfig(cfg, more, "k");
+    // both add-ons for own files, no other one
+    expect(c.seasonEpisodeMatching?.addons).toEqual(["s0", "s3"]);
+    const ranked = c.rankedStreamExpressions ?? [];
+    const excluded = c.excludedStreamExpressions ?? [];
+    expect(excluded).toHaveLength(5);
+    // only their films: every expression starts from this mark, and the marks do not change the order
+    expect(ranked[0]?.expression).toBe(
+      "/* own film */ queryType == 'movie' or queryType == 'anime.movie' ? addon(streams, 'store', 'library') : []",
+    );
+    for (const e of [...ranked.slice(1), ...excluded.slice(1)])
+      expect(e.expression).toMatch(/rseMatched\(streams, 'own/);
+    expect(ranked.every((e) => e.score === 0)).toBe(true);
+    // not library(): it also finds what another add-on lists, once the file is in the account
+    expect(JSON.stringify(c)).not.toContain("library(streams");
+    expect(c.sortCriteria.global.map((k) => k.key)).not.toContain("streamExpressionScore");
+    // AIOStreams refuses the whole config when one is longer
+    for (const e of [...ranked, ...excluded]) expect(e.expression.length).toBeLessThan(3000);
+    // the languages' scores stay first and still sort
+    const two = buildConfig({ ...cfg, presets: example.presets }, more, "k");
+    expect(two.rankedStreamExpressions?.[0]?.expression).toContain("language(streams");
+    expect(two.sortCriteria.global.map((k) => k.key)).toContain("streamExpressionScore");
+    // without such an add-on nothing changes
+    const none = buildConfig({ ...cfg, sources: { ...cfg.sources, streamAddons: ["addon-a", "search"] } }, more, "k");
+    expect(none).not.toHaveProperty("excludedStreamExpressions");
+    expect(none).not.toHaveProperty("rankedStreamExpressions");
   });
 
   it("adds the user's add-ons with catalog defaults and rejects unknown ones", () => {

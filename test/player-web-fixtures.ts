@@ -28,6 +28,7 @@ export function version(id: string, extra: Partial<Version> = {}): Version {
     audio: [],
     subtitles: [],
     languages: [],
+    unsure: false,
     ...extra,
   };
 }

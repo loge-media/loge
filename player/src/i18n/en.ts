@@ -213,6 +213,7 @@ export const en = {
   "version.groupPreferred": "In your languages",
   "version.groupOther": "Other languages",
   "version.groupUnknown": "No language given",
+  "version.groupUnsure": "May be another film",
   "version.menu": "Version",
   "version.count_one": "{n} version",
   "version.count_other": "{n} versions",
@@ -233,6 +234,8 @@ export const en = {
   "item.favouriteTitle": "Mark as favourite",
   "item.favouriteOnTitle": "A favourite. Press again to remove it.",
   "item.saveFailed": "Couldn't save that. Please try again.",
+  "item.unsureOnly":
+    "Loge doesn’t start anything here by itself: the names of the files found don’t prove that they are this film. You can pick one under “Version”.",
   "item.streamOnly": "Only available as a stream.",
   "item.streamOnlyKeep": "Only available as a stream. “Keep” downloads it to your server.",
   "item.noPreferred": "No version in {language}.",

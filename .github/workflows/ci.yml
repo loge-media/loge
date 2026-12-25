@@ -41,6 +41,8 @@ jobs:
       - run: pnpm test
       - run: pnpm exec playwright install --with-deps --only-shell chromium
       - run: pnpm test:e2e
+      # which files of a debrid account the real AIOStreams lists for a film
+      - run: node scripts/smoke-streams.ts
 
   # The built image against the runner's real Docker daemon: apply, run lock, helper cleanup, doctor, export/import.
   smoke:

@@ -154,6 +154,7 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
   const tr = useT();
   const { t } = tr;
   const qc = useQueryClient();
+  const router = useRouter();
   const config = useConfig();
   const prefer = usePrefer(config.language.audio);
   const leave = useLeave(opened.id);
@@ -214,6 +215,11 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
         { prefer: prefs, originalLanguage: item.originalLanguage, caps: caps.current },
         opts.explicit === true,
       );
+      // Only files that may be another film: the title's page says so and lets the user pick one.
+      if (list.length === 0 && item.versions.some((v) => v.unsure)) {
+        void router.navigate({ to: "/item/$id", params: { id: item.id }, replace: true });
+        return;
+      }
       const at = opts.atSeconds ?? resumeSeconds(item, restart);
       const maxBitrate = opts.maxBitrate ?? MAX_BITRATE;
       for (const [i, v] of list.entries()) {
@@ -233,7 +239,7 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       }
       if (mine === generation.current) setError(t("player.noVersion"));
     },
-    [item, wantVersion, restart, showSubtitle],
+    [item, wantVersion, restart, showSubtitle, router],
   );
 
   useEffect(() => {
@@ -427,9 +433,10 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
   const retry = () => void start({ ...lastStart.current, atSeconds: position() || lastStart.current.atSeconds });
 
   const lowerCap = session ? lowerBitrate(LOWER_BITRATES, session.maxBitrate, session.play.bitrate) : null;
-  // "Other version": the next one in the list after the current one.
-  const versionIdx = session ? item.versions.findIndex((v) => v.id === session.versionId) : -1;
-  const otherVersion = item.versions.length > 1 ? item.versions[(versionIdx + 1) % item.versions.length] : undefined;
+  // "Other version": the next one in the list after the current one, never one that may be another film.
+  const others = item.versions.filter((v) => !v.unsure || v.id === session?.versionId);
+  const versionIdx = session ? others.findIndex((v) => v.id === session.versionId) : -1;
+  const otherVersion = others.length > 1 ? others[(versionIdx + 1) % others.length] : undefined;
 
   const episode = item.kind === "Episode" ? episodeLabel(item, tr) : null;
   const title = item.kind === "Episode" ? [item.seriesName, episode, item.name].filter(Boolean).join(" · ") : item.name;

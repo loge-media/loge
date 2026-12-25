@@ -394,6 +394,8 @@ export const VersionSchema = z.object({
   subtitles: z.array(TrackSchema),
   /** audio languages, two-letter: from the tracks, or read from the stream name when the tracks are not known yet */
   languages: z.array(z.string()),
+  /** a file from the user's debrid account whose name does not prove it is this film: offered, never started by itself */
+  unsure: z.boolean(),
 });
 export type Version = z.infer<typeof VersionSchema>;
 
