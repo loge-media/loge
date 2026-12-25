@@ -77,7 +77,7 @@ describe("the version played last", () => {
 
   it("takes a file that may be another film only when it was picked here", () => {
     const s = store();
-    const other = { ...source(FILM, A, 122), Name: "🚀 FHD\n🎬 Harbor Lights \n📌 Library" };
+    const other = { ...source(FILM, A, 122), Name: "🚀 FHD\n🎬 Harbor Lights \n🔎 Found by title: Harbor" };
     const item = film([other, source(B, B)]);
     expect(toVersions(item)[0]?.unsure).toBe(true);
     expect(s.last.of("u", item)).toBeNull();
