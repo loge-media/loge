@@ -446,7 +446,18 @@ export async function gelato(ctx: Ctx, manifest: string | undefined): Promise<Ou
   return changes.length ? done(changes.join(", ")) : ok("manifest + stream libraries");
 }
 
-/** Hardware transcoding as chosen in setup (the device itself is passed in by the container spec). */
+/**
+ * Jellyfin's own means against a full disk, both off by default: it then converts a whole film as fast as it can and keeps
+ * all of it until the end. The throttle (files only) stays three minutes ahead, and what was watched more than twelve
+ * minutes ago goes. Streams need more: src/stream-space.ts.
+ */
+const ROOM = { EnableThrottling: true, EnableSegmentDeletion: true };
+const ROOM_KEY = "jellyfin.room";
+
+/**
+ * Hardware transcoding as chosen in setup (the device itself is passed in by the container spec), and room on the disk.
+ * ROOM is set once for each Jellyfin: switched off there afterwards, it stays off. The two times are never touched.
+ */
 export async function transcoding(ctx: Ctx): Promise<Outcome> {
   const hw = ctx.config.hardware.transcode;
   const J = ctx.url("jellyfin");
@@ -463,10 +474,13 @@ export async function transcoding(ctx: Ctx): Promise<Outcome> {
           EnableDecodingColorDepth10Hevc: true,
           EnableDecodingColorDepth10Vp9: true,
         };
+  const { Id: server } = await json<{ Id: string }>(`${J}/System/Info/Public`);
+  const first = ctx.store.get<string>(ROOM_KEY) !== server;
+  if (first) Object.assign(want, ROOM);
   const same = Object.entries(want).every(([k, v]) => JSON.stringify(cur[k]) === JSON.stringify(v));
-  if (same) return ok(hw === "none" ? "software (CPU)" : hw);
-  await json(`${J}/System/Configuration/encoding`, { headers: h, body: { ...cur, ...want } });
-  return done(hw === "none" ? "software (CPU)" : hw);
+  if (!same) await json(`${J}/System/Configuration/encoding`, { headers: h, body: { ...cur, ...want } });
+  if (first) ctx.store.set(ROOM_KEY, server);
+  return (same ? ok : done)(hw === "none" ? "software (CPU)" : hw);
 }
 
 /** What Jellyfin plays as a film or an episode; other files alone (notes, pictures) are no reason to scan. */

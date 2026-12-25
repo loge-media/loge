@@ -180,8 +180,10 @@ Measured on a 4-core test VM with software transcoding:
 - **"Auto" does not lower the quality by itself.** Behind Loge's Caddy and Tailscale Serve, Jellyfin sees every
   client as part of the local network, so the apps never test the connection and Jellyfin's remote bitrate limit never
   applies. Until that changes, choose the bitrate by hand on a slow connection.
-- **Server side** needs no tuning: Jellyfin's transcoding throttle is off (it transcodes as far ahead as the CPU
-  allows) and old segments are kept. When the connection to the debrid service drops, Jellyfin starts a new transcode
+- **Server side** needs no tuning. What Jellyfin converts or repacks for a device it writes to the disk first. Loge switches on
+  Jellyfin's throttle and its deleting of old segments (once; switch them off in Jellyfin and they stay off), and with less
+  than 5 GB free it holds back a conversion that is far ahead of its viewer
+  ([docs/player.md](docs/player.md#27f-room-for-conversions)). When the connection to the debrid service drops, Jellyfin starts a new transcode
   at the next segment the player asks for; with the player's usual 30 s buffer that was not even noticed.
 - **Subtitles on streamed titles:** the first time a text subtitle that is part of the file is shown, Jellyfin reads
   the *whole* file once to get it (a 24 GB release: 24 GB from your debrid service). The video starts meanwhile and the

@@ -570,6 +570,9 @@ describe("loge doctor", () => {
     const full = find(await run(s.dir, s.containers, { freeBytes: () => 200 * 2 ** 20 }), "Data folder");
     expect(full).toEqual({ name: "Data folder", ok: false, detail: `${s.dir} is writable, 0.2 GB free: almost full` });
     expect(find(await run(s.dir, s.containers), "Data folder")?.detail).toBe(`${s.dir} is writable, 50 GB free`);
+    const tight = find(await run(s.dir, s.containers, { freeBytes: () => 4 * 2 ** 30 }), "Data folder");
+    expect(tight?.ok).toBe(true);
+    expect(tight?.detail).toContain("4.0 GB free: little room, a film that Jellyfin has to convert");
     if (process.getuid?.() === 0) return; // root may write anywhere
     chmodSync(s.dir, 0o555);
     try {

@@ -25,6 +25,7 @@ import { quickHealth } from "./probe.ts";
 import { portOwner, selfId } from "./reconcile.ts";
 import { Store } from "./secrets.ts";
 import { nasVolumesFor } from "./storage.ts";
+import { LOW } from "./stream-space.ts";
 
 export type { DoctorCheck } from "./diagnosis.ts";
 
@@ -402,7 +403,12 @@ function dataCheck(dataDir: string, freeBytes: (path: string) => number | undefi
   }
   const space = freeBytes(dataDir);
   const low = space !== undefined && space < LOW_BYTES;
-  const size = space === undefined ? "" : `, ${gb(space)} free${low ? ": almost full" : ""}`;
+  // not a fault, and a small disk may always look like this: said, so that a hitch in a film finds its reason here
+  const tight = !low && space !== undefined && space < LOW;
+  const size =
+    space === undefined
+      ? ""
+      : `, ${gb(space)} free${low ? ": almost full" : tight ? ": little room, a film that Jellyfin has to convert can take several GB" : ""}`;
   if (locked.length)
     return {
       name,

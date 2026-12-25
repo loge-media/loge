@@ -407,4 +407,6 @@ As with the server edition, Loge names and ships no content sources.
   Not tried: the password dialog itself on Linux, on Windows the window closing and opening again around an update, and on macOS
   App Management refusing the swap. The window's view of the check (progress, hiding during the start, the notice after
   the way back, 2026-12-25) ran in the tests and the browser only, not yet in the real windows around an update.
+- With little room on the disk a streamed film that Jellyfin repacks can still fill it: the watch the server has
+  ([player.md](player.md#27f-room-for-conversions)) needs its containers.
 - Real debrid services and public add-ons are the user's; the automated tests do not touch them.
