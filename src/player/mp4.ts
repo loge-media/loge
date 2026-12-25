@@ -72,7 +72,11 @@ export interface Init {
 
 /** Whether a piece is whole. One that was cut off would make everything behind it unreadable. */
 export function checkPiece(buf: Buffer): void {
-  if (!boxes(buf).some((b) => b.type === "moof")) throw new Mp4Error("no moof");
+  const all = boxes(buf);
+  const moofs = all.filter((b) => b.type === "moof");
+  if (!moofs.length) throw new Mp4Error("no moof");
+  // one that was cut off exactly between the list of its samples and the samples
+  if (moofs.some((m) => !all.some((b) => b.type === "mdat" && b.start === m.end))) throw new Mp4Error("no mdat");
 }
 
 /** The header of the pieces: which tracks there are and how they are encoded. */

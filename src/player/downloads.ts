@@ -543,6 +543,7 @@ export class Downloads {
     const before = e.pieces;
     try {
       mkdirSync(this.#o.dir, { recursive: true });
+      let bytes = 0;
       const file = await open(this.path(e), existsSync(this.path(e)) ? "r+" : "w+", 0o600);
       try {
         if (e.pieces === 0) await file.write(head(), 0, HEAD_BYTES, 0);
@@ -552,14 +553,15 @@ export class Downloads {
         // The encoder gave up early without saying so.
         if (e.item.runtimeTicks && end.seconds * 10_000_000 < e.item.runtimeTicks * 0.9)
           throw new Failed("source", `${Math.round(end.seconds)} s`);
-        e.bytes = end.bytes;
+        bytes = end.bytes;
       } finally {
         await file.close();
       }
       if (run.why) throw new Error("called off");
-      const part = this.path(e);
+      // First the file, then the word: a rename that fails must leave a download that is tried again.
+      await rename(this.path(e), join(this.#o.dir, `${e.id}.mp4`));
       e.state = "ready";
-      await rename(part, this.path(e));
+      e.bytes = bytes;
       e.usedAt = this.#o.now();
       this.#trouble.delete(e.id);
       this.#o.logger.info("download.ready", { user: session.name, ms: this.#o.now() - run.started });
@@ -611,6 +613,12 @@ export class Downloads {
     const { signal } = run.ctl;
     const encoder = await this.#encoder(e, session, signal);
     const first = e.pieces;
+    /** Jellyfin may start its encoder anew by itself, when that one was ended from outside (src/stream-space.ts). */
+    const compare = async () => {
+      const init = await this.#fetch(encoder.init, session, signal, MAX_PIECE_BYTES);
+      if (e.init === null) e.init = init.toString("base64");
+      else if (!sameEncoding(Buffer.from(e.init, "base64"), init)) throw new OtherEncoding("other encoding");
+    };
     const wait = e.burnIn && e.subtitle?.isText ? SUBTITLE_TIMEOUT_MS : PIECE_TIMEOUT_MS;
     let got = 0;
     let saved = this.#o.now();
@@ -632,11 +640,7 @@ export class Downloads {
           }
           throw err;
         }
-        if (e.pieces === first) {
-          const init = await this.#fetch(encoder.init, session, signal, MAX_PIECE_BYTES);
-          if (e.init === null) e.init = init.toString("base64");
-          else if (!sameEncoding(Buffer.from(e.init, "base64"), init)) throw new OtherEncoding("other encoding");
-        }
+        if (e.pieces === first) await compare();
         checkPiece(piece);
         await file.write(piece, 0, piece.length, e.end);
         e.end += piece.length;
@@ -647,11 +651,13 @@ export class Downloads {
         }
         got += piece.length;
         if (this.#o.now() - saved >= CHECKPOINT_MS) {
+          await compare();
           await file.datasync();
           if (this.#entries.has(e.id)) this.#save();
           saved = this.#o.now();
         }
       }
+      if (e.pieces > first) await compare();
     } finally {
       await file.datasync().catch(() => null);
       await encoder.stop();

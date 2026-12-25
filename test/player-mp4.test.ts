@@ -47,6 +47,8 @@ describe("putting the pieces together", () => {
     const whole = piece(0, 3);
     expect(() => checkPiece(whole)).not.toThrow();
     expect(() => checkPiece(whole.subarray(0, whole.length - 1))).toThrow(Mp4Error);
+    const samples = whole.indexOf("mdat") - 4;
+    expect(() => checkPiece(whole.subarray(0, samples))).toThrow(Mp4Error);
     expect(() => checkPiece(Buffer.from("<html>not found</html>"))).toThrow(Mp4Error);
     await expect(film([whole, whole.subarray(0, 60)])).rejects.toThrow(Mp4Error);
     await expect(film([])).rejects.toThrow(Mp4Error);

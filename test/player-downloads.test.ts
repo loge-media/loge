@@ -1,6 +1,6 @@
 // Films to take along (docs/player.md §2.4.6): what can be had, converting one after the other, breaks, room on the disk,
 // whose they are, and loading the file with `Range`.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -197,8 +197,9 @@ describe("converting", () => {
     expect(conversions(h)[0]).toMatchObject({ AudioStreamIndex: 2, MaxStreamingBitrate: 1_000_000 });
     expect(h.jf.state.encoders.size).toBe(0);
     // the token is in no address, and the conversion is not taken for something the user plays
+    // (five pieces, and what tells how they are encoded: with the first and after the last)
     const pieces = h.jf.calls.filter((c) => c.path.includes("/hls1/"));
-    expect(pieces).toHaveLength(6);
+    expect(pieces).toHaveLength(7);
     for (const p of pieces) {
       expect(p.query.get("ApiKey")).toBeNull();
       expect(p.query.get("DeviceId")).toBe(`loge-download-${d.id}`);
@@ -327,6 +328,44 @@ describe("breaks", () => {
     expect((await shown(h, cookie, d.id)).state).toBe("ready");
     expect(h.jf.state.given.slice(-5)).toEqual([0, 1, 2, 3, 4]);
     expect(readMp4(Buffer.from(await (await load(h, cookie, d.id)).arrayBuffer())).picture).toBe(WHOLE);
+  });
+
+  it("notices an encoder that Jellyfin started anew by itself and that makes something else", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    h.jf.state.onPiece = (n) => {
+      if (n === 3) h.jf.state.encoding = "two";
+      return undefined;
+    };
+    const d = await asked(h, cookie);
+    await downloads(h).idle();
+    expect(await shown(h, cookie, d.id)).toMatchObject({ state: "queued", waiting: "retry", progress: 0 });
+    h.jf.state.onPiece = null;
+    h.advance(MINUTE);
+    downloads(h).tick();
+    await downloads(h).idle();
+    expect(readMp4(Buffer.from(await (await load(h, cookie, d.id)).arrayBuffer())).picture).toBe(WHOLE);
+  });
+
+  it("is not ready before its file has its name", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const hold = holdAt(h, 4);
+    const d = await asked(h, cookie);
+    await hold.there;
+    const target = join(h.dir, "downloads", `${d.id}.mp4`);
+    // a folder with something in it is in the way: the rename fails
+    mkdirSync(join(target, "x"), { recursive: true });
+    hold.go();
+    await downloads(h).idle();
+    expect(await shown(h, cookie, d.id)).toMatchObject({ state: "queued", waiting: "retry", url: null, exact: false });
+    expect((await load(h, cookie, d.id)).status).toBe(404);
+    rmSync(target, { recursive: true });
+    h.advance(MINUTE);
+    downloads(h).tick();
+    await downloads(h).idle();
+    expect((await shown(h, cookie, d.id)).state).toBe("ready");
+    expect(h.jf.state.given).toEqual([0, 1, 2, 3, 4]);
   });
 
   it("ends with the last piece there is when the list promised one more", async () => {
