@@ -14,7 +14,7 @@ import {
   setPassword,
   status,
 } from "../wire/household.ts";
-import { internalUrl, sync } from "../wire/player.ts";
+import { addressesHidden, internalUrl, sync } from "../wire/player.ts";
 import { type Env, type Routes, v } from "./routes.ts";
 
 export function profileRoutes({ dataDir, desired, need, store, runner, ctxFor, requireUser }: Routes) {
@@ -30,8 +30,12 @@ export function profileRoutes({ dataDir, desired, need, store, runner, ctxFor, r
   return new Hono<Env>()
     .get("/profiles", requireUser, async (c) => {
       const cfg = desired.current();
+      const ctx = cfg && (await ctxFor(cfg));
+      const [list, hidden] = ctx
+        ? await Promise.all([status(ctx), ctx.config.plugins.includes("player") && addressesHidden(ctx)])
+        : [[], false];
       return c.json({
-        list: cfg ? await status(await ctxFor(cfg)) : [],
+        list,
         /** "at home only" works: profiles may go without a password or have a short PIN */
         home: cfg ? homeHolds({ config: cfg, store }) : true,
         pinMin: PIN_MIN,
@@ -40,6 +44,8 @@ export function profileRoutes({ dataDir, desired, need, store, runner, ctxFor, r
         newTitles: !!cfg && cfg.mode !== "streaming",
         ownSeerr: !!cfg && isAdopted(cfg, "seerr"),
         player: !!cfg?.plugins.includes("player"),
+        /** Docker hides who is asking, so the player opens nothing without a real password (src/player/household.ts) */
+        hidden,
       });
     })
     .post("/profiles/:id/password", requireUser, v("json", z.object({ password: z.string().max(200) })), async (c) => {

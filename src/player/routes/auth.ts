@@ -11,7 +11,7 @@ import {
   type PlayerSettings,
   type Profiles,
 } from "../contracts.ts";
-import { addressFor, profileNamed, profileOf, showsProfiles, usable } from "../household.ts";
+import { addressFor, noteVisitor, profileNamed, profileOf, showsProfiles, usable } from "../household.ts";
 import { fail, readJson, UpstreamError, upstreamFail } from "../http.ts";
 import { browserFamily, type Device, type JellyfinUser } from "../jellyfin.ts";
 import { limitKey } from "../net.ts";
@@ -33,9 +33,10 @@ export const toMe = (s: Session, settings: PlayerSettings, profiles: boolean): M
 });
 
 /** `GET /api/profiles`: who can be picked on the sign-in page. Names of a household are for the household. */
-export function profileRoutes(): Hono<AppEnv> {
+export function profileRoutes(s: Services): Hono<AppEnv> {
   return new Hono<AppEnv>().get("/", (c) => {
     const settings = c.get("settings");
+    noteVisitor(c, s.visitors);
     return c.json({
       profiles: (showsProfiles(c, settings) ? settings.profiles : []).map((p) => ({
         name: p.name,
@@ -48,7 +49,14 @@ export function profileRoutes(): Hono<AppEnv> {
 export function authRoutes(s: Services): Hono<AppEnv> {
   const routes = new Hono<AppEnv>();
 
-  const signedIn = (c: Context<AppEnv>, token: string, user: JellyfinUser, device: Device, loge = false): Response => {
+  /** `loge`: the count of Loge passwords for a sign-in with one, null for any other (session.ts). */
+  const signedIn = (
+    c: Context<AppEnv>,
+    token: string,
+    user: JellyfinUser,
+    device: Device,
+    loge: number | null,
+  ): Response => {
     const settings = c.get("settings");
     const sealer = s.sealer();
     if (!sealer) return fail(c, "unavailable", { detail: "not-configured" });
@@ -63,7 +71,7 @@ export function authRoutes(s: Services): Hono<AppEnv> {
       deviceId: device.deviceId,
       checkedAt: now,
       issuedAt: now,
-      ...(loge && settings.loge ? { loge: settings.loge.epoch } : {}),
+      loge,
     };
     writeSession(c, sealer, c.get("net").https, session, s.cookieTag);
     return c.json(toMe(session, settings, showsProfiles(c, settings)));
@@ -75,6 +83,14 @@ export function authRoutes(s: Services): Hono<AppEnv> {
     const handoff = s.handoffs.redeem(code);
     if (!handoff) return fail(c, "unauthorized", { detail: "code" });
     const device = { device: browserFamily(c.req.header("user-agent")), deviceId: handoff.deviceId };
+    // the Loge password was changed after the panel made this code
+    // (read anew: the panel may just have said so while handing over this very code)
+    const loge = s.settings.current()?.loge;
+    if (loge && typeof handoff.loge === "number" && handoff.loge !== loge.epoch) {
+      s.jellyfin.logout({ ...device, token: handoff.token }).catch(() => null);
+      s.logger.warn("handoff.refused", { ip: net.ip, reason: "loge-password-changed" });
+      return fail(c, "unauthorized", { detail: "code" });
+    }
     let me: Awaited<ReturnType<typeof s.jellyfin.me>>;
     try {
       me = await s.jellyfin.me({ token: handoff.token, ...device, ip: net.ip });
@@ -95,7 +111,7 @@ export function authRoutes(s: Services): Hono<AppEnv> {
       return fail(c, "unauthorized", { detail: "token" });
     }
     s.logger.info("handoff.ok", { ip: net.ip, user: me.user.name });
-    return signedIn(c, handoff.token, me.user, device, handoff.loge);
+    return signedIn(c, handoff.token, me.user, device, handoff.loge ?? null);
   };
 
   /**
@@ -137,6 +153,12 @@ export function authRoutes(s: Services): Hono<AppEnv> {
         // the password was right: what went wrong after that is not for the person to correct
         return res.status === 401 ? fail(c, "upstream-error", { upstream: "jellyfin", detail: "session" }) : res;
       }
+      // Too many tries for this name at the panel. Nobody looked at the password, so it counts for nothing and goes nowhere
+      // else: it may be the Loge password, which is none of Jellyfin's business. The same for every name.
+      if (panel.is === "limited") {
+        s.logger.warn("login.panel-limited", { ip: net.ip, upstream: "panel" });
+        return fail(c, "rate-limited", { retryAfter: panel.retryAfterS, detail: "loge-login-unavailable" });
+      }
       // the right password, but no session: an adopted Jellyfin with Quick Connect switched off may still know this name
       // and password itself, so it is asked as well before the page hears about it
       const noSession = panel.is === "failed";
@@ -176,7 +198,7 @@ export function authRoutes(s: Services): Hono<AppEnv> {
       }
       attempt.succeed();
       s.logger.info("login.ok", { ip: net.ip, user: result.user.name, detail: device.device });
-      return signedIn(c, result.token, result.user, device);
+      return signedIn(c, result.token, result.user, device, null);
     } finally {
       // No verdict (an outage, a throw): the reservation counts nothing. A no-op once settled.
       attempt.release();

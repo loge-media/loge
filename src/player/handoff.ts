@@ -10,7 +10,7 @@ export interface Handoff {
   userId: string;
   deviceId: string;
   /** made for the Loge login (contracts.ts HandoffRequestSchema) */
-  loge?: boolean;
+  loge?: number | null;
 }
 
 /** A code taken out of the store; `restore` puts it back with the time it had left. */

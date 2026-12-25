@@ -9,10 +9,16 @@ import type { Config } from "../config.ts";
 import { type Ctx, done, type Outcome, ok } from "../ctx.ts";
 import { fronted } from "../front.ts";
 import { http } from "../http.ts";
-import { FEATURES, type Feature, type PlayerSettings, PlayerSettingsSchema } from "../player/contracts.ts";
+import {
+  FEATURES,
+  type Feature,
+  InternalHealthSchema,
+  type PlayerSettings,
+  PlayerSettingsSchema,
+} from "../player/contracts.ts";
 import { settingsHash } from "../player/settings-hash.ts";
 import { activePlugins } from "../plugins/index.ts";
-import { hex } from "../secrets.ts";
+import { hex, type Store } from "../secrets.ts";
 import { manifestUrl } from "./aiostreams.ts";
 import { accountsOf, homeHolds } from "./household.ts";
 
@@ -28,6 +34,12 @@ const INTERNAL_PORT = 8091;
 const HOME_ONLY = "player.homeOnly";
 /** state.json: goes up with every new Loge password (src/panel/auth.ts), so the player ends sessions made with an old one. */
 export const PASSWORD_EPOCH = "panel.passwordEpoch";
+/** state.json: the count the player confirmed last. */
+const TOLD_EPOCH = "player.passwordEpoch";
+
+/** The Loge password was changed, and the player still lets in who signed in with an old one. */
+export const playerBehind = (store: Pick<Store, "get">): boolean =>
+  (store.get<number>(PASSWORD_EPOCH) ?? 0) !== (store.get<number>(TOLD_EPOCH) ?? 0);
 
 /** What the active plugins add to the player, in FEATURES order. */
 export function playerFeatures(c: Config): Feature[] {
@@ -129,7 +141,14 @@ export async function sync(
   if (cur.status !== 200) throw new Error(`player: GET /internal/config → ${cur.status}`);
   const has = (JSON.parse(cur.text) as { hash?: string | null }).hash ?? null;
   const hash = settingsHash(want);
-  if (has === hash) return ok(describe(want));
+  const told = () => {
+    if (want.loge && want.loge.epoch !== (ctx.store.get<number>(TOLD_EPOCH) ?? 0))
+      ctx.store.set(TOLD_EPOCH, want.loge.epoch);
+  };
+  if (has === hash) {
+    told();
+    return ok(describe(want));
+  }
   const put = await http(`${base}/internal/config`, {
     method: "PUT",
     body: want,
@@ -137,7 +156,21 @@ export async function sync(
     timeoutMs: 10_000,
   });
   if (put.status !== 200 && put.status !== 204) throw new Error(`player: PUT /internal/config → ${put.status}`);
+  told();
   return done(`${has ? "settings updated" : "connected"}: ${describe(want)}`);
+}
+
+/** What the player saw of its visitors since it started; false while it does not answer. */
+export async function addressesHidden(
+  ctx: Pick<Ctx, "url" | "secrets"> & Partial<Pick<Ctx, "native">>,
+): Promise<boolean> {
+  if (ctx.native) return false;
+  try {
+    const r = await http(`${internalUrl(ctx)}/internal/health`, { headers: auth(ctx), timeoutMs: 3_000 });
+    return r.status === 200 && InternalHealthSchema.parse(JSON.parse(r.text)).hidden;
+  } catch {
+    return false;
+  }
 }
 
 const describe = (s: PlayerSettings) => `${s.features.join(", ") || "no pages"}; audio ${s.language.audio.join(" > ")}`;

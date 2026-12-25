@@ -8,9 +8,12 @@ import { type Fetch, trimBase } from "./http.ts";
 /**
  * `no`: not the Loge login. `skipped`: cannot be one, so the panel was not asked. `unreachable`: the panel did not
  * answer, so nobody knows. `failed`: it is the Loge login, but the panel could not make the session (Jellyfin is down,
- * or an adopted one has no such user).
+ * or an adopted one has no such user). `limited`: too many tries for this name, the panel did not look.
  */
-export type PanelAnswer = { is: "code"; code: string } | { is: "no" | "skipped" | "unreachable" | "failed" };
+export type PanelAnswer =
+  | { is: "code"; code: string }
+  | { is: "limited"; retryAfterS: number }
+  | { is: "no" | "skipped" | "unreachable" | "failed" };
 
 /** The page gives up after 15 s. */
 const TIMEOUT_MS = 10_000;
@@ -35,6 +38,10 @@ export async function askPanel(
       redirect: "manual",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
+    if (res.status === 429) {
+      await res.body?.cancel();
+      return { is: "limited", retryAfterS: Math.min(3600, Math.max(1, Number(res.headers.get("retry-after")) || 60)) };
+    }
     if (res.status === 502) {
       await res.body?.cancel();
       return { is: "failed" };

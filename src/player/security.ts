@@ -142,9 +142,11 @@ export function requireSession(s: Services): MiddlewareHandler<AppEnv> {
       if (hasSessionCookie(c, net.https, s.cookieTag)) clearSession(c, net.https, s.cookieTag);
       return fail(c, "unauthorized");
     }
-    // made with a Loge password that has been changed since: whoever still has the device is out
+    // Made with a Loge password that has been changed since: whoever still has the device is out. A session from before
+    // the count started may be one of those, so the first change (from 0) ends it, too.
     const epoch = c.get("settings").loge?.epoch;
-    if (session.loge !== undefined && epoch !== undefined && session.loge !== epoch) {
+    const made = session.loge === undefined ? 0 : session.loge;
+    if (made !== null && epoch !== undefined && made !== epoch) {
       s.jellyfin.logout(authOf(session, net.ip)).catch(() => null);
       s.logger.info("session.ended", { user: session.name, reason: "loge-password-changed" });
       return endSession(s, c, session);

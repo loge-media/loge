@@ -582,6 +582,7 @@ mode: download
 content: [movies]
 plugins: [core, downloads, player]
 admin: { user: admin }
+profiles: [{ id: smokesmoke01, name: Dora }]
 EOF
   expect 0 "apply with the player" loge apply
   said "all green" "every step with the player is green"
@@ -607,6 +608,18 @@ EOF
   direct="$(onnet 'fetch("http://player:8091/internal/config").then((r) => console.log(r.status))')"
   [ "$direct" = 401 ] || fail "the internal listener answered $direct without the token"
   pass "the internal listener wants its token, also on the loge network"
+
+  # Who comes directly is at home and sees the profiles; who comes through another proxy is not, whatever else the request
+  # says: Caddy sets its mark after it has removed the hop-by-hop headers.
+  tiles() { curl -fs "$@" http://127.0.0.1:8090/api/profiles | jq -r '[.profiles[].name] | join(",")'; }
+  [ "$(tiles)" = Dora ] || fail "a visitor at home sees no profiles: $(tiles)"
+  for h in 'X-Forwarded-For: 192.0.2.7' 'X-Forwarded-Host: x' 'X-Forwarded-Proto: https' 'X-Real-IP: 192.0.2.7' \
+    'Forwarded: for=192.0.2.7' 'CF-Connecting-IP: 192.0.2.7' 'True-Client-IP: 192.0.2.7'; do
+    [ -z "$(tiles -H "$h")" ] || fail "the player shows its profiles through a proxy that sends ${h%%:*}"
+    [ -z "$(tiles -H "$h" -H "Connection: close, ${h%%:*}, X-Loge-Proxied")" ] ||
+      fail "the player shows its profiles through a proxy when ${h%%:*} is a hop-by-hop header"
+  done
+  pass "profiles for a visitor at home, none for one who comes through another proxy"
 
   pw="$(indata 'cat /data/secrets/services.pass')"
   player_login() {

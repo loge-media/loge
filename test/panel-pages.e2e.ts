@@ -84,6 +84,7 @@ const answers = (): Record<string, unknown> => ({
     newTitles: true,
     ownSeerr: false,
     player: true,
+    hidden: false,
   },
   "GET /api/access/front": { taken: [], proxy: null, lan: null },
   "GET /api/adopt": { found: [], configured: {}, suggested: {}, add: [], changes: [], problems: [] },
@@ -930,7 +931,9 @@ it("starts with a profile for the owner, and says where profiles open without si
     if (r.method() === "PUT") sent = r.postDataJSON();
   });
   await page.goto(`${url}/profiles`);
-  await page.locator("#start-with-you").waitFor();
+  // the history of the administrator does not move along: said before the profile is made
+  await page.locator("#start-with-you").getByText("your own profile starts with an empty history").waitFor();
+  expect(await page.locator("#addresses-hidden").count()).toBe(0);
   const choice = page.getByRole("radiogroup", { name: "Open profiles without signing in" });
   // without Loge's own way into the tailnet it means "at home", and there is nothing to choose
   await expect.poll(() => choice.getByRole("radio", { name: /^At home/ }).isChecked()).toBe(true);
@@ -952,6 +955,44 @@ it("starts with a profile for the owner, and says where profiles open without si
   await page.locator("#save").click();
   await page.locator("#to-apply").waitFor();
   expect(sent).toMatchObject({ player: { newRequesters: "admin", openProfiles: "tailnet" } });
+  await page.close();
+});
+
+it("says why the player shows no profiles where Docker hides the visitors' addresses", async () => {
+  const api = answers();
+  Object.assign(api["GET /api/profiles"] as object, { hidden: true });
+  const { page } = await open(390, api);
+  await page.goto(`${url}/profiles`);
+  const notice = page.locator("#addresses-hidden");
+  await notice.getByText("Docker hides who opens the player").waitFor();
+  // and what to do about it
+  await notice.getByText("Give each profile a password with at least 8 characters").waitFor();
+  expect(await overflow(page)).toBe(0);
+  await page.close();
+});
+
+it("says after a new Loge password whether the player signed out, too", async () => {
+  const { page } = await open(390);
+  let player: string | undefined;
+  await page.route("**/api/auth/change-password", (route) =>
+    route.fulfill({ json: { token: null, user: {} }, headers: player ? { "x-loge-player": player } : {} }),
+  );
+  await page.goto(`${url}/services`);
+  await page.getByText("Change your Loge password").click();
+  for (const [says, text] of [
+    ["signed-out", "So is the player, where you used this login."],
+    ["waiting", "The player did not answer. Loge keeps trying"],
+    [undefined, "Other browsers are signed out of the panel."],
+  ] as const) {
+    player = says;
+    await page.locator("#pw-current").fill("the old password");
+    await page.locator("#pw-new").fill("a better password");
+    await page.locator("#pw-again").fill("a better password");
+    await page.locator("#pw-change").click();
+    const notice = page.locator("#panel-password").getByText("Password changed.");
+    await expect.poll(() => notice.textContent()).toContain(text);
+    expect(/player/i.test((await notice.textContent()) ?? "")).toBe(says !== undefined);
+  }
   await page.close();
 });
 

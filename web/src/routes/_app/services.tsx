@@ -108,15 +108,20 @@ function Logins() {
   const [cur, setCur] = useState("");
   const [next, setNext] = useState("");
   const [again, setAgain] = useState("");
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ kind: "ok" | "warn" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const l = login.data;
+  const PLAYER_SAYS: Record<string, string> = {
+    "signed-out": "So is the player, where you used this login.",
+    waiting: "The player did not answer. Loge keeps trying: until then it stays open where you used the old password.",
+  };
   const change = async (e: React.FormEvent) => {
     e.preventDefault();
     setMsg(null);
-    if (next !== again) return setMsg({ ok: false, text: "The new passwords differ." });
-    if (next.length < 10) return setMsg({ ok: false, text: "At least 10 characters." });
+    if (next !== again) return setMsg({ kind: "error", text: "The new passwords differ." });
+    if (next.length < 10) return setMsg({ kind: "error", text: "At least 10 characters." });
     setBusy(true);
+    let player = "";
     const r = await authClient.changePassword({
       currentPassword: cur,
       newPassword: next,
@@ -127,15 +132,21 @@ function Logins() {
         onSuccess: (ctx) => {
           const t = ctx.response.headers.get(TOKEN_HEADER);
           if (t) apiToken.set(t);
+          player = ctx.response.headers.get("x-loge-player") ?? "";
         },
       },
     });
     setBusy(false);
-    if (r.error) return setMsg({ ok: false, text: r.error.message ?? "The password was not changed." });
+    if (r.error) return setMsg({ kind: "error", text: r.error.message ?? "The password was not changed." });
     setCur("");
     setNext("");
     setAgain("");
-    setMsg({ ok: true, text: "Password changed. Other browsers and the player are signed out." });
+    setMsg({
+      kind: player === "waiting" ? "warn" : "ok",
+      text: ["Password changed. Other browsers are signed out of the panel.", PLAYER_SAYS[player]]
+        .filter(Boolean)
+        .join(" "),
+    });
   };
   return (
     <>
@@ -195,7 +206,7 @@ function Logins() {
               <Field label="New password again">
                 <Text id="pw-again" type="password" value={again} onChange={setAgain} autoComplete="new-password" />
               </Field>
-              {msg ? <Notice kind={msg.ok ? "ok" : "error"}>{msg.text}</Notice> : null}
+              {msg ? <Notice kind={msg.kind}>{msg.text}</Notice> : null}
               <button type="submit" id="pw-change" disabled={busy || !cur || !next}>
                 Change password
               </button>

@@ -127,6 +127,14 @@ export const PlayerSettingsSchema = z.object({
 });
 export type PlayerSettings = z.infer<typeof PlayerSettingsSchema>;
 
+/** `GET /internal/health`. */
+export const InternalHealthSchema = z.object({
+  ok: z.boolean(),
+  configured: z.boolean(),
+  /** visitors came with an address of Docker's own and none with one of the home network (household.ts) */
+  hidden: z.boolean().default(false),
+});
+
 /** `GET /internal/config`: only a hash, so the wiring step can tell "nothing changed". */
 export const SettingsHashSchema = z.object({ hash: z.string().nullable() });
 
@@ -135,8 +143,8 @@ export const HandoffRequestSchema = z.object({
   token: z.string().min(16).max(256),
   userId: z.string().regex(/^[0-9a-f]{32}$/),
   deviceId: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/),
-  /** made for the Loge login: the session ends when that password changes */
-  loge: z.boolean().default(false),
+  /** made for the Loge login: the panel's count of its passwords when it was checked (`loge.epoch`); else null */
+  loge: z.number().int().nonnegative().nullable().default(null),
 });
 export const HandoffCodeSchema = z.object({ code: z.string().min(32).max(128) });
 

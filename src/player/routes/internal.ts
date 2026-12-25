@@ -43,10 +43,17 @@ export function internalApp(s: Services, token: string): Hono {
     if (!s.settings.current()) return fail(c, "unavailable", { detail: "not-configured" });
     const body = await readJson(c, HandoffRequestSchema);
     if (!body.ok) return body.res;
+    // The panel changed its password and could not say so: a sign-in with the new one says it, too.
+    const { settings } = s;
+    const now = settings.current();
+    if (now?.loge && body.data.loge !== null && body.data.loge > now.loge.epoch)
+      settings.save({ ...now, loge: { ...now.loge, epoch: body.data.loge } });
     return c.json({ code: s.handoffs.issue(body.data) });
   });
 
-  app.get("/internal/health", (c) => c.json({ ok: true, configured: s.settings.current() !== null }));
+  app.get("/internal/health", (c) =>
+    c.json({ ok: true, configured: s.settings.current() !== null, hidden: s.visitors.hidden && !s.visitors.seen }),
+  );
 
   app.notFound((c) => fail(c, "not-found"));
   app.onError((e, c) => {

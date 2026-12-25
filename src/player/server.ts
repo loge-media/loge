@@ -146,6 +146,7 @@ export function createPlayer(opts: PlayerOptions): Player {
     ownNetworks: opts.ownNetworks ?? ownNetworks,
     token: opts.token,
     tokens: new TokenChecker(jellyfin, logger),
+    visitors: { seen: false, hidden: false },
     access: new ItemAccess(jellyfin, now),
     logins: new LoginLimiter({ now }),
     clientLog: new WindowLimiter({ now }),
@@ -177,7 +178,7 @@ export function createPlayer(opts: PlayerOptions): Player {
   api.use("*", (c, next) => (PUBLIC_API.has(c.req.path.slice(API_PREFIX.length)) ? next() : session(c, next)));
   api.route("/client-log", clientLogRoutes(services));
   api.route("/auth", authRoutes(services));
-  api.route("/profiles", profileRoutes());
+  api.route("/profiles", profileRoutes(services));
   api.route("/", mediaRoutes(services));
   api.route("/suggestions", suggestionRoutes(services));
   api.route("/requests", requestRoutes(services));

@@ -18,7 +18,7 @@ const TAILNET = ranges(["100.64.0.0/10", "fd7a:115c:a1e0::/48"]);
 /**
  * Set by proxies and tunnels Loge does not know. Loge's own proxy sets none of the first four and hands them on: it then
  * names that other proxy's address as the visitor's, which looks like home. The last one is its own mark for a request
- * that already came with an `X-Forwarded-For`, which it replaces (src/access.ts).
+ * that came with any of them or with an `X-Forwarded-*` header, which it replaces (src/access.ts).
  */
 const FOREIGN = ["forwarded", "x-real-ip", "cf-connecting-ip", "true-client-ip", "x-loge-proxied"];
 /** Who Tailscale Serve says is asking. Loge's Caddy lets it through on its listener for Serve only (src/access.ts). */
@@ -42,7 +42,7 @@ export type Place = "home" | "tailnet" | "away";
 /** Where this visitor is. Not known means away. */
 export function placeOf(c: Context<AppEnv>, settings: PlayerSettings): Place {
   const net = c.get("net");
-  if (FOREIGN.some((h) => c.req.header(h) !== undefined)) return "away";
+  if (proxied(c)) return "away";
   // from a peer that is not trusted: a proxy nobody named, speaking for someone unknown
   if (net.ip === net.peer && c.req.header("x-forwarded-for") !== undefined) return "away";
   const ip = normalizeIp(net.ip);
@@ -51,14 +51,25 @@ export function placeOf(c: Context<AppEnv>, settings: PlayerSettings): Place {
   // neighbour at the same provider, a visitor over Funnel or a tagged machine.
   if (net.ip !== net.peer && c.req.header(TAILNET_USER) && TAILNET.some((r) => inCidr(ip, r))) return "tailnet";
   if (!HOME.some((r) => inCidr(ip, r))) return "away";
-  if (
-    !settings.hiddenIsHome &&
-    c
-      .get("ownNetworks")()
-      .some((r) => inCidr(ip, r))
-  )
-    return "away";
-  return "home";
+  return !settings.hiddenIsHome && isHidden(c) ? "away" : "home";
+}
+
+const proxied = (c: Context<AppEnv>): boolean => FOREIGN.some((h) => c.req.header(h) !== undefined);
+
+/** Docker put an address of its own in place of the visitor's. */
+const isHidden = (c: Context<AppEnv>): boolean =>
+  c
+    .get("ownNetworks")()
+    .some((r) => inCidr(normalizeIp(c.get("net").ip), r));
+
+/**
+ * Notes what a visitor's address looked like. Where everybody comes with one of Docker's, no profile opens without a
+ * real password, and only the owner can do something about it: the panel's profiles page says so.
+ */
+export function noteVisitor(c: Context<AppEnv>, visitors: { seen: boolean; hidden: boolean }): void {
+  if (c.get("settings").hiddenIsHome || proxied(c)) return;
+  if (isHidden(c)) visitors.hidden = true;
+  else if (HOME.some((r) => inCidr(c.get("net").ip, r))) visitors.seen = true;
 }
 
 /** Whether a PIN is enough here: at home, or in the tailnet when it counts as home. */

@@ -35,6 +35,8 @@ export interface Services {
   /** this process' secret with the controller: also what the panel asks for (panel.ts) */
   token: string;
   tokens: TokenChecker;
+  /** since the start: whether somebody came with an address of the home network, and with one of Docker's (household.ts) */
+  visitors: { seen: boolean; hidden: boolean };
   /** which titles a user may play */
   access: ItemAccess;
   logins: LoginLimiter;

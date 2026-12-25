@@ -118,7 +118,8 @@ function ProfilesPage() {
         ) : (
           <p className="muted" id="start-with-you">
             Start with yourself. {c.admin?.user ? <>"{c.admin.user}"</> : "The administrator"} is the administrator and
-            never shows up here: a profile opens with one click at home, so it cannot change any settings.
+            never shows up here: a profile opens with one click at home, so it cannot change any settings. What you have
+            watched as the administrator so far stays there, and your own profile starts with an empty history.
           </p>
         )}
         <form
@@ -183,6 +184,16 @@ function ProfilesPage() {
             {openProfiles === "tailnet" ? " Jellyfin's own apps still open such a profile at home only." : ""}
           </p>
         </section>
+      ) : null}
+      {s?.hidden ? (
+        <div id="addresses-hidden">
+          <Notice kind="warn">
+            Docker hides who opens the player: visitors on your home network come with an address of Docker's own. So
+            the player cannot tell who is at home. It shows no profiles, and a PIN does not open one. Give each profile
+            a password with at least {s.passwordMin} characters; people then sign in to the player with name and
+            password.
+          </Notice>
+        </div>
       ) : null}
       <Rules
         home={s?.home ?? true}

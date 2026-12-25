@@ -7,11 +7,11 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { stringify } from "yaml";
 import { type Config, parseConfig } from "../src/config.ts";
 import type { Docker } from "../src/docker.ts";
-import { createApp } from "../src/panel/server.ts";
+import { createApp, keepPlayerTold, PLAYER_HEADER } from "../src/panel/server.ts";
 import type { SignIn } from "../src/panel/sso.ts";
 import type { PlayerSettings } from "../src/player/contracts.ts";
 import { Store } from "../src/secrets.ts";
-import { PASSWORD_EPOCH, TOKEN as PLAYER_TOKEN } from "../src/wire/player.ts";
+import { PASSWORD_EPOCH, TOKEN as PLAYER_TOKEN, playerBehind } from "../src/wire/player.ts";
 import { cookieFrom, harness, TOKEN, testSettings, USERS } from "./fakes/jellyfin.ts";
 
 process.env.NODE_ENV = "production";
@@ -22,7 +22,7 @@ const LOGE = { username: "ben", password: "the loge password" };
 /** A player whose panel knows LOGE and hands a session over the way the real one does (src/panel/sso.ts). */
 function withPanel(
   over: Partial<PlayerSettings> = {},
-  o: { answer?: () => Response | Promise<Response>; failureDelayMs?: number } = {},
+  o: { answer?: () => Response | Promise<Response>; failureDelayMs?: number; epoch?: () => number } = {},
 ) {
   const asked: { auth: string | null; username: string; password: string }[] = [];
   let n = 0;
@@ -41,7 +41,7 @@ function withPanel(
         const res = await h.internal("/internal/handoff", {
           method: "POST",
           headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ token, userId: USERS.ben.id, deviceId: "panel-device-0001", loge: true }),
+          body: JSON.stringify({ token, userId: USERS.ben.id, deviceId: "panel-device-0001", loge: o.epoch?.() ?? 3 }),
         });
         return Response.json(await res.json());
       },
@@ -130,6 +130,23 @@ describe("the Loge login in the player", () => {
     expect((await login("ben", USERS.ben.password)).status).toBe(200);
   });
 
+  it("while the panel lets nobody try that name, nothing is counted and Jellyfin is not asked", async () => {
+    const limited = () => new Response("{}", { status: 429, headers: { "Retry-After": "1200" } });
+    const { h, login, byName } = withPanel({}, { answer: limited });
+    const seen = new Set<string>();
+    for (let i = 0; i < 6; i++)
+      for (const name of ["ben", "nobody"]) {
+        const res = await login(name, LOGE.password);
+        seen.add(`${res.status} ${res.headers.get("retry-after")} ${await res.text()}`);
+      }
+    expect([...seen]).toHaveLength(1);
+    expect([...seen][0]).toMatch(/^429 1200 .*loge-login-unavailable/);
+    expect(byName()).toEqual([]);
+    expect(h.jf.calls.some((c) => c.body.includes(LOGE.password))).toBe(false);
+    // a PIN has nothing to do with it, and the six above did not use up anyone's tries
+    expect((await login("ben", "4711")).status).toBe(401);
+  });
+
   it("a PIN never leaves for the panel", async () => {
     const { login, asked } = withPanel();
     await login("ada", "4711");
@@ -155,6 +172,62 @@ describe("the Loge login in the player", () => {
     expect((await h.get("/api/auth/me", withApps)).status).toBe(200);
     // and the Jellyfin session behind it
     await vi.waitFor(() => expect(h.jf.tokens.has(token ?? "")).toBe(false));
+  });
+});
+
+describe("a new Loge password", () => {
+  const code = async (h: ReturnType<typeof harness>, loge: number | null) => {
+    const token = `quickconnect-token-${loge}-${h.jf.tokens.size}`;
+    h.jf.tokens.set(token, USERS.ben.id);
+    const res = await h.internal("/internal/handoff", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ token, userId: USERS.ben.id, deviceId: "panel-device-0001", loge }),
+    });
+    return { token, code: ((await res.json()) as { code: string }).code };
+  };
+  const me = async (h: ReturnType<typeof harness>, cookie: string) => (await h.get("/api/auth/me", cookie)).status;
+
+  it("ends a one-time code from before it", async () => {
+    const h = harness({ loge: PANEL });
+    const old = await code(h, 3);
+    h.player.settings.save(testSettings({ loge: { ...PANEL, epoch: 4 } }));
+    expect((await h.post("/api/auth/handoff", { code: old.code })).status).toBe(401);
+    // the Jellyfin session made for it goes, too
+    await vi.waitFor(() => expect(h.jf.tokens.has(old.token)).toBe(false));
+    // one that was on its way while the password changed: the panel counted before it checked
+    const late = await code(h, 3);
+    expect((await h.post("/api/auth/handoff", { code: late.code })).status).toBe(401);
+    expect(h.player.settings.current()?.loge?.epoch).toBe(4);
+    // what has nothing to do with the password goes on
+    expect((await h.post("/api/auth/handoff", { code: (await code(h, null)).code })).status).toBe(200);
+  });
+
+  it("reaches a player that missed it with the next sign-in", async () => {
+    let epoch = 3;
+    const { h, login } = withPanel({}, { epoch: () => epoch });
+    const before = cookieFrom(await login(LOGE.username, LOGE.password));
+    epoch = 4;
+    const after = await login(LOGE.username, LOGE.password);
+    expect(after.status).toBe(200);
+    expect(await me(h, cookieFrom(after))).toBe(200);
+    expect(await me(h, before)).toBe(401);
+  });
+
+  it("ends the sessions from before there was a count, with the first change and not earlier", async () => {
+    const h = harness({ loge: { ...PANEL, epoch: 0 } });
+    const cookie = await h.login("ben");
+    const app = await h.login("ada");
+    // as an older player sealed it: without the field
+    const sealer = h.player.services.sealer()?.for(false);
+    if (!sealer) throw new Error("no settings");
+    const [name = "", value = ""] = [cookie.slice(0, cookie.indexOf("=")), cookie.slice(cookie.indexOf("=") + 1)];
+    const { loge: _, ...session } = sealer.unseal(decodeURIComponent(value)) as Record<string, unknown>;
+    const old = `${name}=${sealer.seal(session)}`;
+    expect(await me(h, old)).toBe(200);
+    h.player.settings.save(testSettings({ loge: PANEL }));
+    expect(await me(h, app)).toBe(200);
+    expect(await me(h, old)).toBe(401);
   });
 });
 
@@ -244,6 +317,25 @@ describe("profiles without a password", () => {
     expect(await via(harness({ ...base, hiddenIsHome: false }, own), hidden).tiles()).toBe(0);
     expect((await via(harness({ ...base, hiddenIsHome: false }, own), hidden).login()).status).toBe(401);
     expect(await via(harness({ ...base, hiddenIsHome: true }, own), hidden).tiles()).toBe(1);
+    // the owner hears of it, until somebody comes with an address of the home network
+    const hiddenSeen = async (h: ReturnType<typeof harness>) =>
+      (
+        (await (await h.internal("/internal/health", { headers: { Authorization: `Bearer ${TOKEN}` } })).json()) as {
+          hidden: boolean;
+        }
+      ).hidden;
+    const h = harness({ ...base, hiddenIsHome: false }, own);
+    expect(await hiddenSeen(h)).toBe(false);
+    await via(h, { ...hidden, "X-Real-Ip": "1" }).tiles();
+    expect(await hiddenSeen(h)).toBe(false);
+    await via(h, hidden).tiles();
+    await via(h, { "X-Forwarded-For": "203.0.113.5" }).tiles();
+    expect(await hiddenSeen(h)).toBe(true);
+    await via(h, { "X-Forwarded-For": "192.168.1.20" }).tiles();
+    expect(await hiddenSeen(h)).toBe(false);
+    const lan = harness({ ...base, hiddenIsHome: true }, own);
+    await via(lan, hidden).tiles();
+    expect(await hiddenSeen(lan)).toBe(false);
     // another private network is somebody's home network
     expect(await via(harness({ ...base, hiddenIsHome: false }, own), { "X-Forwarded-For": "172.20.1.5" }).tiles()).toBe(
       1,
@@ -260,13 +352,14 @@ describe("the panel's side", () => {
     admin: { user: "admin" },
   };
   const fakeDocker = { listContainers: async () => [], inspect: async () => undefined } as unknown as Docker;
-  const player = vi.fn(async (_user: string) => ({ code: "C".repeat(43) }));
+  const player = vi.fn(async (_user: string, _epoch: number) => ({ code: "C".repeat(43) }));
   const signIn = { player } as unknown as SignIn;
   const bearer = "f".repeat(64);
   const right = { username: "Admin", password: "correct horse" };
   let config: Config;
   let store: Store;
   let made: Awaited<ReturnType<typeof createApp>>;
+  let file: string;
   const ask = (body: unknown, token: string | null = bearer) =>
     made.app.request("/api/player/sign-in", {
       method: "POST",
@@ -281,7 +374,8 @@ describe("the panel's side", () => {
   });
   beforeEach(async () => {
     const d = mkdtempSync(join(tmpdir(), "loge-player-login-"));
-    writeFileSync(join(d, "loge.yaml"), stringify(raw));
+    file = join(d, "loge.yaml");
+    writeFileSync(file, stringify(raw));
     config = parseConfig(raw);
     store = new Store(d);
     store.setSecret(PLAYER_TOKEN, bearer);
@@ -310,7 +404,7 @@ describe("the panel's side", () => {
     const ok = await ask(right);
     expect(ok.status).toBe(200);
     expect(await ok.json()).toEqual({ code: "C".repeat(43) });
-    expect(player).toHaveBeenCalledWith("admin");
+    expect(player).toHaveBeenCalledWith("admin", 0);
     player.mockClear();
     const answers = new Set<string>();
     for (const b of [
@@ -330,12 +424,65 @@ describe("the panel's side", () => {
     expect((await ask(right)).status).toBe(502);
   });
 
-  it("stops after 200 tries an hour, whatever the player does", async () => {
+  it("stops after 200 tries an hour for one name, whatever the player does, and says so", async () => {
     // the hash is slow on purpose; this test is about the count
-    vi.spyOn(made.auth, "checkLogin").mockImplementation(async (_n, p) => (p === right.password ? "admin" : undefined));
-    for (let i = 0; i < 200; i++) await ask({ username: `n${i}`, password: "wrong password" });
-    expect(await (await ask(right)).json()).toEqual({ code: null });
+    const check = vi
+      .spyOn(made.auth, "checkLogin")
+      .mockImplementation(async (_n, p) => (p === right.password ? "admin" : undefined));
+    // any number of tries for other names leaves the Loge user's alone
+    for (let i = 0; i < 300; i++) await ask({ username: `n${i}`, password: "wrong password" });
+    expect((await ask(right)).status).toBe(200);
+    player.mockClear();
+    const answers = new Set<string>();
+    for (const username of ["someone", "admin"]) {
+      for (let i = 0; i < 200; i++)
+        await ask({ username: i % 2 ? username : ` ${username.toUpperCase()}`, password: "x" });
+      check.mockClear();
+      const r = await ask({ ...right, username });
+      expect(Number(r.headers.get("retry-after"))).toBeGreaterThan(3000);
+      answers.add(`${r.status} ${await r.text()}`);
+      expect(check).not.toHaveBeenCalled();
+    }
+    // the same for every name
+    expect([...answers]).toEqual(['429 {"error":"too many tries"}']);
     expect(player).not.toHaveBeenCalled();
+    // and one name's end is not another's: the login for apps of everybody else goes on
+    expect((await ask({ username: "nobody else", password: "x" })).status).toBe(200);
+    // no number of made-up names makes the panel forget the Loge user's tries
+    for (let i = 0; i < 10_001; i++) await ask({ username: `made-up-${i}`, password: "x" });
+    expect((await ask(right)).status).toBe(429);
+  }, 30_000);
+
+  it("counts before it checks, so a code is never newer than the password it was made for", async () => {
+    vi.spyOn(made.auth, "checkLogin").mockImplementation(async () => {
+      made.auth.passwordChanged();
+      return "admin";
+    });
+    await ask(right);
+    expect(player).toHaveBeenCalledWith("admin", 0);
+  });
+
+  it("goes on telling a player that did not hear of the new password", async () => {
+    vi.useFakeTimers();
+    try {
+      let up = false;
+      const tell = vi.fn(async () => {
+        if (up) store.set("player.passwordEpoch", store.get<number>(PASSWORD_EPOCH));
+        return up;
+      });
+      const stop = keepPlayerTold("/nowhere", store, () => config, tell, 1000);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(tell).not.toHaveBeenCalled();
+      made.auth.passwordChanged();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(tell).toHaveBeenCalledTimes(3);
+      up = true;
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(tell).toHaveBeenCalledTimes(4);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a new Loge password raises the count the player compares, from the page and from the command line", async () => {
@@ -358,17 +505,30 @@ describe("the panel's side", () => {
         .join("; "),
       "X-Loge-Token": signed.headers.get("x-loge-token") ?? "",
     };
-    const change = (currentPassword: string) =>
+    const change = (currentPassword: string, newPassword: string) =>
       made.app.request("/api/auth/change-password", {
         method: "POST",
         headers: auth,
-        body: JSON.stringify({ currentPassword, newPassword: "a better password", revokeOtherSessions: true }),
+        body: JSON.stringify({ currentPassword, newPassword, revokeOtherSessions: true }),
       });
-    // the player plugin off: this test has no container to talk to
-    config = parseConfig({ ...raw, plugins: ["core"] });
-    expect((await change("not this one")).status).toBe(400);
+    expect((await change("not this one", "a better password")).status).toBe(400);
     expect(at()).toBe(2);
-    expect((await change(password)).status).toBe(200);
+    // there is no player to talk to here: the page must not claim that it signed anybody out
+    const missed = await change(password, "a better password");
+    expect(missed.status).toBe(200);
+    expect(missed.headers.get(PLAYER_HEADER)).toBe("waiting");
     expect(at()).toBe(3);
+    expect(playerBehind(store)).toBe(true);
+    // and with the player switched off there is nothing to say about it
+    writeFileSync(file, stringify({ ...raw, plugins: ["core"] }));
+    auth.Cookie = missed.headers
+      .getSetCookie()
+      .map((c) => c.split(";")[0])
+      .join("; ");
+    auth["X-Loge-Token"] = missed.headers.get("x-loge-token") ?? "";
+    const quiet = await change("a better password", "an even better one");
+    expect(quiet.status).toBe(200);
+    expect(quiet.headers.get(PLAYER_HEADER)).toBeNull();
+    expect(at()).toBe(4);
   });
 });
