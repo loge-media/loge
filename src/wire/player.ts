@@ -2,6 +2,7 @@
 // internal listener (8091, never published on a server, never routed by Caddy). Keys are learnt during wiring, so they
 // travel here and not in the container's environment, where they would change the spec hash. A second run with the
 // same settings only compares the hash and changes nothing.
+import { PANEL } from "../access.ts";
 import { peer } from "../adopt.ts";
 import { versions } from "../catalog.ts";
 import type { Config } from "../config.ts";
@@ -20,6 +21,13 @@ export const TOKEN = "player.token";
 /** Secret: the key the player seals its session cookies with; kept in /data, so sessions survive export and import. */
 export const SESSION = "player.session";
 const INTERNAL_PORT = 8091;
+/**
+ * state.json: whether the last Apply left Loge in the home network only. The settings also go out between two Applies
+ * (a new PIN, a new Loge password), when loge.yaml may already say so and the way in from outside is still open.
+ */
+const HOME_ONLY = "player.homeOnly";
+/** state.json: goes up with every new Loge password (src/panel/auth.ts), so the player ends sessions made with an old one. */
+export const PASSWORD_EPOCH = "panel.passwordEpoch";
 
 /** What the active plugins add to the player, in FEATURES order. */
 export function playerFeatures(c: Config): Feature[] {
@@ -81,6 +89,14 @@ export function settingsFor(
       ];
     }),
     awayAddresses: homeHolds(ctx) ? c.access.remote : ["0.0.0.0/0"],
+    // only Loge's own way into the tailnet says who is asking; without it the setting means "at home"
+    openProfiles:
+      c.player?.openProfiles === "tailnet" && c.access.mode !== "tailscale"
+        ? "home"
+        : (c.player?.openProfiles ?? "home"),
+    hiddenIsHome: c.access.mode === "lan" && ctx.store.get<boolean>(HOME_ONLY) !== false,
+    // Loge Desktop signs its window in by itself; nobody knows its password
+    loge: ctx.native ? null : { url: `http://${PANEL}`, epoch: ctx.store.get<number>(PASSWORD_EPOCH) ?? 0 },
     panelUrl:
       c.access.domain && c.access.mode === "domain" ? `https://${c.access.hosts.panel}.${c.access.domain}` : null,
   });
@@ -97,7 +113,11 @@ export function internalUrl(ctx: Pick<Ctx, "url"> & Partial<Pick<Ctx, "native">>
 
 const auth = (ctx: Pick<Ctx, "secrets">) => ({ Authorization: `Bearer ${ctx.secrets.get(TOKEN)}` });
 
-export const connect = (ctx: Ctx): Promise<Outcome> => sync(ctx, internalUrl(ctx));
+export async function connect(ctx: Ctx): Promise<Outcome> {
+  const homeOnly = ctx.config.access.mode === "lan";
+  if (ctx.store.get(HOME_ONLY) !== homeOnly) ctx.store.set(HOME_ONLY, homeOnly);
+  return sync(ctx, internalUrl(ctx));
+}
 
 /** Send the settings to the player's internal listener at `base`, unless it has them already. */
 export async function sync(

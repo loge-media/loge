@@ -174,6 +174,16 @@ describe("Caddy in front of the player", () => {
     expect(s.indexOf("respond @internal 404")).toBeLessThan(s.indexOf("reverse_proxy"));
   });
 
+  it("tells the player when somebody else's proxy is in front, except where Tailscale Serve is", () => {
+    const mark = "@proxied header X-Forwarded-For *\n\trequest_header @proxied X-Loge-Proxied 1";
+    expect(site(file(lan), "http://:8090")).toContain(mark);
+    expect(site(file(dom), "play.example.org")).toContain(mark);
+    expect(site(file(ts), "http://:48090")).not.toContain("@proxied");
+    // the other services never hear of it, so without the player nothing about Caddy changes
+    expect(file(lan).split("@proxied header").length).toBe(2);
+    expect(file(parseConfig(without(raw)))).not.toContain("@proxied");
+  });
+
   it("keeps the player's cookies from every other service", () => {
     const f = file(lan);
     for (const port of [8096, 5055, 7878, 8989, 9696, 3000, 6500]) {
@@ -340,6 +350,41 @@ describe("the player's settings", () => {
     expect(Object.keys(shuffled)[0]).toBe("panelUrl");
     expect(settingsHash(shuffled)).toBe(settingsHash(s));
     expect(canonical({ b: 1, a: [{ d: 1, c: 2 }] })).toBe('{"a":[{"c":2,"d":1}],"b":1}');
+  });
+
+  it("say who may open a profile without signing in, and leave Tailscale out where Loge has no way in of its own", () => {
+    const own = (c: Config) => {
+      const s = new Store(mkdtempSync(join(tmpdir(), "loge-player-open-profiles-")));
+      return settingsFor({ config: c, store: s, secrets: new Secrets(s, c) });
+    };
+    const at = (mode: Record<string, unknown>, openProfiles?: string) =>
+      own(parseConfig({ ...raw, access: mode, ...(openProfiles ? { player: { openProfiles } } : {}) }));
+    const domain = { mode: "domain", domain: "example.org", email: "a@example.org" };
+    for (const m of [{ mode: "lan" }, domain, { mode: "tailscale" }]) {
+      expect(at(m).openProfiles, m.mode).toBe("home");
+      expect(at(m, "never").openProfiles, m.mode).toBe("never");
+      expect(at(m, "tailnet").openProfiles, m.mode).toBe(m.mode === "tailscale" ? "tailnet" : "home");
+      // where something is reachable from outside, a visitor whose address Docker hides is nobody known
+      expect(at(m).hiddenIsHome, m.mode).toBe(m.mode === "lan");
+    }
+    expect(() => at({ mode: "lan" }, "always")).toThrow(/openProfiles/);
+  });
+
+  it("do not call a hidden address home before the Apply that closes the way in from outside", () => {
+    const s = new Store(mkdtempSync(join(tmpdir(), "loge-player-home-only-")));
+    const ctx = { config: lan, store: s, secrets: new Secrets(s, lan) };
+    s.set("player.homeOnly", false); // as the last Apply left it, in another access mode
+    expect(settingsFor(ctx).hiddenIsHome).toBe(false);
+    s.set("player.homeOnly", true);
+    expect(settingsFor(ctx).hiddenIsHome).toBe(true);
+  });
+
+  it("name the panel for the Loge login with the count of its passwords, and never a password or its hash", () => {
+    const s = new Store(mkdtempSync(join(tmpdir(), "loge-player-panel-")));
+    const ctx = { config: lan, store: s, secrets: new Secrets(s, lan) };
+    expect(settingsFor(ctx).loge).toEqual({ url: "http://loge-panel:8080", epoch: 0 });
+    s.set("panel.passwordEpoch", 2);
+    expect(settingsFor(ctx).loge?.epoch).toBe(2);
   });
 
   it("are sent once; a second run changes nothing", async () => {

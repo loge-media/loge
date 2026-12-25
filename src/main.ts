@@ -138,8 +138,13 @@ async function main(): Promise<number> {
       console.error("the panel has no admin yet: open it and use the setup token from `docker logs loge`");
       return 2;
     }
+    const yaml = join(dataDir, "loge.yaml");
+    if (existsSync(yaml)) {
+      const { tellPlayer } = await import("./panel/server.ts");
+      await tellPlayer(dataDir, loadConfig(yaml));
+    }
     console.log(
-      `New password for the Loge panel, user ${done.user}:\n\n  ${done.password}\n\nEvery browser is signed out. Sign in and change it under Services → Logins. The login for apps did not change.`,
+      `New password for the Loge panel, user ${done.user}:\n\n  ${done.password}\n\nEvery browser is signed out, and so is Loge's player where you used it. Sign in and change it under Services → Logins. The login for apps did not change.`,
     );
     return 0;
   }

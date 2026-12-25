@@ -65,6 +65,11 @@ export type UiLanguage = z.infer<typeof UiLanguageSchema>;
 export const NewRequestersSchema = z.enum(["import", "auto", "admin"]);
 export type NewRequesters = z.infer<typeof NewRequestersSchema>;
 
+/** Where the player opens with the household's profiles, without a login (loge.yaml `player.openProfiles`). */
+export const OPEN_PROFILES = ["never", "home", "tailnet"] as const;
+export const OpenProfilesSchema = z.enum(OPEN_PROFILES);
+export type OpenProfiles = z.infer<typeof OpenProfilesSchema>;
+
 /** `PUT /internal/config`: everything the player needs, sent by the controller's wiring step (or the desktop). */
 export const PlayerSettingsSchema = z.object({
   version: z.literal(1),
@@ -105,6 +110,18 @@ export const PlayerSettingsSchema = z.object({
     .default([]),
   /** private addresses that are not at home all the same (access.remote: a tailnet subnet router) */
   awayAddresses: z.array(z.string().max(64)).max(64).default([]),
+  /** where the tiles are shown and a profile without a PIN opens (household.ts) */
+  openProfiles: OpenProfilesSchema.default("home"),
+  /**
+   * Docker can put its own address in place of the visitor's (IPv6 without IPv6 in Docker, some NAS systems). True only
+   * where nothing of Loge's is reachable from outside: such a visitor then counts as at home, anywhere else as unknown.
+   */
+  hiddenIsHome: z.boolean().default(false),
+  /**
+   * The panel, which checks the Loge login (panel.ts); null in Loge Desktop, where nobody types one. `epoch` goes up with
+   * every new Loge password: sessions made with an older one end.
+   */
+  loge: z.object({ url: z.url(), epoch: z.number().int().nonnegative() }).nullable().default(null),
   /** link for administrators in the user menu ("Loge settings"); null when there is none to give */
   panelUrl: z.url().nullable(),
 });
@@ -118,8 +135,21 @@ export const HandoffRequestSchema = z.object({
   token: z.string().min(16).max(256),
   userId: z.string().regex(/^[0-9a-f]{32}$/),
   deviceId: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/),
+  /** made for the Loge login: the session ends when that password changes */
+  loge: z.boolean().default(false),
 });
 export const HandoffCodeSchema = z.object({ code: z.string().min(32).max(128) });
+
+/** The Loge password's length (src/panel/auth.ts). Anything else is not one, and is not sent to the panel. */
+export const LOGE_PASSWORD = { min: 10, max: 200 } as const;
+
+/** `POST /api/player/sign-in` at the panel, from the player: is this the Loge login? */
+export const PanelSignInSchema = z.object({
+  username: z.string().min(1).max(128),
+  password: z.string().min(1).max(LOGE_PASSWORD.max),
+});
+/** A code for the session the panel has handed over, or null: not the Loge login. */
+export const PanelSignInAnswerSchema = z.object({ code: HandoffCodeSchema.shape.code.nullable() });
 
 // ------------------------------------------------------------------ public bits and health
 
@@ -154,7 +184,7 @@ export const ProfilesSchema = z.object({
 });
 export type Profiles = z.infer<typeof ProfilesSchema>;
 
-/** `POST /api/auth/login`. Jellyfin allows empty passwords. */
+/** `POST /api/auth/login`: the Loge login, a profile or any Jellyfin account. Jellyfin allows empty passwords. */
 export const LoginRequestSchema = z.object({
   username: z.string().trim().min(1).max(128),
   password: z.string().max(1024),

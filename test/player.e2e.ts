@@ -278,8 +278,26 @@ describe("the Loge player in a browser", () => {
       await page.getByRole("button", { name: "Account of ada" }).click();
       await page.getByRole("menuitem", { name: "Switch profile" }).click();
       await page.getByRole("heading", { name: "Who's watching?" }).waitFor();
-      await page.getByRole("button", { name: "Sign in with another account" }).click();
+      await page.getByRole("button", { name: "Sign in with a login" }).click();
       await page.locator('input[name="username"]').waitFor();
+    } finally {
+      await closeAll();
+      await configure();
+    }
+  });
+
+  it("says when the Loge login cannot be checked, instead of blaming the password alone", async () => {
+    // nobody listens there: the panel is restarting
+    await configure({ loge: { url: "http://127.0.0.1:9", epoch: 0 } });
+    try {
+      const { page } = await open();
+      await page.goto(`${base}/login`);
+      await page.getByText("Sign in with your Loge login").waitFor();
+      await signIn(page, "ada", "not-the-password");
+      await expect.poll(() => page.getByRole("alert").textContent()).toContain("your Loge login can't be checked");
+      await page.locator('input[name="password"]').fill(USERS.ada.password);
+      await page.locator('button[type="submit"]').click();
+      await page.getByRole("heading", { name: "Continue watching" }).waitFor();
     } finally {
       await closeAll();
       await configure();

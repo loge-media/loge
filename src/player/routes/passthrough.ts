@@ -4,6 +4,7 @@
 // static streams and subtitles. The player adds the session's token as a header; the browser's cookies never go on,
 // and no token comes back: playlists are rewritten without `ApiKey`, and only a short list of headers is passed.
 import type { Context, MiddlewareHandler } from "hono";
+import { addressFor } from "../household.ts";
 import { UpstreamError } from "../http.ts";
 import { MEDIA_HEADERS, MEDIA_TYPES, type MediaMatch, matchMedia, stripPlaylist } from "../media-paths.ts";
 import { endSession, requireSession } from "../security.ts";
@@ -80,14 +81,14 @@ export function passthrough(s: Services): MiddlewareHandler<AppEnv> {
 
   async function forward(c: Context<AppEnv>, match: MediaMatch): Promise<Response> {
     const session = c.get("session");
-    const net = c.get("net");
+    const ip = addressFor(c, session.userId);
     const headers: Record<string, string> = {
       Authorization: s.jellyfin.authorization(session, session.token),
       // Node's fetch would ask for gzip and hand over the decoded body with the encoded length; a range of a film
       // has to be the bytes Jellyfin counted, so ask for them as they are.
       "Accept-Encoding": "identity",
     };
-    if (net.ip !== "unknown") headers["X-Forwarded-For"] = net.ip;
+    if (ip !== "unknown") headers["X-Forwarded-For"] = ip;
     for (const name of FORWARD_REQUEST) {
       const v = c.req.header(name);
       if (v !== undefined && v.length < 1024) headers[name] = v;
@@ -95,7 +96,7 @@ export function passthrough(s: Services): MiddlewareHandler<AppEnv> {
     // Posters and faces stay open to every signed-in user: they say no more than the catalogue does.
     if (match.kind !== "image") {
       try {
-        if (!(await s.access.allowed(session, net.ip, match.itemId))) return empty(c, 404);
+        if (!(await s.access.allowed(session, ip, match.itemId))) return empty(c, 404);
       } catch (err) {
         if (!(err instanceof UpstreamError)) throw err;
         if (err.status === 401) return endSession(s, c);

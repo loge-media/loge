@@ -625,9 +625,24 @@ EOF
   hand="$(sed -n 's/.*#code=\([A-Za-z0-9_-]*\)$/\1/p' <<<"$loc")"
   [ -n "$hand" ] && [ "${loc%%/auth/handoff*}" = "http://127.0.0.1:8090" ] || fail "Open for the player goes to $loc"
   code="$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8090/api/auth/handoff \
-    -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:8090' -d "$(jq -n --arg c "$hand" '{code: $c}')")"
+    -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:8090' -c "$WORK/player.open" \
+    -d "$(jq -n --arg c "$hand" '{code: $c}')")"
   [ "$code" = 200 ] || fail "the hand-off code from Open did not sign in ($code)"
   pass "Open in the panel signs the admin in to the player by a one-time code"
+
+  # until here the Loge login and the login for apps had the same password; now the Loge login gets one of its own
+  player_me() { curl -s -o /dev/null -w '%{http_code}' -b "$1" http://127.0.0.1:8090/api/auth/me; }
+  [ "$(player_me "$WORK/player.open")" = 200 ] || fail "the session from Open does not work"
+  loge password >"$WORK/password" 2>&1 || fail "loge password failed"
+  logepw="$(sed -n 's/^  \([^ ]\{10,\}\)$/\1/p' "$WORK/password")"
+  [ -n "$logepw" ] && [ "$logepw" != "$pw" ] || fail "loge password printed no new password"
+  [ "$(player_me "$WORK/player.open")" = 401 ] || fail "a session from before the new Loge password still works in the player"
+  pass "a new Loge password signs the player out"
+  [ "$(player_login "$logepw")" = 200 ] || fail "the Loge login does not work in the player"
+  [ "$(player_me "$WORK/player.cookies")" = 200 ] || fail "the session made with the Loge login does not work"
+  [ "$(jellyfin_login 8096 "$logepw")" = 401 ] || fail "Jellyfin knows the Loge password"
+  [ "$(player_login "$pw")" = 200 ] || fail "the login for apps no longer works in the player"
+  pass "the player takes the Loge login and still the login for apps; Jellyfin does not know the Loge password"
 
   say "apply again with the player: nothing may change"
   expect 0 "second apply with the player" loge apply

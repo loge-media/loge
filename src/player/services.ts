@@ -7,7 +7,7 @@ import type { Fetch } from "./http.ts";
 import type { ItemAccess } from "./item-access.ts";
 import type { JellyfinClient } from "./jellyfin.ts";
 import type { Logger } from "./log.ts";
-import type { Net, TrustedProxies } from "./net.ts";
+import type { Cidr, Net, TrustedProxies } from "./net.ts";
 import type { LoginLimiter, WindowLimiter } from "./ratelimit.ts";
 import type { SeerrClient } from "./seerr.ts";
 import type { Session, SessionSealers, TokenChecker } from "./session.ts";
@@ -30,6 +30,10 @@ export interface Services {
   /** null before the first settings */
   sealer: () => SessionSealers | null;
   proxies: TrustedProxies;
+  /** the networks this process is in itself (household.ts) */
+  ownNetworks: () => Cidr[];
+  /** this process' secret with the controller: also what the panel asks for (panel.ts) */
+  token: string;
   tokens: TokenChecker;
   /** which titles a user may play */
   access: ItemAccess;
@@ -44,6 +48,7 @@ export interface Services {
 export interface AppEnv {
   Variables: {
     net: Net;
+    ownNetworks: () => Cidr[];
     /** set for every `/api` route but the few that work without settings */
     settings: PlayerSettings;
     session: Session;

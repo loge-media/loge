@@ -190,9 +190,34 @@ static stream and `Stream.vtt` answer without a token on a Jellyfin that Loge se
 
 ### 2.4 Sign-in
 
-Who may sign in: any enabled Jellyfin user, with the Jellyfin user name and password. The player has no accounts.
+Who may sign in: the Loge user with the Loge login (since 2026-12-25, server only), a profile, and any enabled Jellyfin
+user with the Jellyfin user name and password. The player has no accounts.
 
-**The form**: `POST /api/auth/login`, Jellyfin's `AuthenticateByName` with
+**The Loge login.** Only the panel can check it, and the player must not get the means to:
+
+1. `POST /api/auth/login` takes one place in the limits (D8) for whatever follows. A password that can be a Loge login
+   (10 to 200 characters) goes to the panel first, for every user name alike: `POST /api/player/sign-in` on the loge
+   network, with the player's own token. A shorter one (every PIN) never leaves the player.
+2. The panel works through the hash for any name. For the right login it makes a Jellyfin session by Quick Connect and
+   hands it over as for "Open" (D4); its answer is the one-time code, which the player redeems itself. So Jellyfin never
+   sees the password, and does not count it as a wrong one for its user of the same name. For anything else the answer
+   is `{ "code": null }`.
+3. Then the player asks Jellyfin as before. The person sees one answer, counted once: the same for every name, on a full
+   second after the question.
+
+When the panel does not answer, the login for apps still works; a refusal then carries the detail
+`loge-login-unavailable`, also for every name. The panel answers this route at most 200 times an hour, for a player that
+no longer keeps to its limits. The player still holds no Jellyfin key and no password hash; it does see the Loge password
+for the moment it passes it on, as it does with a Jellyfin password.
+
+**A new Loge password** ends the sessions made with the Loge login or by "Open". The panel counts its passwords
+(`panel.passwordEpoch` in `state.json`) and sends the count with the settings (`loge.epoch`); a session sealed with
+another count is over. The panel sends it at once; when the player does not answer, the next Apply does.
+
+**Who gets the profiles without a login**: [profiles.md](profiles.md). A profile opens by the same
+`POST /api/auth/login`, with an empty password or its PIN.
+
+**The form**: `POST /api/auth/login`, for a Jellyfin account `AuthenticateByName` with
 `Client="Loge"`, then the sealed cookie. Changes:
 
 - Cookies are `loge-player.session` and `loge-player.device`: httpOnly, SameSite=Lax, host-only, no `__Host-` prefix.

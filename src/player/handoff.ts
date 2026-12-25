@@ -9,6 +9,8 @@ export interface Handoff {
   token: string;
   userId: string;
   deviceId: string;
+  /** made for the Loge login (contracts.ts HandoffRequestSchema) */
+  loge?: boolean;
 }
 
 /** A code taken out of the store; `restore` puts it back with the time it had left. */
@@ -40,7 +42,7 @@ export class HandoffStore {
       this.#drop(oldest.value[0], oldest.value[1]);
     }
     const code = randomBytes(32).toString("base64url");
-    this.#codes.set(code, { token: h.token, userId: h.userId, deviceId: h.deviceId, expiresAt: this.#now() + TTL_MS });
+    this.#codes.set(code, { ...h, expiresAt: this.#now() + TTL_MS });
     this.#schedule();
     return code;
   }

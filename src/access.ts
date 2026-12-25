@@ -55,6 +55,9 @@ const IDENTITY = [
   "Tailscale-Headers-Info",
 ];
 
+/** For the player: the request came with an `X-Forwarded-For` already, which Caddy replaces. */
+export const PROXIED_HEADER = "X-Loge-Proxied";
+
 /**
  * Who the visitor is, as passed on to a service or the panel.
  * - On a listener for Tailscale Serve (`serve`): Serve is the only one who connects there, so its `X-Forwarded-For` is
@@ -91,6 +94,9 @@ function siteBody(target: string, gate: Gate | undefined, encode: boolean, serve
       ...out,
       "@internal path_regexp (?i)^/internal(/|$)",
       "respond @internal 404",
+      // Another proxy or a tunnel in front: the address below is that proxy's, which looks like home. The player is told
+      // that somebody else stands in between, and shows no profiles (src/player/household.ts).
+      ...(serve ? [] : ["@proxied header X-Forwarded-For *", `request_header @proxied ${PROXIED_HEADER} 1`]),
       `reverse_proxy ${target} {`,
       `\t${STRIP_PANEL_COOKIES}`,
       ...who,

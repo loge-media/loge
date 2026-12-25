@@ -7,11 +7,12 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { Catalogue } from "./catalogue.ts";
 import { HandoffStore } from "./handoff.ts";
+import { ownNetworks } from "./household.ts";
 import { fail } from "./http.ts";
 import { ItemAccess } from "./item-access.ts";
 import { JellyfinClient } from "./jellyfin.ts";
 import { createLogger } from "./log.ts";
-import { defaultResolve, type Resolve, TrustedProxies } from "./net.ts";
+import { type Cidr, defaultResolve, type Resolve, TrustedProxies } from "./net.ts";
 import { LoginLimiter, WindowLimiter } from "./ratelimit.ts";
 import { authRoutes, profileRoutes } from "./routes/auth.ts";
 import { internalApp } from "./routes/internal.ts";
@@ -38,6 +39,8 @@ export interface PlayerOptions {
   fetch?: typeof fetch;
   now?: () => number;
   resolve?: (host: string) => Promise<string[]>;
+  /** the networks this process is in (default: from the system) */
+  ownNetworks?: () => Cidr[];
   /** where log lines go (default stdout); the settings' secrets are redacted either way */
   logSink?: (line: string) => void;
   /** wait after a wrong password (default 1 s); tests pass 0 */
@@ -140,6 +143,8 @@ export function createPlayer(opts: PlayerOptions): Player {
       return sealer.sealer;
     },
     proxies,
+    ownNetworks: opts.ownNetworks ?? ownNetworks,
+    token: opts.token,
     tokens: new TokenChecker(jellyfin, logger),
     access: new ItemAccess(jellyfin, now),
     logins: new LoginLimiter({ now }),

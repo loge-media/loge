@@ -9,6 +9,8 @@
 //                                         player's internal listener and sends the browser to the player's
 //                                         /auth/handoff#code=… page; no /.loge/ on the player's origin, and the player
 //                                         never sees or accepts the panel's cookie
+//   POST /api/player/sign-in              the player asks whether what somebody typed there is the Loge login (its own
+//                                         token, never a browser): a one-time code like the one above, or none
 //   POST /.loge/signin                    code or Loge session → a Jellyfin session through Quick Connect, written into
 //                                         Jellyfin's localStorage by the page; a Seerr session cookie on Seerr's origin;
 //                                         or the login cookie of Sonarr, Radarr, Prowlarr or Bazarr, whose own login is
@@ -28,7 +30,9 @@ import type { Docker } from "../docker.ts";
 import { makeCtx } from "../engine.ts";
 import { fronted, opens, SIGNIN_PREFIX } from "../front.ts";
 import { http, json } from "../http.ts";
-import { HandoffCodeSchema } from "../player/contracts.ts";
+import { HandoffCodeSchema, PanelSignInSchema } from "../player/contracts.ts";
+import { WindowLimiter } from "../player/ratelimit.ts";
+import { tokenMatches } from "../player/routes/internal.ts";
 import { pluginHosts, services, siteHosts } from "../plugins/index.ts";
 import { PLAYER_PORT } from "../plugins/player.ts";
 import { tailnetUrls } from "../plugins/tailnet.ts";
@@ -78,6 +82,8 @@ export interface SsoDeps {
 }
 
 const CODE_TTL_MS = 60_000;
+/** Loge logins the player may ask about in an hour. */
+const PLAYER_TRIES = 200;
 
 /** A path on the service to open after sign-in: absolute, on the same origin. */
 export function safePath(p: string | undefined): string {
@@ -130,6 +136,9 @@ export function buildSso(d: SsoDeps) {
   const { auth } = d;
   const codes = new Codes();
   const signIn = d.signIn ?? realSignIn(d);
+  // The player counts wrong tries itself, per person and address (src/player/ratelimit.ts). This is only for one that no
+  // longer does: a broken-into player may not try passwords as fast as the hash allows.
+  const fromPlayer = new WindowLimiter({ windowMs: 3_600_000 });
 
   /** The panel's address as seen from this host name: its domain host with an own domain, else the same host name. */
   const panelBase = async (cfg: Config | undefined, hostname: string): Promise<string> => {
@@ -195,6 +204,32 @@ export function buildSso(d: SsoDeps) {
         console.log(`sign-in: ${user} → Loge player${via(c)}`);
         // in the fragment: it stays out of logs, proxies and Referer
         return c.redirect(`${origin}/auth/handoff#code=${encodeURIComponent(code)}`, 302);
+      })
+      .post("/api/player/sign-in", async (c) => {
+        c.header("Cache-Control", "no-store");
+        const cfg = d.config();
+        const bearer = /^Bearer (\S+)$/.exec(c.req.header("authorization") ?? "")?.[1];
+        if (!cfg?.plugins.includes("player") || !d.store.hasSecret(PLAYER_TOKEN))
+          return c.json({ error: "the player is not switched on" }, 404);
+        if (!tokenMatches(bearer, d.store.secret(PLAYER_TOKEN))) return c.json({ error: "for the player only" }, 401);
+        const body = PanelSignInSchema.safeParse(await c.req.json().catch(() => null));
+        if (!body.success) return c.json({ error: "bad request" }, 400);
+        const { username, password } = body.data;
+        const user = await auth.checkLogin(username, password);
+        // counted for every name alike; refused looks like wrong, so nothing is learnt from it
+        if (fromPlayer.take("tries", 1, PLAYER_TRIES).blocked) {
+          console.warn("sign-in player: too many tries from the player this hour, its Loge login is off until then");
+          return c.json({ code: null });
+        }
+        if (!user) return c.json({ code: null });
+        try {
+          const { code } = await signIn.player(user);
+          console.log(`sign-in: ${user} → Loge player, with the Loge login`);
+          return c.json({ code });
+        } catch (e) {
+          console.error(`sign-in player: ${(e as Error).message}`);
+          return c.json({ error: (e as Error).message }, 502);
+        }
       })
       .get("/api/open/:service", async (c) => {
         c.header("Cache-Control", "no-store");
@@ -428,7 +463,8 @@ export async function playerCode(c: Ctx, user: string): Promise<{ code: string }
     body: { Secret: qc.Secret },
   });
   const r = await http(`${playerInternal(c)}/internal/handoff`, {
-    body: { token: res.AccessToken, userId: res.User.Id, deviceId },
+    // Loge Desktop signs its window in without a password, so there is none to change
+    body: { token: res.AccessToken, userId: res.User.Id, deviceId, loge: !c.native },
     headers: { Authorization: `Bearer ${c.secrets.get(PLAYER_TOKEN)}` },
     timeoutMs: 10_000,
   });

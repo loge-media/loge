@@ -95,13 +95,14 @@ removed by a later start or run: a stopped one after 2 minutes, a running one on
 | Bazarr (Subtitles) | 6767 | a Loge session, then the login for apps; "Open" signs you in. Pick subtitle providers under Settings → Providers |
 | Audiobookshelf (Audiobooks) | 13378 | the login for apps |
 
-**Two logins.** Your Loge login is for the panel only. The services get a login of their own, made up by Loge: the same
+**Two logins.** Your Loge login is for the panel and for Loge's own player. The services get a login of their own, made up by Loge: the same
 user name with a generated password (`/data/secrets/services.pass`). The panel shows it under Services → Logins as the
 "login for apps": that is what a Jellyfin app on a TV or phone asks for. It is the administrator of Jellyfin and the
 other services, so keep it to your own devices and add a profile for everyone else in the house (Settings → Profiles):
-own history, own list, a PIN if they want one, and TVs sign in with a code ([docs/profiles.md](docs/profiles.md)). No
-service ever sees your Loge password. The
-panel's own password can be changed in the same place.
+own history, own list, a PIN if they want one, and TVs sign in with a code ([docs/profiles.md](docs/profiles.md)). At
+home the player starts with those profiles and asks nobody for a login; the same page can switch that off. No service
+ever sees your Loge password; the player passes it on to the panel, which checks it, and keeps nothing. It can be
+changed in the same place as the login for apps, which also signs the player out where you used it.
 
 Loge's Caddy answers on the port of every service (the containers themselves publish none), so the panel's session
 cookie, which a browser sends to every port of a host, never reaches a service. In front of the *arr apps and Bazarr it

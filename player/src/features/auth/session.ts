@@ -39,7 +39,7 @@ export function loginErrorText(err: unknown, tr: Translator): string {
   if (!(err instanceof ApiError)) return t("login.failed");
   switch (err.code) {
     case "invalid-credentials":
-      return t("error.invalid-credentials");
+      return t(err.detail === "loge-login-unavailable" ? "login.logeUnavailable" : "error.invalid-credentials");
     case "rate-limited":
       return err.retryAfter
         ? t("login.rateLimited", { wait: formatWait(err.retryAfter, tr) })

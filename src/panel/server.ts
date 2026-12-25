@@ -14,7 +14,7 @@ import { PANEL_PORT } from "../access.ts";
 import { versions } from "../catalog.ts";
 import { type Config, loadConfig } from "../config.ts";
 import { Docker } from "../docker.ts";
-import { run } from "../engine.ts";
+import { makeCtx, run } from "../engine.ts";
 import { cleanupHelpers } from "../helpers.ts";
 import { recordRelease } from "../installed.ts";
 import { startJobs } from "../jobs.ts";
@@ -25,6 +25,7 @@ import { attachSelf } from "../reconcile.ts";
 import { Store } from "../secrets.ts";
 import { cleanupProbes } from "../storage.ts";
 import { finishPlan, pendingPlan, readPlan, recoverSwap, startUpdateChecks, stepsFailed, swapping } from "../update.ts";
+import { internalUrl, sync } from "../wire/player.ts";
 import { buildApi, caddyAddresses, clientIpOf } from "./api.ts";
 import { API_TOKEN_HEADER, CLIENT_IP_HEADER, createAuth, type PanelAuth } from "./auth.ts";
 import { Desired } from "./desired.ts";
@@ -43,6 +44,20 @@ export const AUTH_PATHS = new Set([SIGN_IN, CHANGE_PASSWORD, "/api/auth/sign-out
 const DESKTOP_AUTH_PATHS = new Set(["/api/auth/sign-out", "/api/auth/get-session"]);
 
 const DIST = fileURLToPath(new URL("../../web/dist/", import.meta.url));
+
+/**
+ * The player ends the sessions made with the old Loge password as soon as it hears of the new one. When it does not
+ * answer, the next Apply tells it.
+ */
+export async function tellPlayer(dataDir: string, config: Config | undefined): Promise<void> {
+  if (!config?.plugins.includes("player")) return;
+  try {
+    const ctx = await makeCtx(dataDir, config, () => {});
+    await sync(ctx, internalUrl(ctx));
+  } catch (e) {
+    console.warn(`the player did not hear of the new Loge password, the next Apply tells it: ${(e as Error).message}`);
+  }
+}
 
 /** The answer for a connection stays the same as long as it is open. */
 const ownConnections = new WeakMap<object, boolean>();
@@ -174,6 +189,10 @@ export async function createApp(
       const headers = new Headers(c.req.raw.headers);
       headers.set(CLIENT_IP_HEADER, await clientIp(c));
       const res = await auth.auth.handler(new Request(c.req.raw, { headers }));
+      if (c.req.path === CHANGE_PASSWORD && res.ok) {
+        auth.passwordChanged();
+        await tellPlayer(dataDir, config());
+      }
       if ((c.req.path !== SIGN_IN && c.req.path !== CHANGE_PASSWORD) || !res.ok) return res;
       // the answer that sets a session (a sign-in; a password change ends the others and starts a new one) also
       // carries its API token (see API_TOKEN_HEADER); the cookie alone opens no API

@@ -48,7 +48,11 @@ export const de: Catalog = {
   "meta.season": "Staffel {n}",
 
   "login.title": "Willkommen",
-  "login.lead": "Melde dich mit deinem Jellyfin-Benutzernamen und Passwort an.",
+  "login.lead":
+    "Melde dich mit deinem Loge-Login an oder mit Name und Passwort deines Profils. Ein Jellyfin-Konto geht auch.",
+  "login.leadDesktop": "Melde dich mit deinem Jellyfin-Benutzernamen und Passwort an.",
+  "login.logeUnavailable":
+    "Benutzername oder Passwort falsch. Loge selbst antwortet gerade nicht, darum lässt sich dein Loge-Login nicht prüfen.",
   "login.headline": "Dein Kino für zuhause.",
   "login.sub": "Filme und Serien aus der Bibliothek deines Haushalts, auf jedem Bildschirm.",
   "login.username": "Benutzername",
@@ -68,7 +72,7 @@ export const de: Catalog = {
   "profiles.open": "Öffnen",
   "profiles.opening": "Öffnen …",
   "profiles.back": "Anderes Profil",
-  "profiles.other": "Mit einem anderen Konto anmelden",
+  "profiles.other": "Mit Login anmelden",
   "profiles.all": "Zurück zu den Profilen",
   "profiles.wrong": "Diese PIN stimmt nicht.",
   "login.failed": "Anmelden hat nicht geklappt. Bitte nochmals versuchen.",

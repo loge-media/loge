@@ -4,13 +4,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { api, type ConfigPatch, call, errText } from "../../lib/api.ts";
-import { Field, Notice, Text } from "../../ui/form.tsx";
+import { Choice, Field, Notice, Text } from "../../ui/form.tsx";
 import { Icon } from "../../ui/icon.tsx";
 import { PageHead, Saved, usePage } from "../../ui/page.tsx";
 
 export const Route = createFileRoute("/_app/profiles")({ component: ProfilesPage });
 
 type Profile = NonNullable<ConfigPatch["profiles"]>[number];
+type OpenProfiles = NonNullable<NonNullable<ConfigPatch["player"]>["openProfiles"]>;
 type NewTitles = NonNullable<Profile["newTitles"]>;
 
 const NEW_TITLES: { value: NewTitles; label: string }[] = [
@@ -29,6 +30,11 @@ function ProfilesPage() {
   const [people, setPeople] = useState<Profile[]>(saved);
   const [name, setName] = useState("");
   const [err, setErr] = useState("");
+  // over Tailscale only by the way in Loge makes itself: elsewhere the setting means "at home" (src/wire/player.ts)
+  const tailnet = c.access?.mode === "tailscale";
+  const before: OpenProfiles =
+    c.player?.openProfiles === "tailnet" && !tailnet ? "home" : (c.player?.openProfiles ?? "home");
+  const [openProfiles, setOpenProfiles] = useState<OpenProfiles>(before);
   const status = useQuery({ queryKey: ["profiles"], queryFn: () => call(api.profiles.$get()) });
   const s = status.data;
   const change = (id: string, patch: Partial<Profile>) =>
@@ -37,7 +43,8 @@ function ProfilesPage() {
   const add = () => {
     const n = name.trim();
     if (!n) return people;
-    const next = [...people, { id: newId(), name: n, newTitles: "ask" as const }];
+    // the first one is whoever sets Loge up: they need not ask themselves
+    const next = [...people, { id: newId(), name: n, newTitles: people.length ? ("ask" as const) : ("auto" as const) }];
     setPeople(next);
     setName("");
     return next;
@@ -48,7 +55,9 @@ function ProfilesPage() {
     // a name typed and not added yet counts: leaving it out would lose it without a word
     const list = add();
     try {
-      await call(api.config.$put({ json: { profiles: list, step: page.next } }));
+      // the section is saved as a whole: what else is in it stays
+      const player = openProfiles === before ? {} : { player: { ...c.player, openProfiles } };
+      await call(api.config.$put({ json: { profiles: list, ...player, step: page.next } }));
       await page.onSaved();
       await status.refetch();
     } catch (e) {
@@ -98,6 +107,7 @@ function ProfilesPage() {
                     name={p.name}
                     status={s.list.find((x) => x.id === p.id)}
                     home={s.home}
+                    tailnet={openProfiles === "tailnet"}
                     pinMin={s.pinMin}
                     passwordMin={s.passwordMin}
                   />
@@ -106,8 +116,9 @@ function ProfilesPage() {
             ))}
           </ul>
         ) : (
-          <p className="muted">
-            Nobody yet. Without profiles everyone shares the login for apps, with one history for all.
+          <p className="muted" id="start-with-you">
+            Start with yourself. {c.admin?.user ? <>"{c.admin.user}"</> : "The administrator"} is the administrator and
+            never shows up here: a profile opens with one click at home, so it cannot change any settings.
           </p>
         )}
         <form
@@ -117,9 +128,15 @@ function ProfilesPage() {
             add();
           }}
         >
-          <Text id="new-person" label="Name of a new person" placeholder="Name" value={name} onChange={setName} />
+          <Text
+            id="new-person"
+            label="Name of a new person"
+            placeholder={people.length ? "Name" : "Your name"}
+            value={name}
+            onChange={setName}
+          />
           <button type="submit" disabled={!name.trim() || people.length >= 20}>
-            Add
+            {people.length ? "Add" : "Add me"}
           </button>
         </form>
         {s?.ownSeerr ? (
@@ -135,7 +152,45 @@ function ProfilesPage() {
           </p>
         ) : null}
       </section>
-      <Rules home={s?.home ?? true} pinMin={s?.pinMin ?? 4} passwordMin={s?.passwordMin ?? 8} wizard={page.wizard} />
+      {s?.player && s.home && !page.wizard ? (
+        <section className="card">
+          <h2 id="open-profiles">Open profiles without signing in</h2>
+          <Choice<OpenProfiles>
+            name="openProfiles"
+            labelledBy="open-profiles"
+            value={openProfiles}
+            onChange={setOpenProfiles}
+            options={[
+              { value: "never", label: "Never", hint: "Loge's player always asks for a name and a password or PIN." },
+              {
+                value: "home",
+                label: "At home",
+                hint: "On your home network the player starts with the profiles. Everywhere else it asks for a login.",
+              },
+              ...(tailnet
+                ? [
+                    {
+                      value: "tailnet" as const,
+                      label: "At home and over Tailscale",
+                      hint: "Everyone who reaches Loge through Tailscale can then open a profile without a password, also people you shared this machine with.",
+                    },
+                  ]
+                : []),
+            ]}
+          />
+          <p className="muted">
+            A profile with a PIN asks for it in any case. Over the open internet nothing opens without a login.
+            {openProfiles === "tailnet" ? " Jellyfin's own apps still open such a profile at home only." : ""}
+          </p>
+        </section>
+      ) : null}
+      <Rules
+        home={s?.home ?? true}
+        open={openProfiles}
+        pinMin={s?.pinMin ?? 4}
+        passwordMin={s?.passwordMin ?? 8}
+        wizard={page.wizard}
+      />
       {status.isError ? <Notice kind="warn">{errText(status.error)}</Notice> : null}
       {err ? <Notice kind="error">{err}</Notice> : null}
       <div className="actions">
@@ -147,15 +202,22 @@ function ProfilesPage() {
   );
 }
 
-function Rules(p: { home: boolean; pinMin: number; passwordMin: number; wizard: boolean }) {
+const WITHOUT_PIN: Record<OpenProfiles, string> = {
+  never: "Without a PIN or password a profile opens only in Jellyfin's own apps, at home.",
+  home: "Without a PIN a profile opens with one click, at home only.",
+  tailnet: "Without a PIN a profile opens with one click, at home and over Tailscale.",
+};
+
+function Rules(p: { home: boolean; open: OpenProfiles; pinMin: number; passwordMin: number; wizard: boolean }) {
   return (
     <section className="card">
       <h2>PINs and passwords</h2>
       {p.home ? (
         <ul className="bullets">
-          <li>Without a PIN a profile opens with one click, at home only.</li>
+          <li>{WITHOUT_PIN[p.open]}</li>
           <li>
-            A PIN ({p.pinMin} to {p.passwordMin - 1} characters) keeps others in the house out. At home only.
+            A PIN ({p.pinMin} to {p.passwordMin - 1} characters) keeps others in the house out. It works{" "}
+            {p.open === "tailnet" ? "at home and over Tailscale" : "at home"} only.
           </li>
           <li>A password with {p.passwordMin} characters or more also works away from home.</li>
         </ul>
@@ -187,6 +249,7 @@ function Account(p: {
   name: string;
   status: Status | undefined;
   home: boolean;
+  tailnet: boolean;
   pinMin: number;
   passwordMin: number;
 }) {
@@ -245,7 +308,9 @@ function Account(p: {
             ? "Locked after too many wrong tries. A new PIN or password opens it again."
             : st.lock === "unset" || !st.lock
               ? "Needs a password before anyone can sign in."
-              : LOCK[st.lock]}
+              : st.lock === "pin" && p.tailnet
+                ? "PIN, at home and over Tailscale"
+                : LOCK[st.lock]}
         </small>
         <button type="button" aria-expanded={form === "password"} onClick={() => open("password")}>
           {p.home ? (hasLock ? "Change PIN" : "Set PIN") : "Set password"}

@@ -38,6 +38,8 @@ export const SessionSchema = z.object({
   checkedAt: z.number().int().nonnegative(),
   /** when this value was sealed (ms); drives the daily re-seal and the 180-day limit */
   issuedAt: z.number().int().nonnegative(),
+  /** made with the Loge login: the settings' `loge.epoch` then (absent in sessions from before, and in all others) */
+  loge: z.number().int().nonnegative().optional(),
 });
 export type Session = z.infer<typeof SessionSchema>;
 

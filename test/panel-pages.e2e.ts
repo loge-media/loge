@@ -919,6 +919,42 @@ it("shows a pasted Jellyfin key as saved, and a port one of Loge's services need
   await page.close();
 });
 
+it("starts with a profile for the owner, and says where profiles open without signing in", async () => {
+  const api = answers();
+  const { config } = api["GET /api/config"] as { config: Record<string, unknown> };
+  config.player = { newRequesters: "admin", openProfiles: "tailnet" };
+  config.access = { mode: "lan" };
+  const { page } = await open(390, api);
+  let sent: unknown;
+  page.on("request", (r) => {
+    if (r.method() === "PUT") sent = r.postDataJSON();
+  });
+  await page.goto(`${url}/profiles`);
+  await page.locator("#start-with-you").waitFor();
+  const choice = page.getByRole("radiogroup", { name: "Open profiles without signing in" });
+  // without Loge's own way into the tailnet it means "at home", and there is nothing to choose
+  await expect.poll(() => choice.getByRole("radio", { name: /^At home/ }).isChecked()).toBe(true);
+  expect(await choice.getByRole("radio").count()).toBe(2);
+  await page.getByLabel("Name of a new person").fill("Dora");
+  await page.getByRole("button", { name: "Add me" }).click();
+  await page.locator("#save").click();
+  await page.locator("#to-apply").waitFor();
+  expect(sent).toMatchObject({ profiles: [{ name: "Dora", newTitles: "auto" }] });
+  expect(sent).not.toHaveProperty("player");
+
+  config.access = { mode: "tailscale" };
+  config.player = { newRequesters: "admin" };
+  await page.goto(`${url}/profiles`);
+  const tailnet = choice.getByRole("radio", { name: /Tailscale/ });
+  await tailnet.check();
+  await choice.getByText("also people you shared this machine with").waitFor();
+  expect(await overflow(page)).toBe(0);
+  await page.locator("#save").click();
+  await page.locator("#to-apply").waitFor();
+  expect(sent).toMatchObject({ player: { newRequesters: "admin", openProfiles: "tailnet" } });
+  await page.close();
+});
+
 it("keeps the household's profiles: adds people, sets a PIN and signs a TV in", async () => {
   const api = answers();
   const config = api["GET /api/config"] as { config: Record<string, unknown> };

@@ -98,7 +98,8 @@ function Jobs() {
 
 /**
  * The login Loge gave the services, for TV and phone apps and the services' own pages, and the panel's own password.
- * Two different things since 0.2.2: a service never sees the panel's password.
+ * Two different things since 0.2.2: a service never sees the panel's password. Loge's own player takes both logins and
+ * asks the panel about this one (src/panel/sso.ts).
  */
 function Logins() {
   const login = useQuery({ queryKey: ["apps-login"], queryFn: () => call(api["apps-login"].$get()) });
@@ -134,7 +135,7 @@ function Logins() {
     setCur("");
     setNext("");
     setAgain("");
-    setMsg({ ok: true, text: "Password changed. Other browsers are signed out." });
+    setMsg({ ok: true, text: "Password changed. Other browsers and the player are signed out." });
   };
   return (
     <>
@@ -144,12 +145,14 @@ function Logins() {
           <b>Login for apps</b>:{" "}
           {desktop
             ? 'for a Jellyfin app on this computer. Loge made it up; "Watch" and "Open" above sign you in without it.'
-            : `Jellyfin on TVs and phones, Seerr, Audiobookshelf, and the download client's own page. Loge made it up; it is not your Loge password, and "Open" above signs you in without it.`}
+            : `Jellyfin on TVs and phones, Seerr, Audiobookshelf, and the download client's own page. Loge made it up; it is not your Loge password, and "Open" above signs you in without it. Loge's own player takes your Loge login.`}
         </p>
         <p className="muted" id="apps-login-admin">
           This login is the administrator of Jellyfin and the other services: whoever has it can change and delete
-          everything there. Use it on your own devices. For children, guests and relatives add users of their own in
-          Jellyfin (Open → Dashboard → Users).
+          everything there. Use it on your own devices.{" "}
+          {desktop
+            ? "For children, guests and relatives add users of their own in Jellyfin (Open → Dashboard → Users)."
+            : "For everyone else in the house add a profile under Settings → Profiles."}
         </p>
         {login.error ? <Notice kind="error">{errText(login.error)}</Notice> : null}
         {l?.pending ? (
