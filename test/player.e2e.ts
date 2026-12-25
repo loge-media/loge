@@ -35,7 +35,7 @@ let onlySources: unknown[] | null = null;
 const ownStream = (n: number, line: string) => ({
   ...EXTRA_SOURCE,
   Id: hex(0x3b0 + n),
-  Name: `🚀 FHD\n🎬 ${line} \n📦 5 GB \n⚡Ready 📌 Library 🔍Account `,
+  Name: `🚀 FHD\n🎬 ${line} \n📦 5 GB \n⚡Ready 📌 In your account 🔍Account \n🔎 Found by title: Invented Film`,
 });
 
 const jf = fakeJellyfin();
@@ -389,6 +389,21 @@ describe("the Loge player in a browser", () => {
       const last = page.getByRole("group").last();
       await last.getByText("May be another film").waitFor();
       expect(await last.textContent()).toContain("Invented Film 2 (2004)");
+      await closeAll();
+
+      // on a phone the name is not cut off: part and year are at its end
+      const long = "The Invented Film With A Rather Long Name Part Two (2004)";
+      onlySources = [ownStream(1, long), EXTRA_SOURCE];
+      const { page: phone } = await signedIn("ada", { viewport: { width: 360, height: 740 } });
+      await phone.goto(`${base}/item/${IDS.film}`);
+      await phone.getByRole("button", { name: "Version: 2 versions" }).click();
+      const name = phone.getByText(long);
+      await name.waitFor();
+      const cut = await name.evaluate((el) => {
+        const { scrollWidth, clientWidth } = el as unknown as { scrollWidth: number; clientWidth: number };
+        return scrollWidth > clientWidth;
+      });
+      expect(cut).toBe(false);
       await closeAll();
 
       // nothing but the sequel: no "Play", not even from an address or a card that leads straight to the player

@@ -280,7 +280,10 @@ function VersionMenu({
                             </span>
                           )}
                         </span>
-                        <span className="block truncate text-xs text-ink-3">{versionDetail(v, tr)}</span>
+                        {/* a name the user has to judge is shown whole: its part and year come last */}
+                        <span className={cn("block text-xs text-ink-3", v.unsure ? "break-words" : "truncate")}>
+                          {versionDetail(v, tr)}
+                        </span>
                       </span>
                     </Menu.RadioItem>
                   ))}

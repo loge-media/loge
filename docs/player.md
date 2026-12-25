@@ -389,29 +389,42 @@ the second time. So:
 
 The add-ons for files that are in the debrid account already search it by title, so they also find sequels, remakes and
 films with a longer name. "Play" started part 2 of a film that way (2026-12-25). AIOStreams' own title and year matching
-is refused without a TMDB key, so Loge writes stream expressions instead (`src/wire/own-files.ts`). They are for films
-from those add-ons only; the others are asked for the film itself. For an episode the file name must name the episode.
+is refused without a TMDB key, so Loge does it in two steps. Both are only for films from those add-ons. The others are
+asked for the film itself and stay as they are, also when their file is in the account. For an episode the file name must
+name the episode.
+
+**1. The list** (stream expressions, `src/wire/own-files.ts`). AIOStreams knows the film's English title and year:
 
 | The file's name | In the list |
 | --- | --- |
 | title, then the year or one off | as every other stream |
-| another year (two or more off), or the title with a part ("2", "II", "Part Two", "Chapter 2") | not listed |
-| the year, but not right after the title (a translation, "Harbor.German.2003", a title with a colon or accent) | last |
-| anything else, above all no year | last, and not at all when there is nothing else |
+| another year (two or more off), or another part ("2", "II", "Part Two", "Chapter 2") without the film's year | not listed |
+| the film's year somewhere else (a translation, "Harbor.German.2003", a title with a colon or accent) | last |
+| one year off and nothing of the title (a translation) | last |
+| anything else, above all no year, another part with the film's year, "Director's Cut" with a year of its own | last, and not at all when there is nothing else |
 
-The last line is for Jellyfin's own apps: they start the first version, whatever it is. A title that has a number or a year
-itself ("Harbor 2049") is not held against a file with another one; such a file counts as "anything else".
+The last line is for Jellyfin's own apps: they start the first version, whatever it is. A number that is in the title
+("Harbor 2", "Harbor 2049") is not held against a file.
 
-Loge's player sorts versions itself, so it reads title and year from the stream's text once more
-(`src/player/film-match.ts`). A file that may be another film stands last in the version menu, under "May be another
-film", and is only played when someone picks it. When there is nothing else, the title's page says so and has no "Play".
+**2. "Play"** (`src/player/film-match.ts`). Only here is decided what Loge's player may start by itself. It knows the
+title in the user's language and the original one from Jellyfin, and AIOStreams adds the English one to the stream's text
+("🔎 Found by title: Harbor", or "❔ May be another film" for the last line of the table). A file is the film when
 
-`node scripts/smoke-streams.ts` runs all of this in the pinned AIOStreams, with made-up add-ons and titles.
+- its name is one of these titles and the year is at most one off. "1", "I", "Part One" and "Teil 1" are the film itself,
+  and "ä" is also "ae" or "a";
+- or it has the film's exact year, the same part, and a name that has nothing to do with the titles: a translation.
+  "Harbor Lights (2003)" is not, it begins like the title.
 
-An installation gets the new expressions with the Apply after the update. Jellyfin keeps the versions it stored until it
-asks AIOStreams again, for a title at most an hour later, when someone opens it; the ones no longer listed go then, also
-when none is left (tried on Jellyfin 12.2 with Gelato 0.26.27). The page then says that there is no version. With
-several users a version stays in the database until each of them has opened the title, but is not shown to those who have.
+Every other file stands last in the version menu, under "May be another film", and is only played when someone picks it.
+When there is nothing else, the title's page says so and has no "Play".
+
+`node scripts/smoke-streams.ts` runs both steps in the pinned AIOStreams, with made-up add-ons and titles. The stream's
+text is AIOStreams' format "prism" with those two lines added, so a new AIOStreams version does not change it.
+
+An installation gets all this with the Apply after the update. Jellyfin keeps the versions it stored until it asks
+AIOStreams again, for a title at most an hour later, when someone opens it; the ones no longer listed go then, also when
+none is left (tried on Jellyfin 12.2 with Gelato 0.26.27). The page then says that there is no version. With several users
+a version stays in the database until each of them has opened the title, but is not shown to those who have.
 
 ### 2.8 Language and text
 
