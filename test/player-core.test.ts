@@ -693,6 +693,7 @@ describe("sessions are required by default", () => {
     "GET /api/health/live",
     "POST /api/auth/login",
     "POST /api/auth/handoff",
+    "POST /api/auth/proof",
     "POST /api/client-log",
   ]);
 

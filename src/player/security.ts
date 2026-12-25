@@ -95,7 +95,7 @@ export function securityHeaders(): MiddlewareHandler<AppEnv> {
 
 export const isMediaPath = (path: string): boolean => path === "/jf" || path.toLowerCase().startsWith("/jf/");
 
-const SIGN_IN: ReadonlySet<string> = new Set(["/api/auth/login", "/api/auth/handoff"]);
+const SIGN_IN: ReadonlySet<string> = new Set(["/api/auth/login", "/api/auth/handoff", "/api/auth/proof"]);
 const SIGN_OUT = "/api/auth/logout";
 
 const JSON_TYPE = /^application\/json\s*(;|$)/i;
@@ -108,7 +108,8 @@ const JSON_TYPE = /^application\/json\s*(;|$)/i;
  *
  * Loge's apps are no web pages. A request with an app's token needs no origin: no page can add that header without a
  * preflight, which nothing here answers, and the cookie does not count next to it (`requireSession`). To get the token
- * an app signs in with neither header, which no browser does; the route then wants `client: "app"` and sets no cookie.
+ * an app signs in with neither header, which no browser does; the route then wants `client: "app"` and sets no cookie. So
+ * does its question who is there (`/api/auth/proof`), which changes nothing.
  * A token sent along with a sign-in counts for nothing: nobody has looked at it yet.
  */
 export function csrf(): MiddlewareHandler<AppEnv> {

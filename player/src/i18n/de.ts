@@ -259,6 +259,8 @@ export const de: Catalog = {
   "download.about": "ca. {size}",
   "download.withSubtitles": "Mit Untertiteln",
   "download.subtitleHint": "Die Untertitel werden Teil des Bildes und lassen sich später nicht ausschalten.",
+  "download.subtitleSlow":
+    "Es dauert ein paar Minuten länger, weil der Server diesen Film dafür ein weiteres Mal aus dem Internet holen muss.",
   "download.convertHint":
     "Der Server wandelt den Film zuerst um. Du kannst die Seite so lange schließen; die fertige Datei wartet unter „Downloads“ auf dich.",
   "download.originalHint":

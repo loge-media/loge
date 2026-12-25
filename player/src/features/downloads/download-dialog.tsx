@@ -158,7 +158,13 @@ function Choice({ target, options }: { target: DownloadTarget; options: Download
                   value={subtitle}
                   onChange={setSubtitle}
                 />
-                <p className="text-sm text-ink-3">{t("download.subtitleHint")}</p>
+                <p className="text-sm text-ink-3">
+                  {t("download.subtitleHint")}
+                  {/* measured: Jellyfin reads the whole source once to get at a text subtitle, before anything starts */}
+                  {options.remote &&
+                    options.subtitles.find((s) => s.index === subtitle)?.isText &&
+                    ` ${t("download.subtitleSlow")}`}
+                </p>
               </div>
             )}
           </div>

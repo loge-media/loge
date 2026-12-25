@@ -254,6 +254,8 @@ export const en = {
   "download.about": "about {size}",
   "download.withSubtitles": "With subtitles",
   "download.subtitleHint": "The subtitles become part of the picture and can't be turned off later.",
+  "download.subtitleSlow":
+    "It takes a few minutes longer, because the server has to fetch this film from the internet once more for them.",
   "download.convertHint":
     "The server converts the film first. You can close this page meanwhile; the finished file waits for you under “Downloads”.",
   "download.originalHint": "The file as it is, with all its audio and subtitles. Not every device can play it.",

@@ -222,13 +222,37 @@ describe("converting", () => {
     const burnt = await asked(h, cookie, { ...SMALL, subtitleIndex: 3, burnIn: true });
     const image = await asked(h, cookie, { ...SMALL, subtitleIndex: 4 });
     await downloads(h).idle();
-    expect(own).toMatchObject({ burnedIn: false, subtitleUrl: `/api/downloads/${own.id}/subtitle.vtt` });
+    expect(own).toMatchObject({ burnedIn: false, subtitleUrl: null });
+    const { subtitleUrl } = await shown(h, cookie, own.id);
+    expect(subtitleUrl).toBe(`/api/downloads/${own.id}/subtitle.vtt`);
+    // it was taken along: the source may be gone by the time it is loaded
+    expect(h.jf.calls.filter((c) => c.path.includes("/Subtitles/"))).toHaveLength(1);
+    expect(files(h)).toContain(`${own.id}.vtt`);
     expect(burnt).toMatchObject({ burnedIn: true, subtitleUrl: null });
     expect(image).toMatchObject({ burnedIn: true, subtitleUrl: null });
     expect(conversions(h).map((b) => b.SubtitleStreamIndex)).toEqual([-1, 3, 4]);
-    const vtt = await h.get(own.subtitleUrl ?? "", cookie);
+    const vtt = await h.get(subtitleUrl ?? "", cookie);
+    expect(h.jf.calls.filter((c) => c.path.includes("/Subtitles/"))).toHaveLength(1);
     expect([vtt.status, await vtt.text()]).toEqual([200, expect.stringContaining("WEBVTT")]);
     expect((await h.get(`/api/downloads/${burnt.id}/subtitle.vtt`, cookie)).status).toBe(404);
+    await remove(h, cookie, own.id);
+    expect(files(h).filter((f) => f.startsWith(own.id))).toEqual([]);
+  });
+
+  it("a subtitle that cannot be had does not cost the film", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    h.jf.state.noSubtitles = true;
+    const d = await asked(h, cookie, { ...SMALL, subtitleIndex: 3 });
+    await downloads(h).idle();
+    expect(await shown(h, cookie, d.id)).toMatchObject({ state: "queued", waiting: "retry", progress: 1 });
+    for (let i = 0; i < 2; i++) {
+      h.advance(2 * MINUTE);
+      downloads(h).tick();
+      await downloads(h).idle();
+    }
+    expect(await shown(h, cookie, d.id)).toMatchObject({ state: "ready", subtitleUrl: null });
+    expect(h.jf.state.given).toEqual([0, 1, 2, 3, 4]);
   });
 
   it("one at a time, whoever asks, in the order they came", async () => {

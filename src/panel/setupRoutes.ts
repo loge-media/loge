@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { dnsCheck, frontDoor, lanAddress, portCheck } from "../access.ts";
+import { known } from "../addresses.ts";
 import { adoptReport } from "../adopt.ts";
 import { versions } from "../catalog.ts";
 import { type Config, parseConfig, tailscaleSchema } from "../config.ts";
@@ -10,6 +11,7 @@ import { discovery } from "../discovery.ts";
 import { detect } from "../hardware.ts";
 import { http } from "../http.ts";
 import { listNas, NFS_VERSIONS, nfsExports, SERVER_RE, SMB_VERSIONS, smbShares } from "../nas.ts";
+import { serverId } from "../player/server-id.ts";
 import { pluginHosts, services, siteHosts } from "../plugins/index.ts";
 import { servePanelTarget, entries as tailnetEntries } from "../plugins/tailnet.ts";
 import { Store } from "../secrets.ts";
@@ -22,6 +24,7 @@ import {
   suggestedOwner,
 } from "../storage.ts";
 import * as ts from "../tailscale.ts";
+import { SESSION } from "../wire/player.ts";
 import { type Env, type Routes, S, secretsIn, v } from "./routes.ts";
 
 const server = z.string().trim().max(253).regex(SERVER_RE, "a host name or IP address");
@@ -185,6 +188,14 @@ export function setupRoutes({ desired, store, docker, dataDir, requireUser }: Ro
         const cfg = desired.current();
         return c.json(cfg?.plugins.includes("player") ? await discovery(docker, cfg) : null);
       })
+      // for the code that brings an app to this server: what the last Apply set up, and no secret
+      .get("/access/app", requireUser, (c) =>
+        c.json(
+          desired.current()?.plugins.includes("player") && store.hasSecret(SESSION)
+            ? { serverId: serverId(store.secret(SESSION)), addresses: known(store) }
+            : null,
+        ),
+      )
       // Tailscale on the host: usable?, and what Loge would add to its Serve config (nothing is changed here)
       .post(
         "/access/tailscale",

@@ -3,7 +3,7 @@
 // MP4 (mp4.ts). Everything that is done survives a restart; the users' Jellyfin tokens are only in memory.
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { type FileHandle, open, rename, rm, statfs } from "node:fs/promises";
+import { type FileHandle, open, rename, statfs, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -40,6 +40,13 @@ const CHECKPOINT_MS = 15_000;
 const TICK_MS = 10_000;
 /** The encoder may have to open a source on the internet first, and a slow one takes its time for a piece. */
 const PIECE_TIMEOUT_MS = 3 * MINUTE;
+/**
+ * For a text subtitle Jellyfin reads the whole film first, which for one on the internet takes as long as loading it. It
+ * goes on with that when nobody waits any more, so the next try finds it done or further on. Node's fetch waits 5 minutes
+ * at most.
+ */
+const SUBTITLE_TIMEOUT_MS = 4.5 * MINUTE;
+const MAX_SUBTITLE_BYTES = 16 * 1024 * 1024;
 const MAX_PIECE_BYTES = 256 * 1024 * 1024;
 const MAX_PLAYLIST_BYTES = 16 * 1024 * 1024;
 const MAX_TRIES = 8;
@@ -105,8 +112,9 @@ interface Run {
   id: string;
   ctl: AbortController;
   why: Stop | null;
-  /** for the time that is left */
-  since: number;
+  started: number;
+  /** for the time that is left: from the first piece on */
+  since: number | null;
   from: number;
 }
 /** What is only known while the process runs. */
@@ -189,7 +197,7 @@ export class Downloads {
     try {
       const own = new Set([...this.#entries.keys()]);
       for (const name of readdirSync(this.#o.dir))
-        if (/^[A-Za-z0-9_-]{16}\.(part|mp4)$/.test(name) && !own.has(name.slice(0, 16)))
+        if (/^[A-Za-z0-9_-]{16}\.(part|mp4|vtt)$/.test(name) && !own.has(name.slice(0, 16)))
           rmSync(join(this.#o.dir, name), { force: true });
     } catch {
       this.#o.logger.warn("downloads.not-cleaned", {});
@@ -212,6 +220,16 @@ export class Downloads {
   /** A converted file; an original stays where it is. */
   path(e: Entry): string {
     return join(this.#o.dir, `${e.id}.${e.state === "ready" ? "mp4" : "part"}`);
+  }
+
+  /** Its text subtitle, taken out of the film while that was converted; an original's stays in Jellyfin. */
+  subtitlePath(e: Entry): string | null {
+    const path = join(this.#o.dir, `${e.id}.vtt`);
+    return e.maxBitrate !== null && e.state === "ready" && existsSync(path) ? path : null;
+  }
+
+  #delete(e: Entry): void {
+    for (const ext of ["part", "mp4", "vtt"]) rmSync(join(this.#o.dir, `${e.id}.${ext}`), { force: true });
   }
 
   /** The user is here: what waits for them can go on. */
@@ -292,7 +310,7 @@ export class Downloads {
     this.#trouble.delete(e.id);
     if (this.#run?.id === e.id)
       this.#stop("removed"); // it takes its file along when it has let go of it
-    else if (e.maxBitrate !== null) rmSync(this.path(e), { force: true });
+    else if (e.maxBitrate !== null) this.#delete(e);
   }
 
   // ---------------------------------------------------------------- room
@@ -404,7 +422,7 @@ export class Downloads {
       : `/api/downloads/${encodeURIComponent(e.id)}`;
     const converted = e.maxBitrate !== null;
     let secondsLeft: number | null = null;
-    if (run && e.total && e.pieces - run.from >= 5) {
+    if (run?.since && e.total && e.pieces - run.from >= 5) {
       const each = (this.#o.now() - run.since) / (e.pieces - run.from);
       secondsLeft = Math.round(((e.total - e.pieces) * each) / 1000);
     }
@@ -427,7 +445,10 @@ export class Downloads {
       fileName: fileName(e),
       contentType: converted ? "video/mp4" : (TYPES[e.ext] ?? "application/octet-stream"),
       url: e.state === "ready" ? `${base}/file` : null,
-      subtitleUrl: e.subtitle?.isText && !e.burnIn ? `${base}/subtitle.vtt` : null,
+      subtitleUrl:
+        e.subtitle?.isText && !e.burnIn && e.state === "ready" && (!converted || this.subtitlePath(e))
+          ? `${base}/subtitle.vtt`
+          : null,
       createdAt: e.createdAt,
       expiresAt: e.state === "queued" ? null : this.#expires(e),
     };
@@ -517,7 +538,7 @@ export class Downloads {
 
   async #convert(e: Entry): Promise<void> {
     const session = this.#sessions.get(e.userId) as Session;
-    const run: Run = { id: e.id, ctl: new AbortController(), why: null, since: this.#o.now(), from: e.pieces };
+    const run: Run = { id: e.id, ctl: new AbortController(), why: null, started: this.#o.now(), since: null, from: 0 };
     this.#run = run;
     const before = e.pieces;
     try {
@@ -526,6 +547,7 @@ export class Downloads {
       try {
         if (e.pieces === 0) await file.write(head(), 0, HEAD_BYTES, 0);
         while (e.total === null || e.pieces < e.total) await this.#leg(e, session, run, file);
+        if (e.subtitle?.isText && !e.burnIn) await this.#subtitle(e, session, run.ctl.signal);
         const end = await finish(file, e.end, Buffer.from(e.init ?? "", "base64"));
         // The encoder gave up early without saying so.
         if (e.item.runtimeTicks && end.seconds * 10_000_000 < e.item.runtimeTicks * 0.9)
@@ -540,17 +562,14 @@ export class Downloads {
       await rename(part, this.path(e));
       e.usedAt = this.#o.now();
       this.#trouble.delete(e.id);
-      this.#o.logger.info("download.ready", { user: session.name, ms: this.#o.now() - run.since });
+      this.#o.logger.info("download.ready", { user: session.name, ms: this.#o.now() - run.started });
     } catch (err) {
       if (!run.why) await this.#trip(e, err, e.pieces > before);
     } finally {
       this.#run = null;
       if (this.#entries.has(e.id)) this.#save();
       // called off meanwhile; a failed one leaves only its line in the list
-      if (!this.#entries.has(e.id)) {
-        await rm(join(this.#o.dir, `${e.id}.part`), { force: true });
-        await rm(join(this.#o.dir, `${e.id}.mp4`), { force: true });
-      }
+      if (!this.#entries.has(e.id)) this.#delete(e);
     }
   }
 
@@ -580,7 +599,7 @@ export class Downloads {
       ...(status ? { upstreamStatus: status } : {}),
     });
     if (!reason) return;
-    await rm(this.path(e), { force: true });
+    this.#delete(e);
     startOver(e);
     e.state = "failed";
     e.error = reason;
@@ -592,6 +611,7 @@ export class Downloads {
     const { signal } = run.ctl;
     const encoder = await this.#encoder(e, session, signal);
     const first = e.pieces;
+    const wait = e.burnIn && e.subtitle?.isText ? SUBTITLE_TIMEOUT_MS : PIECE_TIMEOUT_MS;
     let got = 0;
     let saved = this.#o.now();
     try {
@@ -601,7 +621,7 @@ export class Downloads {
         const url = encoder.pieces[e.pieces] as string;
         let piece: Buffer;
         try {
-          piece = await this.#fetch(url, session, signal, MAX_PIECE_BYTES);
+          piece = await this.#fetch(url, session, signal, MAX_PIECE_BYTES, e.pieces === first ? wait : undefined);
         } catch (err) {
           // The list goes by the length in the film's metadata; the last pieces may not exist. Not at the first refusal:
           // it may as well be the source that broke off.
@@ -621,6 +641,10 @@ export class Downloads {
         await file.write(piece, 0, piece.length, e.end);
         e.end += piece.length;
         e.pieces++;
+        if (run.since === null) {
+          run.since = this.#o.now();
+          run.from = e.pieces;
+        }
         got += piece.length;
         if (this.#o.now() - saved >= CHECKPOINT_MS) {
           await file.datasync();
@@ -631,6 +655,19 @@ export class Downloads {
     } finally {
       await file.datasync().catch(() => null);
       await encoder.stop();
+    }
+  }
+
+  /** The subtitle in a file of its own. It is not worth the film: when it cannot be had, there is none. */
+  async #subtitle(e: Entry, session: Session, signal: AbortSignal): Promise<void> {
+    const path = `/Videos/${e.item.id}/${e.sourceId}/Subtitles/${e.subtitle?.index}/Stream.vtt`;
+    try {
+      const vtt = await this.#fetch(path, session, signal, MAX_SUBTITLE_BYTES, SUBTITLE_TIMEOUT_MS);
+      await writeFile(join(this.#o.dir, `${e.id}.vtt`), vtt, { mode: 0o600 });
+    } catch (err) {
+      const patience = err instanceof UpstreamError && err.kind === "status" ? 2 : MAX_TRIES - 1;
+      if (signal.aborted || (this.#trouble.get(e.id)?.tries ?? 0) < patience) throw err;
+      this.#o.logger.warn("download.no-subtitle", { detail: (err as Error).message });
     }
   }
 
@@ -707,12 +744,12 @@ export class Downloads {
     };
   }
 
-  async #fetch(path: string, session: Session, signal: AbortSignal, max: number): Promise<Buffer> {
+  async #fetch(path: string, session: Session, signal: AbortSignal, max: number, wait = PIECE_TIMEOUT_MS) {
     const res = await this.#o.jellyfin.media(path, {
       method: "GET",
       headers: { Authorization: this.#o.jellyfin.authorization(session, session.token) },
-      headerTimeoutMs: PIECE_TIMEOUT_MS,
-      signals: [signal, AbortSignal.timeout(2 * PIECE_TIMEOUT_MS)],
+      headerTimeoutMs: wait,
+      signals: [signal, AbortSignal.timeout(2 * wait)],
     });
     if (res.status !== 200) {
       await res.body?.cancel();

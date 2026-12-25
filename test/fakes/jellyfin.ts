@@ -129,6 +129,7 @@ export function fakeJellyfin() {
     lastPlayed: null as string | null,
     /** converting for a download: how many pieces a film has, how each is encoded, and what happens on the way */
     pieces: 5,
+    noSubtitles: false,
     encoding: "one",
     /** called for every piece before it is answered; a number is the status of a refusal */
     onPiece: null as ((n: number) => number | undefined | Promise<number | undefined>) | null,
@@ -470,7 +471,9 @@ export function fakeJellyfin() {
     return c.body(new Uint8Array(piece(n, 5400 / state.pieces)));
   });
   media.get("/Videos/:id/:source/Subtitles/:n/Stream.vtt", (c) =>
-    c.body("WEBVTT\n\n00:00.000 --> 00:01.000\nHello\n", 200, { "Content-Type": "text/vtt" }),
+    state.noSubtitles
+      ? c.body(null, 500)
+      : c.body("WEBVTT\n\n00:00.000 --> 00:01.000\nHello\n", 200, { "Content-Type": "text/vtt" }),
   );
 
   app.route("/", media);
@@ -515,6 +518,7 @@ export function testSettings(over: Partial<PlayerSettings> = {}): PlayerSettings
     loge: null,
     downloads: { maxBytes: 20_000_000_000 },
     panelUrl: "http://panel.test/",
+    addresses: [],
     ...over,
   };
 }

@@ -57,6 +57,7 @@ export interface Services {
   logins: LoginLimiter;
   clientLog: WindowLimiter;
   handoffLimit: WindowLimiter;
+  proofLimit: WindowLimiter;
   handoffs: HandoffStore;
   /** wait after a wrong password, so guessing is slow even below the limits */
   failureDelayMs: number;

@@ -2,7 +2,7 @@
 // `Range`, so that a line that breaks costs nothing. The files also answer to an address with a ticket in it, for the
 // downloader of a phone.
 import { existsSync } from "node:fs";
-import { type FileHandle, open } from "node:fs/promises";
+import { type FileHandle, open, readFile } from "node:fs/promises";
 import { type Context, Hono } from "hono";
 import { asUser, jellyfinFail } from "../as-user.ts";
 import {
@@ -142,6 +142,7 @@ export function downloadRoutes(s: Services): Hono<AppEnv> {
         audio: version.audio,
         subtitles: version.subtitles,
         audioIndex: pickAudio(version.audio, resolvePrefer(prefer, originalLanguage({ ...item, MediaSources: [src] }))),
+        remote,
         suggestedSubtitle: suggestSubtitle(version.subtitles, prefer),
       },
     };
@@ -301,11 +302,18 @@ async function send(s: Services, c: Context<AppEnv>, id: string, what: string): 
 
 async function sendSubtitle(s: Services, c: Context<AppEnv>, e: Entry, ip: string): Promise<Response> {
   if (!e.subtitle?.isText || e.burnIn) return fail(c, "not-found");
+  if (e.maxBitrate !== null) {
+    const path = s.downloads.subtitlePath(e);
+    if (!path) return fail(c, "not-found", { detail: "not-ready" });
+    for (const [k, v] of Object.entries(MEDIA_HEADERS)) c.header(k, v);
+    c.header("Content-Type", "text/vtt; charset=utf-8");
+    return c.body(await readFile(path, "utf8"));
+  }
   const session = c.get("session");
   const res = await s.jellyfin.media(`/Videos/${e.item.id}/${e.sourceId}/Subtitles/${e.subtitle.index}/Stream.vtt`, {
     headers: s.jellyfin.headers(session, session.token, ip),
     // taken out of the film first, which for a big one takes a while
-    headerTimeoutMs: 120_000,
+    headerTimeoutMs: 270_000,
     signals: [c.req.raw.signal],
   });
   if (res.status !== 200) {

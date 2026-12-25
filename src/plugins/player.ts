@@ -4,17 +4,18 @@
 // container publishes 8090 itself. Its internal listener (8091, the settings and the panel's hand-off) is never
 // published on a server and never routed by Caddy.
 import { existsSync } from "node:fs";
+import { refreshHome } from "../addresses.ts";
 import { type Service, vol } from "../catalog.ts";
 import { DISCOVERY, hostProblem } from "../discovery.ts";
 import { ownImage } from "../own-image.ts";
-import { API_VERSION } from "../player/contracts.ts";
+import { API_VERSION, PLAYER_PORT } from "../player/contracts.ts";
 import { serverId } from "../player/server-id.ts";
 import { hex } from "../secrets.ts";
 import * as wire from "../wire/player.ts";
 import { META } from "./meta.ts";
 import type { Plugin } from "./types.ts";
 
-export const PLAYER_PORT = 8090;
+export { PLAYER_PORT };
 export const PLAYER_INTERNAL_PORT = 8091;
 /** uid:gid the player runs as (the image's `node` user); its volume belongs to it */
 const IDS = "1000:1000";
@@ -92,6 +93,19 @@ export const player: Plugin = {
   steps: [
     { id: "playerConnect", service: "player", step: "connect", needs: ["player", "jellyfin"], run: wire.connect },
   ],
+  // Loge Desktop has neither the image nor another device to tell
+  jobs: () =>
+    ownImage()
+      ? [
+          {
+            id: "player-addresses",
+            title: "Keep the apps' address of this server up to date",
+            everyMinutes: 15,
+            needs: ["player"],
+            run: (ctx) => refreshHome(ctx),
+          },
+        ]
+      : [],
   links: [{ service: "player", title: "Loge player", hint: "films and series for everyone in your household" }],
   hosts: [{ service: "player", key: "player", target: `player:${PLAYER_PORT}` }],
 };

@@ -39,6 +39,8 @@ const TOLD_EPOCH = "player.passwordEpoch";
 
 /** What films to take along may use of the disk when loge.yaml says nothing (`player.downloadsGb`). */
 const DOWNLOADS_GB = 20;
+/** state.json: the ways to the player that the last Apply set up (src/addresses.ts). */
+export const ADDRESSES = "player.addresses";
 
 /** The Loge password was changed, and the player still lets in who signed in with an old one. */
 export const playerBehind = (store: Pick<Store, "get">): boolean =>
@@ -116,6 +118,8 @@ export function settingsFor(
     downloads: { maxBytes: ctx.native ? 0 : (c.player?.downloadsGb ?? DOWNLOADS_GB) * 1_000_000_000 },
     panelUrl:
       c.access.domain && c.access.mode === "domain" ? `https://${c.access.hosts.panel}.${c.access.domain}` : null,
+    // Loge Desktop answers on its own computer only
+    addresses: ctx.native ? [] : (ctx.store.get(ADDRESSES) ?? []),
   });
 }
 

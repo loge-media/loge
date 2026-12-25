@@ -8,6 +8,9 @@ export const API_VERSION = 1;
 /** The oldest `apiVersion` an app may have been built for and still work with this server (docs/player.md §2.4.1). */
 export const MIN_CLIENT_API = 1;
 
+/** Where the player answers on a server's own address. */
+export const PLAYER_PORT = 8090;
+
 /** Prefix on the player's origin for the few Jellyfin paths a browser loads (images, streams, playlists, subtitles). */
 export const MEDIA_PREFIX = "/jf";
 
@@ -76,6 +79,11 @@ export const OPEN_PROFILES = ["never", "home", "tailnet"] as const;
 export const OpenProfilesSchema = z.enum(OPEN_PROFILES);
 export type OpenProfiles = z.infer<typeof OpenProfilesSchema>;
 
+export const MAX_ADDRESSES = 8;
+/** Where the player answers, best first (docs/player.md §2.4.3). An app skips a kind it does not know. */
+export const AddressSchema = z.object({ kind: z.enum(["home", "tailnet", "domain"]), url: z.url().max(300) });
+export type Address = z.infer<typeof AddressSchema>;
+
 /** `PUT /internal/config`: everything the player needs, sent by the controller's wiring step (or the desktop). */
 export const PlayerSettingsSchema = z.object({
   version: z.literal(1),
@@ -130,6 +138,8 @@ export const PlayerSettingsSchema = z.object({
   loge: z.object({ url: z.url(), epoch: z.number().int().nonnegative() }).nullable().default(null),
   /** the most that converted downloads may take on the server's disk; 0 = no downloads (docs/player.md §2.4.6) */
   downloads: z.object({ maxBytes: z.number().int().nonnegative() }).default({ maxBytes: 20_000_000_000 }),
+  /** the ways to this server that Loge has set up (src/addresses.ts), for the apps that are signed in */
+  addresses: z.array(AddressSchema).max(MAX_ADDRESSES).default([]),
   /** link for administrators in the user menu ("Loge settings"); null when there is none to give */
   panelUrl: z.url().nullable(),
 });
@@ -280,6 +290,20 @@ export type Devices = z.infer<typeof DevicesSchema>;
 /** The answer to a sign-in with `client: "app"`. The only one that carries a token, and it is the player's own. */
 export const AppSignInSchema = z.object({ token: z.string(), device: DeviceSchema, me: MeSchema });
 export type AppSignIn = z.infer<typeof AppSignInSchema>;
+
+/** `GET /api/addresses`: every way to this server, best first. Only for who is signed in. */
+export const AddressesSchema = z.object({ serverId: z.string(), addresses: z.array(AddressSchema) });
+export type Addresses = z.infer<typeof AddressesSchema>;
+
+/** `POST /api/auth/proof`: an app asks who is there before it sends its token over plain http (proof.ts). */
+export const ProofRequestSchema = z.object({
+  /** `device.id` from the sign-in */
+  device: z.string().min(1).max(64),
+  /** 32 random bytes in base64url, new for every question */
+  challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+});
+export const ProofSchema = z.object({ proof: z.string() });
+export type Proof = z.infer<typeof ProofSchema>;
 
 // ------------------------------------------------------------------ browse
 
@@ -568,6 +592,8 @@ export const DownloadOptionsSchema = z.object({
   audioIndex: z.number().int().nullable(),
   /** a download has no subtitles unless asked for; this is the one to offer first then, null when there is none */
   suggestedSubtitle: z.number().int().nullable(),
+  /** the film comes from the internet: for a text subtitle the server has to fetch all of it first */
+  remote: z.boolean(),
 });
 export type DownloadOptions = z.infer<typeof DownloadOptionsSchema>;
 
@@ -620,6 +646,7 @@ export const DownloadSchema = z.object({
   contentType: z.string(),
   /** once it is ready; for an app with a ticket */
   url: z.string().nullable(),
+  /** once it is ready, unless the subtitle is part of the picture, or could not be had */
   subtitleUrl: z.string().nullable(),
   /** ms */
   createdAt: z.number().int(),

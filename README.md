@@ -48,6 +48,11 @@ Optional plugins are switched on under "Mode & presets": Requests (Seerr), Subti
 and podcasts (Audiobookshelf) and, in hybrid mode, Keep favourites (a film marked as favourite in Jellyfin is downloaded and
 kept, unless Jellyfin has it as a file already). Switching one off stops its containers and keeps their data.
 
+**Without internet:** "Download" on a film or an episode in Loge's player makes a small file for the way (480p is about
+450 MB an hour, 720p twice that) or gives you the original. The server converts one film at a time and pauses while
+somebody watches something it has to convert. Finished files are deleted after a day or three and take 20 GB at most;
+`player.downloadsGb` in `loge.yaml` changes that, and 0 switches it off.
+
 **Updates:** each Loge release (image tag `X.Y.Z`) pins a tested version of every service. The "Updates" tab checks once a
 day for a newer release and lists what it changes; "Update" restarts Loge on the new image through a short-lived helper
 container (if the new one does not come up, the old one is started again), then the services with a new pin restart once.
@@ -136,6 +141,8 @@ With an own domain, Loge's Caddy also serves `watch.<domain>` (Jellyfin), `reque
 
 With the player on, Loge's apps find the server by themselves in your home network: a small container without data or rights
 (`loge-discovery`) announces its address there. It can be switched off under Access; it does not work with Docker Desktop.
+An app that is signed in also learns the server's other addresses (Tailscale, own domain) and uses them on the way. Access
+shows a QR code with these addresses, for the first sign-in; it has no password in it.
 
 Jellyfin sees each visitor's real address through Caddy: devices at home play in full quality, visitors from the
 tailnet count as away from home ("Auto" in the apps adapts to the line). If a router on your LAN passes remote devices
@@ -143,7 +150,7 @@ on under its own address (a Tailscale subnet router), list that address under Ac
 
 With Tailscale on the host (offered only then; MagicDNS and HTTPS certificates on in the tailnet), Tailscale Serve
 publishes them on the machine's tailnet name instead: `https://<name>.<tailnet>.ts.net` (Jellyfin), `:8443` (Seerr),
-`:10443` (Audiobookshelf) and `:9443` (panel), for devices in your tailnet only. Loge adds only these entries to Serve
+`:10443` (Audiobookshelf), `:7443` (Loge's player) and `:9443` (panel), for devices in your tailnet only. Loge adds only these entries to Serve
 (you tick that in the panel) and removes them again when you switch to another way.
 
 These host ports are fixed for now. If one is already taken, the run names the container that holds it (or tells you how
