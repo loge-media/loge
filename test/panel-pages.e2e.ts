@@ -200,6 +200,17 @@ it("centres the folder picker, and leads from a saved page to Apply", async () =
   await page.close();
 });
 
+it("links the Synology guide for a folder on a Synology's volume only", async () => {
+  const { page } = await open(390);
+  await page.goto(`${url}/storage`);
+  await page.locator("#media").fill("/srv/media");
+  expect(await page.locator("#synology-guide").count()).toBe(0);
+  await page.locator("#media").fill("/volume1/Media");
+  expect(await page.locator("#synology-guide").getAttribute("href")).toMatch(/\/docs\/synology\.md$/);
+  expect(await overflow(page)).toBe(0);
+  await page.close();
+});
+
 it("an update with failed steps says so and offers to apply again", async () => {
   const { page, api, seen } = await open(390);
   const plan = { at, kind: "update", from: "0.9.0", to: "1.0.0", log: [], done: at, result: { changed: 3, failed: 2 } };

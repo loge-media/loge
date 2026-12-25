@@ -28,6 +28,8 @@ docker run -d --name loge --restart unless-stopped -p 8080:8080 \
 docker logs loge          # prints the one-time setup token
 ```
 
+On a Synology, [docs/synology.md](docs/synology.md) says what to choose in the setup.
+
 Open `http://<host>:8080`, enter the token and create the admin account (your Loge login; the panel keeps its password
 only as a hash). The wizard then asks for storage (a folder on the
 host, or a NAS share over SMB/NFS, each with a write test; a folder that already has files keeps its owner, and the

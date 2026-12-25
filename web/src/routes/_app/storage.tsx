@@ -30,6 +30,7 @@ type Secrets = { nasPassword: string } | undefined;
 const foldersOf = (s: Storage): Folders => ({ media: s.media, downloads: s.downloads });
 /** the default downloads folder, below the media folder */
 const downloadsIn = (media: string) => (media ? `${media.replace(/\/+$/, "")}/downloads` : "");
+const SYNOLOGY_GUIDE = "https://github.com/loge-media/loge/blob/master/docs/synology.md";
 const listHost = (path: string) => call(api.browse.$get({ query: { path } }));
 const listNas = (storage: Storage, secrets: Secrets, path: string, findVersion = false) =>
   call(api.storage.nas.list.$post({ json: { storage, secrets, path, findVersion } }));
@@ -190,7 +191,23 @@ function StoragePage() {
     <div className="grid2">
       <Field
         label={`Media folder${where}`}
-        hint={kind === "local" ? "Movies/ and TV/ are created below it." : "/ = the share itself."}
+        hint={
+          kind !== "local" ? (
+            "/ = the share itself."
+          ) : (
+            <>
+              Movies/ and TV/ are created below it.
+              {/^\/volume(USB)?\d+(\/|$)/.test(s.media) ? (
+                <>
+                  {" "}
+                  <a id="synology-guide" href={SYNOLOGY_GUIDE} target="_blank" rel="noreferrer">
+                    What to choose on a Synology
+                  </a>
+                </>
+              ) : null}
+            </>
+          )
+        }
       >
         <div className="row">
           <Text id="media" value={s.media} onChange={(v) => setMedia(v)} />
