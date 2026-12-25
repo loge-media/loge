@@ -1,7 +1,7 @@
 // Storage as connection dialogs: a folder on this host (folder picker), or a NAS: SMB (server + login → shares → the
 // version that mounts → folders) or NFS (server → exports → version → folders). Every value stays editable under
 // "Advanced"; then the write test as uid:gid.
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { api, type Cfg, call, errText } from "../../lib/api.ts";
@@ -24,8 +24,12 @@ interface NasDraft {
   smbVersion: string;
   nfsVersion: string;
 }
+type Folders = Pick<Storage, "media" | "downloads">;
 type Secrets = { nasPassword: string } | undefined;
 
+const foldersOf = (s: Storage): Folders => ({ media: s.media, downloads: s.downloads });
+/** the default downloads folder, below the media folder */
+const downloadsIn = (media: string) => (media ? `${media.replace(/\/+$/, "")}/downloads` : "");
 const listHost = (path: string) => call(api.browse.$get({ query: { path } }));
 const listNas = (storage: Storage, secrets: Secrets, path: string, findVersion = false) =>
   call(api.storage.nas.list.$post({ json: { storage, secrets, path, findVersion } }));
@@ -47,9 +51,27 @@ function StoragePage() {
   const page = usePage("/storage");
   const init = page.cfg.config.storage;
   const [kind, setKind] = useState<Kind>(init?.nas?.type ?? "local");
-  const [s, setS] = useState<Storage>(
-    init ?? { media: "/srv/media", downloads: "/srv/media/downloads", uid: 1000, gid: 1000 },
-  );
+  // a path on this host means nothing on a share, so each side keeps its own folders; null: not chosen yet
+  const [local, setLocal] = useState<Folders | null>(init && !init.nas ? foldersOf(init) : null);
+  const [share, setShare] = useState<Folders>(init?.nas ? foldersOf(init) : { media: "/", downloads: "/downloads" });
+  const [ids, setIds] = useState<Pick<Storage, "uid" | "gid"> | null>(init ? { uid: init.uid, gid: init.gid } : null);
+  // until a folder on this host is chosen: the one that fits this host
+  const suggest = useQuery({
+    queryKey: ["storage-suggest"],
+    queryFn: () => call(api.storage.suggest.$get()),
+    enabled: kind === "local" && !local,
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  });
+  const suggested = kind === "local" && !local ? suggest.data : undefined;
+  const suggestedOwner = suggested?.owner?.uid ? suggested.owner : undefined;
+  const s: Storage = {
+    ...(kind === "local"
+      ? (local ?? { media: suggested?.media ?? "", downloads: downloadsIn(suggested?.media ?? "") })
+      : share),
+    ...(ids ?? suggestedOwner ?? { uid: 1000, gid: 1000 }),
+  };
+  const setFolders = kind === "local" ? setLocal : setShare;
   const [d, setD] = useState<NasDraft>(() => draftOf(init));
   const [pw, setPw] = useState("");
   /** bumped when the server or login changes, so the folder picker does not reuse another login's listings */
@@ -101,8 +123,7 @@ function StoragePage() {
     onSuccess: (r) => {
       setD((x) => (kind === "smb" ? { ...x, smbVersion: r.version } : { ...x, nfsVersion: r.version }));
       // NFS keeps the server's owners: run as the export's owner (cifs maps every file to uid:gid itself)
-      if (kind === "nfs" && r.owner && r.owner.uid !== 0)
-        setS((x) => ({ ...x, uid: r.owner?.uid ?? x.uid, gid: r.owner?.gid ?? x.gid }));
+      if (kind === "nfs" && r.owner && r.owner.uid !== 0) setIds({ uid: r.owner.uid, gid: r.owner.gid });
     },
   });
   /** a changed server or login: what was listed for the old one no longer counts */
@@ -139,8 +160,6 @@ function StoragePage() {
     setKind(k);
     test.reset();
     probe.reset();
-    if (k !== "local" && s.media.startsWith("/srv")) setS({ ...s, media: "/", downloads: "/downloads" });
-    if (k === "local" && s.media === "/") setS({ ...s, media: "/srv/media", downloads: "/srv/media/downloads" });
   };
   const save = async () => {
     setErr("");
@@ -154,14 +173,16 @@ function StoragePage() {
   const num = (v: string) => Math.max(0, Number.parseInt(v, 10) || 0);
   /** the downloads folder follows the media folder while it is the default one below it */
   const setMedia = (v: string, owner?: Listing["owner"]) => {
-    const follows = s.downloads === `${s.media === "/" ? "" : s.media.replace(/\/+$/, "")}/downloads`;
-    const own = owner && owner.uid !== 0 && kind !== "smb" ? { uid: owner.uid, gid: owner.gid } : {};
-    setS({
-      ...s,
-      media: v,
-      ...(follows ? { downloads: `${v === "/" ? "" : v.replace(/\/+$/, "")}/downloads` } : {}),
-      ...own,
-    });
+    const follows = s.downloads === downloadsIn(s.media);
+    setFolders({ media: v, downloads: follows ? downloadsIn(v) : s.downloads });
+    // a path typed below the suggested folder keeps that folder's owner
+    const from = owner && owner.uid !== 0 && kind !== "smb" ? owner : s;
+    setIds({ uid: from.uid, gid: from.gid });
+  };
+  /** only the downloads folder: the suggested media folder and its owner are taken with it */
+  const setDownloads = (v: string) => {
+    setFolders({ media: s.media, downloads: v });
+    setIds({ uid: s.uid, gid: s.gid });
   };
 
   const where = kind === "local" ? "" : " on the share";
@@ -188,7 +209,7 @@ function StoragePage() {
         }
       >
         <div className="row">
-          <Text id="downloads" value={s.downloads} onChange={(v) => setS({ ...s, downloads: v })} />
+          <Text id="downloads" value={s.downloads} onChange={setDownloads} />
           <button type="button" onClick={() => setPicker("downloads")} disabled={kind !== "local" && !ready}>
             Browse…
           </button>
@@ -196,6 +217,9 @@ function StoragePage() {
       </Field>
     </div>
   );
+
+  const suggesting = kind === "local" && !local && suggest.isPending;
+  const nothingFound = kind === "local" && !local && !suggesting && !s.media;
 
   const nasLabel = kind === "smb" ? `//${d.server}/${d.share}` : `${d.server}:${d.export}`;
   const version = kind === "smb" ? d.smbVersion : d.nfsVersion;
@@ -261,6 +285,19 @@ function StoragePage() {
         />
 
         {kind === "local" ? folders : null}
+        {suggesting ? (
+          <small className="hint">
+            <Spinner /> Looking for a folder that fits this host…
+          </small>
+        ) : nothingFound ? (
+          <Notice>
+            <span id="choose-folder">
+              {suggested?.root
+                ? "Choose a shared folder of this NAS for films and series with Browse… If there is none yet, make one in the NAS's own settings first."
+                : "Choose a folder for films and series with Browse…"}
+            </span>
+          </Notice>
+        ) : null}
 
         {kind === "smb" ? (
           <>
@@ -417,14 +454,14 @@ function StoragePage() {
         {picker ? (
           <FolderPicker
             title={picker === "media" ? `Media folder${where}` : `Downloads folder${where}`}
-            start={picker === "media" ? s.media : s.downloads}
+            start={(picker === "media" ? s.media : s.downloads) || suggested?.root || "/"}
             source={kind === "local" ? "host" : JSON.stringify([storage().nas, login])}
             list={kind === "local" ? listHost : (path) => listNas(storage(), secrets, path)}
             onClose={() => setPicker(null)}
             onPick={(path, l) => {
               if (picker === "media")
                 setMedia(normPath(path), kind === "local" || kind === "nfs" ? l?.owner : undefined);
-              else setS({ ...s, downloads: normPath(path) });
+              else setDownloads(normPath(path));
               setPicker(null);
             }}
           />
@@ -477,10 +514,10 @@ function StoragePage() {
           ) : null}
           <div className="grid2">
             <Field label="UID">
-              <Text id="uid" type="number" value={s.uid} onChange={(v) => setS({ ...s, uid: num(v) })} />
+              <Text id="uid" type="number" value={s.uid} onChange={(v) => setIds({ uid: num(v), gid: s.gid })} />
             </Field>
             <Field label="GID">
-              <Text id="gid" type="number" value={s.gid} onChange={(v) => setS({ ...s, gid: num(v) })} />
+              <Text id="gid" type="number" value={s.gid} onChange={(v) => setIds({ uid: s.uid, gid: num(v) })} />
             </Field>
           </div>
           <small className="hint">
@@ -513,7 +550,7 @@ function StoragePage() {
               onClick={() => {
                 const [uid, gid] = (owner.uidgid ?? "").split(":").map(Number);
                 if (uid !== undefined && gid !== undefined && !Number.isNaN(uid) && !Number.isNaN(gid))
-                  setS({ ...s, uid, gid });
+                  setIds({ uid, gid });
               }}
             >
               Run Loge as {owner.uidgid}
@@ -544,7 +581,11 @@ function StoragePage() {
         </button>
       </div>
       {!ready ? (
-        <small className="hint end">Connect to the NAS and pick a {kind === "smb" ? "share" : "export"} first.</small>
+        <small className="hint end">
+          {kind === "local"
+            ? "Choose a media folder first."
+            : `Connect to the NAS and pick ${kind === "smb" ? "a share" : "an export"} first.`}
+        </small>
       ) : !tested && !test.isPending ? (
         <small className="hint end">Loge first checks that it can write there, then you can continue.</small>
       ) : null}
