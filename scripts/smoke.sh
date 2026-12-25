@@ -698,6 +698,10 @@ EOF
   said "all green, 0 changed" "the second apply with the player changes nothing"
 
   say "the search switched off: its container goes"
+  docker stop loge-discovery >/dev/null
+  code="$(docker inspect -f '{{.State.ExitCode}}' loge-discovery)"
+  [ "$code" = 0 ] || fail "loge-discovery was ended before it could sign off (exit $code)"
+  docker start loge-discovery >/dev/null
   indata 'printf "access: { mode: lan, discovery: false }\n" >>/data/loge.yaml'
   expect 0 "apply without the search" loge apply
   [ -z "$(docker ps -aq --filter name=^/loge-discovery$)" ] || fail "loge-discovery is still there"

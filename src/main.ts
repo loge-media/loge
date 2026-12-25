@@ -112,9 +112,9 @@ async function main(): Promise<number> {
   }
   ({ values, positionals } = cli);
   const cmd = cli.cmd;
-  // serve and player install their own handlers below. swap, the update helper, keeps Node's default as before: the
+  // serve, player and announce install their own handlers below. swap, the update helper, keeps Node's default as before: the
   // update plan (src/update.ts) handles an interrupted swap.
-  if (cmd !== "serve" && cmd !== "player" && cmd !== "swap") exitOnSignals();
+  if (!["serve", "player", "announce", "swap"].includes(cmd)) exitOnSignals();
   if (cmd === "apply") return apply();
   if (cmd === "doctor") return runDoctor(values.data, { configPath: values.config, json: values.json });
   if (cmd === "job") return job(positionals[1]);
