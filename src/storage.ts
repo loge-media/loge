@@ -397,11 +397,35 @@ export function oneProbeAtATime<T>(f: () => Promise<T>): Promise<T> {
  * older than PROBE_MAX_MS: a younger one may belong to a run in another process (`loge apply` creates folders on the
  * share too). One still in use stays (Docker answers 409) and goes next time.
  */
-export async function dropLeftoverProbes(docker: Docker, now = Date.now()): Promise<void> {
+export async function dropLeftoverProbes(
+  docker: Pick<Docker, "listVolumes" | "removeVolume">,
+  now = Date.now(),
+): Promise<number> {
+  let removed = 0;
   for (const v of await docker.listVolumes("loge.probe=true")) {
     const made = v.CreatedAt ? Date.parse(v.CreatedAt) : Number.NaN;
     if (now - made < PROBE_MAX_MS) continue;
-    await docker.removeVolume(v.Name);
+    if (await docker.removeVolume(v.Name)) removed++;
+  }
+  return removed;
+}
+
+/**
+ * dropLeftoverProbes at the start of a run and of the panel, next to the helper cleanup: an install whose storage
+ * dialog is never opened again must not keep a NAS password in a volume. Errors are logged, never thrown.
+ */
+export async function cleanupProbes(
+  docker: Pick<Docker, "listVolumes" | "removeVolume">,
+  log: (m: string) => void,
+  now = Date.now(),
+): Promise<number> {
+  try {
+    const removed = await dropLeftoverProbes(docker, now);
+    if (removed) log(`removed ${removed} leftover NAS probe volume${removed === 1 ? "" : "s"}`);
+    return removed;
+  } catch (e) {
+    log(`probe cleanup: ${(e as Error).message}`);
+    return 0;
   }
 }
 

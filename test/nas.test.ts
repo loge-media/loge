@@ -299,8 +299,44 @@ describe("overlapping probes", () => {
         return true;
       },
     } as unknown as Docker;
-    await dropLeftoverProbes(docker, now);
+    expect(await dropLeftoverProbes(docker, now)).toBe(2);
     expect(removed).toEqual(["loge-probe-old", "loge-probe-undated"]);
+  });
+
+  it("drop old probe volumes when the panel starts, and only log when Docker fails", async () => {
+    const { cleanupAtStart } = await import("../src/panel/server.ts");
+    const { PROBE_MAX_MS } = await import("../src/storage.ts");
+    const now = Date.now();
+    const removed: string[] = [];
+    const lines: string[] = [];
+    const docker = {
+      listContainers: async () => [],
+      remove: async () => {},
+      listVolumes: async (label?: string) =>
+        label === "loge.probe=true"
+          ? [
+              { Name: "loge-probe-young", Labels: {}, CreatedAt: new Date(now - 5000).toISOString() },
+              { Name: "loge-probe-old", Labels: {}, CreatedAt: new Date(now - PROBE_MAX_MS - 1000).toISOString() },
+            ]
+          : [],
+      removeVolume: async (n: string) => {
+        removed.push(n);
+        return true;
+      },
+    };
+    await cleanupAtStart(docker, (m) => lines.push(m), now);
+    expect(removed).toEqual(["loge-probe-old"]);
+    expect(lines).toEqual(["removed 1 leftover NAS probe volume"]);
+
+    const broken = {
+      ...docker,
+      listVolumes: async () => {
+        throw new Error("daemon says no");
+      },
+    };
+    lines.length = 0;
+    await expect(cleanupAtStart(broken, (m) => lines.push(m), now)).resolves.toBeUndefined();
+    expect(lines).toEqual(["probe cleanup: daemon says no"]);
   });
 });
 

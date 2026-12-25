@@ -14,6 +14,7 @@ import { preseed, services } from "./plugins/index.ts";
 import { releaseServe } from "./plugins/tailnet.ts";
 import { attachSelf, prepareStorage, reconcile, waitHealthy } from "./reconcile.ts";
 import { Store } from "./secrets.ts";
+import { cleanupProbes } from "./storage.ts";
 import { applyProblem, settlePlan, updateSnapshot } from "./update.ts";
 import { wire } from "./wire/index.ts";
 
@@ -150,6 +151,14 @@ async function runLocked(
       step: "cleanup",
       status: "done",
       detail: `removed ${removed} leftover helper container${removed === 1 ? "" : "s"}`,
+    });
+  const probes = await cleanupProbes(docker, log);
+  if (probes)
+    results.push({
+      service: "loge",
+      step: "cleanup",
+      status: "done",
+      detail: `removed ${probes} leftover NAS probe volume${probes === 1 ? "" : "s"}`,
     });
   const storage = await prepareStorage(ctx);
   results.push(storage);
