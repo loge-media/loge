@@ -339,4 +339,26 @@ describe("fetching a source", () => {
       server.close();
     }
   });
+
+  it("a tarball again after a dropped connection; one that stays dropped names why", async () => {
+    let drops = 1;
+    const server = createServer((_q, r) => {
+      if (drops-- > 0) r.socket?.destroy();
+      else r.end("body");
+    });
+    await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/y-1.0.tar.gz`;
+    const sha256 = execFileSync("sha256sum", { input: "body", encoding: "utf8" }).slice(0, 64);
+    try {
+      const out = join(work, "out");
+      mkdirSync(out);
+      expect(await fetchSource({ name: "y-1.0", url, sha256, size: 4 }, out, work)).toBe("y-1.0.tar.gz");
+      drops = 3;
+      await expect(fetchSource({ name: "y-1.0", url, sha256, size: 4 }, out, work)).rejects.toThrow(
+        /y-1\.0: http:.*fetch failed/,
+      );
+    } finally {
+      server.close();
+    }
+  });
 });

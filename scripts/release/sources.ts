@@ -385,12 +385,24 @@ export async function fetchSource(s: Source, dir: string, work: string): Promise
     const file = `${s.name}${/\.(tar\.(gz|xz|bz2)|tgz|zip)$/.exec(s.url)?.[0] ?? ""}`;
     const to = join(dir, file);
     for (let i = 0; ; i++) {
-      const r = await fetch(s.url, { redirect: "follow", headers: { "user-agent": "loge-sources" } });
-      if (r.ok) {
-        writeFileSync(to, Buffer.from(await r.arrayBuffer()));
-        break;
+      // a dropped connection (a kept-alive socket the server closed meanwhile) is tried again like an HTTP error
+      let why: string;
+      try {
+        const r = await fetch(s.url, {
+          redirect: "follow",
+          headers: { "user-agent": "loge-sources" },
+          signal: AbortSignal.timeout(600_000),
+        });
+        if (r.ok) {
+          writeFileSync(to, Buffer.from(await r.arrayBuffer()));
+          break;
+        }
+        why = `HTTP ${r.status}`;
+      } catch (e) {
+        const cause = (e as { cause?: { code?: string; message?: string } }).cause;
+        why = `${(e as Error).message}${cause ? ` (${cause.code ?? cause.message})` : ""}`;
       }
-      if (i === 2) throw new Error(`${s.name}: ${s.url}: HTTP ${r.status}`);
+      if (i === 2) throw new Error(`${s.name}: ${s.url}: ${why}`);
       await new Promise((ok) => setTimeout(ok, retry.wait * 1000 * (i + 1)));
     }
     const got = sha256(to);
