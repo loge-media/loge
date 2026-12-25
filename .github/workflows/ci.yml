@@ -70,11 +70,15 @@ jobs:
   image:
     needs: [check, smoke]
     runs-on: ubuntu-latest
+    # master's push moves :latest until the first release, publish.yml moves it after: never both at once
+    concurrency:
+      group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && 'ghcr-tags' || format('image-{0}', github.run_id) }}
+      cancel-in-progress: false
     permissions:
       contents: read
       packages: write
     env:
-      # master: latest and the commit; a release tag only through release.yml, which says so with publish
+      # master, and a release tag only through release.yml, which says so with publish
       PUSH: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/master' || (startsWith(github.ref, 'refs/tags/v') && inputs.publish)) }}
     outputs:
       digest: ${{ env.PUSH == 'true' && steps.build.outputs.digest || '' }}
@@ -89,17 +93,16 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 # zizmor: ignore[cache-poisoning] v4 caches only with cache:
+        with:
+          node-version: 24
+      # master: :edge and the commit, and :latest until a release is published; a tag's release run: the commit only,
+      # :X.Y.Z comes with "Publish" (publish.yml). docs/release.md, "Image tags"
       - name: image tags
         id: tags
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            v="${GITHUB_REF#refs/tags/v}"
-            pinned="$(jq -r .loge versions.json)"
-            if [ "$v" != "$pinned" ]; then echo "tag v$v, but versions.json says $pinned"; exit 1; fi
-            echo "list=ghcr.io/loge-media/loge-server:$v" >> "$GITHUB_OUTPUT"
-          else
-            echo "list=ghcr.io/loge-media/loge-server:latest,ghcr.io/loge-media/loge-server:$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release/image-tags.ts ci
       # Master reuses the layers of earlier master runs (a pull request's cache stays in its own scope); a release does not.
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         id: build

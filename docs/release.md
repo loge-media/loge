@@ -40,7 +40,7 @@ has both names; `build.ts` writes the one, the release renames to the other).
 ## How it runs
 
 ```
-version ─┬─ ci (check → smoke → image; pushes :<v> only for a tag, built without caches)
+version ─┬─ ci (check → smoke → image; pushes :<sha> only for a tag, built without caches)
          ├─ linux-x64 (build → smoke → describe)
          ├─ macos-arm64 (build → smoke, ad hoc) ──→ macos-sign (environment "release": sign → notarise → staple
          │                                                        → smoke of the finished image → describe)
@@ -53,8 +53,8 @@ version ─┬─ ci (check → smoke → image; pushes :<v> only for a tag, bui
                                cleanup (deletes every artifact that holds a program)
 ```
 
-- **Tag `vX.Y.Z`** (`versions.json` must say `X.Y.Z`, `version` fails otherwise): everything, image pushed, Mac app
-  signed, draft made. A version with a suffix (`1.0.0-beta.1`) is a pre-release: the draft is marked so, and Loge's own
+- **Tag `vX.Y.Z`** (`versions.json` must say `X.Y.Z`, `version` fails otherwise): everything, image pushed under its
+  commit, Mac app signed, draft made. A version with a suffix (`1.0.0-beta.1`) is a pre-release: the draft is marked so, and Loge's own
   update check, which takes `X.Y.Z` tags only, does not offer it; Loge Desktop does where beta versions were chosen.
   Running the workflow again for the same tag updates the draft, and refuses once the release is published.
 - **By hand** (Actions → release → Run workflow): a dry run, on whatever branch or tag is chosen. Only a pushed tag
@@ -311,26 +311,50 @@ Gelato inside Jellyfin is no longer on the list: it may ship under GPL-3.0 with 
 - **Credentials live for two steps.** The keychain exists from before `sign` to right after `notarise`, the notary key
   only inside that step; the smoke test and `describe`, which run the app and `node_modules`, come after both are gone.
 
-## Where `:latest` points
+## Image tags
 
-Today `ci.yml` pushes `:latest` (and `:<sha>`) for every commit on master, and `:X.Y.Z` for a tag's release run. The
-README installs `:latest`. Nothing changes here yet; the options:
+Since 2026-12-25 an installed Loge server can see a version only after "Publish": it offers every `X.Y.Z` tag of its
+image that is newer than its own (`src/releases.ts`), so that tag must not exist while the release is a draft.
+`scripts/release/image-tags.ts` decides the tags, with tests in `test/release.test.ts`.
 
-| | `:latest` is | Master gets | For | Against |
-|---|---|---|---|---|
-| A (today) | every master commit | `:latest`, `:<sha>` | nothing to change | an install from the README runs code no release has, under the version of the last one |
-| **B** | the newest **published** release | `:edge`, `:<sha>` | the README's install is a release; master stays easy to try | a job on `release: published` (below); docs and testers on master move to `:edge` |
-| C | the newest tag, at its release run | `:edge`, `:<sha>` | simple | it moves before anyone has read the draft |
-| D | gone | `:edge`, `:<sha>` | nothing ambiguous | the README's command and every running `:latest` install break |
+| What happens | Tags pushed | By |
+|---|---|---|
+| A commit on master | `:edge`, `:<sha>`, and `:latest` **until the first release is published** | `ci.yml` |
+| A tag's release run | `:<sha>` only (the version must match `versions.json`) | `ci.yml` via `release.yml` |
+| "Publish" on the draft | `:X.Y.Z`, and `:latest` if it is the newest stable release | `publish.yml` |
+| A pull request, a dry run | nothing | |
 
-**Recommended: B.** A job on `release: published` (a person's "Publish") copies the tag's image to `:latest` by its
-digest (`docker buildx imagetools create`, no new build), and refuses a pre-release. Master pushes `:edge` instead of
-`:latest` from the same commit on, and the README says `:edge` for those who want master.
+`publish.yml` runs on `release: published` (and by hand for a published tag, to repeat a failed run). It builds
+nothing: it takes the image's digest from the release's `loge-release.json`, refuses a manifest without a valid update
+signature (`.minisig`, keys in `scripts/desktop/update.json`), a dry run's manifest, or an `:X.Y.Z` that already points
+to another image, and then adds the tags to that digest (`docker buildx imagetools create`) and checks each one. A
+pre-release (`1.0.0-beta.1`) gets its own tag, which no server offers, and never `:latest`; a fix of an older line
+published after a newer release gets its own tag, and `:latest` stays on the newer one. Both workflows share the
+concurrency group `ghcr-tags`, so master's push and "Publish" never move `:latest` at the same time. Should a newer
+master run wait in that group and replace a waiting "Publish", run `publish.yml` by hand for the tag.
 
-Related, and worth deciding at the same time: the release run pushes `:X.Y.Z` while the release is still a draft, and
-an installed Loge server offers every `X.Y.Z` tag of its image as an update (`src/releases.ts`). So the server image of
-a tag reaches users before "Publish", and stays there if the draft is thrown away. With B the release run would push
-only `:<sha>`, and the job on "Publish" would add `:X.Y.Z` and `:latest` to that digest together.
+The tag's run and master may both push `:<sha>` for the same commit; the second one wins that tag. "Publish" goes by
+the digest in the manifest, which stays in the registry either way.
+
+**The switch.** Master decides in each run: if GitHub has a latest release (`releases/latest`, which skips drafts and
+pre-releases), it stops pushing `:latest`. Until then `:latest` follows master as before, so the installs and testers
+that use it keep getting master. From the first published release on, `:latest` is that release and `:edge` is
+master. Nothing is to change by hand in the workflows.
+
+What changes for an install on `:latest` then: its next pull is the release. The panel's update check compares
+versions, so the first release should raise `versions.json` above what master had (e.g. `0.3.0`); an install that ran
+master at the same version is then offered it as an update, with the copy of `/data` and "Roll back". Testers who want
+master afterwards switch to `:edge` (it exists from this change on).
+
+To update with the first release (not before, because until then `:latest` is master and the text is right):
+
+- `README.md`: the install command stays `:latest` and now means the newest release; one line more for `:edge`
+  ("master, for testers, not a release"), and the "Updates" part as below.
+- `docs/updates.md`: "CI" in "Files" says master pushes `:edge` and the commit, and `:X.Y.Z` and `:latest` come with
+  "Publish".
+- The website's server guide: the same as the README, and the version number of the release it describes.
+- The panel: nothing is needed, the Updates tab shows the image and offers releases by their tags. A hint on an
+  install that runs `:edge` ("master, not a release") is a possible later addition.
 
 ## First release
 
@@ -344,7 +368,8 @@ The maintainer, on GitHub and on the Mac with the Developer ID:
 - [ ] The update key pair (`minisign -G -E`), kept twice, offline; its public key in `scripts/desktop/update.json`
       `keys`, merged. Without it no Loge Desktop of this release can update itself later.
 - [ ] The [blockers](#before-a-release-is-published) settled, or accepted for this release in words.
-- [ ] Decided: [`:latest`](#where-latest-points), and whether a release may leave out a platform (default: it may not).
+- [ ] `versions.json` raised above the version master had, so that installs on `:latest` are offered the release
+      ([Image tags](#image-tags)). Decided whether a release may leave out a platform (default: it may not).
 
 Already there (2026-12-24): the environment "release" (the maintainer reviews each use, tags `v*` only, administrators cannot
 skip the review) and a ruleset "release tags" that keeps `v*` tags from being deleted or moved. A tag is for good: a
@@ -353,7 +378,7 @@ wrong one is followed by the next version, never replaced.
 ### What the workflow does
 
 `versions.json` says `X.Y.Z`; a tag `vX.Y.Z` on that commit, pushed, starts it. Then, in order: checks, smoke tests and
-the image `:X.Y.Z` pushed (today without a review, see `:latest` above); the three desktop packages built and
+the image pushed under its commit only (`:<sha>`, see [Image tags](#image-tags)); the three desktop packages built and
 smoke-tested; GitHub asks the maintainer to approve `macos-sign`, which signs, notarises and staples the Mac app and tests the
 finished image; `assemble` hashes everything, writes the manifest and the notes and checks them, and stops if a
 platform is missing; `draft` attests every file and makes the draft release; `cleanup` deletes the run's artifacts.
@@ -365,7 +390,8 @@ platform is missing; `draft` attests every file and makes the draft release; `cl
 - [ ] `pnpm release:sign-draft vX.Y.Z --key …` on the computer with the key (it checks, signs, uploads the `.minisig`).
 - [ ] The `.dmg` downloaded from the draft on a Mac: it opens without "Open Anyway". The installer on a Windows
       (SmartScreen is expected), the `.deb` on a Linux.
-- [ ] Then "Publish" on the draft, by hand. The website reads the manifest from then on.
+- [ ] Then "Publish" on the draft, by hand. The website reads the manifest from then on, and `publish.yml` gives the
+      image `:X.Y.Z` and `:latest`: check that its run is green.
 
 ### When something fails
 

@@ -108,8 +108,10 @@ as before the attempt: to go on, press "Update" or **"Roll back" once more**.
 - `plan.json` and `history.json` (the last ten updates) are written through a temp file and a rename. One that does not
   parse anyway is moved aside as `<name>.broken-<time>` with a log line, so the Updates tab and the next start keep
   working (the history then starts empty, and "Roll back" stays hidden until the next update).
-- **CI:** a tag `vX.Y.Z` builds and pushes `:X.Y.Z` and fails if `versions.json` says another version; `master` keeps
-  pushing `:latest` and the commit sha.
+- **CI:** a tag `vX.Y.Z` builds and pushes the commit sha only, and fails if `versions.json` says another version;
+  "Publish" on its release adds `:X.Y.Z` (and `:latest` for the newest stable one), so a server sees a version only
+  once it is published. `master` pushes `:edge` and the commit sha, and `:latest` until the first release is
+  published (docs/release.md, "Image tags").
 
 ## Image name
 

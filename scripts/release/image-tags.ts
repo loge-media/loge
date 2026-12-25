@@ -1,0 +1,152 @@
+// Which tags of the server image move, and when (docs/release.md, "Image tags").
+//
+//   node scripts/release/image-tags.ts ci
+//       For ci.yml's image job: the tags of this build, to $GITHUB_OUTPUT as list=… . Master: :edge and :<sha>, and
+//       :latest as long as no release is published. A tag's release run: :<sha> only, nothing an installed Loge would
+//       offer as an update.
+//   node scripts/release/image-tags.ts publish --tag vX.Y.Z --dir DIR
+//       For publish.yml, once a person pressed "Publish": DIR holds the release's loge-release.json and its .minisig.
+//       Checks the signature as Loge Desktop would, takes the image's digest from the manifest and writes digest=… and
+//       tags=… (:X.Y.Z, and :latest for the newest stable release).
+//
+// An installed Loge offers every X.Y.Z tag of its image as an update (src/releases.ts): such a tag must not exist
+// before its release is published, signed and read by a person.
+
+import { spawnSync } from "node:child_process";
+import { appendFileSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { IMAGE, MANIFEST, type Manifest, signatureProblem, VERSION } from "./manifest.ts";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const STABLE = /^\d+\.\d+\.\d+$/;
+
+export interface CiBuild {
+  event: string;
+  ref: string;
+  sha: string;
+  /** versions.json's loge */
+  pinned: string;
+  /** a release is published already (GitHub's "latest": not a draft, not a pre-release) */
+  released: boolean;
+}
+
+/** The tags ci.yml gives the image it builds; it pushes them only for master and a tag's release run. */
+export function ciTags(b: CiBuild): string[] {
+  if (!/^[0-9a-f]{40}$/.test(b.sha)) throw new Error(`not a commit: ${b.sha}`);
+  if (b.ref.startsWith("refs/tags/v")) {
+    const v = b.ref.slice("refs/tags/v".length);
+    if (v !== b.pinned) throw new Error(`tag v${v}, but versions.json says ${b.pinned}`);
+    // :X.Y.Z only once the release is published (publish.yml); until then the digest is in the draft's manifest
+    return [`${IMAGE}:${b.sha}`];
+  }
+  if (b.event === "push" && b.ref === "refs/heads/master")
+    // until the first release, :latest is what testers and the README's command follow
+    return [...(b.released ? [] : [`${IMAGE}:latest`]), `${IMAGE}:edge`, `${IMAGE}:${b.sha}`];
+  return [`${IMAGE}:${b.sha}`];
+}
+
+const parts = (v: string) => v.split(".").map(Number);
+const newer = (a: string, b: string) => {
+  const [x, y] = [parts(a), parts(b)];
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+  return false;
+};
+
+export interface Publishing {
+  tag: string;
+  /** the release's manifest, as published */
+  manifest: Manifest;
+  /** what Loge Desktop's check says of its signature; undefined when it would take the release */
+  signature: string | undefined;
+  /** versions of the other published releases */
+  published: string[];
+  /** the digest :X.Y.Z points to already, if it exists */
+  existing?: string;
+}
+
+/** What publish.yml tags, by digest; throws for what must not get a tag a server would offer. */
+export function publishTags(p: Publishing): { digest: string; tags: string[] } {
+  const m = p.manifest;
+  if (m.dryRun) throw new Error(`${MANIFEST} is of a dry run`);
+  if (m.tag !== p.tag || !VERSION.test(m.version)) throw new Error(`${MANIFEST} is of ${m.tag}, not of ${p.tag}`);
+  if (p.signature) throw new Error(`the release is not signed for updates: ${p.signature}`);
+  const image = m.packages.find((x) => x.id === "server-docker");
+  if (!image || !("digest" in image)) throw new Error("the release has no server image");
+  if (!/^sha256:[0-9a-f]{64}$/.test(image.digest)) throw new Error(`not an image digest: ${image.digest}`);
+  if (p.existing && p.existing !== image.digest)
+    throw new Error(
+      `${IMAGE}:${m.version} is ${p.existing} already, not ${image.digest}: a version's image never changes`,
+    );
+  const tags = [`${IMAGE}:${m.version}`];
+  // a pre-release keeps its own tag only; :latest is the newest stable one, also when an older one is fixed later
+  if (STABLE.test(m.version) && !p.published.filter((v) => STABLE.test(v)).some((v) => newer(v, m.version)))
+    tags.push(`${IMAGE}:latest`);
+  return { digest: image.digest, tags };
+}
+
+function gh(args: string[]): { ok: boolean; out: string } {
+  const r = spawnSync("gh", args, { encoding: "utf8" });
+  if (r.error) throw r.error;
+  return { ok: r.status === 0, out: (r.stdout ?? "").trim() };
+}
+
+function output(lines: Record<string, string>) {
+  const text = Object.entries(lines).map(([k, v]) => `${k}=${v}`);
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${text.join("\n")}\n`);
+  console.log(text.join("\n"));
+}
+
+async function main() {
+  const [cmd = "", ...argv] = process.argv.slice(2);
+  const repo = process.env.GITHUB_REPOSITORY ?? "loge-media/loge";
+  if (cmd === "ci") {
+    const ref = process.env.GITHUB_REF ?? "";
+    const event = process.env.GITHUB_EVENT_NAME ?? "";
+    let released = false;
+    if (event === "push" && ref === "refs/heads/master") {
+      // 404 while there is none; anything else is an error, not "no release"
+      const r = spawnSync("gh", ["api", `repos/${repo}/releases/latest`, "-q", ".tag_name"], { encoding: "utf8" });
+      if (r.status === 0) released = true;
+      else if (!/HTTP 404/.test(r.stderr ?? "")) throw new Error(`GitHub's latest release: ${r.stderr}`);
+    }
+    const tags = ciTags({
+      event,
+      ref,
+      sha: process.env.GITHUB_SHA ?? "",
+      pinned: (JSON.parse(readFileSync(join(root, "versions.json"), "utf8")) as { loge: string }).loge,
+      released,
+    });
+    output({ list: tags.join(",") });
+  } else if (cmd === "publish") {
+    const { values } = parseArgs({ args: argv, options: { tag: { type: "string" }, dir: { type: "string" } } });
+    if (!values.tag || !values.dir) throw new Error("publish --tag vX.Y.Z --dir DIR");
+    const dir = resolve(values.dir);
+    const { keys } = JSON.parse(readFileSync(join(root, "scripts", "desktop", "update.json"), "utf8")) as {
+      keys: string[];
+    };
+    const manifest = JSON.parse(readFileSync(join(dir, MANIFEST), "utf8")) as Manifest;
+    const list = gh([
+      "api",
+      `repos/${repo}/releases`,
+      "--paginate",
+      "-q",
+      ".[] | select(.draft | not) | select(.prerelease | not) | .tag_name",
+    ]);
+    if (!list.ok) throw new Error("the releases cannot be listed");
+    const published = list.out
+      .split("\n")
+      .filter((t) => t && t !== values.tag)
+      .map((t) => t.replace(/^v/, ""));
+    const existing = process.env.EXISTING_DIGEST || undefined;
+    const r = publishTags({ tag: values.tag, manifest, signature: signatureProblem(dir, keys), published, existing });
+    output({ digest: r.digest, tags: r.tags.join(" ") });
+  } else throw new Error(`image-tags.ts ci|publish (not "${cmd}")`);
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+  await main().catch((e: Error) => {
+    console.error(e.message);
+    process.exit(1);
+  });

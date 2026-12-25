@@ -1,0 +1,72 @@
+name: publish
+# Once a person pressed "Publish" on a release (docs/release.md, "Image tags"): its server image, pushed by the tag's
+# release run under its commit only, gets :X.Y.Z, and :latest when it is the newest stable release. By digest, nothing
+# is built again. Only now can an installed Loge see the version (it offers every X.Y.Z tag, src/releases.ts).
+# By hand (Run workflow, a published tag) it does the same again, for a run that failed.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: a published release, vX.Y.Z
+        required: true
+
+permissions: {}
+
+# with ci.yml's image job on master, which moves :latest until the first release: one after the other, never both
+concurrency:
+  group: ghcr-tags
+  cancel-in-progress: false
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      IMAGE: ghcr.io/loge-media/loge-server
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 # zizmor: ignore[cache-poisoning] v4 caches only with cache:
+        with:
+          node-version: 24
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      # published, signed for updates, with an image: what the tags may point to
+      - name: the release
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::not a version tag: $TAG"; exit 1; }
+          [ "$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft -q .isDraft)" = false ] ||
+            { echo "::error::$TAG is not published"; exit 1; }
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/release" \
+            -p loge-release.json -p loge-release.json.minisig
+          EXISTING_DIGEST=$(docker buildx imagetools inspect "$IMAGE:${TAG#v}" --format '{{json .Manifest}}' 2>/dev/null | jq -r .digest || true)
+          export EXISTING_DIGEST
+          node scripts/release/image-tags.ts publish --tag "$TAG" --dir "$RUNNER_TEMP/release"
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: tag the image
+        env:
+          DIGEST: ${{ steps.plan.outputs.digest }}
+          TAGS: ${{ steps.plan.outputs.tags }}
+        run: |
+          args=()
+          for t in $TAGS; do args+=(-t "$t"); done
+          docker buildx imagetools create "${args[@]}" "$IMAGE@$DIGEST"
+          # what a server pulls now
+          for t in $TAGS; do
+            got=$(docker buildx imagetools inspect "$t" --format '{{json .Manifest}}' | jq -r .digest)
+            [ "$got" = "$DIGEST" ] || { echo "::error::$t is $got, not $DIGEST"; exit 1; }
+            echo "$t → $DIGEST"
+          done
