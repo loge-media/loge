@@ -39,7 +39,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test
-      - run: pnpm exec playwright install --with-deps --only-shell chromium
+      - run: pnpm exec playwright install --with-deps --only-shell chromium webkit
       - run: pnpm test:e2e
       # which files of a debrid account the real AIOStreams lists for a film
       - run: node scripts/smoke-streams.ts
