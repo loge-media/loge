@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { buildName, releaseName, TARGETS } from "../scripts/desktop/names.ts";
+import { ciTags, digestOf, masterIsLatest, newer, publishTags } from "../scripts/release/image-tags.ts";
 import {
   codesignStatus,
   debSignature,
@@ -574,7 +575,7 @@ describe("workflows", () => {
     uses?: string;
   };
   const raw = (f: string) => readFileSync(`.github/workflows/${f}`, "utf8");
-  const workflows = { "release.yml": raw("release.yml"), "ci.yml": raw("ci.yml") };
+  const workflows = { "release.yml": raw("release.yml"), "ci.yml": raw("ci.yml"), "publish.yml": raw("publish.yml") };
 
   it("every job says which rights it has, and nothing has more by default", () => {
     for (const [f, body] of Object.entries(workflows)) {
@@ -588,6 +589,8 @@ describe("workflows", () => {
         const allowed: Record<string, string[]> = {
           "release.yml ci": ["packages"],
           "ci.yml image": ["packages"],
+          "ci.yml latest": ["packages"],
+          "publish.yml image": ["packages"],
           "release.yml draft": ["contents", "id-token", "attestations"],
           "release.yml cleanup": ["actions"],
         };
@@ -726,6 +729,37 @@ describe("workflows", () => {
     expect(text(assemble)).toMatch(/PUBLISH\\" = true \]; then echo \\"::error::the sources job/);
   });
 
+  it("an X.Y.Z tag of the image comes only from publish.yml, after Publish, and :latest moves one at a time", () => {
+    const publish = parse(raw("publish.yml")) as {
+      on: Record<string, { types?: string[] }>;
+      concurrency: { group: string; "cancel-in-progress": boolean };
+      jobs: Record<string, FullJob>;
+    };
+    expect(Object.keys(publish.on).sort()).toEqual(["release", "workflow_dispatch"]);
+    expect(publish.on.release?.types).toEqual(["published"]);
+    const steps = JSON.stringify(publish.jobs.image);
+    expect(steps).toContain("image-tags.ts publish");
+    expect(steps).toContain("imagetools create");
+    expect(steps).not.toMatch(/build-push-action|docker build /);
+    // the same group as master's latest job, which moves :latest until the first release; the build itself is not in it
+    const latest = ci.jobs.latest as FullJob & { concurrency?: { group: string }; needs?: string; if?: string };
+    expect(publish.concurrency.group).toBe("ghcr-tags");
+    expect(publish.concurrency["cancel-in-progress"]).toBe(false);
+    expect(latest.concurrency?.group).toBe("ghcr-tags");
+    expect(latest.needs).toBe("image");
+    expect(latest.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/master'");
+    expect(JSON.stringify(latest.steps)).toContain("image-tags.ts latest");
+    expect(JSON.stringify(latest.steps)).toContain("needs.image.outputs.digest");
+    expect((ci.jobs.image as { concurrency?: unknown }).concurrency).toBeUndefined();
+    expect(JSON.stringify(ci.jobs.image?.steps)).toContain("image-tags.ts ci");
+    // the tag reaches the shell through env only
+    expect(raw("publish.yml")).not.toMatch(/run:[^\n]*\$\{\{/);
+    expect(JSON.stringify(publish.jobs.image)).not.toMatch(/run[^,]*\$\{\{[^}]*(tag|inputs)/);
+    // no workflow names an X.Y.Z or :latest tag of its own
+    for (const f of ["ci.yml", "release.yml", "publish.yml"])
+      expect(raw(f), f).not.toMatch(/loge-server:(latest|\$v|\$\{)/);
+  });
+
   it("ci.yml pushes a release image only when release.yml says so", () => {
     expect(ci.on.workflow_call).toBeDefined();
     expect(JSON.stringify(ci.on.push)).not.toContain("tags");
@@ -754,5 +788,112 @@ describe("workflows", () => {
       expect(first?.[1].if, t).toContain("needs.version.outputs.platforms");
       expect(job).toBeDefined();
     }
+  });
+});
+
+describe("image tags", () => {
+  const sha = "a".repeat(40);
+  const IMG = "ghcr.io/loge-media/loge-server";
+  const base = { event: "push", sha, pinned: "0.3.0" };
+
+  it("master: :edge and the commit; :latest only until the first release has its own image", () => {
+    expect(ciTags({ ...base, ref: "refs/heads/master" })).toEqual([`${IMG}:edge`, `${IMG}:${sha}`]);
+    expect(masterIsLatest(undefined, undefined)).toBe(true);
+    // published, but its publish.yml failed: :latest stays with master instead of standing still
+    expect(masterIsLatest("v0.3.0", undefined)).toBe(true);
+    expect(masterIsLatest("v0.3.0", `sha256:${"c".repeat(64)}`)).toBe(false);
+    expect(() => masterIsLatest("nightly", undefined)).toThrow(/latest release is nightly/);
+  });
+
+  it("an image's digest: absent only when the registry says so", () => {
+    const run = (status: number, stdout: string, stderr = "") =>
+      (() => ({ status, stdout, stderr })) as unknown as typeof import("node:child_process").spawnSync;
+    const d = `sha256:${"d".repeat(64)}`;
+    expect(digestOf(`${IMG}:0.3.0`, run(0, JSON.stringify({ digest: d })))).toBe(d);
+    expect(digestOf(`${IMG}:0.3.0`, run(1, "", `ERROR: ${IMG}:0.3.0: not found\n`))).toBeUndefined();
+    expect(() => digestOf(`${IMG}:0.3.0`, run(1, "", "ERROR: failed to authorize: 403 Forbidden"))).toThrow(/403/);
+    expect(() => digestOf(`${IMG}:0.3.0`, run(1, "", "ERROR: toomanyrequests"))).toThrow(/toomanyrequests/);
+    expect(() => digestOf(`${IMG}:0.3.0`, run(0, "{}"))).toThrow(/no digest/);
+  });
+
+  it("versions compare by number", () => {
+    expect(newer("0.10.0", "0.4.1")).toBe(true);
+    expect(newer("0.4.1", "0.10.0")).toBe(false);
+    expect(newer("1.0.0", "1.0.0")).toBe(false);
+    expect(newer("1.0.1", "1.0.0")).toBe(true);
+  });
+
+  it("a tag's release run: the commit only, nothing an installed Loge would offer", () => {
+    expect(ciTags({ ...base, ref: "refs/tags/v0.3.0" })).toEqual([`${IMG}:${sha}`]);
+    expect(() => ciTags({ ...base, ref: "refs/tags/v0.3.1" })).toThrow(/versions.json says 0.3.0/);
+    // a pull request or a dry run builds under the commit and pushes nothing (ci.yml's PUSH)
+    expect(ciTags({ ...base, event: "pull_request", ref: "refs/pull/1/merge" })).toEqual([`${IMG}:${sha}`]);
+    expect(ciTags({ ...base, event: "workflow_dispatch", ref: "refs/heads/master" })).toEqual([`${IMG}:${sha}`]);
+    expect(() => ciTags({ ...base, ref: "refs/heads/master", sha: "nope" })).toThrow(/not a commit/);
+  });
+
+  const digest = `sha256:${"b".repeat(64)}`;
+  const manifest = (version: string, over: Partial<Manifest> = {}) =>
+    ({
+      tag: `v${version}`,
+      version,
+      dryRun: false,
+      packages: [{ id: "server-docker", digest, pull: `${IMG}@${digest}` }],
+      ...over,
+    }) as unknown as Manifest;
+  const ok = { signature: undefined, published: [] as string[] };
+
+  it("Publish: :X.Y.Z by digest, and :latest for the newest stable release only", () => {
+    expect(publishTags({ ...ok, tag: "v0.3.0", manifest: manifest("0.3.0") })).toEqual({
+      digest,
+      tags: [`${IMG}:0.3.0`, `${IMG}:latest`],
+    });
+    // a fix of an older line after a newer release: its own tag, :latest stays
+    expect(publishTags({ ...ok, tag: "v0.3.1", manifest: manifest("0.3.1"), published: ["0.4.0"] }).tags).toEqual([
+      `${IMG}:0.3.1`,
+    ]);
+    expect(
+      publishTags({ ...ok, tag: "v0.4.1", manifest: manifest("0.4.1"), published: ["0.4.0", "0.10.0"] }).tags,
+    ).toEqual([`${IMG}:0.4.1`]);
+    expect(publishTags({ ...ok, tag: "v0.11.0", manifest: manifest("0.11.0"), published: ["0.10.0"] }).tags).toContain(
+      `${IMG}:latest`,
+    );
+    // a pre-release: its own tag, which no installed Loge offers
+    expect(publishTags({ ...ok, tag: "v1.0.0-beta.1", manifest: manifest("1.0.0-beta.1") }).tags).toEqual([
+      `${IMG}:1.0.0-beta.1`,
+    ]);
+    // published again by hand: the same digest is fine
+    expect(publishTags({ ...ok, tag: "v0.3.0", manifest: manifest("0.3.0"), existing: digest }).digest).toBe(digest);
+  });
+
+  it("Publish refuses what must not reach a server", () => {
+    const m = manifest("0.3.0");
+    expect(() =>
+      publishTags({ ...ok, tag: "v0.3.0", manifest: m, signature: "loge-release.json.minisig is missing" }),
+    ).toThrow(/not signed for updates/);
+    expect(() => publishTags({ ...ok, tag: "v0.3.0", manifest: manifest("0.3.0", { dryRun: true }) })).toThrow(
+      /dry run/,
+    );
+    expect(() => publishTags({ ...ok, tag: "v0.3.1", manifest: m })).toThrow(/not of v0.3.1/);
+    expect(() => publishTags({ ...ok, tag: "v0.3.0", manifest: manifest("0.3.0", { packages: [] }) })).toThrow(
+      /no server image/,
+    );
+    expect(() => publishTags({ ...ok, tag: "v0.3.0", manifest: m, existing: `sha256:${"c".repeat(64)}` })).toThrow(
+      /never changes/,
+    );
+    // the source archives are required on this path too
+    expect(() =>
+      publishTags({ ...ok, tag: "v0.3.0", manifest: manifest("0.3.0", { blockers: [NO_SOURCES] }) }),
+    ).toThrow(/still lists what is open/);
+    const desktop = { id: "linux-x64", edition: "desktop", file: "x.deb" };
+    const withDesktop = (sources: unknown[]) =>
+      manifest("0.3.0", {
+        packages: [{ id: "server-docker", digest, pull: `${IMG}@${digest}` }, desktop],
+        sources,
+      } as unknown as Partial<Manifest>);
+    expect(() => publishTags({ ...ok, tag: "v0.3.0", manifest: withDesktop([]) })).toThrow(/without their sources/);
+    expect(publishTags({ ...ok, tag: "v0.3.0", manifest: withDesktop([{ file: "source-x-1.tar" }]) }).digest).toBe(
+      digest,
+    );
   });
 });
