@@ -146,6 +146,21 @@ describe("signing an app in", () => {
     expect((await h.post("/api/auth/login", ADA, "", {}, HOME)).status).toBe(429);
   });
 
+  it("goes on while its name is blocked from outside, and a code from the panel still signs in", async () => {
+    const h = harness();
+    const { token } = await signIn(h, { username: "ben", password: USERS.ben.password });
+    for (let i = 0; i < 4; i++) {
+      const body = { ...PHONE, username: "ben", password: "wrong" };
+      expect((await send(h, "/api/auth/login", { body, peer: `203.0.113.${10 + i}` })).status).toBe(401);
+    }
+    const right = { ...PHONE, username: "ben", password: USERS.ben.password };
+    // the token makes no difference to a sign-in with a password: whoever has it does not get more tries
+    expect((await send(h, "/api/auth/login", { body: right, token, peer: AWAY.peer })).status).toBe(429);
+    expect(await me(h, token, AWAY.peer)).toBe(200);
+    const one = await send(h, "/api/auth/handoff", { body: { ...PHONE, code: await code(h) }, peer: AWAY.peer });
+    expect(one.status).toBe(200);
+  });
+
   it("wants a name that can stand in a list", async () => {
     const h = harness();
     for (const device of ["", " ", "x".repeat(65), "a\nb", "a\u202eb"]) {

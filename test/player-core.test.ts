@@ -476,6 +476,29 @@ describe("sign-in, cookies and the scheme", () => {
     expect((await login(USERS.ben.password, "192.0.2.20", "ben")).status).toBe(429);
   });
 
+  it("wrong passwords from outside lock nobody out at home, and home has the same limits for itself", async () => {
+    const h = harness();
+    const login = async (password: string, peer: string, headers = {}) =>
+      (await h.post("/api/auth/login", { username: "ada", password }, "", headers, { peer })).status;
+    const outside = async () => {
+      for (let i = 0; i < 4; i++) expect(await login("wrong", `203.0.113.${i + 1}`)).toBe(401);
+    };
+    await outside();
+    expect(await login(USERS.ada.password, "203.0.113.9")).toBe(429);
+    // somebody who only looks as if they were at home stays outside
+    expect(await login(USERS.ada.password, "192.168.1.30", { "X-Loge-Proxied": "1" })).toBe(429);
+    // an address at home that never signed in before
+    expect(await login(USERS.ada.password, "192.168.1.20")).toBe(200);
+    // the good sign-in at home gives those outside no new tries
+    expect(await login(USERS.ada.password, "203.0.113.9")).toBe(429);
+    // many addresses at home do not make a PIN easier to guess: four in all, as outside
+    const other = harness();
+    const at = (password: string, n: number) =>
+      other.post("/api/auth/login", { username: "ada", password }, "", {}, { peer: `192.168.1.${n}` });
+    for (let i = 0; i < 4; i++) expect((await at("wrong", 40 + i)).status).toBe(401);
+    expect((await at(USERS.ada.password, 50)).status).toBe(429);
+  });
+
   it("the exemption ends 30 days after the last sign-in from that address", async () => {
     const h = harness();
     const login = (password: string, peer: string) =>
@@ -498,18 +521,21 @@ describe("sign-in, cookies and the scheme", () => {
     const g = limiter.begin("10.0.0.1", "ada");
     expect(g.blocked && g.reason).toBe("rate-limit");
     // From many addresses the name allows 4 per 15 minutes and 10 an hour, then an hour of none.
+    // At home the same, on a count of its own.
     const other = new LoginLimiter({ now: () => t });
-    let forwarded = 0;
-    for (let round = 0; round < 4; round++) {
-      for (let i = 0; i < 4; i++) {
-        const gate = other.begin(`10.1.${round}.${i}`, "ada");
-        if (gate.blocked) continue;
-        gate.attempt.fail();
-        forwarded++;
+    for (const home of [false, true]) {
+      let forwarded = 0;
+      for (let round = 0; round < 4; round++) {
+        for (let i = 0; i < 4; i++) {
+          const gate = other.begin(`10.1.${round}.${i + (home ? 100 : 0)}`, "ada", home);
+          if (gate.blocked) continue;
+          gate.attempt.fail();
+          forwarded++;
+        }
+        t += 15 * 60_000;
       }
-      t += 15 * 60_000;
+      expect(forwarded).toBe(10);
     }
-    expect(forwarded).toBe(10);
   });
 
   it("a good sign-in resets the forwarding budget, as Jellyfin resets its own count", async () => {

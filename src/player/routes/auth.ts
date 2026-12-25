@@ -13,7 +13,7 @@ import {
   type PlayerSettings,
   type Profiles,
 } from "../contracts.ts";
-import { addressFor, noteVisitor, profileNamed, profileOf, showsProfiles, usable } from "../household.ts";
+import { addressFor, noteVisitor, placeOf, profileNamed, profileOf, showsProfiles, usable } from "../household.ts";
 import { fail, readJson, UpstreamError, upstreamFail } from "../http.ts";
 import { browserFamily, type Device, type JellyfinUser } from "../jellyfin.ts";
 import { limitKey } from "../net.ts";
@@ -154,8 +154,9 @@ export function authRoutes(s: Services): Hono<AppEnv> {
 
     // Check and reserve in one step, so parallel guesses count while they wait for Jellyfin. A blocked attempt never
     // reaches Jellyfin, so guesses from addresses the user never signed in from do not set off an adopted Jellyfin's
-    // own lockout; an address they did sign in from is only held to its own limit (ratelimit.ts says why).
-    const gate = s.logins.begin(ip, username);
+    // own lockout; an address they did sign in from is only held to its own limit, and home has a count of its own
+    // (ratelimit.ts says why).
+    const gate = s.logins.begin(ip, username, placeOf(c, c.get("settings")) === "home");
     if (gate.blocked) {
       s.logger.warn("login.blocked", { ip: net.ip, reason: gate.reason });
       return fail(c, "rate-limited", { retryAfter: gate.retryAfterS });

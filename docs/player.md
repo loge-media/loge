@@ -85,8 +85,9 @@ formatter), 4 (Seerr 3.5.0 user lookup and import), 7 (plain-HTTP behaviour in F
   signed in as that user; a failure waits a second. After that the player answers 429 without asking Jellyfin, so an
   adopted Jellyfin with a lockout of 5 or more is not triggered by guesses from outside. An address that signed in as
   that user in the last 30 days (kept in memory) is exempt from the per-name limits, so a stranger cannot lock a
-  household member out of their own devices; it keeps its own 4 per 15 minutes. The player sends Jellyfin
-  `X-Forwarded-For` with the address it worked out, so remote users still count as remote.
+  household member out of their own devices; it keeps its own 4 per 15 minutes. Visitors at home share per-name limits
+  of their own, which guesses from outside do not use up. The player sends Jellyfin `X-Forwarded-For` with the address
+  it worked out, so remote users still count as remote.
 - **D9 Language.** The server answers with codes and data; the SPA owns every sentence in an English and a German
   catalogue with the same keys, picked by the browser, then `locale.language`. Audio and subtitles follow
   `presets.language.prefer`; a device may override the first choice (an "Original / German" switch,
@@ -353,8 +354,11 @@ the token and the session secret. So the file, even with `settings.json` next to
 - after 180 days without use, or when the same person signs in on a 31st device (the one unused for longest goes).
 
 A device signed out from another one after the player was restarted may stay in Jellyfin's own device list, because
-nobody can read its Jellyfin token any more. Limits for wrong passwords are the same as for the page (D8). No token and
-no ticket is ever logged, by the player or by Caddy (`src/access.ts`).
+nobody can read its Jellyfin token any more. No token and no ticket is ever logged, by the player or by Caddy
+(`src/access.ts`).
+
+Limits for wrong passwords are the same as for the page (D8). They stop signing in only: an app that is signed in goes on
+while its user name is blocked, and a one-time code from the panel works then, too.
 
 ### 2.5 How the player gets URLs and keys
 

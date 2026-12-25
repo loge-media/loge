@@ -185,13 +185,13 @@ function ProfilesPage() {
           </p>
         </section>
       ) : null}
-      {s?.hidden ? (
+      {s?.hidden && s.list.some((x) => x.lock !== "password") ? (
         <div id="addresses-hidden">
           <Notice kind="warn">
-            Docker hides who opens the player: visitors on your home network come with an address of Docker's own. So
-            the player cannot tell who is at home. It shows no profiles, and a PIN does not open one. Give each profile
-            a password with at least {s.passwordMin} characters; people then sign in to the player with name and
-            password.
+            Docker may be hiding who opens the player: so far everybody came with an address of Docker's own. The player
+            then cannot tell who is at home. It shows them no profiles, and a PIN does not open one. If that happens on
+            your home network, give each profile a password with at least {s.passwordMin} characters; people then sign
+            in to the player with name and password.
           </Notice>
         </div>
       ) : null}
