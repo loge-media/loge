@@ -22,6 +22,7 @@
     "desktop:smoke": "node scripts/desktop/smoke.ts",
     "release:dry": "node scripts/release/release.ts dry-run",
     "release:verify": "node scripts/release/release.ts verify",
+    "release:sign-draft": "node scripts/release/sign-draft.ts",
     "dev:web": "vite --config web/vite.config.ts",
     "build:player": "vite build --config player/vite.config.ts",
     "dev:player": "vite --config player/vite.config.ts",

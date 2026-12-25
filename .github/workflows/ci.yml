@@ -14,20 +14,24 @@ on:
         description: the pushed image's digest (empty when nothing was pushed)
         value: ${{ jobs.image.outputs.digest }}
 
-permissions:
-  contents: read
-  packages: write
+# every job says what it needs; only image may write packages, and it pushes from master or a release tag only
+permissions: {}
 
 jobs:
   check:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      # the pnpm store: checked against the lockfile's hashes on install; nothing from here goes into an image
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-          cache: pnpm
+          cache: pnpm # zizmor: ignore[cache-poisoning]
       - run: pnpm install --frozen-lockfile
       # The repo must never name an indexer or stream add-on (bring your own sources).
       - name: no content-source names
@@ -43,15 +47,21 @@ jobs:
     needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      # a release builds from nothing: no layer of an earlier run, of whatever branch, goes into it
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           load: true
           tags: loge:smoke
-          cache-from: type=gha
+          no-cache: ${{ inputs.publish == true }}
+          cache-from: ${{ inputs.publish != true && 'type=gha' || '' }}
       - run: scripts/smoke.sh loge:smoke
       # the storage dialogs against a Samba and an NFS server in containers
       - run: scripts/smoke-nas.sh loge:smoke
@@ -60,15 +70,20 @@ jobs:
   image:
     needs: [check, smoke]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     env:
       # master: latest and the commit; a release tag only through release.yml, which says so with publish
       PUSH: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/master' || (startsWith(github.ref, 'refs/tags/v') && inputs.publish)) }}
     outputs:
       digest: ${{ env.PUSH == 'true' && steps.build.outputs.digest || '' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         if: env.PUSH == 'true'
         with:
           registry: ghcr.io
@@ -85,11 +100,13 @@ jobs:
           else
             echo "list=ghcr.io/loge-media/loge-server:latest,ghcr.io/loge-media/loge-server:$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           fi
-      - uses: docker/build-push-action@v6
+      # Master reuses the layers of earlier master runs (a pull request's cache stays in its own scope); a release does not.
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         id: build
         with:
           context: .
           push: ${{ env.PUSH == 'true' }}
           tags: ${{ steps.tags.outputs.list }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          no-cache: ${{ inputs.publish == true }}
+          cache-from: ${{ inputs.publish != true && 'type=gha' || '' }}
+          cache-to: ${{ inputs.publish != true && 'type=gha,mode=max' || '' }}

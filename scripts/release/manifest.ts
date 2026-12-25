@@ -259,14 +259,24 @@ export function debSignature(path: string): Signing {
     : { status: "unsigned", detail: "no package signature, no repository" };
 }
 
-/** The status of a Mac app from `codesign -dvv` (its standard error). */
+/**
+ * The status of a Mac app from `codesign -dvv` (its standard error). A Developer ID is named by its team only: the
+ * certificate's name is its holder's, and the manifest and the notes are public (decided 2026-12-24).
+ */
 export function codesignStatus(text: string): Signing {
   if (/Signature=adhoc/.test(text))
     return { status: "ad-hoc", detail: "ad hoc signature, no Developer ID, not notarised" };
-  const authority = /Authority=(Developer ID Application:[^\n]*)/.exec(text)?.[1];
-  if (authority) return { status: "signed", detail: authority.trim() };
+  const authority = /^Authority=Developer ID Application: .*$/m.exec(text)?.[0];
+  if (authority) {
+    const team = /^TeamIdentifier=([A-Z0-9]{10})\s*$/m.exec(text)?.[1] ?? /\(([A-Z0-9]{10})\)\s*$/.exec(authority)?.[1];
+    if (!team) throw new Error("codesign names a Developer ID, but no team");
+    return { status: "signed", detail: `Developer ID Application (${team})` };
+  }
   if (/code object is not signed/.test(text)) return { status: "unsigned", detail: "not signed" };
-  throw new Error(`codesign said nothing this script knows:\n${text}`);
+  // an Authority line names a person: in CI this lands in a public log
+  throw new Error(
+    `codesign said nothing this script knows:\n${text.replace(/^Authority=.*$/gm, "Authority=(left out here)")}`,
+  );
 }
 
 export interface AssembleInput {

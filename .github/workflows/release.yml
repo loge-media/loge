@@ -1,9 +1,15 @@
 name: release
 # A release of Loge: the server image and Loge Desktop for Linux, macOS and Windows, each built, tested with its own
 # smoke test, and described (checksum, signature); then SHA256SUMS, loge-release.json (the website's download manifest)
-# and the release notes. A tag vX.Y.Z (versions.json must say X.Y.Z) makes a *draft* GitHub release: a person reads it
-# and publishes it. Run by hand (workflow_dispatch) it is a dry run: nothing is pushed or released, the release folder
-# is an artifact of the run. docs/release.md describes it.
+# and the release notes. A tag vX.Y.Z (versions.json must say X.Y.Z) makes a *draft* GitHub release: a person reads it,
+# signs the manifest for updates and publishes it. Run by hand (workflow_dispatch) it is a dry run: nothing is pushed
+# or released. docs/release.md describes it.
+#
+# The Mac app is signed with a Developer ID and notarised in the job macos-sign, the only one that sees credentials: from
+# the environment "release", which a person approves for each run and which takes tags v* only. Without them it stays
+# ad hoc, and the run says so. Package artifacts are public while the run lasts (the repository is): the job cleanup
+# deletes them at the end, whatever the result; a dry run keeps only the manifest, checksums and notes. Their retention
+# (7 days) is only for a run that cleanup cannot end, and long enough for an approval of macos-sign that waits a while.
 on:
   push:
     tags: ["v*.*.*"]
@@ -13,17 +19,21 @@ on:
         description: Loge Desktop packages to build (comma-separated)
         default: linux-x64,macos-arm64,windows-x64
       gelato:
-        description: Gelato in the desktop packages (open licence question, docs/desktop.md)
+        description: Gelato in the desktop packages (docs/desktop.md)
         type: choice
         options: [left-out, bundled]
         default: left-out
       require-signed:
-        description: fail when a package is not signed
+        description: fail when a desktop package is not signed with a certificate
+        type: boolean
+        default: false
+      sign-macos:
+        description: sign and notarise the Mac app (needs the environment "release" to allow this ref, docs/release.md)
         type: boolean
         default: false
 
-permissions:
-  contents: read
+# every job says what it needs
+permissions: {}
 
 concurrency:
   group: release-${{ github.ref }}
@@ -31,28 +41,37 @@ concurrency:
 
 env:
   GELATO: ${{ inputs.gelato || 'left-out' }}
+  # for desktop:build; release builds leave Gelato out unless asked (docs/release.md)
+  WITHOUT_GELATO: ${{ inputs.gelato != 'bundled' && '--without-gelato' || '' }}
 
 jobs:
   version:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     outputs:
       version: ${{ steps.v.outputs.version }}
       tag: ${{ steps.v.outputs.tag }}
       channel: ${{ steps.v.outputs.channel }}
       publish: ${{ steps.v.outputs.publish }}
       platforms: ${{ steps.v.outputs.platforms }}
+      sign: ${{ steps.v.outputs.sign }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 # zizmor: ignore[cache-poisoning] v4 caches only with cache:
         with:
           node-version: 24
       # a tag must be the version in versions.json; only a pushed tag publishes, "Run workflow" (also on a tag) is a dry run
       - id: v
         env:
           PLATFORMS: ${{ inputs.platforms }}
-        run: node scripts/release/release.ts version --platforms "$PLATFORMS"
+          SIGN_INPUT: ${{ inputs.sign-macos }}
+        # a tag is signed whenever it can be; a dry run only when asked
+        run: node scripts/release/release.ts version --platforms "$PLATFORMS" --sign-macos "$SIGN_INPUT"
 
-  # check, smoke, image of ci.yml; the image :X.Y.Z is pushed only for a tag
+  # check, smoke, image of ci.yml; the image :X.Y.Z is pushed only for a tag, built without caches
   ci:
     needs: version
     uses: ./.github/workflows/ci.yml
@@ -67,18 +86,22 @@ jobs:
     if: contains(format(',{0},', needs.version.outputs.platforms), ',linux-x64,')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      # no cache on the release path: what is shipped is installed from the lockfile here
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 # zizmor: ignore[cache-poisoning] v4 caches only with cache:
         with:
           node-version: 24
-          cache: pnpm
       - run: pnpm install --frozen-lockfile
       # an empty cache, as docs/desktop.md asks of a release: what lies in a cache is trusted
       - name: build
         run: |
-          pnpm desktop:build --cache "$RUNNER_TEMP/desktop-cache" ${{ env.GELATO == 'left-out' && '--without-gelato' || '' }}
+          pnpm desktop:build --cache "$RUNNER_TEMP/desktop-cache" ${WITHOUT_GELATO:+"$WITHOUT_GELATO"}
           echo "PKG=dist/desktop/$(node scripts/release/release.ts build-name linux-x64)" >> "$GITHUB_ENV"
       # the package as it installs, not the folder it was made from
       - name: smoke test of the unpacked .deb
@@ -89,32 +112,39 @@ jobs:
         run: >
           node scripts/release/release.ts describe --target linux-x64 --gelato "$GELATO" --smoke passed
           --package "$PKG" --built-on "GitHub Actions ubuntu-24.04" --out "$RUNNER_TEMP/package"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: desktop-linux-x64
           path: ${{ runner.temp }}/package
           compression-level: 0
           retention-days: 7
+          overwrite: true
           if-no-files-found: error
 
+  # Built and smoke-tested ad hoc, without any credentials. When it is to be signed, macos-sign takes the disk image on.
   macos-arm64:
     needs: version
     if: contains(format(',{0},', needs.version.outputs.platforms), ',macos-arm64,')
     # Apple Silicon; the build compiles the window and the yEnc addon with the Command Line Tools, signs ad hoc
     runs-on: macos-15
     timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      SIGN: ${{ needs.version.outputs.sign }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 # zizmor: ignore[cache-poisoning] v4 caches only with cache:
         with:
           node-version: 24
-          cache: pnpm
       - run: pnpm install --frozen-lockfile
       # the disk image is made in the Mac's build folder, as with --mac from Linux
       - name: build
         run: |
-          pnpm desktop:build --target macos-arm64 --cache "$RUNNER_TEMP/desktop-cache" ${{ env.GELATO == 'left-out' && '--without-gelato' || '' }}
+          pnpm desktop:build --target macos-arm64 --cache "$RUNNER_TEMP/desktop-cache" ${WITHOUT_GELATO:+"$WITHOUT_GELATO"}
           echo "PKG=$HOME/Library/Caches/loge-desktop-build/$(node scripts/release/release.ts build-name macos-arm64)" >> "$GITHUB_ENV"
       # the app out of the disk image, copied as a user would (it refuses to run from the image itself)
       - name: smoke test of the app from the disk image
@@ -127,16 +157,193 @@ jobs:
           codesign --verify --strict "$RUNNER_TEMP/Applications/Loge.app"
           pnpm desktop:smoke "$RUNNER_TEMP/Applications/Loge.app"
       - name: describe
+        if: env.SIGN != 'true'
         run: >
           node scripts/release/release.ts describe --target macos-arm64 --gelato "$GELATO" --smoke passed
           --package "$PKG" --app "$RUNNER_TEMP/Applications/Loge.app"
           --built-on "GitHub Actions macos-15" --out "$RUNNER_TEMP/package"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: env.SIGN != 'true'
         with:
           name: desktop-macos-arm64
           path: ${{ runner.temp }}/package
           compression-level: 0
           retention-days: 7
+          overwrite: true
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: env.SIGN == 'true'
+        with:
+          name: macos-adhoc
+          path: ${{ env.PKG }}
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: error
+
+  # The only job with credentials. A person approves it in the environment "release"; it has no other rights.
+  macos-sign:
+    needs: [version, macos-arm64]
+    if: needs.version.outputs.sign == 'true' && needs.macos-arm64.result == 'success'
+    runs-on: macos-15
+    timeout-minutes: 90
+    environment: release
+    permissions:
+      contents: read
+    env:
+      HAS_CERT: ${{ secrets.MACOS_CERTIFICATE_P12 != '' && secrets.MACOS_CERTIFICATE_PASSWORD != '' }}
+      HAS_NOTARY: ${{ secrets.APPLE_API_KEY_P8 != '' && secrets.APPLE_API_KEY_ID != '' && secrets.APPLE_API_ISSUER_ID != '' }}
+      # not a secret: the team that must have signed (a Loge that has a Developer ID takes updates of that team only)
+      TEAM: ${{ vars.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 # zizmor: ignore[cache-poisoning] v4 caches only with cache:
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: macos-adhoc
+          path: ${{ runner.temp }}/adhoc
+      - name: what is there to sign with
+        id: creds
+        run: |
+          if [ "$HAS_CERT" = true ] && [ "$HAS_NOTARY" = true ]; then
+            echo "sign=true" >> "$GITHUB_OUTPUT"
+            echo "SIGNED=true" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          echo "sign=false" >> "$GITHUB_OUTPUT"
+          echo "SIGNED=false" >> "$GITHUB_ENV"
+          msg="No Developer ID or notary credentials in the environment \"release\": the Mac app stays signed ad hoc, and macOS blocks it after a download."
+          echo "::warning title=macOS app not signed::$msg"
+          { echo "### ⚠️ macOS app not signed"; echo; echo "$msg (docs/release.md, \"Credentials for the Mac\")"; } >> "$GITHUB_STEP_SUMMARY"
+      # A keychain of this job only, with a random password; the certificate's name is masked before anything can print it.
+      # It lives for the two steps that need it: the smoke test and describe run without any credential.
+      - name: keychain
+        if: steps.creds.outputs.sign == 'true'
+        env:
+          P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          umask 077
+          # first: what the last step puts back, whatever fails below
+          old=$(security list-keychains -d user | tr -d '" ' | tr '\n' ' ')
+          echo "OLD_KEYCHAINS=$old" >> "$GITHUB_ENV"
+          kc="$RUNNER_TEMP/loge-signing.keychain-db"
+          pw=$(openssl rand -hex 24)
+          echo "::add-mask::$pw"
+          echo "KEYCHAIN=$kc" >> "$GITHUB_ENV"
+          security create-keychain -p "$pw" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$pw" "$kc"
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/developer-id.p12"
+          # silent: until the name is masked below, nothing of the certificate may reach the log
+          security import "$RUNNER_TEMP/developer-id.p12" -k "$kc" -P "$P12_PASSWORD" -f pkcs12 -T /usr/bin/codesign >/dev/null 2>&1 ||
+            { echo "::error::the certificate (MACOS_CERTIFICATE_P12, MACOS_CERTIFICATE_PASSWORD) does not import"; exit 1; }
+          rm -f "$RUNNER_TEMP/developer-id.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pw" "$kc" >/dev/null 2>&1 ||
+            { echo "::error::the key cannot be opened for codesign"; exit 1; }
+          ids=$(security find-identity -v -p codesigning "$kc" 2>/dev/null | grep '"Developer ID Application: ' || true)
+          [ "$(grep -c . <<<"$ids")" = 1 ] || { echo "::error::the certificate must hold exactly one Developer ID Application identity"; exit 1; }
+          name=$(sed -E 's/^[^"]*"(.*)"$/\1/' <<<"$ids")
+          person=${name#Developer ID Application: }
+          echo "::add-mask::$name"
+          echo "::add-mask::${person% (*}"
+          # the same name as the certificate spells it, in case security escapes a letter that codesign does not
+          cn=$(security find-certificate -c "Developer ID Application" -p "$kc" 2>/dev/null |
+            openssl x509 -noout -subject -nameopt multiline,utf8,-esc_msb 2>/dev/null | sed -n 's/^ *commonName *= *//p' || true)
+          if [ -n "$cn" ]; then echo "::add-mask::$cn"; cp=${cn#Developer ID Application: }; echo "::add-mask::${cp% (*}"; fi
+          team=$(sed -E 's/.*\(([A-Z0-9]{10})\)$/\1/' <<<"$name")
+          [[ $team =~ ^[A-Z0-9]{10}$ ]] || { echo "::error::no team in the certificate's name"; exit 1; }
+          if [ -z "$TEAM" ]; then
+            echo "::warning title=APPLE_TEAM_ID not set::the team of the certificate is not checked against the environment's variable"
+          elif [ "$TEAM" != "$team" ]; then
+            echo "::error::the certificate is of team $team, APPLE_TEAM_ID says $TEAM"; exit 1
+          fi
+          # this keychain first, so that codesign finds the key without asking
+          # shellcheck disable=SC2086 # one keychain path per word
+          security list-keychains -d user -s "$kc" $old
+          echo "IDENTITY=$(awk '{print $2}' <<<"$ids")" >> "$GITHUB_ENV"
+          echo "signing as team $team"
+      - name: sign
+        if: steps.creds.outputs.sign == 'true'
+        run: |
+          mnt="$RUNNER_TEMP/adhoc-mounted"
+          mkdir -p "$mnt"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$RUNNER_TEMP"/adhoc/*.dmg
+          ditto "$mnt/Loge.app" "$RUNNER_TEMP/adhoc-app/Loge.app"
+          hdiutil detach "$mnt"
+          scripts/desktop/sign-macos.sh --app "$RUNNER_TEMP/adhoc-app/Loge.app" --out "$RUNNER_TEMP/signed" \
+            --identity "$IDENTITY" --keychain "$KEYCHAIN"
+      - name: notarise and staple
+        if: steps.creds.outputs.sign == 'true'
+        env:
+          P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          ISSUER: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/notary.p8"
+          printf '%s\n' "$P8" > "$key"
+          code=0
+          scripts/desktop/notarize-macos.sh --yes --key "$key" --key-id "$KEY_ID" --issuer "$ISSUER" \
+            "$RUNNER_TEMP"/signed/*.dmg || code=$?
+          rm -f "$key"
+          # Apple's answer stays here: it names the certificate
+          rm -f "$RUNNER_TEMP"/signed/*.notary.json
+          exit "$code"
+      # Whatever happened above, and before anything else runs: no key, no keychain, no identity left on the runner.
+      - name: forget the credentials
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP"/signed/*.notary.json
+          if [ -n "${KEYCHAIN:-}" ]; then
+            # shellcheck disable=SC2086 # one keychain path per word
+            [ -z "${OLD_KEYCHAINS:-}" ] || security list-keychains -d user -s $OLD_KEYCHAINS || true
+            security delete-keychain "$KEYCHAIN" 2>/dev/null || true
+          fi
+          left=$(security find-identity -v -p codesigning 2>/dev/null || true)
+          if grep -q 'Developer ID Application' <<<"$left"; then echo "::error::a signing identity is still there"; exit 1; fi
+      # What ships from here on: the stapled image, or the ad hoc one when there was nothing to sign with
+      - name: the package
+        run: |
+          if [ "$SIGNED" = true ]; then dmg=$(ls "$RUNNER_TEMP"/signed/*.dmg); else dmg=$(ls "$RUNNER_TEMP"/adhoc/*.dmg); fi
+          echo "PKG=$dmg" >> "$GITHUB_ENV"
+      # the finished package, as a user gets it: downloaded (quarantined), copied out of the image, then the smoke test.
+      # Gatekeeper's answers name who signed: the team only, also without the masks.
+      - name: smoke test of the app from the finished disk image
+        run: |
+          team_only() { LC_ALL=C sed -E 's/Developer ID Application: .* \(([A-Z0-9]{10})\)/Developer ID Application (\1)/'; }
+          xattr -w com.apple.quarantine "0081;$(printf '%x' "$(date +%s)");release;" "$PKG"
+          if [ "$SIGNED" = true ]; then
+            spctl --assess --type open --context context:primary-signature --verbose "$PKG" 2>&1 | team_only
+            xcrun stapler validate -q "$PKG"
+          fi
+          mnt="$RUNNER_TEMP/final"
+          mkdir -p "$mnt" "$RUNNER_TEMP/Applications"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$PKG"
+          ditto "$mnt/Loge.app" "$RUNNER_TEMP/Applications/Loge.app"
+          hdiutil detach "$mnt"
+          codesign --verify --deep --strict "$RUNNER_TEMP/Applications/Loge.app"
+          if [ "$SIGNED" = true ]; then spctl --assess --type execute --verbose "$RUNNER_TEMP/Applications/Loge.app" 2>&1 | team_only; fi
+          xattr -dr com.apple.quarantine "$RUNNER_TEMP/Applications/Loge.app" "$PKG"
+          pnpm desktop:smoke "$RUNNER_TEMP/Applications/Loge.app"
+      - name: describe
+        run: >
+          node scripts/release/release.ts describe --target macos-arm64 --gelato "$GELATO" --smoke passed
+          --package "$PKG" --app "$RUNNER_TEMP/Applications/Loge.app"
+          --built-on "GitHub Actions macos-15" --out "$RUNNER_TEMP/package"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-macos-arm64
+          path: ${{ runner.temp }}/package
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
           if-no-files-found: error
 
   # Windows compiles only Loge.exe and loge-helper.exe, with its own csc.exe; everything else is built on Linux
@@ -145,44 +352,53 @@ jobs:
     if: contains(format(',{0},', needs.version.outputs.platforms), ',windows-x64,')
     runs-on: windows-2022
     timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\desktop\windows-programs.ps1 -Out "$env:RUNNER_TEMP\programs"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-programs
           path: ${{ runner.temp }}/programs
-          retention-days: 1
+          retention-days: 7
+          overwrite: true
           if-no-files-found: error
 
   windows-x64:
     needs: [version, windows-programs]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 # zizmor: ignore[cache-poisoning] v4 caches only with cache:
         with:
           node-version: 24
-          cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nsis
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: windows-programs
           path: ${{ runner.temp }}/programs
       - name: build
         run: |
           pnpm desktop:build --target windows-x64 --windows-programs "$RUNNER_TEMP/programs" \
-            --cache "$RUNNER_TEMP/desktop-cache" ${{ env.GELATO == 'left-out' && '--without-gelato' || '' }}
+            --cache "$RUNNER_TEMP/desktop-cache" ${WITHOUT_GELATO:+"$WITHOUT_GELATO"}
           echo "PKG=dist/desktop/$(node scripts/release/release.ts build-name windows-x64)" >> "$GITHUB_ENV"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-setup
           path: ${{ env.PKG }}
           compression-level: 0
-          retention-days: 1
+          retention-days: 7
+          overwrite: true
           if-no-files-found: error
 
   # the installer, installed silently, then the smoke test against the installed folder
@@ -190,15 +406,18 @@ jobs:
     needs: [version, windows-x64]
     runs-on: windows-2022
     timeout-minutes: 45
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 # zizmor: ignore[cache-poisoning] v4 caches only with cache:
         with:
           node-version: 24
-          cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: windows-setup
           path: ${{ runner.temp }}/setup
@@ -218,49 +437,67 @@ jobs:
         run: >
           node scripts/release/release.ts describe --target windows-x64 --gelato "$env:GELATO" --smoke passed
           --package "$env:SETUP" --built-on "GitHub Actions ubuntu-24.04 and windows-2022" --out "$env:RUNNER_TEMP\package"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: desktop-windows-x64
           path: ${{ runner.temp }}/package
           compression-level: 0
           retention-days: 7
+          overwrite: true
           if-no-files-found: error
 
   # Only what was built and tested goes in; what is missing is named, with its reason, in the manifest and the notes.
+  # Checksums, manifest and attestations come after the Mac's notarisation ticket is stapled: nothing changes the files later.
   assemble:
-    needs: [version, ci, linux-x64, macos-arm64, windows-programs, windows-x64, windows-smoke]
+    needs: [version, ci, linux-x64, macos-arm64, macos-sign, windows-programs, windows-x64, windows-smoke]
     if: always() && needs.version.result == 'success'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 # zizmor: ignore[cache-poisoning] v4 caches only with cache:
         with:
           node-version: 24
       # none at all when no package was built; assemble fails for a job that succeeded without its package
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         continue-on-error: true
         with:
           pattern: desktop-*
           path: ${{ runner.temp }}/in
       - name: source
-        run: git archive --format=tar.gz --prefix="loge-${{ needs.version.outputs.version }}/" -o "$RUNNER_TEMP/loge-${{ needs.version.outputs.version }}-source.tar.gz" HEAD
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: git archive --format=tar.gz --prefix="loge-$VERSION/" -o "$RUNNER_TEMP/loge-$VERSION-source.tar.gz" HEAD
       - name: assemble and verify
         env:
+          VERSION: ${{ needs.version.outputs.version }}
           DIGEST: ${{ needs.ci.outputs.digest }}
           PUBLISH: ${{ needs.version.outputs.publish }}
+          SIGN: ${{ needs.version.outputs.sign }}
           CI_RESULT: ${{ needs.ci.result }}
           REQUIRE_SIGNED: ${{ inputs.require-signed && 'yes' || '' }}
+          # a tag needs every desktop package, unless the repository variable allows a release without some (docs/release.md)
+          ALLOW_PARTIAL: ${{ vars.LOGE_RELEASE_ALLOW_PARTIAL }}
           # attestations need a public repository (or GitHub Enterprise Cloud); the draft job attests only then
           ATTEST: ${{ github.event.repository.private == false && 'yes' || '' }}
           # where the files will be downloaded from; GitHub's releases unless a repository variable says otherwise
           BASE: ${{ vars.LOGE_RELEASE_BASE_URL }}
+          LINUX: ${{ needs.linux-x64.result }}
+          MAC: ${{ needs.macos-arm64.result }} ${{ needs.macos-sign.result }}
           WINDOWS: ${{ needs.windows-programs.result }} ${{ needs.windows-x64.result }} ${{ needs.windows-smoke.result }}
         run: |
-          # Windows is three jobs: the first that did not succeed says why there is no installer
-          win=success
-          for r in $WINDOWS; do [ "$r" = success ] || { win="$r"; break; }; done
+          # a platform of several jobs: the first that did not succeed says why there is no package
+          first() { for r in "$@"; do [ "$r" = success ] || { echo "$r"; return; }; done; echo success; }
+          # shellcheck disable=SC2086 # one result per word
+          win=$(first $WINDOWS)
+          # macos-sign is skipped when there is nothing to sign: then the build's result counts
+          # shellcheck disable=SC2086
+          set -- $MAC
+          if [ "$SIGN" = true ]; then mac=$(first "$1" "$2"); else mac=$1; fi
           docker=()
           if [ "$PUBLISH" = true ] && [ "$CI_RESULT" = success ]; then
             [ -n "$DIGEST" ] || { echo "the image was pushed, but ci.yml gave no digest"; exit 1; }
@@ -275,22 +512,36 @@ jobs:
           [ -n "$ATTEST" ] && flags+=(--attested)
           [ -n "$BASE" ] && flags+=(--base "$BASE")
           [ "$PUBLISH" = true ] || flags+=(--dry-run)
+          [ "$PUBLISH" != true ] || [ "$ALLOW_PARTIAL" = true ] || flags+=(--require-all)
           node scripts/release/release.ts assemble --in "$RUNNER_TEMP/in" --out "$RUNNER_TEMP/release" \
-            --version "${{ needs.version.outputs.version }}" --commit "$GITHUB_SHA" \
-            --source "$RUNNER_TEMP/loge-${{ needs.version.outputs.version }}-source.tar.gz" "${docker[@]}" \
-            --job "linux-x64=${{ needs.linux-x64.result }}" --job "macos-arm64=${{ needs.macos-arm64.result }}" \
-            --job "windows-x64=$win" \
+            --version "$VERSION" --commit "$GITHUB_SHA" \
+            --source "$RUNNER_TEMP/loge-$VERSION-source.tar.gz" "${docker[@]}" \
+            --job "linux-x64=$LINUX" --job "macos-arm64=$mac" --job "windows-x64=$win" \
             "${flags[@]}"
           cat "$RUNNER_TEMP/release/RELEASE_NOTES.md" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+          # what a dry run keeps: no program, only what describes them
+          mkdir "$RUNNER_TEMP/described"
+          cp "$RUNNER_TEMP"/release/{loge-release.json,SHA256SUMS,RELEASE_NOTES.md} "$RUNNER_TEMP/described/"
+      # a tag: everything, for the draft; deleted by cleanup once the draft has it
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: needs.version.outputs.publish == 'true'
         with:
           name: release-${{ needs.version.outputs.version }}
           path: ${{ runner.temp }}/release
           compression-level: 0
-          retention-days: 14
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: described-${{ needs.version.outputs.version }}
+          path: ${{ runner.temp }}/described
+          retention-days: 7
+          overwrite: true
           if-no-files-found: error
 
   # A tag only, and only when the checks passed: a draft release with every file and a provenance attestation for each.
+  # Drafts are seen only by those who can write to the repository.
   draft:
     needs: [version, ci, assemble]
     if: >
@@ -302,11 +553,11 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-${{ needs.version.outputs.version }}
           path: release
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         if: github.event.repository.private == false
         with:
           subject-path: release/*
@@ -334,3 +585,31 @@ jobs:
             gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --verify-tag "${pre[@]}" \
               --title "Loge $VERSION" --notes-file release/RELEASE_NOTES.md release/*
           fi
+
+  # Every artifact that holds a program goes at the end, whatever happened: they are public while they exist. The
+  # draft has the files of a tag; a dry run keeps described-<version> (manifest, checksums, notes) only.
+  cleanup:
+    needs: [version, assemble, draft]
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: delete the package artifacts of this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.run_id }}
+        run: |
+          list() { gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts" --paginate -q '.artifacts[] | select(.name | startswith("described-") | not) | "\(.id) \(.name)"'; }
+          list | while read -r id name; do
+            echo "deleting $name"
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+          done
+          # the list may lag behind a deletion for a moment
+          for wait in 0 5 15; do
+            sleep "$wait"
+            left=$(list)
+            [ -n "$left" ] || break
+          done
+          [ -z "$left" ] || { echo "::error::still there: $left"; exit 1; }
+          echo "no package artifact is left of run $RUN"

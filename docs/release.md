@@ -1,25 +1,29 @@
 # Releases
 
-State: 2026-12-22. A release of Loge is the server image and Loge Desktop for Linux, macOS and Windows, built from one
+State: 2026-12-24. A release of Loge is the server image and Loge Desktop for Linux, macOS and Windows, built from one
 commit by `.github/workflows/release.yml`. Every package in it was built in that run and passed its smoke test; what
 is missing is named in the release with its reason. The workflow never publishes: for a tag it makes a **draft**,
-and a person reads it and presses "Publish".
+and a person reads it, signs it for updates and presses "Publish".
 
 **Run on GitHub so far: macOS only.** A dry run on 2026-12-22 built the `.dmg` on macos-15 in under nine minutes, and the app from
-it passed `desktop:smoke` there (75 checks). The Linux and Windows jobs have never run on GitHub's runners, nor has a tag.
+it passed `desktop:smoke` there (75 checks). The Linux and Windows jobs have never run on GitHub's runners, nor has a tag,
+nor the job that signs the Mac app.
+
+[First release](#first-release) is the checklist: what is set up once, what the workflow does, what a person does
+before "Publish", and what to do when something fails.
 
 ## What a release contains
 
 | File | Made by | Tested by | Signature |
 |---|---|---|---|
 | `loge-desktop_<v>_linux-x64.deb` | `pnpm desktop:build` on ubuntu-24.04 | `desktop:smoke` against the unpacked `.deb` | none (no repository) |
-| `Loge-<v>-macos-arm64.dmg` | `pnpm desktop:build --target macos-arm64` on macos-15 (Apple Silicon) | `desktop:smoke` against the app copied out of the image | ad hoc, not notarised |
+| `Loge-<v>-macos-arm64.dmg` | `pnpm desktop:build --target macos-arm64` on macos-15 (Apple Silicon), then signed and notarised in `macos-sign` | `desktop:smoke` against the app copied out of the finished image | Developer ID and notarised, or ad hoc when there are no credentials |
 | `Loge-Setup-<v>-windows-x64.exe` | `Loge.exe` and `loge-helper.exe` compiled on windows-2022, the rest on ubuntu-24.04 | installed silently on windows-2022, `desktop:smoke` against the installed folder | none |
 | `loge-<v>-source.tar.gz` | `git archive` of the tagged commit | | |
 | `ghcr.io/loge-media/loge-server:<v>` (not a file) | `ci.yml`, called by the release | `scripts/smoke.sh`, `scripts/smoke-nas.sh` | none (BuildKit provenance attached) |
 | `SHA256SUMS` | `release.ts assemble` | every file above and the two below | |
 | `loge-release.json` | `release.ts assemble` | `release.ts verify` | |
-| `loge-release.json.minisig` | a person, before publishing | `release.ts signature` | Loge's update key |
+| `loge-release.json.minisig` | a person, before publishing, with `pnpm release:sign-draft` | `release.ts signature` | Loge's update key |
 | `RELEASE_NOTES.md` | `release.ts assemble` | | |
 
 GitHub's build provenance (Sigstore) is attested for every file of the draft, `gh attestation verify <file> --repo
@@ -36,98 +40,159 @@ has both names; `build.ts` writes the one, the release renames to the other).
 ## How it runs
 
 ```
-version ─┬─ ci (check → smoke → image; pushes :<v> only for a tag)
+version ─┬─ ci (check → smoke → image; pushes :<v> only for a tag, built without caches)
          ├─ linux-x64 (build → smoke → describe)
-         ├─ macos-arm64 (build → smoke → describe)
+         ├─ macos-arm64 (build → smoke, ad hoc) ──→ macos-sign (environment "release": sign → notarise → staple
+         │                                                        → smoke of the finished image → describe)
          └─ windows-programs (csc on Windows) → windows-x64 (build on Linux) → windows-smoke (install → smoke → describe)
                                   ↓ all of them, whatever their result
-                               assemble (only what arrived; SHA256SUMS, manifest, notes; verify) → artifact release-<v>
+                               assemble (only what arrived; SHA256SUMS, manifest, notes; verify)
                                   ↓ tag, ci passed, assemble passed
                                draft (attestations, gh release create --draft)
+                                  ↓ always
+                               cleanup (deletes every artifact that holds a program)
 ```
 
-- **Tag `vX.Y.Z`** (`versions.json` must say `X.Y.Z`, `version` fails otherwise): everything, image pushed, draft made.
-  A version with a suffix (`1.0.0-beta.1`) is a pre-release: the draft is marked so, and Loge's own update check, which
-  takes `X.Y.Z` tags only, does not offer it; Loge Desktop does where beta versions were chosen. Running the workflow again for the same tag updates the draft, and refuses
-  once the release is published.
+- **Tag `vX.Y.Z`** (`versions.json` must say `X.Y.Z`, `version` fails otherwise): everything, image pushed, Mac app
+  signed, draft made. A version with a suffix (`1.0.0-beta.1`) is a pre-release: the draft is marked so, and Loge's own
+  update check, which takes `X.Y.Z` tags only, does not offer it; Loge Desktop does where beta versions were chosen.
+  Running the workflow again for the same tag updates the draft, and refuses once the release is published.
 - **By hand** (Actions → release → Run workflow): a dry run, on whatever branch or tag is chosen. Only a pushed tag
-  publishes (`version` and the draft job both check the event). Nothing is pushed or released; the release folder is the
-  run's artifact `release-<v>`, its notes are in the run's summary. Inputs: which desktop packages (an unknown name
-  fails), Gelato in or out, and `require-signed`.
+  publishes (`version` and the draft job both check the event). Nothing is pushed or released; the run keeps the
+  artifact `described-<v>` (manifest, checksums, notes, seven days), its notes are in the run's summary. Inputs: which
+  desktop packages (an unknown name fails), Gelato in or out, `require-signed`, and `sign-macos`
+  ([Trying the signature](#trying-the-signature)).
 - `describe` puts each package under its release name and writes `meta.json`: checksum, signature, whether the smoke
   test ran, where it was built. `assemble` hashes everything again and refuses a package whose checksum changed since,
   whose signature is not what its job said, that is of another version or name, or whose job succeeded without it.
-- A platform whose job failed is left out and named in "Not in this release". The core (`ci`) must pass for a draft.
+- **A tag needs every desktop package.** A platform whose job failed stops the release in `assemble` (`--require-all`),
+  with the reason. To release without one on purpose, set the repository variable `LOGE_RELEASE_ALLOW_PARTIAL` to
+  `true` for that run, and delete it afterwards: the platform is then left out and named in "Not in this release". A
+  dry run always goes on without it. The core (`ci`) must pass for a draft.
+- **Checksums come last.** The Mac's notarisation ticket is stapled to the disk image, which changes its bytes. So
+  `macos-sign` comes before `assemble`, and the checksums, the manifest and the attestations are of the stapled image:
+  nothing changes a file after it is hashed.
 
 `ci.yml` no longer runs for tags itself: the release calls it (`workflow_call`, input `publish`), so that the image of a
 tag is pushed only by the run that also builds the desktop packages. Master and pull requests are as before.
 
 ## Signatures and what is missing
 
-Nothing is signed by a certificate today. The pipeline says so instead of failing: `signing.status` in the manifest
-(`signed`, `ad-hoc`, `unsigned`, read from the file where this is possible: Authenticode on Windows, dpkg-sig on the
-`.deb`, `codesign -dvv` on the Mac), and a section "Signatures" in the notes with what a user will see.
+The pipeline says what is signed instead of failing: `signing.status` in the manifest (`signed`, `ad-hoc`,
+`unsigned`, read from the file where this is possible: Authenticode on Windows, dpkg-sig on the `.deb`, `codesign -dvv`
+on the Mac), and a section "Signatures" in the notes with what a user will see.
 
 | Platform | Today | What a user sees | What signing needs |
 |---|---|---|---|
 | Windows | unsigned | SmartScreen: "Windows protected your PC" → "More info → Run anyway" | a code signing identity (Azure Trusted Signing or an EV certificate); `signtool` or `osslsigncode` on the installer and `Loge.exe`, before `describe` |
-| macOS | ad hoc | Gatekeeper blocks it; System Settings → Privacy & Security → "Open Anyway" | a Developer ID (99 USD a year) and the two steps [below](#signing-the-mac-app) |
+| macOS | Developer ID and notarised once the [credentials](#credentials-for-the-mac) are in the environment "release"; ad hoc until then | signed: nothing; ad hoc: Gatekeeper blocks it, System Settings → Privacy & Security → "Open Anyway" | done in `macos-sign` |
 | Linux | unsigned | nothing; the package belongs to no repository | an apt repository with a signed `Release` file |
 | Docker | unsigned | nothing | cosign (keyless with GitHub's OIDC) |
 
 Run with `require-signed` to make a release fail while a desktop package is not signed with a certificate (ad hoc does
-not count). Today that always fails; it is meant for the first release after signing exists. The image is not part of
-the check: it is pulled by digest.
+not count). Until Windows is signed that always fails. The image is not part of the check: it is pulled by digest.
 
-### Signing the Mac app
+The manifest names a Mac signature by its team only: `Developer ID Application (TEAMID), notarised (ticket stapled)`.
+The certificate of an individual Apple account carries its holder's name. That name is still in every signed program,
+where `codesign -dv` shows it to anyone who downloads the app; only an organisation's account avoids it.
 
-By hand and only when wanted; `build.ts` and the workflow go on signing ad hoc. On the Mac whose login keychain has the
-"Developer ID Application" certificate with its key, in its own Terminal (over ssh the keychain is locked):
+### Signing the Mac app on GitHub
+
+`macos-arm64` builds and tests the app ad hoc, with no credentials. When the run is to be signed (a tag, or
+`sign-macos` by hand) it hands the disk image to `macos-sign`, the only job that sees a secret:
+
+- It runs in the environment **"release"**: GitHub waits until a required reviewer approves the job, and gives its
+  secrets only to runs of a ref the environment allows (tags `v*`). Its rights are `contents: read`, nothing else.
+- The certificate goes into a keychain of the job's own, with a random password. The `.p8` key of the notary service
+  is written in the step that notarises and deleted at its end. Right after that a step that runs whatever happened
+  before it deletes the keychain, and fails if a Developer ID is still there. Only then the smoke test runs.
+- Nothing of the certificate reaches the log: `security import` is silent, and the certificate's name is masked
+  (`::add-mask::`) before `codesign`, `spctl` or `notarytool` can print it. Apple's notary log (`.notary.json`), which
+  names it as well, is deleted and never uploaded. Only the team ID is printed.
+- `scripts/desktop/sign-macos.sh --keychain` signs the app's 30 programs and the disk image;
+  `scripts/desktop/notarize-macos.sh --yes --key … --key-id … --issuer …` uploads it to Apple, waits (an hour at
+  most), staples the ticket and asks Gatekeeper.
+- Then the finished image as a user gets it: marked as downloaded (quarantine), Gatekeeper's verdict on the image and
+  the app copied out of it, `stapler validate`, `codesign --verify --deep --strict`, and `desktop:smoke`. `describe`
+  reads the signature from that app and the ticket from the image.
+- **Without credentials** the app stays ad hoc, is named so in the manifest and the notes, and the run shows a warning
+  "macOS app not signed" in its annotations and summary. The release does not stop for it; `require-signed` makes it.
+
+### Credentials for the Mac
+
+Set up once, by the holder of the Apple Developer account, on their Mac. Every value goes straight from the Mac into
+GitHub's form; none of it belongs in a chat, a ticket, a file in the repository or a shell history.
+
+1. **The certificate.** Keychain Access → login → My Certificates → "Developer ID Application: …" (with its key below
+   it) → right-click → Export → format "Personal Information Exchange (.p12)", into a new folder, say
+   `~/Desktop/loge-ci`. Give it a new, long password; a password manager makes and keeps it.
+2. **The notary key** (instead of an app-specific password: it can be revoked alone and needs no Apple ID).
+   [App Store Connect](https://appstoreconnect.apple.com/access/integrations/api) → Users and Access → Integrations →
+   App Store Connect API → Team Keys. The first time, the account holder requests access there. Then "+", name
+   "Loge notary (GitHub)", access **Developer**, Generate. Download the `AuthKey_<KEY ID>.p8` into the same folder: it
+   can be downloaded once only. Note the **Key ID** of the row and the **Issuer ID** above the table.
+3. **The environment.** github.com/loge-media/loge → Settings → Environments → **release** (it exists already: the
+   maintainer approves, tags `v*` only). Under "Environment secrets", "Add environment secret" for each:
+
+   | Name | Value | On the Mac |
+   |---|---|---|
+   | `MACOS_CERTIFICATE_P12` | the `.p12`, as base64 | `base64 -i ~/Desktop/loge-ci/*.p12 \| pbcopy`, then paste |
+   | `MACOS_CERTIFICATE_PASSWORD` | the password from step 1 | from the password manager |
+   | `APPLE_API_KEY_P8` | the whole `.p8` file, its text | `pbcopy < ~/Desktop/loge-ci/AuthKey_*.p8`, then paste |
+   | `APPLE_API_KEY_ID` | the Key ID | |
+   | `APPLE_API_ISSUER_ID` | the Issuer ID | |
+
+   And under "Environment variables": `APPLE_TEAM_ID`, the ten characters of the team (Membership details at
+   developer.apple.com). Not a secret; `macos-sign` refuses a certificate of another team.
+4. **Clean up.** `pbcopy < /dev/null` (empties the clipboard), then drag `~/Desktop/loge-ci` into the Trash and empty it.
+   The `.p12` password stays in the password manager; the `.p8` exists only in GitHub from now on (a lost one is
+   revoked in App Store Connect and made anew).
+5. **Check** in Settings → Environments → release: five secrets and one variable, "Required reviewers" with one name,
+   "Deployment branches and tags: Selected", the rule `v*` (tag). The values cannot be shown again, only replaced.
+
+The `notarytool` profile with an app-specific password (`xcrun notarytool store-credentials`) is for signing by hand
+only (below), and stays in that Mac's keychain.
+
+### Trying the signature
+
+The environment gives its secrets to tags `v*` only, so a dry run from a branch with `sign-macos` stops at
+`macos-sign`. To try it before the first release, without a tag:
+
+1. Settings → Environments → release → Deployment branches and tags → "Add deployment branch or tag rule", type
+   **branch**, the name of the branch to try (for example `release-pipeline`). The required reviewer stays.
+2. Actions → release → Run workflow, that branch, `sign-macos` ticked (the other inputs as they are). Approve
+   `macos-sign` when GitHub asks. The run is a dry run: nothing is pushed, released or published.
+3. Read the run: the summary's "Signatures" says `Developer ID Application (TEAMID), notarised (ticket stapled)`, the
+   log of `macos-sign` shows the team and no name. `cleanup` deletes the signed image at the end; `described-<v>` is
+   left, and can be deleted by hand (below).
+4. Delete the branch rule from step 1 again, the same day.
+
+The same works on a tag that exists already (Run workflow on the tag is a dry run, too), once there is one.
+
+### Signing by hand
+
+On a Mac whose login keychain has the "Developer ID Application" certificate with its key, in its own Terminal (over
+ssh the keychain is locked); for a try of a build outside a release:
 
 ```sh
 security find-identity -v -p codesigning                               # the 40 digits in front of the name
 scripts/desktop/sign-macos.sh --app Loge.app --out signed --identity 40DIGITS
-```
-
-It works on a copy, and signs every program in it, the inner ones first, each with the hardened runtime and Apple's time stamp. Only
-Node and Jellyfin get a right, `allow-jit`: they make machine code while they run. Rights that the makers had put on
-(Node's `get-task-allow`, for one, which Apple refuses) go. Then it checks each signature, team and right at the
-program's place in the app, starts each program, packs and signs the image, and checks again what is in it. Alone in another
-folder a program can pass and still be refused by Apple: a folder named like the program in it counts as a bundle. `--test` in place of `--identity` does the same without a certificate.
-macOS asks whether `codesign` may use the key: "Always Allow", or it asks for each of the 30 programs.
-
-Then to Apple, which looks through it and has to say yes before Gatekeeper lets it pass:
-
-```sh
 xcrun notarytool store-credentials loge-notary                         # once: Apple ID, team, an app-specific password
 scripts/desktop/notarize-macos.sh signed/Loge_X.Y.Z+desktop1_arm64.dmg loge-notary
 ```
 
-This uploads the image, after a question, names what Apple found, and attaches the answer to the image. That changes the file, so
-the release has to be put together again, with **all** its packages: `assemble` makes the manifest, checksums and notes from
-what lies in `--in`, and a platform missing there is missing in the release. On the same Mac, in a checkout of the tag:
+`sign-macos.sh` works on a copy, and signs every program in it, the inner ones first, each with the hardened runtime
+and Apple's time stamp. Only Node and Jellyfin get a right, `allow-jit`: they make machine code while they run. Rights
+that the makers had put on (Node's `get-task-allow`, for one, which Apple refuses) go. Then it checks each signature,
+team and right at the program's place in the app, starts each program, packs and signs the image, and checks again
+what is in it. Alone in another folder a program can pass and still be refused by Apple: a folder named like the
+program in it counts as a bundle. `--test` in place of `--identity` does the same without a certificate. macOS asks
+whether `codesign` may use the key: "Always Allow", or it asks for each of the 30 programs.
 
-```sh
-gh run download RUN -D run                                             # of the release's run: desktop-*/ and release-X.Y.Z/
-rm -r run/desktop-macos-arm64
-node scripts/release/release.ts describe --target macos-arm64 --package signed/Loge_X.Y.Z+desktop1_arm64.dmg \
-  --app signed/Loge.app --gelato left-out --smoke passed --built-on "GitHub Actions macos-15, signed by hand" \
-  --out run/desktop-macos-arm64
-mkdir in && mv run/desktop-* in/
-node scripts/release/release.ts assemble --in in --out release-X.Y.Z --version X.Y.Z --commit SHA_OF_THE_TAG \
-  --source run/release-X.Y.Z/loge-X.Y.Z-source.tar.gz --docker-digest sha256:DIGEST_FROM_THE_OLD_MANIFEST
-gh release upload vX.Y.Z release-X.Y.Z/* --clobber
-gh release edit vX.Y.Z --notes-file release-X.Y.Z/RELEASE_NOTES.md
-```
-
-- `--app` is the signed app itself: the kind of signature is read from it. `--smoke passed` only after `desktop:smoke` passed with it;
-  `--gelato` as the run had it. A platform that the run left out needs its `--missing ID=REASON`, or `--job TARGET=failure`.
-- Leave out `--attested`. The attestations of the run are for the files the run made: neither the exchanged image nor the
-  new manifest, checksums and notes are covered, and `gh attestation verify` refuses them. The other packages stay covered.
-- [The updates' signature](#the-updates-signature) comes last, over the new manifest.
+`notarize-macos.sh` asks before it uploads, names what Apple found, staples the ticket and shows Gatekeeper's verdict
+(with the team, not the holder's name). A release is not made this way any more: the workflow signs before it hashes.
 
 Good to know:
-
 
 - The same fingerprint listed twice is one certificate that is there twice. The digits name it; if `codesign` calls it "ambiguous" all
   the same, nothing was signed. Do not delete one before it is clear which has the key.
@@ -136,9 +201,11 @@ Good to know:
 - Tried with a real certificate (2026-12-24): signing and starting every program, also under the rule that a program loads only
   libraries of its own team, which `--test` has to switch off. Apple refused that first image for one program,
   `jellyfin/jellyfin`; since then the folder is `runtime/jellyfin-server` and the programs are checked at their places.
+  Apple then notarised version 0.2.2 (by hand, with a profile).
 - Tried with the image Apple accepted (2026-12-24): Gatekeeper with the quarantine of a download, an update from an ad hoc Loge to it
   and back by hand, and one to a signed version that does not work, with the way back by itself. macOS allowed each swap without asking.
 - The ticket is on the image, not on the app in it. An update needs none, for what Loge downloads has no quarantine.
+- Not tried yet: `macos-sign` on GitHub, the API key with `notarytool`.
 
 ### The updates' signature
 
@@ -161,17 +228,26 @@ minisign -G -E -p loge-ed25519.pub -s loge-ed25519.key
 - The second line of `loge-ed25519.pub` belongs in `keys`. It starts with `RW`; `U0` would be an SLH-DSA key.
 - For a change to a new key, ship a release with both in `keys` first.
 
-For each release, on the draft, before "Publish":
+For each release, on the draft, before "Publish", in a checkout of the repository (`gh` signed in, `minisign` installed):
 
 ```sh
-gh release download vX.Y.Z -D release-X.Y.Z
-pnpm release:verify release-X.Y.Z                                     # what is signed is what was built
-minisign -S -s loge-ed25519.key -m release-X.Y.Z/loge-release.json -t "loge X.Y.Z"
-node scripts/release/release.ts signature release-X.Y.Z                # would an installed Loge take it?
-gh release upload vX.Y.Z release-X.Y.Z/loge-release.json.minisig
+pnpm release:sign-draft vX.Y.Z --key /path/outside/the/checkout/loge-ed25519.key
 ```
 
-`-s` names the key and with it the kind of signature; minisign does not take `-E` as well. An Ed25519 key writes
+`scripts/release/sign-draft.ts` does what was five commands:
+
+1. Refuses in CI, a key inside the checkout, and a release that is not a draft.
+2. Downloads the draft into a new temporary folder and checks it as `release:verify` does (every file against
+   `SHA256SUMS` and the manifest), that it is no dry run, is of this tag, and was built from the tag's commit.
+3. Shows the packages with their signatures and smoke tests, what is missing and what is open, and asks `yes`.
+4. `minisign -S` signs `loge-release.json` (minisign asks for the key's password), and the signature is checked against
+   the keys in `update.json`, as an installed Loge would.
+5. Asks `yes` again, checks that the release is still a draft and its files have not changed meanwhile, and uploads
+   `loge-release.json.minisig` (replacing an older one). The temporary folder is deleted.
+
+It never publishes. By hand it is `gh release download`, `pnpm release:verify`, `minisign -S -s loge-ed25519.key -m
+loge-release.json -t "loge X.Y.Z"`, `node scripts/release/release.ts signature DIR`, `gh release upload`. `-s` names
+the key and with it the kind of signature; minisign does not take `-E` as well. An Ed25519 key writes
 `loge-release.json.minisig`. A `.minisig2` file comes from an SLH-DSA key: delete it and sign with the right key.
 
 The signature comes from a person and not from the workflow, so that access to the repository is not enough to reach
@@ -185,15 +261,133 @@ of each platform: [docs/desktop.md](desktop.md#open).
 ### Before a release is published
 
 The draft lists these under "Open before this is published" (`BLOCKERS` in `scripts/release/manifest.ts`), from
-[docs/desktop.md](desktop.md#licences):
+[docs/desktop.md](desktop.md#licences). Both are still open; what is proposed for each:
 
-1. **Source offer** for the GPL and AGPL programs: Loge's own source is attached; the upstream sources of the pinned
-   versions are linked in each package's `licenses/README.md`, not attached.
-2. A collected notice for Jellyfin's NuGet dependencies.
+1. **Source offer** for the GPL and AGPL programs (Jellyfin and its web app, jellyfin-ffmpeg, AIOStreams, Gelato when
+   bundled). Today Loge's own source is attached and the upstream sources are only linked in each package's
+   `licenses/README.md`. A link to a repository that can move does not count as the exact source.
+   *Proposal:* pin a source archive per component next to its binary in `scripts/desktop/components.json`
+   (`sourceArchive: { url, sha256 }`: the tag's tarball on GitHub, or the project's own source release), and a step in
+   `assemble`'s job that downloads each pinned archive once, checks its checksum and attaches it to the release as
+   `source-<component>-<version>.tar.gz`, listed in `SHA256SUMS` and in the manifest as `source` packages. A test that
+   every GPL or AGPL entry of `components.json` has one. The archives are a few hundred MB per release, on GitHub's
+   storage, not in the packages.
+2. **A collected notice for Jellyfin's NuGet dependencies.** *Proposal:* a script that reads `jellyfin.deps.json` of the
+   pinned Jellyfin (it lists every NuGet package with its version), fetches each `.nuspec` from nuget.org and writes
+   `licenses/THIRD-PARTY-NOTICES-jellyfin.txt` (name, version, licence expression, project URL, the licence text where
+   the package has one). Committed per Jellyfin version, so a release only copies it into each package; a test that the
+   file names the version in `components.json`. A person reads it once per Jellyfin version.
+
+When both are done, they leave `BLOCKERS`, and the draft's notes stop listing them.
 
 Gelato inside Jellyfin is no longer on the list: it may ship under GPL-3.0 with its source, see
 [docs/desktop.md](desktop.md#licences). Release builds still leave it out unless the workflow is run with
 `gelato: bundled`; setup then installs it from its own repository. `gelato` in each package's entry says which.
+
+## Hardening
+
+- **Rights.** Both workflows start with `permissions: {}`; every job names what it needs. Writing at all: the image job
+  (`packages`, only to push), `draft` (`contents`, `id-token`, `attestations`), `cleanup` (`actions`, to delete
+  artifacts). The others read.
+- **Third-party code** is pinned to commit SHAs, with the version as a comment. Checkouts keep no token
+  (`persist-credentials: false`). [zizmor](https://docs.zizmor.sh) has no finding above "low" (`zizmor .github/workflows`).
+- **Secrets** are used by `macos-sign` alone, from the environment "release". Pull requests never get them: neither
+  workflow runs on `pull_request_target`, `release.yml` runs on tags and by hand only, and `ci.yml`'s pull-request runs,
+  from forks too, see no secret but their read-only token. A fork cannot run `release.yml` here.
+- **Caches.** GitHub keeps a cache in the scope of the ref that made it; a pull request's cache can be restored by that
+  pull request only, never by a tag or by master. Master's cache can be restored by everything after it, so a release
+  must not trust it either: `release.yml` restores no cache at all (no `cache:` in `setup-node`, `desktop:build` with an
+  empty `--cache`), and `ci.yml` builds the image of a release with `no-cache` and neither reads nor writes the Docker
+  layer cache. `ci.yml`'s check job keeps the pnpm cache: it ships nothing.
+- **Artifacts** of a public repository can be downloaded by anyone signed in to GitHub while they exist. So
+  `cleanup` deletes every package artifact at the end of every run, failed or cancelled too, and fails itself if one
+  is still there. A dry run keeps `described-<v>` (manifest, checksums, notes; no program). Their retention, seven days,
+  only counts for a run that ends without `cleanup`; it is that long because `macos-sign` waits for its approval with
+  the other packages already uploaded.
+- **The approval approves code.** The environment checks the ref (a tag `v*`), not what the workflow at that tag does:
+  whoever can push a tag can push a `release.yml` that prints the secrets, and the approval is what stops it. Today only
+  the maintainer can write to the repository. Before anyone else gets write access, approve only runs whose commit is
+  on master (the run's page names it), or add a ruleset that lets only administrators create `v*` tags.
+- **Credentials live for two steps.** The keychain exists from before `sign` to right after `notarise`, the notary key
+  only inside that step; the smoke test and `describe`, which run the app and `node_modules`, come after both are gone.
+
+## Where `:latest` points
+
+Today `ci.yml` pushes `:latest` (and `:<sha>`) for every commit on master, and `:X.Y.Z` for a tag's release run. The
+README installs `:latest`. Nothing changes here yet; the options:
+
+| | `:latest` is | Master gets | For | Against |
+|---|---|---|---|---|
+| A (today) | every master commit | `:latest`, `:<sha>` | nothing to change | an install from the README runs code no release has, under the version of the last one |
+| **B** | the newest **published** release | `:edge`, `:<sha>` | the README's install is a release; master stays easy to try | a job on `release: published` (below); docs and testers on master move to `:edge` |
+| C | the newest tag, at its release run | `:edge`, `:<sha>` | simple | it moves before anyone has read the draft |
+| D | gone | `:edge`, `:<sha>` | nothing ambiguous | the README's command and every running `:latest` install break |
+
+**Recommended: B.** A job on `release: published` (a person's "Publish") copies the tag's image to `:latest` by its
+digest (`docker buildx imagetools create`, no new build), and refuses a pre-release. Master pushes `:edge` instead of
+`:latest` from the same commit on, and the README says `:edge` for those who want master.
+
+Related, and worth deciding at the same time: the release run pushes `:X.Y.Z` while the release is still a draft, and
+an installed Loge server offers every `X.Y.Z` tag of its image as an update (`src/releases.ts`). So the server image of
+a tag reaches users before "Publish", and stays there if the draft is thrown away. With B the release run would push
+only `:<sha>`, and the job on "Publish" would add `:X.Y.Z` and `:latest` to that digest together.
+
+## First release
+
+### Once, before it
+
+The maintainer, on GitHub and on the Mac with the Developer ID:
+
+- [ ] [Credentials for the Mac](#credentials-for-the-mac): five secrets and `APPLE_TEAM_ID` in the environment "release".
+- [ ] [Trying the signature](#trying-the-signature) once from the branch, then the branch rule removed again.
+- [ ] A dry run of all three platforms on master (Actions → release → Run workflow), green.
+- [ ] The update key pair (`minisign -G -E`), kept twice, offline; its public key in `scripts/desktop/update.json`
+      `keys`, merged. Without it no Loge Desktop of this release can update itself later.
+- [ ] The [blockers](#before-a-release-is-published) settled, or accepted for this release in words.
+- [ ] Decided: [`:latest`](#where-latest-points), and whether a release may leave out a platform (default: it may not).
+
+Already there (2026-12-24): the environment "release" (the maintainer reviews each use, tags `v*` only, administrators cannot
+skip the review) and a ruleset "release tags" that keeps `v*` tags from being deleted or moved. A tag is for good: a
+wrong one is followed by the next version, never replaced.
+
+### What the workflow does
+
+`versions.json` says `X.Y.Z`; a tag `vX.Y.Z` on that commit, pushed, starts it. Then, in order: checks, smoke tests and
+the image `:X.Y.Z` pushed (today without a review, see `:latest` above); the three desktop packages built and
+smoke-tested; GitHub asks the maintainer to approve `macos-sign`, which signs, notarises and staples the Mac app and tests the
+finished image; `assemble` hashes everything, writes the manifest and the notes and checks them, and stops if a
+platform is missing; `draft` attests every file and makes the draft release; `cleanup` deletes the run's artifacts.
+
+### Before "Publish"
+
+- [ ] The run green; its summary's notes read. "Signatures" says the Mac app is notarised; "Not in this release" names
+      only what was never built (ARM, Intel Mac).
+- [ ] `pnpm release:sign-draft vX.Y.Z --key …` on the computer with the key (it checks, signs, uploads the `.minisig`).
+- [ ] The `.dmg` downloaded from the draft on a Mac: it opens without "Open Anyway". The installer on a Windows
+      (SmartScreen is expected), the `.deb` on a Linux.
+- [ ] Then "Publish" on the draft, by hand. The website reads the manifest from then on.
+
+### When something fails
+
+- **A job is red for a reason outside the code** (a runner, Apple's or GitHub's service): the run's page → "Re-run
+  all jobs". Not "Re-run failed jobs": `cleanup` has deleted the packages of the jobs that passed, and `assemble` would
+  miss them. The draft is replaced while it is a draft.
+- **A job is red because of the code or the workflow:** a run builds the tag's commit with the tag's workflow, so a fix
+  on master does not reach it. Fix on master, raise the version, tag that. Never move a tag (the ruleset refuses it);
+  delete the old draft by hand.
+- **`macos-sign` waits:** it needs the maintainer's approval. Approve within seven days: then the other packages'
+  artifacts expire, and `assemble` misses them (run all jobs again). After 30 days GitHub gives up on the job.
+- **`macos-sign` without credentials:** the app is ad hoc, the run warns, and the release goes on. Do not publish such
+  a draft once a release with a Developer ID exists: an installed Loge with one takes updates of the same team only.
+  Add the secrets and run all jobs again.
+- **Apple says "Invalid":** the log of `macos-sign` lists Apple's reasons (with paths, not names). Fix, run again.
+- **`assemble` says a platform is missing:** its job's log says why. Fix and run again; or, to release without it on
+  purpose, `LOGE_RELEASE_ALLOW_PARTIAL=true` as a repository variable for that run, deleted afterwards.
+- **`cleanup` is red:** an artifact is still there. Delete it in the run's page (Artifacts) or with
+  `gh api -X DELETE repos/loge-media/loge/actions/artifacts/ID`.
+- **The draft is wrong after signing:** run again; the new manifest removes the old signature, sign again.
+- **After "Publish":** a published release is not changed by the workflow any more. A broken one is followed by the next
+  version; the website and Loge Desktop then offer that.
 
 ## The download manifest (for the website)
 
@@ -252,9 +446,11 @@ macOS and Windows cannot be built here without a Mac and a Windows: `desktop:bui
 `--dmg`/`--setup` takes them in.
 
 The workflows themselves: [actionlint](https://github.com/rhysd/actionlint) with shellcheck on the PATH,
-`actionlint .github/workflows/*.yml`. `test/release.test.ts` checks that every desktop target is built, smoke-tested,
-described and handed to `assemble`, that only the draft job releases, and that `ci.yml` pushes a tag's image only when
-called with `publish`.
+`actionlint .github/workflows/*.yml`, and [zizmor](https://docs.zizmor.sh), `zizmor .github/workflows`.
+`test/release.test.ts` checks that every desktop target is built, smoke-tested, described and handed to `assemble`,
+that only the draft job releases, that `ci.yml` pushes a tag's image only when called with `publish`, and the
+hardening: `permissions: {}` and each job's rights, actions pinned to commits, secrets in `macos-sign` only and
+forgotten whatever happens, no cache on the release path, `cleanup` after every job that uploads.
 
 ## Desktop changes before they are integrated
 
@@ -283,8 +479,8 @@ it at a few points; check them when the branches meet, before a tag:
 
 - The Linux and Windows jobs have not run on GitHub. Most likely to need work: Windows' `Ctrl+Break` handling of the smoke
   test inside a runner's console, and the duration of the Windows installer (LZMA, some 9 minutes).
-- A draft is made even when every desktop job failed, as long as the checks and the image passed: it then holds the
-  source and names the image. Its notes say what is missing.
-- The workflow signs with no certificate, see above. No apt repository.
+- Windows and Linux are not signed, see above. No apt repository.
+- `macos-sign` has not run on GitHub yet; nor has `notarytool` with an API key.
+- The smoke test and the pushed image of a tag are two builds of the same commit, both without caches, not one image.
 - The server image is linux/amd64 only.
 - `package.json`'s `version` (0.1.0) is not used; `versions.json` is the version.
