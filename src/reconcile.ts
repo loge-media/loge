@@ -8,6 +8,7 @@ import { DISCOVERY } from "./discovery.ts";
 import type { ContainerSummary } from "./docker.ts";
 import { http, StopWaiting, until } from "./http.ts";
 import { LockLostError } from "./lock.ts";
+import { hasNoted, keepNetworks, startOnNetworks } from "./networks.ts";
 import {
   checkStorage,
   dropStaleNasVolumes,
@@ -110,14 +111,20 @@ export async function reconcile(
         // "created" proves the container never started. A crash or failed cleanup can leave it
         // with the right labels but incomplete files. Never reseed a previously running container.
         if (cur.State === "created") await preseed(svc, cur.Id);
-        if (cur.State !== "running") await ctx.docker.start(cur.Id);
+        // a running one can still lack a network: an Apply that broke off right after the start
+        const noted = hasNoted(ctx, svc.id);
+        let lost: string[] = [];
+        if (cur.State !== "running" || noted) {
+          await keepNetworks(ctx, svc.id, cur);
+          lost = await startOnNetworks(ctx, svc.id, cur.Id, cur);
+        }
         if (ctx.store.get(imageKey(svc.id)) !== svc.spec.image) ctx.store.set(imageKey(svc.id), svc.spec.image);
         ids.set(svc.id, cur.Id);
         results.push({
           service: svc.id,
           step: "container",
-          status: cur.State === "created" ? "done" : "ok",
-          detail: cur.State === "running" ? "unchanged" : "started",
+          status: cur.State === "created" || noted ? "done" : "ok",
+          detail: withLost(cur.State !== "running" ? "started" : noted ? "networks connected" : "unchanged", lost),
         });
         continue;
       }
@@ -141,6 +148,7 @@ export async function reconcile(
       }
       if (cur) {
         ctx.log(`recreate ${name} (spec changed)`);
+        await keepNetworks(ctx, svc.id, cur);
         await ctx.docker.remove(cur.Id);
       }
       // NAS volumes come from prepareStorage with their mount options; never create them empty here.
@@ -157,9 +165,10 @@ export async function reconcile(
         throw e;
       }
       // A failed start keeps the container for a retry once e.g. a port is free.
-      await ctx.docker.start(id);
+      const lost = await startOnNetworks(ctx, svc.id, id);
       ids.set(svc.id, id);
-      results.push({ service: svc.id, step: "container", status: "done", detail: cur ? "recreated" : "created" });
+      const detail = withLost(cur ? "recreated" : "created", lost);
+      results.push({ service: svc.id, step: "container", status: "done", detail });
     } catch (e) {
       if (e instanceof LockLostError) throw e;
       const msg = (e as Error).message;
@@ -188,6 +197,12 @@ export async function reconcile(
   }
   return { results, ids };
 }
+
+/** Says which networks of the user's a container that runs is no longer on. */
+const withLost = (what: string, lost: string[]) =>
+  lost.length
+    ? `${WARNING}${what}, but no longer connected to ${lost.join("; ")}. Connect it again with docker network connect`
+    : what;
 
 /** What a container that could not be started means for the run: nothing, when Loge runs without it. */
 const problem = (svc: Service, why: string): StepResult =>

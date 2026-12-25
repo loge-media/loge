@@ -85,6 +85,8 @@ export interface ContainerSummary {
   Created?: number;
   /** published ports; PublicPort only when bound on the host */
   Ports?: { PrivatePort: number; PublicPort?: number; Type: string; IP?: string }[];
+  /** the networks it is on, by name */
+  NetworkSettings?: { Networks?: Record<string, unknown> | null };
 }
 
 export interface ContainerSpec {
