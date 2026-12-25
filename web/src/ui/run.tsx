@@ -422,9 +422,8 @@ export function RunPanel(p: {
         {off ? (
           <Notice kind="warn">
             <p id="skip-note">
-              Everything else works. You can go on without {offTitles}: Loge leaves {off.length > 1 ? "them" : "it"} out
-              for now. Once the problem is solved, switch {off.length > 1 ? "them" : "it"} on again in the settings,
-              under “What for”.
+              Everything else works. You can go on without {offTitles} for now. Once the problem is solved, you can
+              switch this on again in the settings, under “What for”.
             </p>
           </Notice>
         ) : null}

@@ -464,12 +464,12 @@ it("gets through with an optional service that does not start, and with no sourc
     await page.locator("#run-card #next").click();
     await page.waitForURL("**/test");
 
-    // the final test too: two at once this time, applied on Sources, which leads back here
-    vi.mocked(run).mockResolvedValueOnce(failing("seerr", "bazarr"));
+    // the final test too: applied on Sources, where another one fails, and back here
+    vi.mocked(run).mockResolvedValueOnce(failing("seerr")).mockResolvedValueOnce(failing("bazarr"));
     await page.locator("#run").click();
     await page.locator("#skip").click();
     await page.waitForURL("**/sources");
-    await page.locator("#run-card #next").click();
+    await page.locator("#run-card #skip").click();
     await page.waitForURL("**/test");
     expect(plugins()).toEqual(["core", "downloads"]);
     await page.locator("#run").click();

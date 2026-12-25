@@ -296,6 +296,7 @@ function SourcesPage() {
           label="Setting them up"
           intro={`${into.length ? `Loge adds ${list(into)}` : "Loge brings the services in line with your choices"}, then checks that every service answers. This takes a minute or two; you can leave this page and come back.`}
           autostart
+          skip={desktop ? undefined : {}}
           back={{ label: "Change sources", go: () => setPhase("pick") }}
           next={{ label: "Continue to the final test", go: () => nav({ to: "/test" }) }}
         />
