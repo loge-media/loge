@@ -10,6 +10,8 @@ import type { MediaMatch } from "./media-paths.ts";
 
 /** After its last use; the app's reports about the film count as use, so one that is loaded far ahead keeps it. */
 export const TICKET_IDLE_MS = 60 * 60_000;
+/** However much it is used: then the app asks for `play` again. */
+export const TICKET_MAX_MS = 24 * 60 * 60_000;
 /** After the app said it stopped: what its player still has on the way may arrive. */
 export const TICKET_AFTER_STOP_MS = 5 * 60_000;
 /** For one device; one more, and the one unused for longest goes. */
@@ -45,7 +47,7 @@ export function ticketFits(t: Ticket, m: MediaMatch): boolean {
 export class Tickets {
   readonly #now: () => number;
   /** ticket → what it is for, last used last */
-  readonly #tickets = new Map<string, Ticket & { until: number; stopped: boolean }>();
+  readonly #tickets = new Map<string, Ticket & { until: number; end: number; stopped: boolean }>();
 
   constructor(now: () => number) {
     this.#now = now;
@@ -62,19 +64,20 @@ export class Tickets {
       itemId: plainId(t.itemId),
       sourceId: plainId(t.sourceId),
       until: now + TICKET_IDLE_MS,
+      end: now + TICKET_MAX_MS,
       stopped: false,
     });
     return ticket;
   }
 
-  /** What a ticket is for; null when it is unknown or has run out. Using it keeps it, unless the app stopped. */
+  /** What a ticket is for; null when it is unknown or has run out. Using it keeps it for a day at most, unless the app stopped. */
   use(ticket: string): Ticket | null {
     const t = this.#tickets.get(ticket);
     if (!t) return null;
     const now = this.#now();
     this.#tickets.delete(ticket);
     if (t.until <= now) return null;
-    if (!t.stopped) t.until = now + TICKET_IDLE_MS;
+    if (!t.stopped) t.until = Math.min(now + TICKET_IDLE_MS, t.end);
     this.#tickets.set(ticket, t);
     return t;
   }

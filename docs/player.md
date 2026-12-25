@@ -322,10 +322,10 @@ and in every `subtitles[].url`:
 Playlists name the next address relative to their own, so the ticket goes along by itself. It is good for this version
 of this title only: the film, its playlists, segments and subtitles, with `GET` and `HEAD`; no pictures, nothing below
 `/api`. Use the addresses as they are: without `mediaSourceId` in the query the answer is 404. A cookie or token next to it
-does not count. It lasts an hour after its last use, 5 minutes after the app reported `stop`, and never longer than the
-device is signed in. `start` and `progress` reports with its `playSessionId` count as use, too, but not after `stop`. It
-is not stored: when it is over, for example after a long pause, or the player was restarted, the answer is 401 and the app
-calls `play` again. Treat the address like a password while it lasts; Loge logs it nowhere.
+does not count. It lasts an hour after its last use, 5 minutes after the app reported `stop`, 24 hours in all, and never
+longer than the device is signed in. `start` and `progress` reports with its `playSessionId` count as use, too, but not
+after `stop`. It is not stored: when it is over, for example after a long pause, or the player was restarted, the answer is
+401 and the app calls `play` again. Treat the address like a password while it lasts; Loge logs it nowhere.
 
 **4. What an error means**
 
@@ -336,7 +336,7 @@ calls `play` again. Treat the address like a password while it lasts; Loge logs 
 | 401 `invalid-credentials` | `loge-login-unavailable` | the same, and the Loge login could not be checked |
 | 401 `unauthorized` | any | below `/api/`: this sign-in is over, forget the token and sign in again |
 | 403 `forbidden` | `home-only` | a profile without a real password, away from home: keep the token, it works again at home. Also in the middle of a film, which then ends with what is buffered |
-| 403 `forbidden` | `not-now` | Jellyfin allows this account nothing right now: outside its hours, or away from home without access from there. Keep the token, it works again by itself |
+| 403 `forbidden` | `not-now` | Jellyfin allows this account nothing right now: outside its hours, or away from home without access from there. Keep the token, it works again by itself. A film that is running ends |
 | 403 `forbidden` | `origin` | the app sent `Origin`, or left out `client` |
 | 429 `rate-limited` | none or `loge-login-unavailable` | too many tries: wait `retryAfter` seconds |
 | 502, 503, 504 | | something behind the player is down: keep the token, try again |

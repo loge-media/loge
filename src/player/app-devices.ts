@@ -39,7 +39,7 @@ const FileSchema = z.object({ version: z.literal(1), devices: z.array(EntrySchem
 export interface AppSession {
   id: string;
   session: Session;
-  /** aborted when the device is signed out, so a film that is running stops */
+  /** aborted when the device is signed out or refused for now (`interrupt`), so a film that is running stops */
   ended: AbortSignal;
 }
 
@@ -125,7 +125,21 @@ export class AppDevices {
   /** The session of a device whose token was seen since the start, for a ticket made with it (tickets.ts). */
   opened(id: string): AppSession | null {
     const open = this.#open.get(id);
-    return open && open.secret === this.#secret() ? { id, session: open.session, ended: open.end.signal } : null;
+    if (!open || open.secret !== this.#secret()) return null;
+    const entry = [...this.#entries.values()].find((e) => e.id === id);
+    if (!entry || this.#expired(entry, this.#now())) {
+      this.remove(id);
+      return null;
+    }
+    return { id, session: open.session, ended: open.end.signal };
+  }
+
+  /** Ends what the device is loading. It stays signed in, and what it asks for next is a new start. */
+  interrupt(id: string): void {
+    const open = this.#open.get(id);
+    if (!open) return;
+    open.end.abort();
+    open.end = new AbortController();
   }
 
   /** What Jellyfin said about the user since (session.ts). Only in memory: after a restart it is asked again. */

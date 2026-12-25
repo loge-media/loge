@@ -108,6 +108,7 @@ export function passthrough(s: Services): MiddlewareHandler<AppEnv> {
       } catch (err) {
         if (!(err instanceof UpstreamError)) throw err;
         if (err.status === 401) return endSession(s, c);
+        if (err.status === 403) return empty(c, 403);
         return empty(c, err.kind === "timeout" ? 504 : 502);
       }
     }

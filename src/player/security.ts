@@ -209,8 +209,11 @@ export function requireSession(s: Services): MiddlewareHandler<AppEnv> {
     if (now - session.checkedAt > CHECK_EVERY_MS) {
       const result = await s.tokens.check(session, addressFor(c, session.userId), now);
       // An account with set hours, or one for home only in Jellyfin: the app waits and keeps its sign-in. Asked anew with
-      // every request, so nothing opens before Jellyfin agrees.
-      if (result.status === "refused" && app) return fail(c, "forbidden", { detail: "not-now" });
+      // every request, so nothing opens before Jellyfin agrees, and a film that is running ends.
+      if (result.status === "refused" && app) {
+        s.apps.interrupt(app.id);
+        return fail(c, "forbidden", { detail: "not-now" });
+      }
       if (result.status === "refused") return endSession(s, c, session);
       if (result.status === "revoked") {
         forget(s, c);

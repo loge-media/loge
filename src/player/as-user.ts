@@ -39,7 +39,10 @@ export function asUser(s: Services, c: Context<AppEnv>) {
   };
 }
 
-/** 401 from Jellyfin ends the session; 404 is ours too; the rest maps to the upstream codes. */
+/**
+ * 401 from Jellyfin ends the session; 403 is its answer to a good token (`JellyfinClient.me`) and stays one; 404 is ours
+ * too; the rest maps to the upstream codes.
+ */
 export function jellyfinFail(s: Services, c: Context<AppEnv>, err: unknown, what: string): Response {
   if (err instanceof z.ZodError) {
     s.logger.warn("jellyfin.invalid", { upstream: "jellyfin", detail: what });
@@ -48,6 +51,7 @@ export function jellyfinFail(s: Services, c: Context<AppEnv>, err: unknown, what
   if (!(err instanceof UpstreamError)) throw err;
   if (err.status === 401) return endSession(s, c);
   s.logger.warn("jellyfin.failed", { upstream: "jellyfin", reason: err.kind, detail: `${what} ${err.status ?? ""}` });
+  if (err.status === 403) return fail(c, "forbidden", { detail: "not-now" });
   if (err.status === 404 || err.status === 400) return fail(c, "not-found");
   return upstreamFail(c, err);
 }

@@ -19,7 +19,7 @@ export class ItemAccess {
     this.#now = now;
   }
 
-  /** Throws `UpstreamError` when Jellyfin gives no answer, or 401 for a session that ended. */
+  /** Throws `UpstreamError` when Jellyfin gives no answer, 401 for a session that ended, 403 for one it refuses now. */
   async allowed(session: Session, ip: string, itemId: string): Promise<boolean> {
     const id = plainId(itemId);
     const key = `${session.userId}:${id}`;
@@ -27,7 +27,7 @@ export class ItemAccess {
     try {
       await this.#jellyfin.call("GET", `/Items/${id}`, authOf(session, ip), { query: { userId: session.userId } });
     } catch (err) {
-      if (err instanceof UpstreamError && (err.status === 404 || err.status === 403)) {
+      if (err instanceof UpstreamError && err.status === 404) {
         this.#seen.delete(key);
         return false;
       }
