@@ -260,7 +260,9 @@ describe("mapping", () => {
     expect(sure("🎬 Harbor (2003)")).toBe(true);
     expect(sure("🎬 Harbor (2004)")).toBe(true); // a year off
     expect(sure("🎬 Harbor German (2003)")).toBe(true);
-    expect(sure("🎬 Der Hafen (2003)")).toBe(true); // a translation has the exact year
+    // a name the film is not known by, though the year is right: a translation, or another film of that year
+    for (const line of ["Der Hafen (2003)", "The Lights (2003)", "Lights Of Harbor (2003)"])
+      expect(unsure(`🎬 ${line}`), line).toBe(true);
     expect(unsure("🎬 Der Hafen (2004)")).toBe(true);
     // sequels, a remake, a film with a longer name, no year, a pack
     for (const line of ["Harbor 2 (2004)", "Harbor Ii (2003)", "Harbor Chapter 2 (2004)", "Harbor Low Tide (2004)"])
@@ -278,6 +280,9 @@ describe("mapping", () => {
     expect(sure("🎬 Harbor Low Tide (2006)", { Name: "Harbor: Low Tide", ProductionYear: 2006 })).toBe(true);
     const german = { Name: "Der Hafen", OriginalTitle: "Hárbor", ProductionYear: 2003 };
     expect(sure("🎬 Harbor (2004)", german)).toBe(true);
+    expect(sure("🎬 Der Hafen German (2003)", german)).toBe(true);
+    // a film whose name is a part of the title
+    expect(unsure("🎬 Harbor (2003)", { Name: "The Lights of Harbor" }, own("The Lights of Harbor"))).toBe(true);
     expect(unsure("🎬 Harbor 2 (2003)", german)).toBe(true);
     // Jellyfin has no year: only the very title counts
     expect(sure("🎬 Harbor (2003)", { ProductionYear: null })).toBe(true);

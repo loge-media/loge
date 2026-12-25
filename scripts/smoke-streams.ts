@@ -56,9 +56,9 @@ const FILMS: Film[] = [
       "Harbor.Trilogy.2003-2007.1080p/Harbor.Low.Tide.1080p.mkv": "last",
       // the remake
       "Harbor.2021.1080p.mkv": "gone",
-      // a translated name, a word before the year
-      "Der.Hafen.2003.German.1080p.mkv": "year",
+      // a word before the year; a translated name, which could as well be another film of that year
       "Harbor.German.2003.1080p.mkv": "year",
+      "Der.Hafen.2003.German.1080p.mkv": "maybe",
       "Der.Hafen.2004.German.1080p.mkv": "maybe", // often the year it came to that country
       // the first part of several, an own year for a new cut
       "Harbor.1.2003.1080p.mkv": "year",
