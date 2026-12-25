@@ -41,6 +41,8 @@ jobs:
       - run: pnpm test
       - run: pnpm exec playwright install --with-deps --only-shell chromium webkit
       - run: pnpm test:e2e
+      - name: pull AIOStreams
+        run: scripts/pull-images.sh aiostreams
       # which files of a debrid account the real AIOStreams lists for a film
       - run: node scripts/smoke-streams.ts
 
@@ -64,6 +66,12 @@ jobs:
           tags: loge:smoke
           no-cache: ${{ inputs.publish == true }}
           cache-from: ${{ inputs.publish != true && 'type=gha' || '' }}
+      # what the two tests start, so that a registry's rate limit does not end them half-way. Loge pulls the small helper
+      # image (busybox) itself: that its own pull works is part of the test
+      - name: pull the images of the smoke tests
+        run: >
+          scripts/pull-images.sh jellyfin caddy prowlarr radarr sonarr qbittorrent flaresolverr recyclarr seerr bazarr
+          alpine:3.22
       - run: scripts/smoke.sh loge:smoke
       # the storage dialogs against a Samba and an NFS server in containers
       - run: scripts/smoke-nas.sh loge:smoke

@@ -109,7 +109,7 @@ describe("a state.json that cannot be written (#57)", () => {
     const s = store();
     const r = new Runner(s);
     const full = new Error("ENOSPC: no space left on device");
-    s.set = () => {
+    s.setAll = () => {
       throw full;
     };
     const run = () =>
