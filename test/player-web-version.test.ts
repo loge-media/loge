@@ -111,6 +111,9 @@ describe("version choice", () => {
     // the preferred language counts more than the length, too
     const short = { ...german, id: "short", runtimeTicks: min(60) };
     expect(ids(rankVersions([cinema, short], input))).toEqual(["short", "cinema"]);
+    // but not when it is a clip instead of the film
+    const clip = { ...german, id: "clip", runtimeTicks: min(2) };
+    expect(ids(rankVersions([clip, cinema], input))).toEqual(["cinema", "clip"]);
   });
 
   it("resumes the version played last, whatever this device would pick", () => {

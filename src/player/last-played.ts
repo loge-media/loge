@@ -28,6 +28,14 @@ const CLOCKS_MS = 60_000;
 const fileOf = (item: Pick<Dto, "Id" | "LocationType">, s: Pick<Note, "id" | "tag">): string =>
   isStreamOnly(item) && s.id === plainId(item.Id) && s.tag ? s.tag : s.id;
 
+/**
+ * Whether playing a version moves the title's resume point. A stream does: Gelato copies its position to the title, and
+ * its source has its own id as ETag. Files in the library each have a position of their own (Jellyfin 12.2), and the
+ * title shows the one of the file with its id.
+ */
+const movesTitle = (item: Pick<Dto, "Id" | "LocationType">, s: Pick<Note, "id" | "tag">): boolean =>
+  isStreamOnly(item) || s.id === plainId(item.Id) || s.id === s.tag;
+
 const namesOf = (s: MediaSource) => ({ id: plainId(s.Id), tag: plainId(s.ETag ?? "") });
 
 export class LastPlayed {
@@ -93,14 +101,13 @@ export class LastPlayed {
     const note = this.#all().get(`${userId}:${plainId(item.Id)}`);
     const last = Date.parse(item.UserData.LastPlayedDate ?? "");
     // Played later somewhere else, such as in a Jellyfin app: the note is out of date.
-    if (note && !(last > note.at + CLOCKS_MS)) {
+    if (note && movesTitle(item, note) && !(last > note.at + CLOCKS_MS)) {
       const s = sources.find((x) => fileOf(item, namesOf(x)) === fileOf(item, note));
       return { id: s?.Id ?? null, runtimeTicks: note.runtime };
     }
+    // Gelato lists the stream the point is from first, also before a file in the library, whose own point it is else.
+    const s = sources.find((x) => movesTitle(item, namesOf(x)));
     // Jellyfin's word is not enough for a file that may be another film: its apps start such a file by themselves.
-    const first = sources[0];
-    return isStreamOnly(item) && first && !isUnsure(item, first)
-      ? { id: first.Id, runtimeTicks: fileRuntime(item, first) }
-      : null;
+    return s && !isUnsure(item, s) ? { id: s.Id, runtimeTicks: fileRuntime(item, s) } : null;
   }
 }

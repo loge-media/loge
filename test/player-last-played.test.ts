@@ -71,8 +71,13 @@ describe("the version played last", () => {
     // Gelato lists the version of the resume point first
     const item = film([source(B, B, 122), source(FILM, A)], START + 3600_000);
     expect(s.last.of("u", item)).toEqual({ id: B, runtimeTicks: 122 * MIN });
-    // files in the library: Jellyfin does not say which one it was
-    expect(s.last.of("u", film([source(FILM, A)], START + 3600_000, { LocationType: "FileSystem" }))).toBeNull();
+  });
+
+  it("counts every version of a title that only has streams, also without an ETag", () => {
+    const s = store();
+    s.last.opened("p1", source(B, ""));
+    s.last.reported("u", FILM, "p1", "stop");
+    expect(s.last.of("u", film([source(FILM, ""), source(B, "")]))?.id).toBe(B);
   });
 
   it("takes a file that may be another film only when it was picked here", () => {
@@ -86,12 +91,42 @@ describe("the version played last", () => {
     expect(s.last.of("u", item)).toEqual({ id: FILM, runtimeTicks: 122 * MIN });
   });
 
-  it("knows a library file by its id: its ETag changes with the file", () => {
-    const s = store();
-    s.last.opened("p1", source(FILM, "f".repeat(32)));
-    s.last.reported("u", FILM, "p1", "stop");
-    const item = film([source(FILM, "e".repeat(32)), source(B, B)], START, { LocationType: "FileSystem" });
-    expect(s.last.of("u", item)?.id).toBe(FILM);
+  describe("with files in the library", () => {
+    const LOCAL = { LocationType: "FileSystem" };
+    const HOUR = 3600_000;
+    // a library file's ETag is a checksum
+    const main = source(FILM, "f".repeat(32), 100);
+    const second = source(B, "e".repeat(32), 45);
+    const played = (...files: MediaSource[]) => {
+      const s = store();
+      for (const f of files) {
+        s.last.opened("p1", f);
+        s.last.reported("u", FILM, "p1", "stop");
+      }
+      return (sources: MediaSource[], playedAt = START) => s.last.of("u", film(sources, playedAt, LOCAL));
+    };
+
+    it("is the one with the title's id: Jellyfin keeps a position for each file, and the title shows that one's", () => {
+      const it = { id: FILM, runtimeTicks: 100 * MIN };
+      expect(played(main)([main, second])).toEqual(it);
+      expect(played(main, second)([main, second])).toEqual(it);
+      expect(played(main, second)([second, main])).toEqual(it);
+      expect(played(second)([main, second], START + HOUR)).toEqual(it);
+      expect(played()([main, second])).toEqual(it);
+      // the checksum changes with the file
+      expect(played(main)([source(FILM, "d".repeat(32), 100), second])?.id).toBe(FILM);
+    });
+
+    it("can be a stream listed next to them: Gelato copies its position to the title", () => {
+      const stream = source(D, D, 122);
+      const it = { id: D, runtimeTicks: 122 * MIN };
+      expect(played(main, stream)([stream, main, second])).toEqual(it);
+      expect(played(main, stream)([main, second])).toEqual({ ...it, id: null }); // it is gone
+      // nobody noted it, or a second file was played since: Gelato lists it first while the position is its
+      expect(played()([stream, main, second])).toEqual(it);
+      expect(played(stream, second)([stream, main, second])).toEqual(it);
+      expect(played(stream)([main, second, stream], START + HOUR)?.id).toBe(FILM);
+    });
   });
 
   it("starts over with a broken file", () => {

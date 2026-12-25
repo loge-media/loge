@@ -1,6 +1,7 @@
 // Which version to play on this device (docs/player.md). Pure: tests run it under Node.
 //
-// A file that may be another film (`unsure`) comes last and is only played when the user picks it. The others in order:
+// A file that may be another film (`unsure`) comes last and is only played when the user picks it. Before it come the
+// clips a service plays instead of the film, in whatever language. The others in order:
 // a version with a preferred audio language (see language.ts), then one that is not clearly too short, then one this
 // device decodes as it is (codec and HDR, so the server only has to pass it on), then the picture size: versions up to
 // the screen's useful height first, the tallest of those first; then a file on the server before a stream; then the
@@ -8,7 +9,7 @@
 
 import type { LastVersion, Version } from "../../../../src/player/contracts.ts";
 import { type Caps, decodesVideo, maxHeight } from "../../../../src/player/device-profile.ts";
-import { sameLength } from "../../../../src/player/runtime.ts";
+import { isClip, sameLength } from "../../../../src/player/runtime.ts";
 import { languageRank, resolvePrefer } from "./language.ts";
 
 export interface ChoiceInput {
@@ -39,6 +40,7 @@ export function rankVersions(versions: readonly Version[], input: ChoiceInput): 
       order,
       key: [
         v.unsure ? 1 : 0,
+        isClip(v.runtimeTicks, input.runtimeTicks) ? 1 : 0,
         languageRank(v, resolved),
         tooShort(v) ? 1 : 0,
         decodesVideo(input.caps, v) ? 0 : 1,

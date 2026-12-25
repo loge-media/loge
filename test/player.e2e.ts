@@ -29,7 +29,7 @@ const EXTRA_SOURCE = {
   ],
 };
 
-/** When set, the invented film's file has been swapped for another one, 1.3 times as long. */
+/** When set, the invented film is a stream and its file has been swapped for another one, 1.3 times as long. */
 let swapped = false;
 const swap = <T extends { MediaSources: Record<string, unknown>[] }>(dto: T): T => ({
   ...dto,
@@ -40,7 +40,10 @@ const swap = <T extends { MediaSources: Record<string, unknown>[] }>(dto: T): T 
     RunTimeTicks: 1.3 * 54_000_000_000,
   })),
 });
-/** When set, the invented film also has a small file of this length, and each playback a session of its own. */
+/**
+ * When set, the invented film has two streams, the second one small and of this length, and each playback a session of
+ * its own. Streams, because files in the library each have a position of their own.
+ */
 let small: number | null = null;
 const SMALL = hex(0x3d0);
 const withSmall = <T extends { MediaSources: Record<string, unknown>[] }>(dto: T): T => ({
@@ -123,6 +126,7 @@ const upstreamFetch = (async (input: string | URL | Request, init?: RequestInit)
           : { ...item.UserData, PlaybackPositionTicks: ticks, PlayedPercentage: ticks ? 10 : 0 };
       return Response.json({
         ...item,
+        ...(swapped || small ? { LocationType: "Remote" } : {}),
         UserData: userData,
         MediaSources:
           onlySources ??
