@@ -1,8 +1,8 @@
 # Loge Server on a Synology
 
-A short guide for running Loge on the Synology itself, next to its shared folders. The advice comes from an install on a
-DS920+ with Container Manager (Docker 24.0.2). What nobody has tried on a real Synology yet is listed [at the
-end](#not-tried-yet).
+A short guide for running Loge on the Synology itself, next to its shared folders. What it says about storage, permissions and
+Jellyfin comes from an install on a DS920+ with Container Manager (Docker 24.0.2). What nobody has tried on a real Synology
+yet is listed [at the end](#not-tried-yet).
 
 ## Start Loge
 
@@ -55,6 +55,7 @@ whole installation and has a support report to copy, without your keys and passw
 
 These have not been checked on a real Synology:
 
+- this guide from top to bottom, including the way to the command line in step 3
 - models other than the DS920+, and other versions of DSM
 - hardware transcoding
 - updating Loge and rolling back
