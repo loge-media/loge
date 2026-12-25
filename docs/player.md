@@ -568,6 +568,36 @@ AIOStreams again, for a title at most an hour later, when someone opens it; the 
 none is left (tried on Jellyfin 12.2 with Gelato 0.26.27). The page then says that there is no version. With several users
 a version stays in the database until each of them has opened the title, but is not shown to those who have.
 
+### 2.7d Length, and the version to resume
+
+A wrong file can still have the right name, so the player also compares lengths (`src/player/runtime.ts`). Jellyfin says
+a stream is as long as the title until it has looked into the file, which happens when the file is first played. Until
+then the length is unknown, unless the add-on puts it in the stream's text.
+
+- **The same length** means within 10 %, and at least 3 minutes: short episodes differ by more.
+- **Too short:** the version goes behind the others in its language, but only once another one is known to have the right
+  length; the title's own length may be off. A longer file is mostly a longer cut and loses nothing.
+- **Under 10 minutes and less than half the title:** a sample, or a clip a service plays instead of the film. Jellyfin is
+  not told that it was played, or it would mark the title as watched. Longer files are always reported, because an
+  episode's length in Jellyfin can be wrong. Such a file also goes behind all others, in whatever language.
+- **"Resume" takes the version played last,** on every device. Jellyfin keeps the position but not the file, and with
+  streams the title's id moves to another file when the list changes. So the player notes the file per user and title in
+  `last-played.json` on its volume: ids, a length and a time, no names; the oldest go after 5,000. When the title was
+  played somewhere else later, the version Jellyfin lists first counts, unless it may be another film. When a device
+  cannot play that version's picture as it is, it takes one of the same length and language that it can play. A version
+  whose length nobody knows is not taken instead: the right position counts more than sparing the server the work.
+- **Several files of a film in the library** each have a position of their own (Jellyfin 12.2), and the title shows only
+  the one of its main file, the one with the title's id. So "Resume" takes that file, whichever was played last. A
+  second file's own position stays in Jellyfin, but Loge's player does not offer it. Streams listed next to library files
+  (Gelato's mixed mode, off by default) move the title's position, as they do without a library file.
+- **Another file than the last one,** because that is gone or the user picks one: the position is used when the lengths
+  are the same. Otherwise the file starts at the beginning, and the player says why.
+- **Switching while it plays** works the same way, and a version goes on where it was left when the user comes back to it.
+  Jellyfin has one position per title and drops it for one in the first 5 %. So it is not told about the first 5 % of a
+  file of another length, and a look into the wrong one costs nothing.
+
+A file of another film that is not too short still marks the title as watched when it is played to its end.
+
 ### 2.8 Language and text
 
 - **Audio and subtitles** follow `presets.language.prefer`, sent with the settings: the first listed language a version

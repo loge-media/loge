@@ -396,8 +396,14 @@ export const VersionSchema = z.object({
   languages: z.array(z.string()),
   /** a file from the user's debrid account whose name does not prove it is this film: offered, never started by itself */
   unsure: z.boolean(),
+  /** the file's own length; null until Jellyfin has looked into it */
+  runtimeTicks: z.number().int().nullable(),
 });
 export type Version = z.infer<typeof VersionSchema>;
+
+/** The version a resume point belongs to: `id` is null when it is not in the list any more. */
+export const LastVersionSchema = z.object({ id: z.string().nullable(), runtimeTicks: z.number().int().nullable() });
+export type LastVersion = z.infer<typeof LastVersionSchema>;
 
 export const PersonSchema = z.object({
   id: z.string(),
@@ -421,6 +427,9 @@ export const ItemDetailSchema = MediaCardSchema.extend({
   versions: z.array(VersionSchema),
   seasons: z.array(SeasonSchema),
   resumeTicks: z.number().int().nullable(),
+  lastVersion: LastVersionSchema.nullable(),
+  /** the title's length as its metadata has it */
+  runtimeTicks: z.number().int().nullable(),
   /** series: the episode "Play" starts (next up, else the first) */
   playTarget: MediaCardSchema.nullable(),
   /** the default audio track's language of a local file, for "original" in the preferences; null when unknown */
@@ -509,6 +518,11 @@ export const ProgressRequestSchema = z.object({
   method: PlayMethodSchema,
   audioIndex: z.number().int().nullable(),
   subtitleIndex: z.number().int(),
+  /**
+   * Jellyfin is told nothing: a clip instead of the title would mark that as watched, and a look into a version of
+   * another length would erase the title's position.
+   */
+  silent: z.boolean().optional(),
 });
 export type ProgressRequest = z.infer<typeof ProgressRequestSchema>;
 

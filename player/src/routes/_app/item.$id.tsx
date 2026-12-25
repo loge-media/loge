@@ -72,11 +72,20 @@ function Detail({ item }: { item: ItemDetail }) {
   const prefer = usePrefer(config.language.audio);
   const isSeries = item.kind === "Series";
   const [caps] = useState(probeCaps);
-  const choose = (x: ItemDetail) => chooseVersion(x.versions, { prefer, originalLanguage: x.originalLanguage, caps });
-  const [versionId, setVersionId] = useState<string | undefined>(() => choose(item)?.id);
+  const choose = (x: ItemDetail) =>
+    chooseVersion(x.versions, {
+      prefer,
+      originalLanguage: x.originalLanguage,
+      caps,
+      runtimeTicks: x.runtimeTicks,
+      last: x.lastVersion,
+    });
+  // Only what the user picked here. The page shows a kept answer first, and which version was played last (or which
+  // ones there are) can be different in the fresh one.
+  const [picked, setPicked] = useState<string>();
   const [requestOpen, setRequestOpen] = useState(false);
-  // The page may show a kept answer first; the versions of a stream can be others by now.
-  const version = item.versions.find((v) => v.id === versionId) ?? choose(item);
+  const pickedVersion = item.versions.find((v) => v.id === picked);
+  const version = pickedVersion ?? choose(item);
   useWarmStream(item, version, choose);
   const similar = useQuery(similarQuery(item.id));
   const resume = item.progress != null && item.progress > 0;
@@ -144,7 +153,8 @@ function Detail({ item }: { item: ItemDetail }) {
               <Link
                 to="/watch/$id"
                 params={{ id: playTarget.id }}
-                search={version && !isSeries ? { v: version.id } : {}}
+                // Without a pick the player chooses in the same way, from an answer that is never a kept one.
+                search={pickedVersion ? { v: pickedVersion.id } : {}}
                 className="lg-btn lg-btn-primary lg-btn-hero max-sm:w-full"
               >
                 <Play aria-hidden="true" className="fill-current" strokeWidth={2} />
@@ -159,7 +169,7 @@ function Detail({ item }: { item: ItemDetail }) {
               <VersionMenu
                 versions={item.versions}
                 value={version?.id}
-                onChange={setVersionId}
+                onChange={setPicked}
                 prefer={prefer}
                 originalLanguage={item.originalLanguage}
               />

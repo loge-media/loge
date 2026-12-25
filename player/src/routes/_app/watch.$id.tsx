@@ -5,6 +5,7 @@ import { ArrowLeft, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ItemDetail, PlayResponse, ProgressRequest, Version } from "../../../../src/player/contracts.ts";
 import { buildProfile, type Caps, LOWER_BITRATES, MAX_BITRATE } from "../../../../src/player/device-profile.ts";
+import { isClip, sameLength } from "../../../../src/player/runtime.ts";
 import { versionShort } from "../../features/item/labels.ts";
 import { itemQuery } from "../../features/item/queries.ts";
 import { usePrefer } from "../../features/player/audio-preference.ts";
@@ -14,8 +15,11 @@ import { pickAudio, pickSubtitle, resolvePrefer } from "../../features/player/la
 import { probeCaps } from "../../features/player/probe.ts";
 import {
   backTarget,
+  justBegun,
   progressBody,
-  resumeSeconds,
+  resumeSpot,
+  type Spot,
+  secondsFor,
   subtitleSwitch,
   TICKS,
   versionsToTry,
@@ -47,11 +51,18 @@ interface Session {
   maxBitrate: number;
 }
 
+interface Opened {
+  session: Session;
+  /** Not as long as the file that ran before, or that the resume point is from. */
+  otherLength: boolean;
+}
+
 interface StartOptions {
   versionId?: string | undefined;
   audioIndex?: number | undefined;
   subtitleIndex?: number | undefined;
-  atSeconds?: number | undefined;
+  /** What ran before, and where it was; the resume point otherwise. */
+  from?: Spot | undefined;
   maxBitrate?: number | undefined;
   /** A switch the user asked for: exactly this version, no fallback to another one. */
   explicit?: boolean;
@@ -182,6 +193,10 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
   // Each start or switch gets a number; an answer for an older one is dropped.
   const generation = useRef(0);
   const lastStart = useRef<StartOptions>({});
+  // Where each version was left, for switching back to one of another length.
+  const left = useRef<Spot[]>([resumeSpot(item, restart)]);
+  // Files of different lengths were opened, so the position Jellyfin has may be another one's than the running file's.
+  const otherLengths = useRef(false);
   useEffect(
     () => () => {
       generation.current += 1;
@@ -202,6 +217,42 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
     return r?.pos ?? 0;
   }, []);
 
+  /**
+   * Opens a version where it should start: where `from` is (the running version, else the resume point) if the two are
+   * about as long. The file's length is only certain once it is open, so that can take a second try.
+   */
+  const openAt = useCallback(
+    async (v: Version, opts: StartOptions): Promise<Opened> => {
+      const from = opts.from ?? resumeSpot(item, restart);
+      const maxBitrate = opts.maxBitrate ?? MAX_BITRATE;
+      const secondsIn = (runtimeTicks: number | null) =>
+        secondsFor({ versionId: v.id, runtimeTicks }, from, left.current);
+      const open = (at: number) => openVersion(item, v, opts, at, maxBitrate, preferRef.current, caps.current);
+      const before = left.current.findLast((s) => s.versionId === v.id);
+      const guess = secondsIn(v.runtimeTicks ?? before?.runtimeTicks ?? null);
+      let play = await open(guess);
+      const startSeconds = secondsIn(play.runtimeTicks);
+      if (startSeconds !== guess) play = await open(startSeconds);
+      const fits = v.id === from.versionId || sameLength(play.runtimeTicks, from.runtimeTicks);
+      return {
+        session: { play, versionId: v.id, startSeconds, maxBitrate },
+        otherLength: !fits && from.seconds > 0,
+      };
+    },
+    [item, restart],
+  );
+
+  const show = useCallback(
+    ({ session, otherLength }: Opened, from: Spot | undefined) => {
+      if (from) left.current.push(from);
+      if (otherLength) otherLengths.current = true;
+      if (otherLength && session.startSeconds === 0) toast(trRef.current.t("player.otherLength"));
+      showSubtitle(session.play.subtitleIndex);
+      setSession(session);
+    },
+    [showSubtitle],
+  );
+
   const start = useCallback(
     async (opts: StartOptions) => {
       const mine = ++generation.current;
@@ -212,7 +263,13 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       const list = versionsToTry(
         item.versions,
         opts.versionId ?? wantVersion,
-        { prefer: prefs, originalLanguage: item.originalLanguage, caps: caps.current },
+        {
+          prefer: prefs,
+          originalLanguage: item.originalLanguage,
+          caps: caps.current,
+          runtimeTicks: item.runtimeTicks,
+          last: item.lastVersion,
+        },
         opts.explicit === true,
       );
       // Only files that may be another film: the title's page says so and lets the user pick one.
@@ -220,15 +277,12 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
         void router.navigate({ to: "/item/$id", params: { id: item.id }, replace: true });
         return;
       }
-      const at = opts.atSeconds ?? resumeSeconds(item, restart);
-      const maxBitrate = opts.maxBitrate ?? MAX_BITRATE;
       for (const [i, v] of list.entries()) {
         setPreparing(i === 0 ? t("player.preparing") : t("player.nextVersion"));
         try {
-          const play = await openVersion(item, v, opts, at, maxBitrate, prefs, caps.current);
+          const opened = await openAt(v, opts);
           if (mine !== generation.current) return;
-          showSubtitle(play.subtitleIndex);
-          setSession({ play, versionId: v.id, startSeconds: at, maxBitrate });
+          show(opened, opts.from);
           return;
         } catch (err) {
           if (mine !== generation.current) return;
@@ -239,7 +293,7 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       }
       if (mine === generation.current) setError(t("player.noVersion"));
     },
-    [item, wantVersion, restart, showSubtitle, router],
+    [item, wantVersion, openAt, show, router],
   );
 
   useEffect(() => {
@@ -259,12 +313,14 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
     const r = { started: false, stopped: false, last: 0, pos: startSeconds };
     live.current = r;
 
+    const begun = () => !r.started && justBegun(otherLengths.current, r.pos, play.runtimeTicks);
     const report = (event: ProgressRequest["event"], leaving = false): Promise<void> | undefined => {
       if (r.stopped) return undefined;
       // Read before the stream is torn down (that resets currentTime to 0); the cleanup below reports first.
       if (el.readyState > 0) r.pos = el.currentTime;
       if (event === "stop") r.stopped = true;
-      const body = progressBody(event, play, r.pos, el.paused, subtitleRef.current);
+      const silent = isClip(play.runtimeTicks, item.runtimeTicks) || begun();
+      const body = progressBody(event, play, r.pos, el.paused, subtitleRef.current, silent);
       // keepalive: the last report outlives the page.
       if (leaving) return api.progressOnLeave(item.id, body);
       return api.progress(item.id, body).catch(() => undefined);
@@ -314,13 +370,14 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
     }
 
     const onPlaying = () => {
-      if (!r.started) {
+      if (!r.started && !begun()) {
         r.started = true;
         void report("start");
       }
     };
     const onTime = () => {
       if (el.readyState > 0 && !r.stopped) r.pos = el.currentTime;
+      if (!el.paused) onPlaying();
       const now = Date.now();
       if (r.started && now - r.last > 10_000) {
         r.last = now;
@@ -357,7 +414,7 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       el.removeAttribute("src");
       el.load();
     };
-  }, [session, item.id, qc]);
+  }, [session, item.id, item.runtimeTicks, qc]);
 
   // Text subtitles are <track>s; only the chosen one shows. Switching them needs no new stream.
   useEffect(() => {
@@ -368,11 +425,16 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
     }
   });
 
+  const running = (): Spot | undefined =>
+    session
+      ? { versionId: session.versionId, runtimeTicks: session.play.runtimeTicks, seconds: position() }
+      : undefined;
+
   /**
    * An explicit switch (audio, image subtitle, version, quality) at the current position. While a stream plays it
    * keeps playing (paused) until the new one is open; if the new one fails, it says so and carries on where it was.
    */
-  const switchTo = async (opts: Omit<StartOptions, "explicit" | "atSeconds">) => {
+  const switchTo = async (opts: Omit<StartOptions, "explicit" | "from">) => {
     const current = session;
     const next: StartOptions = {
       ...opts,
@@ -381,7 +443,7 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       maxBitrate:
         opts.maxBitrate ??
         (current && current.maxBitrate !== MAX_BITRATE && !opts.versionId ? current.maxBitrate : undefined),
-      atSeconds: position(),
+      from: running(),
       explicit: true,
     };
     const el = video.current;
@@ -395,14 +457,11 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
     el.pause();
     setSwitching(true);
     try {
-      const at = position();
-      const maxBitrate = next.maxBitrate ?? MAX_BITRATE;
-      const play = await openVersion(item, v, next, at, maxBitrate, preferRef.current, caps.current);
+      const opened = await openAt(v, next);
       if (mine !== generation.current) return;
-      lastStart.current = { ...next, atSeconds: at };
-      showSubtitle(play.subtitleIndex);
+      lastStart.current = next;
       // The old session's cleanup reports its stop and ends its transcode.
-      setSession({ play, versionId: v.id, startSeconds: at, maxBitrate });
+      show(opened, next.from);
     } catch (err) {
       if (mine !== generation.current) return;
       toast(errorText(err, trRef.current));
@@ -430,7 +489,7 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
     void switchTo({ versionId });
   };
 
-  const retry = () => void start({ ...lastStart.current, atSeconds: position() || lastStart.current.atSeconds });
+  const retry = () => void start({ ...lastStart.current, from: running() ?? lastStart.current.from });
 
   const lowerCap = session ? lowerBitrate(LOWER_BITRATES, session.maxBitrate, session.play.bitrate) : null;
   // "Other version": the next one in the list after the current one, never one that may be another film.

@@ -12,6 +12,7 @@ import { ownNetworks } from "./household.ts";
 import { fail } from "./http.ts";
 import { ItemAccess } from "./item-access.ts";
 import { JellyfinClient } from "./jellyfin.ts";
+import { LastPlayed } from "./last-played.ts";
 import { createLogger } from "./log.ts";
 import { type Cidr, defaultResolve, type Resolve, TrustedProxies } from "./net.ts";
 import { LoginLimiter, WindowLimiter } from "./ratelimit.ts";
@@ -145,6 +146,7 @@ export function createPlayer(opts: PlayerOptions): Player {
       now,
       logger,
     }),
+    lastPlayed: new LastPlayed(opts.dataDir, now, (detail) => logger.warn("lastplayed.unsaved", { detail })),
     sealer: () => {
       const secret = settings.current()?.session.secret;
       if (!secret) return null;

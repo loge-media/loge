@@ -32,6 +32,8 @@ type MediaStream = z.infer<typeof MediaStreamSchema>;
 
 export const MediaSourceSchema = z.object({
   Id: z.string(),
+  /** Gelato: the id of the stream's own row; stays on the server */
+  ETag: Str,
   Name: Str,
   Protocol: Str,
   IsRemote: z.boolean().nullish(),
@@ -256,6 +258,21 @@ export function tracks(streams: MediaStream[] | null | undefined, type: "Audio" 
 
 const unique = (xs: (string | null)[]): string[] => [...new Set(xs.filter((x): x is string => x !== null))];
 
+/**
+ * How long the file is, or null while nobody knows: a stream has the title's length until Jellyfin has looked into it.
+ * Some add-ons say it in the name ("⏱️ 1h:41m:13s").
+ */
+export function fileRuntime(item: Pick<Dto, "LocationType" | "RunTimeTicks">, s: MediaSource): number | null {
+  const ticks = s.RunTimeTicks ? Math.round(s.RunTimeTicks) : null;
+  if (ticks && (ticks !== item.RunTimeTicks || sourceOrigin(item, s) === "local")) return ticks;
+  const m = /⏱️ (?:(\d+)h:)?(\d+)m(?::(\d+)s)?/.exec(s.Name ?? "");
+  return m ? (Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3] ?? 0)) * 10_000_000 : null;
+}
+
+/** A file that may be another film (film-match.ts). */
+export const isUnsure = (item: Dto, s: MediaSource): boolean =>
+  item.Type === "Movie" && unsureFilm({ titles: [item.Name, item.OriginalTitle], year: item.ProductionYear }, s.Name);
+
 export function toVersions(item: Dto): Version[] {
   // A title of the catalogue that no add-on has a stream for: Jellyfin still lists one source, the title itself, without
   // a name or tracks (seen on 12.2 with Gelato 0.26.27). It is no file.
@@ -281,9 +298,8 @@ export function toVersions(item: Dto): Version[] {
       audio,
       subtitles: tracks(s.MediaStreams, "Subtitle"),
       languages: trackLangs.length > 0 ? trackLangs : origin === "stream" ? parsed.languages : [],
-      unsure:
-        item.Type === "Movie" &&
-        unsureFilm({ titles: [item.Name, item.OriginalTitle], year: item.ProductionYear }, s.Name),
+      unsure: isUnsure(item, s),
+      runtimeTicks: fileRuntime(item, s),
     };
   });
 }

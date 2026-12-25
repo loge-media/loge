@@ -461,6 +461,26 @@ describe("play", () => {
     expect(del?.query.get("deviceId")).toMatch(/^[A-Za-z0-9_-]{24}$/);
   });
 
+  it("a playback to keep quiet about is not reported, but its transcode ends", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const report = {
+      mediaSourceId: IDS.source,
+      playSessionId: "c".repeat(32),
+      positionTicks: 1000,
+      isPaused: false,
+      method: "DirectPlay",
+      audioIndex: 1,
+      subtitleIndex: -1,
+      silent: true,
+    };
+    expect((await h.post(`/api/items/${IDS.film}/progress`, { ...report, event: "start" }, cookie)).status).toBe(200);
+    expect((await h.post(`/api/items/${IDS.film}/progress`, { ...report, event: "stop" }, cookie)).status).toBe(200);
+    const paths = h.jf.calls.map((c) => `${c.method} ${c.path}`);
+    expect(paths.filter((p) => p.includes("/Sessions/Playing"))).toEqual([]);
+    expect(paths).toContain("DELETE /Videos/ActiveEncodings");
+  });
+
   it("play health finds this device's session by the item it plays (Jellyfin 12.2 sends no PlaySessionId)", async () => {
     const h = harness();
     const cookie = await h.login();
