@@ -1,7 +1,8 @@
 // The release: version rules, what a package's signature is read as, the manifest and checksums, and that the workflow
 // keeps to the scripts. Synthetic packages only; the real builds are in .github/workflows/release.yml.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,6 +14,7 @@ import {
   debSignature,
   MANIFEST,
   type Manifest,
+  NO_SOURCES,
   NOT_BUILT,
   NOTES,
   peSignature,
@@ -30,6 +32,7 @@ import {
   versionFor,
 } from "../scripts/release/release.ts";
 import { draftProblems, keyProblem, summary } from "../scripts/release/sign-draft.ts";
+import { type Components, groups, type NpmSources } from "../scripts/release/sources.ts";
 import { publicKey } from "../src/desktop/update/minisign.ts";
 import { readRelease, type Source } from "../src/desktop/update/release.ts";
 import { minisign, testKey } from "./fakes/release.ts";
@@ -230,6 +233,58 @@ describe("assemble", () => {
     changes: "- something changed",
   });
   const manifest = (): Manifest => JSON.parse(readFileSync(join(work, "release", MANIFEST), "utf8"));
+
+  /** What sources.ts fetch leaves for the targets of stage(), as files with made-up contents. */
+  function fetched(targets = ["linux-x64", "windows-x64"], drop?: string): string {
+    const dir = join(work, "sources");
+    mkdirSync(dir, { recursive: true });
+    const read = (f: string) => JSON.parse(readFileSync(join("scripts/desktop", f), "utf8"));
+    const list = groups(read("components.json") as Components, read("npm-sources.json") as NpmSources, targets, false)
+      .filter((g) => g.component !== drop)
+      .map((g) => {
+        const name = `source-${g.component}-${g.version}.tar`;
+        writeFileSync(join(dir, name), `source of ${g.component}`);
+        const sha256 = createHash("sha256").update(`source of ${g.component}`).digest("hex");
+        return { component: g.component, version: g.version, license: g.license, targets, file: name, size: 1, sha256 };
+      });
+    writeFileSync(join(dir, "sources.json"), JSON.stringify(list));
+    return dir;
+  }
+
+  it("attaches the copyleft programs' sources, each checked, and lifts the blocker only then", async () => {
+    await assembleRelease(args(await stage()));
+    expect(manifest().sources).toEqual([]);
+    expect(manifest().blockers).toEqual([NO_SOURCES]);
+    expect(await verify(join(work, "release"))).toEqual([]);
+    // without the blocker that says so, a release of Loge Desktop without sources does not check out
+    const bare = { ...manifest(), blockers: [] };
+    writeFileSync(join(work, "release", MANIFEST), JSON.stringify(bare));
+    expect(await verify(join(work, "release"))).toContain(`${MANIFEST}: Loge Desktop packages without their sources`);
+
+    await assembleRelease({ ...args(await stage()), sources: fetched() });
+    const m = manifest();
+    expect(m.blockers).toEqual([]);
+    expect(m.sources.map((s) => s.component)).toEqual(["aiostreams", "ffmpeg", "jellyfin", "lightningcss"]);
+    for (const s of m.sources) expect(s.url).toBe(`https://example.invalid/releases/download/v${V}/${s.file}`);
+    expect(await verify(join(work, "release"))).toEqual([]);
+    const notes = readFileSync(join(work, "release", NOTES), "utf8");
+    expect(notes).toContain("Sources of the programs inside Loge Desktop");
+    expect(notes).not.toContain("Open before this is published");
+
+    // one missing, one changed after it was fetched, one fetched for fewer packages: no release
+    rmSync(join(work, "sources"), { recursive: true });
+    await expect(assembleRelease({ ...args(await stage()), sources: fetched(undefined, "ffmpeg") })).rejects.toThrow(
+      /no source for ffmpeg/,
+    );
+    rmSync(join(work, "sources"), { recursive: true });
+    const dir = fetched();
+    writeFileSync(join(dir, readdirSync(dir).find((f) => f.startsWith("source-jellyfin-")) ?? ""), "something else");
+    await expect(assembleRelease({ ...args(await stage()), sources: dir })).rejects.toThrow(/SHA-256/);
+    rmSync(join(work, "sources"), { recursive: true });
+    await expect(assembleRelease({ ...args(await stage()), sources: fetched(["linux-x64"]) })).rejects.toThrow(
+      /without windows-x64/,
+    );
+  });
 
   it("lists only what is there, names what is not, and checks out", async () => {
     await assembleRelease(args(await stage()));
@@ -662,6 +717,18 @@ describe("workflows", () => {
     expect(text(release.jobs.assemble as Job)).toContain("--dry-run");
   });
 
+  it("a release carries the copyleft programs' sources: fetched in their own job, required for a tag", () => {
+    const sources = release.jobs.sources as Job;
+    expect(text(sources)).toContain("scripts/release/sources.ts fetch");
+    expect(text(sources)).toContain("needs.version.outputs.platforms");
+    expect(text(sources)).toContain("$WITHOUT_GELATO");
+    expect(text(sources)).not.toMatch(/secrets\./);
+    const assemble = release.jobs.assemble as Job & { needs: string[] };
+    expect(assemble.needs).toContain("sources");
+    expect(text(assemble)).toContain('--sources \\"$RUNNER_TEMP/sources\\"');
+    expect(text(assemble)).toMatch(/PUBLISH\\" = true \]; then echo \\"::error::the sources job/);
+  });
+
   it("an X.Y.Z tag of the image comes only from publish.yml, after Publish, and :latest moves one at a time", () => {
     const publish = parse(raw("publish.yml")) as {
       on: Record<string, { types?: string[] }>;
@@ -813,6 +880,20 @@ describe("image tags", () => {
     );
     expect(() => publishTags({ ...ok, tag: "v0.3.0", manifest: m, existing: `sha256:${"c".repeat(64)}` })).toThrow(
       /never changes/,
+    );
+    // the source archives are required on this path too
+    expect(() =>
+      publishTags({ ...ok, tag: "v0.3.0", manifest: manifest("0.3.0", { blockers: [NO_SOURCES] }) }),
+    ).toThrow(/still lists what is open/);
+    const desktop = { id: "linux-x64", edition: "desktop", file: "x.deb" };
+    const withDesktop = (sources: unknown[]) =>
+      manifest("0.3.0", {
+        packages: [{ id: "server-docker", digest, pull: `${IMG}@${digest}` }, desktop],
+        sources,
+      } as unknown as Partial<Manifest>);
+    expect(() => publishTags({ ...ok, tag: "v0.3.0", manifest: withDesktop([]) })).toThrow(/without their sources/);
+    expect(publishTags({ ...ok, tag: "v0.3.0", manifest: withDesktop([{ file: "source-x-1.tar" }]) }).digest).toBe(
+      digest,
     );
   });
 });

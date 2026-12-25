@@ -16,7 +16,79 @@
       "licenseText": {
         "url": "https://raw.githubusercontent.com/jellyfin/jellyfin/v12.2/LICENSE",
         "sha256": "f371b80469fb235bc500ec29e0e85b682d4a6157a158567d828ff0be544d4f1d"
-      }
+      },
+      "sources": [
+        {
+          "name": "jellyfin",
+          "url": "https://github.com/jellyfin/jellyfin/archive/refs/tags/v12.2.tar.gz",
+          "sha256": "a53a0bec23bf1e069e921e34ad9249bb24f4a60bbf519b7cf04324e8c8b3eed0",
+          "size": 2556810
+        },
+        {
+          "name": "jellyfin-web",
+          "url": "https://github.com/jellyfin/jellyfin-web/archive/refs/tags/v12.2.tar.gz",
+          "sha256": "a89a68a12f9c3976d50ed33438a7e58c6a73f608d5d8e86cd98a360fd084bd95",
+          "size": 4224318
+        },
+        {
+          "name": "jellyfin-packaging",
+          "url": "https://github.com/jellyfin/jellyfin-packaging/archive/refs/tags/v12.2-202610051851.tar.gz",
+          "sha256": "519f6e8747f32a09c98fcee2568187d41ec9b7343c72033312bf3944c67289d3",
+          "size": 50978,
+          "note": "the scripts that built Jellyfin's portable archives of 12.2"
+        },
+        {
+          "name": "BDInfo",
+          "git": "https://github.com/jellyfin/BDInfo.git",
+          "commit": "40d2c5be76f68096f7277b706ccaf23395ee6e6e",
+          "package": "BDInfo/0.8.0"
+        },
+        {
+          "name": "taglib-sharp",
+          "git": "https://github.com/mono/taglib-sharp.git",
+          "commit": "b5ae84f2e84087bf160bb0471420200dd2b5d809",
+          "package": "TagLibSharp/2.3.0",
+          "note": "tag TaglibSharp-2.3.0.0; the nuspec names no commit. The library and its build files; its tests' media samples (about 100 MB) are left out",
+          "paths": [
+            "src/TaglibSharp",
+            "COPYING",
+            "AUTHORS",
+            "README.md",
+            "Directory.Build.props",
+            "Directory.Build.targets",
+            "TaglibSharp.sln",
+            "taglib-sharp.snk"
+          ]
+        },
+        {
+          "name": "subtitleedit",
+          "git": "https://github.com/SubtitleEdit/subtitleedit.git",
+          "commit": "6305d8ff4df1c7e7b55cf6d647ac6c95464071b1",
+          "package": "libse/4.0.12",
+          "paths": ["src/libse"]
+        },
+        {
+          "name": "ude",
+          "git": "https://github.com/yinyue200/ude.git",
+          "commit": "11a9ba81e2562e22129285b0c4a281b6f9f3e71f",
+          "package": "Ude.NetStandard/1.2.0",
+          "note": "tag 1.2; the nuspec names no commit"
+        },
+        {
+          "name": "UTF-unknown",
+          "git": "https://github.com/CharsetDetector/UTF-unknown.git",
+          "commit": "fd4c6fab634ef3783f8b5cb88e9ae9b2cc295ad5",
+          "package": "UTF.Unknown/2.7.0"
+        },
+        {
+          "name": "JavascriptSubtitlesOctopus",
+          "git": "https://github.com/jellyfin/JavascriptSubtitlesOctopus",
+          "commit": "2d4ec9b16a639f23733cd32982e09e0eb757f092",
+          "submodules": true,
+          "package": "@jellyfin/libass-wasm/4.2.4",
+          "note": "jellyfin-web's subtitle renderer (npm @jellyfin/libass-wasm 4.2.4, its gitHead), shipped compiled as jellyfin-web/libraries/subtitles-octopus-worker.wasm; LGPL-2.1-or-later for fribidi and libass, with freetype, harfbuzz, fontconfig, expat and brotli as submodules"
+        }
+      ]
     },
     "ffmpeg": {
       "version": "8.1.3-2",
@@ -27,7 +99,341 @@
       "licenseText": {
         "url": "https://raw.githubusercontent.com/jellyfin/jellyfin-ffmpeg/v8.1.3-2/COPYING.GPLv3",
         "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
-      }
+      },
+      "sources": [
+        {
+          "name": "jellyfin-ffmpeg",
+          "url": "https://github.com/jellyfin/jellyfin-ffmpeg/archive/refs/tags/v8.1.3-2.tar.gz",
+          "sha256": "f8fefe98e57cb02b884bc67b843712071b7c652822b86786fd64da7e015e4078",
+          "size": 17780132
+        },
+        {
+          "name": "macros",
+          "git": "https://gitlab.freedesktop.org/xorg/util/macros.git",
+          "commit": "a9d71e3fd8e6758b70be31c586921bbbcd2a8449"
+        },
+        {
+          "name": "libiconv",
+          "git": "https://skia.googlesource.com/third_party/libiconv",
+          "commit": "a8850dc314a906b7bbe49a7c60424c7b10f57236"
+        },
+        {
+          "name": "gnulib",
+          "git": "https://github.com/coreutils/gnulib.git",
+          "commit": "5926e89900ffe4c850dd026fb634c15bf3cee526"
+        },
+        {
+          "name": "zlib",
+          "git": "https://github.com/madler/zlib.git",
+          "commit": "f9dd6009be3ed32415edf1e89d1bc38380ecb95d"
+        },
+        {
+          "name": "fftw3",
+          "git": "https://github.com/FFTW/fftw3.git",
+          "commit": "a7b679c528330cf6258253d6dcf5ec90552e6c93",
+          "note": "the recipe fetches the default branch; this was its head when the release was built (2026-11-03)"
+        },
+        {
+          "name": "freetype",
+          "git": "https://github.com/freetype/freetype.git",
+          "commit": "1803559c4ee407d0bcbf2a67dbe96690cee869d2"
+        },
+        {
+          "name": "fribidi",
+          "git": "https://github.com/fribidi/fribidi.git",
+          "commit": "5c85a174650ab8ef106ce85f13bcf2950d3fc65f"
+        },
+        {
+          "name": "gmplib",
+          "git": "https://github.com/BtbN/gmplib.git",
+          "commit": "9994908f090c694f8a152d660dc6852e0c48557a"
+        },
+        {
+          "name": "ogg",
+          "git": "https://github.com/xiph/ogg.git",
+          "commit": "06a5e0262cdc28aa4ae6797627a783b5010440f0"
+        },
+        {
+          "name": "libxml2",
+          "git": "https://github.com/GNOME/libxml2.git",
+          "commit": "a7511af09f99995cdf81994db21f4eba564276b5"
+        },
+        {
+          "name": "openssl",
+          "git": "https://github.com/openssl/openssl.git",
+          "commit": "aae016bfd52fcad2bc9657c2c782cfdf73b1ed5f",
+          "note": "its submodules (test suites, fuzzing corpora, the QUIC test server, providers) are left out: the recipe configures openssl with no-tests and builds none of them"
+        },
+        {
+          "name": "xz",
+          "git": "https://github.com/tukaani-project/xz.git",
+          "commit": "4b73f2ec19a99ef465282fbce633e8deb33691b3"
+        },
+        {
+          "name": "fontconfig",
+          "git": "https://chromium.googlesource.com/external/fontconfig",
+          "commit": "6d0a98982ec351c165c9224c8b7dbdfca3010e47"
+        },
+        {
+          "name": "harfbuzz",
+          "git": "https://github.com/harfbuzz/harfbuzz.git",
+          "commit": "56feae4035bdd48f62ba2b8d8c16232d4d89b3a4"
+        },
+        {
+          "name": "libudfread",
+          "git": "https://code.videolan.org/videolan/libudfread.git",
+          "commit": "139a2194525f2745b98a98e4d8fa627d07440176"
+        },
+        {
+          "name": "libunibreak",
+          "git": "https://github.com/adah1972/libunibreak.git",
+          "commit": "3ce4bfa3129ff3738046a44a6db533d2ce25af2b"
+        },
+        {
+          "name": "vorbis",
+          "git": "https://github.com/xiph/vorbis.git",
+          "commit": "68a7fc2246e734f1a311b06083fc1249551c4412"
+        },
+        {
+          "name": "OpenCL-Headers",
+          "git": "https://github.com/KhronosGroup/OpenCL-Headers.git",
+          "commit": "4c82e9cfaaad18c340f48af3cf5d09ff33e8c1b7"
+        },
+        {
+          "name": "OpenCL-ICD-Loader",
+          "git": "https://github.com/KhronosGroup/OpenCL-ICD-Loader.git",
+          "commit": "2cde5d09953a041786d1cfdcb1c08704a82cb904"
+        },
+        {
+          "name": "xcbproto",
+          "git": "https://gitlab.freedesktop.org/xorg/proto/xcbproto.git",
+          "commit": "cf7e2581b613802f2f8ec2a4b50a6a20aad4bf52"
+        },
+        {
+          "name": "xorgproto",
+          "git": "https://gitlab.freedesktop.org/xorg/proto/xorgproto.git",
+          "commit": "fcb7e9a1a0b593a44740d83b0babddd331fea830"
+        },
+        {
+          "name": "libxtrans",
+          "git": "https://gitlab.freedesktop.org/xorg/lib/libxtrans.git",
+          "commit": "693d28a76024a2a0a28eef25037bcb7558b8bbfa"
+        },
+        {
+          "name": "libxau",
+          "git": "https://gitlab.freedesktop.org/xorg/lib/libxau.git",
+          "commit": "03d51d05a093327e2889b8df2c32a58a4b381133"
+        },
+        {
+          "name": "libxcb",
+          "git": "https://gitlab.freedesktop.org/xorg/lib/libxcb.git",
+          "commit": "4d6e1c8fffaf811cf4d0e68ff3bc6f50e62c32c7"
+        },
+        {
+          "name": "libx11",
+          "git": "https://gitlab.freedesktop.org/xorg/lib/libx11.git",
+          "commit": "b10abf6b99d5acf846c26f305f1a14a86360a96c"
+        },
+        {
+          "name": "libxext",
+          "git": "https://gitlab.freedesktop.org/xorg/lib/libxext.git",
+          "commit": "2a694ba264ccdb205909909abfe8b136f9156ebe"
+        },
+        {
+          "name": "libxfixes",
+          "git": "https://gitlab.freedesktop.org/xorg/lib/libxfixes.git",
+          "commit": "55bb2d1d57d43e0595ce45393f26eb433d75a7cc"
+        },
+        {
+          "name": "libxinerama",
+          "git": "https://gitlab.freedesktop.org/xorg/lib/libxinerama.git",
+          "commit": "d7162b962710bc724b41cabab4e7cea303c4b541"
+        },
+        {
+          "name": "libxi",
+          "git": "https://gitlab.freedesktop.org/xorg/lib/libxi.git",
+          "commit": "3103b5849d89335fd57b08b91ad634216ed96073"
+        },
+        {
+          "name": "libxrender",
+          "git": "https://gitlab.freedesktop.org/xorg/lib/libxrender.git",
+          "commit": "f32afe9f877ae032c6bc9c27b17b7978b1b4c856"
+        },
+        {
+          "name": "libxscrnsaver",
+          "git": "https://gitlab.freedesktop.org/xorg/lib/libxscrnsaver.git",
+          "commit": "3f753e7a4050db083474444ae91cc17a849eaa4d"
+        },
+        {
+          "name": "libxxf86vm",
+          "git": "https://gitlab.freedesktop.org/xorg/lib/libxxf86vm.git",
+          "commit": "c76fde6bffcc87e5dd98d8196bb01a299bdc3236"
+        },
+        {
+          "name": "libglvnd",
+          "git": "https://gitlab.freedesktop.org/glvnd/libglvnd.git",
+          "commit": "c046a760d845416e98ac4128757b2b356c47fdaa"
+        },
+        {
+          "name": "libxcursor",
+          "git": "https://gitlab.freedesktop.org/xorg/lib/libxcursor.git",
+          "commit": "15efad7ccd035f5d1ddc8d437e047569d1775fa7"
+        },
+        {
+          "name": "libxrandr",
+          "git": "https://gitlab.freedesktop.org/xorg/lib/libxrandr.git",
+          "commit": "8a4ba1974bcf07057cf891128d86ae1ab5303574"
+        },
+        {
+          "name": "libxv",
+          "git": "https://gitlab.freedesktop.org/xorg/lib/libxv.git",
+          "commit": "f315ec50fcad9bdbaed46c3e78dc5e7fe209f933"
+        },
+        {
+          "name": "Vulkan-Headers",
+          "git": "https://github.com/KhronosGroup/Vulkan-Headers.git",
+          "commit": "6433e5c70bb9ec995f72d767934acaff8ef11ae3"
+        },
+        {
+          "name": "Vulkan-Shim-Loader",
+          "git": "https://github.com/BtbN/Vulkan-Shim-Loader.git",
+          "commit": "65b3936528cd92eb4ea3de485d03f858a3850484"
+        },
+        {
+          "name": "shaderc",
+          "git": "https://github.com/google/shaderc.git",
+          "commit": "d5f08ae5c5a9a45165578445cbd0f9adf0223448",
+          "deps": "git-sync-deps"
+        },
+        {
+          "name": "SPIRV-Cross",
+          "git": "https://github.com/KhronosGroup/SPIRV-Cross.git",
+          "commit": "1a6169566c73d3da552748fc372fe2bbb856e46e"
+        },
+        {
+          "name": "AMF",
+          "git": "https://github.com/GPUOpen-LibrariesAndSDKs/AMF.git",
+          "commit": "eadd00804d5f7e5cd8c85d540073198312870776",
+          "paths": ["amf/public/include", "LICENSE.txt"]
+        },
+        {
+          "name": "chromaprint",
+          "git": "https://github.com/acoustid/chromaprint.git",
+          "commit": "6b13ce3a81ae931e7477c4856a86bece99157cd8"
+        },
+        {
+          "name": "dav1d",
+          "git": "https://code.videolan.org/videolan/dav1d.git",
+          "commit": "54706fc6bc0cdecab7e9593974a4039cc038fca7"
+        },
+        {
+          "name": "fdk-aac-stripped",
+          "git": "https://gitlab.freedesktop.org/wtaymans/fdk-aac-stripped.git",
+          "commit": "529b87452cd33d45e1d0a5066d20b64f10b38845"
+        },
+        {
+          "name": "nv-codec-headers",
+          "git": "https://github.com/FFmpeg/nv-codec-headers.git",
+          "commit": "451da99614412a7f9526ef301a5ee0c7a6f9ad76"
+        },
+        {
+          "name": "libass",
+          "git": "https://github.com/libass/libass.git",
+          "commit": "4a05d8127f525943ebf45fdc6497c9e665947f0d"
+        },
+        {
+          "name": "libbluray",
+          "git": "https://code.videolan.org/videolan/libbluray.git",
+          "commit": "4dfb9b0123b006ce5d66592dc8058f61e5c0cdc8"
+        },
+        {
+          "name": "lame",
+          "svn": "https://svn.code.sf.net/p/lame/svn/trunk/lame",
+          "rev": 6531
+        },
+        {
+          "name": "opus",
+          "git": "https://github.com/xiph/opus.git",
+          "commit": "788cc89ce4f2c42025d8c70ec1b4457dc89cd50f"
+        },
+        {
+          "name": "libplacebo",
+          "git": "https://code.videolan.org/videolan/libplacebo.git",
+          "commit": "cee9b076f2c63104ccfd497fa79c39a867293ec4",
+          "submodules": true
+        },
+        {
+          "name": "theora",
+          "git": "https://github.com/xiph/theora.git",
+          "commit": "014bc312d05241ff2d06fd52ee7cbbec3768bfd6"
+        },
+        {
+          "name": "libvpl",
+          "git": "https://github.com/intel/libvpl.git",
+          "commit": "d77f9195cf495b937631607333288fd917ae8939"
+        },
+        {
+          "name": "libvpx",
+          "git": "https://chromium.googlesource.com/webm/libvpx",
+          "commit": "1024874c5919305883187e2953de8fcb4c3d7fa6"
+        },
+        {
+          "name": "libwebp",
+          "git": "https://chromium.googlesource.com/webm/libwebp",
+          "commit": "4fa21912338357f89e4fd51cf2368325b59e9bd9"
+        },
+        {
+          "name": "openmpt",
+          "git": "https://github.com/OpenMPT/openmpt.git",
+          "commit": "11363ff11ba021b1cf1533da17d9fdf20c8d883c"
+        },
+        {
+          "name": "srt",
+          "git": "https://github.com/Haivision/srt.git",
+          "commit": "b6b4ae990daa8193625a4ddeaeaed03023b23125"
+        },
+        {
+          "name": "SVT-AV1",
+          "git": "https://gitlab.com/AOMediaCodec/SVT-AV1.git",
+          "commit": "e3d63405f9ba8219913a7276c2c47d10e5d022fe"
+        },
+        {
+          "name": "libpciaccess",
+          "git": "https://gitlab.freedesktop.org/xorg/lib/libpciaccess.git",
+          "commit": "38e6f15f839fba2c49982e7ad61cde681fd5d4d6"
+        },
+        {
+          "name": "drm",
+          "git": "https://gitlab.freedesktop.org/mesa/drm.git",
+          "commit": "6bfcfc725fbe0ece0918535556d61ee567b1ffff"
+        },
+        {
+          "name": "libva",
+          "git": "https://github.com/intel/libva.git",
+          "commit": "710eb465c6277ee2cac3e6948767b01eebe7e77a"
+        },
+        {
+          "name": "x264",
+          "git": "https://code.videolan.org/videolan/x264.git",
+          "commit": "0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee"
+        },
+        {
+          "name": "x265",
+          "git": "https://github.com/Multicorewareinc/x265.git",
+          "commit": "e9b88125dc21393b3fd8d68e98083bdfb89778a8"
+        },
+        {
+          "name": "zimg",
+          "git": "https://github.com/sekrit-twc/zimg.git",
+          "commit": "5e8c32222569edf3a712f83d7cff80ad4dd9ab6e",
+          "submodules": true
+        },
+        {
+          "name": "zvbi",
+          "git": "https://github.com/zapping-vbi/zvbi.git",
+          "commit": "41477c97c8edf7a01f1594b2a95b94f0117eed21"
+        }
+      ]
     },
     "icu": {
       "version": "72.1.0.3",
@@ -45,14 +451,31 @@
       "licenseText": {
         "url": "https://raw.githubusercontent.com/lostb1t/Gelato/v0.26.27.0/LICENSE",
         "sha256": "8b1ba204bb69a0ade2bfcf65ef294a920f6bb361b317dba43c7ef29d96332b9b"
-      }
+      },
+      "sources": [
+        {
+          "name": "Gelato",
+          "url": "https://github.com/lostb1t/Gelato/archive/refs/tags/v0.26.27.0.tar.gz",
+          "sha256": "cd6ac4c17af05c068a53b359493aa51dbf636fd5a5e17acb7a6c177fa0bc53c5",
+          "size": 1541715
+        }
+      ]
     },
     "aiostreams": {
       "version": "2.36.0",
       "license": "AGPL-3.0-only",
       "url": "https://github.com/Viren070/AIOStreams/archive/refs/tags/v2.36.0.tar.gz",
       "sha256": "291b628c491070e5157526c4f7883f4422369e46269b20e22baf7319f31fa6fa",
-      "source": "https://github.com/Viren070/AIOStreams/tree/v2.36.0"
+      "source": "https://github.com/Viren070/AIOStreams/tree/v2.36.0",
+      "sources": [
+        {
+          "name": "AIOStreams",
+          "url": "https://github.com/Viren070/AIOStreams/archive/refs/tags/v2.36.0.tar.gz",
+          "sha256": "291b628c491070e5157526c4f7883f4422369e46269b20e22baf7319f31fa6fa",
+          "size": 37890510,
+          "note": "what Loge builds AIOStreams from"
+        }
+      ]
     }
   },
   "macos-arm64": {
@@ -72,7 +495,79 @@
       "licenseText": {
         "url": "https://raw.githubusercontent.com/jellyfin/jellyfin/v12.2/LICENSE",
         "sha256": "f371b80469fb235bc500ec29e0e85b682d4a6157a158567d828ff0be544d4f1d"
-      }
+      },
+      "sources": [
+        {
+          "name": "jellyfin",
+          "url": "https://github.com/jellyfin/jellyfin/archive/refs/tags/v12.2.tar.gz",
+          "sha256": "a53a0bec23bf1e069e921e34ad9249bb24f4a60bbf519b7cf04324e8c8b3eed0",
+          "size": 2556810
+        },
+        {
+          "name": "jellyfin-web",
+          "url": "https://github.com/jellyfin/jellyfin-web/archive/refs/tags/v12.2.tar.gz",
+          "sha256": "a89a68a12f9c3976d50ed33438a7e58c6a73f608d5d8e86cd98a360fd084bd95",
+          "size": 4224318
+        },
+        {
+          "name": "jellyfin-packaging",
+          "url": "https://github.com/jellyfin/jellyfin-packaging/archive/refs/tags/v12.2-202610051851.tar.gz",
+          "sha256": "519f6e8747f32a09c98fcee2568187d41ec9b7343c72033312bf3944c67289d3",
+          "size": 50978,
+          "note": "the scripts that built Jellyfin's portable archives of 12.2"
+        },
+        {
+          "name": "BDInfo",
+          "git": "https://github.com/jellyfin/BDInfo.git",
+          "commit": "40d2c5be76f68096f7277b706ccaf23395ee6e6e",
+          "package": "BDInfo/0.8.0"
+        },
+        {
+          "name": "taglib-sharp",
+          "git": "https://github.com/mono/taglib-sharp.git",
+          "commit": "b5ae84f2e84087bf160bb0471420200dd2b5d809",
+          "package": "TagLibSharp/2.3.0",
+          "note": "tag TaglibSharp-2.3.0.0; the nuspec names no commit. The library and its build files; its tests' media samples (about 100 MB) are left out",
+          "paths": [
+            "src/TaglibSharp",
+            "COPYING",
+            "AUTHORS",
+            "README.md",
+            "Directory.Build.props",
+            "Directory.Build.targets",
+            "TaglibSharp.sln",
+            "taglib-sharp.snk"
+          ]
+        },
+        {
+          "name": "subtitleedit",
+          "git": "https://github.com/SubtitleEdit/subtitleedit.git",
+          "commit": "6305d8ff4df1c7e7b55cf6d647ac6c95464071b1",
+          "package": "libse/4.0.12",
+          "paths": ["src/libse"]
+        },
+        {
+          "name": "ude",
+          "git": "https://github.com/yinyue200/ude.git",
+          "commit": "11a9ba81e2562e22129285b0c4a281b6f9f3e71f",
+          "package": "Ude.NetStandard/1.2.0",
+          "note": "tag 1.2; the nuspec names no commit"
+        },
+        {
+          "name": "UTF-unknown",
+          "git": "https://github.com/CharsetDetector/UTF-unknown.git",
+          "commit": "fd4c6fab634ef3783f8b5cb88e9ae9b2cc295ad5",
+          "package": "UTF.Unknown/2.7.0"
+        },
+        {
+          "name": "JavascriptSubtitlesOctopus",
+          "git": "https://github.com/jellyfin/JavascriptSubtitlesOctopus",
+          "commit": "2d4ec9b16a639f23733cd32982e09e0eb757f092",
+          "submodules": true,
+          "package": "@jellyfin/libass-wasm/4.2.4",
+          "note": "jellyfin-web's subtitle renderer (npm @jellyfin/libass-wasm 4.2.4, its gitHead), shipped compiled as jellyfin-web/libraries/subtitles-octopus-worker.wasm; LGPL-2.1-or-later for fribidi and libass, with freetype, harfbuzz, fontconfig, expat and brotli as submodules"
+        }
+      ]
     },
     "ffmpeg": {
       "version": "8.1.3-2",
@@ -83,7 +578,204 @@
       "licenseText": {
         "url": "https://raw.githubusercontent.com/jellyfin/jellyfin-ffmpeg/v8.1.3-2/COPYING.GPLv3",
         "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
-      }
+      },
+      "sources": [
+        {
+          "name": "jellyfin-ffmpeg",
+          "url": "https://github.com/jellyfin/jellyfin-ffmpeg/archive/refs/tags/v8.1.3-2.tar.gz",
+          "sha256": "f8fefe98e57cb02b884bc67b843712071b7c652822b86786fd64da7e015e4078",
+          "size": 17780132
+        },
+        {
+          "name": "gettext",
+          "url": "https://ftpmirror.gnu.org/gnu/gettext/gettext-1.0.tar.gz",
+          "sha256": "85d99b79c981a404874c02e0342176cf75c7698e2b51fe41031cf6526d974f1a",
+          "size": 32694085
+        },
+        {
+          "name": "brotli",
+          "url": "https://github.com/google/brotli/archive/refs/tags/v1.2.0.tar.gz",
+          "sha256": "816c96e8e8f193b40151dad7e8ff37b1221d019dbcb9c35cd3fadbfe6477dfec",
+          "size": 646315
+        },
+        {
+          "name": "libpng",
+          "git": "https://github.com/glennrp/libpng.git",
+          "commit": "3061454d980de7d53608f594194cfac722721d2a"
+        },
+        {
+          "name": "libiconv",
+          "git": "https://skia.googlesource.com/third_party/libiconv",
+          "commit": "a8850dc314a906b7bbe49a7c60424c7b10f57236"
+        },
+        {
+          "name": "gnulib",
+          "git": "https://github.com/coreutils/gnulib.git",
+          "commit": "5926e89900ffe4c850dd026fb634c15bf3cee526"
+        },
+        {
+          "name": "zlib",
+          "git": "https://github.com/madler/zlib.git",
+          "commit": "f9dd6009be3ed32415edf1e89d1bc38380ecb95d"
+        },
+        {
+          "name": "freetype",
+          "git": "https://github.com/freetype/freetype.git",
+          "commit": "1803559c4ee407d0bcbf2a67dbe96690cee869d2"
+        },
+        {
+          "name": "fribidi",
+          "git": "https://github.com/fribidi/fribidi.git",
+          "commit": "5c85a174650ab8ef106ce85f13bcf2950d3fc65f"
+        },
+        {
+          "name": "gmplib",
+          "git": "https://github.com/BtbN/gmplib.git",
+          "commit": "9994908f090c694f8a152d660dc6852e0c48557a"
+        },
+        {
+          "name": "ogg",
+          "git": "https://github.com/xiph/ogg.git",
+          "commit": "06a5e0262cdc28aa4ae6797627a783b5010440f0"
+        },
+        {
+          "name": "libxml2",
+          "git": "https://github.com/GNOME/libxml2.git",
+          "commit": "a7511af09f99995cdf81994db21f4eba564276b5"
+        },
+        {
+          "name": "openssl",
+          "git": "https://github.com/openssl/openssl.git",
+          "commit": "aae016bfd52fcad2bc9657c2c782cfdf73b1ed5f",
+          "note": "its submodules (test suites, fuzzing corpora, the QUIC test server, providers) are left out: the recipe configures openssl with no-tests and builds none of them"
+        },
+        {
+          "name": "xz",
+          "git": "https://github.com/tukaani-project/xz.git",
+          "commit": "4b73f2ec19a99ef465282fbce633e8deb33691b3"
+        },
+        {
+          "name": "fontconfig",
+          "git": "https://chromium.googlesource.com/external/fontconfig",
+          "commit": "6d0a98982ec351c165c9224c8b7dbdfca3010e47"
+        },
+        {
+          "name": "harfbuzz",
+          "git": "https://github.com/harfbuzz/harfbuzz.git",
+          "commit": "56feae4035bdd48f62ba2b8d8c16232d4d89b3a4"
+        },
+        {
+          "name": "Ne10",
+          "git": "https://github.com/gnattu/Ne10.git",
+          "commit": "502bbc4ab65fe83114d618363510fd4ffb7a8c46"
+        },
+        {
+          "name": "libudfread",
+          "git": "https://code.videolan.org/videolan/libudfread.git",
+          "commit": "139a2194525f2745b98a98e4d8fa627d07440176"
+        },
+        {
+          "name": "libunibreak",
+          "git": "https://github.com/adah1972/libunibreak.git",
+          "commit": "3ce4bfa3129ff3738046a44a6db533d2ce25af2b"
+        },
+        {
+          "name": "vorbis",
+          "git": "https://github.com/xiph/vorbis.git",
+          "commit": "68a7fc2246e734f1a311b06083fc1249551c4412"
+        },
+        {
+          "name": "OpenCL-Headers",
+          "git": "https://github.com/KhronosGroup/OpenCL-Headers.git",
+          "commit": "4c82e9cfaaad18c340f48af3cf5d09ff33e8c1b7"
+        },
+        {
+          "name": "OpenCL-ICD-Loader",
+          "git": "https://github.com/KhronosGroup/OpenCL-ICD-Loader.git",
+          "commit": "2cde5d09953a041786d1cfdcb1c08704a82cb904"
+        },
+        {
+          "name": "chromaprint",
+          "git": "https://github.com/acoustid/chromaprint.git",
+          "commit": "6b13ce3a81ae931e7477c4856a86bece99157cd8"
+        },
+        {
+          "name": "dav1d",
+          "git": "https://code.videolan.org/videolan/dav1d.git",
+          "commit": "54706fc6bc0cdecab7e9593974a4039cc038fca7"
+        },
+        {
+          "name": "libass",
+          "git": "https://github.com/libass/libass.git",
+          "commit": "4a05d8127f525943ebf45fdc6497c9e665947f0d"
+        },
+        {
+          "name": "libbluray",
+          "git": "https://code.videolan.org/videolan/libbluray.git",
+          "commit": "4dfb9b0123b006ce5d66592dc8058f61e5c0cdc8"
+        },
+        {
+          "name": "lame",
+          "svn": "https://svn.code.sf.net/p/lame/svn/trunk/lame",
+          "rev": 6531
+        },
+        {
+          "name": "opus",
+          "git": "https://github.com/xiph/opus.git",
+          "commit": "788cc89ce4f2c42025d8c70ec1b4457dc89cd50f"
+        },
+        {
+          "name": "theora",
+          "git": "https://github.com/xiph/theora.git",
+          "commit": "014bc312d05241ff2d06fd52ee7cbbec3768bfd6"
+        },
+        {
+          "name": "libvpx",
+          "git": "https://chromium.googlesource.com/webm/libvpx",
+          "commit": "1024874c5919305883187e2953de8fcb4c3d7fa6"
+        },
+        {
+          "name": "libwebp",
+          "git": "https://chromium.googlesource.com/webm/libwebp",
+          "commit": "4fa21912338357f89e4fd51cf2368325b59e9bd9"
+        },
+        {
+          "name": "openmpt",
+          "git": "https://github.com/OpenMPT/openmpt.git",
+          "commit": "11363ff11ba021b1cf1533da17d9fdf20c8d883c"
+        },
+        {
+          "name": "srt",
+          "git": "https://github.com/Haivision/srt.git",
+          "commit": "b6b4ae990daa8193625a4ddeaeaed03023b23125"
+        },
+        {
+          "name": "SVT-AV1",
+          "git": "https://gitlab.com/AOMediaCodec/SVT-AV1.git",
+          "commit": "e3d63405f9ba8219913a7276c2c47d10e5d022fe"
+        },
+        {
+          "name": "x264",
+          "git": "https://code.videolan.org/videolan/x264.git",
+          "commit": "0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee"
+        },
+        {
+          "name": "x265",
+          "git": "https://github.com/Multicorewareinc/x265.git",
+          "commit": "e9b88125dc21393b3fd8d68e98083bdfb89778a8"
+        },
+        {
+          "name": "zimg",
+          "git": "https://github.com/sekrit-twc/zimg.git",
+          "commit": "5e8c32222569edf3a712f83d7cff80ad4dd9ab6e",
+          "submodules": true
+        },
+        {
+          "name": "zvbi",
+          "git": "https://github.com/zapping-vbi/zvbi.git",
+          "commit": "41477c97c8edf7a01f1594b2a95b94f0117eed21"
+        }
+      ]
     },
     "gelato": {
       "version": "0.26.27.0",
@@ -94,14 +786,31 @@
       "licenseText": {
         "url": "https://raw.githubusercontent.com/lostb1t/Gelato/v0.26.27.0/LICENSE",
         "sha256": "8b1ba204bb69a0ade2bfcf65ef294a920f6bb361b317dba43c7ef29d96332b9b"
-      }
+      },
+      "sources": [
+        {
+          "name": "Gelato",
+          "url": "https://github.com/lostb1t/Gelato/archive/refs/tags/v0.26.27.0.tar.gz",
+          "sha256": "cd6ac4c17af05c068a53b359493aa51dbf636fd5a5e17acb7a6c177fa0bc53c5",
+          "size": 1541715
+        }
+      ]
     },
     "aiostreams": {
       "version": "2.36.0",
       "license": "AGPL-3.0-only",
       "url": "https://github.com/Viren070/AIOStreams/archive/refs/tags/v2.36.0.tar.gz",
       "sha256": "291b628c491070e5157526c4f7883f4422369e46269b20e22baf7319f31fa6fa",
-      "source": "https://github.com/Viren070/AIOStreams/tree/v2.36.0"
+      "source": "https://github.com/Viren070/AIOStreams/tree/v2.36.0",
+      "sources": [
+        {
+          "name": "AIOStreams",
+          "url": "https://github.com/Viren070/AIOStreams/archive/refs/tags/v2.36.0.tar.gz",
+          "sha256": "291b628c491070e5157526c4f7883f4422369e46269b20e22baf7319f31fa6fa",
+          "size": 37890510,
+          "note": "what Loge builds AIOStreams from"
+        }
+      ]
     },
     "better-sqlite3": {
       "version": "12.11.1",
@@ -128,7 +837,79 @@
       "licenseText": {
         "url": "https://raw.githubusercontent.com/jellyfin/jellyfin/v12.2/LICENSE",
         "sha256": "f371b80469fb235bc500ec29e0e85b682d4a6157a158567d828ff0be544d4f1d"
-      }
+      },
+      "sources": [
+        {
+          "name": "jellyfin",
+          "url": "https://github.com/jellyfin/jellyfin/archive/refs/tags/v12.2.tar.gz",
+          "sha256": "a53a0bec23bf1e069e921e34ad9249bb24f4a60bbf519b7cf04324e8c8b3eed0",
+          "size": 2556810
+        },
+        {
+          "name": "jellyfin-web",
+          "url": "https://github.com/jellyfin/jellyfin-web/archive/refs/tags/v12.2.tar.gz",
+          "sha256": "a89a68a12f9c3976d50ed33438a7e58c6a73f608d5d8e86cd98a360fd084bd95",
+          "size": 4224318
+        },
+        {
+          "name": "jellyfin-packaging",
+          "url": "https://github.com/jellyfin/jellyfin-packaging/archive/refs/tags/v12.2-202610051851.tar.gz",
+          "sha256": "519f6e8747f32a09c98fcee2568187d41ec9b7343c72033312bf3944c67289d3",
+          "size": 50978,
+          "note": "the scripts that built Jellyfin's portable archives of 12.2"
+        },
+        {
+          "name": "BDInfo",
+          "git": "https://github.com/jellyfin/BDInfo.git",
+          "commit": "40d2c5be76f68096f7277b706ccaf23395ee6e6e",
+          "package": "BDInfo/0.8.0"
+        },
+        {
+          "name": "taglib-sharp",
+          "git": "https://github.com/mono/taglib-sharp.git",
+          "commit": "b5ae84f2e84087bf160bb0471420200dd2b5d809",
+          "package": "TagLibSharp/2.3.0",
+          "note": "tag TaglibSharp-2.3.0.0; the nuspec names no commit. The library and its build files; its tests' media samples (about 100 MB) are left out",
+          "paths": [
+            "src/TaglibSharp",
+            "COPYING",
+            "AUTHORS",
+            "README.md",
+            "Directory.Build.props",
+            "Directory.Build.targets",
+            "TaglibSharp.sln",
+            "taglib-sharp.snk"
+          ]
+        },
+        {
+          "name": "subtitleedit",
+          "git": "https://github.com/SubtitleEdit/subtitleedit.git",
+          "commit": "6305d8ff4df1c7e7b55cf6d647ac6c95464071b1",
+          "package": "libse/4.0.12",
+          "paths": ["src/libse"]
+        },
+        {
+          "name": "ude",
+          "git": "https://github.com/yinyue200/ude.git",
+          "commit": "11a9ba81e2562e22129285b0c4a281b6f9f3e71f",
+          "package": "Ude.NetStandard/1.2.0",
+          "note": "tag 1.2; the nuspec names no commit"
+        },
+        {
+          "name": "UTF-unknown",
+          "git": "https://github.com/CharsetDetector/UTF-unknown.git",
+          "commit": "fd4c6fab634ef3783f8b5cb88e9ae9b2cc295ad5",
+          "package": "UTF.Unknown/2.7.0"
+        },
+        {
+          "name": "JavascriptSubtitlesOctopus",
+          "git": "https://github.com/jellyfin/JavascriptSubtitlesOctopus",
+          "commit": "2d4ec9b16a639f23733cd32982e09e0eb757f092",
+          "submodules": true,
+          "package": "@jellyfin/libass-wasm/4.2.4",
+          "note": "jellyfin-web's subtitle renderer (npm @jellyfin/libass-wasm 4.2.4, its gitHead), shipped compiled as jellyfin-web/libraries/subtitles-octopus-worker.wasm; LGPL-2.1-or-later for fribidi and libass, with freetype, harfbuzz, fontconfig, expat and brotli as submodules"
+        }
+      ]
     },
     "ffmpeg": {
       "version": "8.1.3-2",
@@ -139,7 +920,261 @@
       "licenseText": {
         "url": "https://raw.githubusercontent.com/jellyfin/jellyfin-ffmpeg/v8.1.3-2/COPYING.GPLv3",
         "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
-      }
+      },
+      "sources": [
+        {
+          "name": "jellyfin-ffmpeg",
+          "url": "https://github.com/jellyfin/jellyfin-ffmpeg/archive/refs/tags/v8.1.3-2.tar.gz",
+          "sha256": "f8fefe98e57cb02b884bc67b843712071b7c652822b86786fd64da7e015e4078",
+          "size": 17780132
+        },
+        {
+          "name": "brotli-v1.2.0",
+          "url": "https://github.com/google/brotli/archive/v1.2.0.tar.gz",
+          "sha256": "816c96e8e8f193b40151dad7e8ff37b1221d019dbcb9c35cd3fadbfe6477dfec",
+          "size": 646315
+        },
+        {
+          "name": "bzip2-1.0.8",
+          "url": "https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz",
+          "sha256": "ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269",
+          "size": 810029
+        },
+        {
+          "name": "libiconv-1.19",
+          "url": "https://ftpmirror.gnu.org/gnu/libiconv/libiconv-1.19.tar.gz",
+          "sha256": "88dd96a8c0464eca144fc791ae60cd31cd8ee78321e67397e25fc095c4a19aa6",
+          "size": 5921103
+        },
+        {
+          "name": "xz-5.8.3",
+          "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.3/xz-5.8.3.tar.xz",
+          "sha256": "fff1ffcf2b0da84d308a14de513a1aa23d4e9aa3464d17e64b9714bfdd0bbfb6",
+          "size": 1548064
+        },
+        {
+          "name": "zlib-1.3.2",
+          "url": "https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.xz",
+          "sha256": "d7a0654783a4da529d1bb793b7ad9c3318020af77667bcae35f95d0e42a792f3",
+          "size": 1320064
+        },
+        {
+          "name": "libpng-1.6.58",
+          "url": "https://downloads.sourceforge.net/sourceforge/libpng/libpng-1.6.58.tar.xz",
+          "sha256": "28eb403f51f0f7405249132cecfe82ea5c0ef97f1b32c5a65828814ae0d34775",
+          "size": 1070096
+        },
+        {
+          "name": "fftw-3.3.11",
+          "url": "https://www.fftw.org/fftw-3.3.11.tar.gz",
+          "sha256": "5630c24cdeb33b131612f7eb4b1a9934234754f9f388ff8617458d0be6f239a1",
+          "size": 4310712
+        },
+        {
+          "name": "freetype-2.14.3",
+          "url": "https://sourceforge.net/projects/freetype/files/freetype2/2.14.3/freetype-2.14.3.tar.xz",
+          "sha256": "36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f",
+          "size": 2670220
+        },
+        {
+          "name": "fribidi-1.0.16",
+          "url": "https://github.com/fribidi/fribidi/releases/download/v1.0.16/fribidi-1.0.16.tar.xz",
+          "sha256": "1b1cde5b235d40479e91be2f0e88a309e3214c8ab470ec8a2744d82a5a9ea05c",
+          "size": 1098260
+        },
+        {
+          "name": "gmp-6.3.0",
+          "url": "https://ftpmirror.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz",
+          "sha256": "a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898",
+          "size": 2094196
+        },
+        {
+          "name": "libxml2-2.15.3",
+          "url": "https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.3.tar.xz",
+          "sha256": "78262a6e7ac170d6528ebfe2efccdf220191a5af6a6cd61ea4a9a9a5042c7a07",
+          "size": 3152452
+        },
+        {
+          "name": "xmlts20130923",
+          "url": "https://www.w3.org/XML/Test/xmlts20130923.tar.gz",
+          "sha256": "9b61db9f5dbffa545f4b8d78422167083a8568c59bd1129f94138f936cf6fc1f",
+          "size": 641522
+        },
+        {
+          "name": "chromaprint-1.6.0",
+          "url": "https://github.com/acoustid/chromaprint/releases/download/v1.6.0/chromaprint-1.6.0.tar.gz",
+          "sha256": "9d33482e56a1389a37a0d6742c376139fa43e3b8a63d29003222b93db2cb40da",
+          "size": 1577695
+        },
+        {
+          "name": "fontconfig",
+          "git": "https://chromium.googlesource.com/external/fontconfig",
+          "commit": "6d0a98982ec351c165c9224c8b7dbdfca3010e47"
+        },
+        {
+          "name": "harfbuzz-14.2.1",
+          "url": "https://github.com/harfbuzz/harfbuzz/releases/download/14.2.1/harfbuzz-14.2.1.tar.xz",
+          "sha256": "a54a5d8e9380a41fbb762ce367bcbf7704792dfca0d93f1bbca86c5a57902e0e",
+          "size": 19559952
+        },
+        {
+          "name": "lame-3.100",
+          "url": "https://downloads.sourceforge.net/lame/lame-3.100.tar.gz",
+          "sha256": "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e",
+          "size": 1524133
+        },
+        {
+          "name": "libbluray-1.4.1",
+          "url": "https://download.videolan.org/pub/videolan/libbluray/1.4.1/libbluray-1.4.1.tar.xz",
+          "sha256": "76b5dc40097f28dca4ebb009c98ed51321b2927453f75cc72cf74acd09b9f449",
+          "size": 468052
+        },
+        {
+          "name": "libogg-1.3.6",
+          "url": "https://downloads.xiph.org/releases/ogg/libogg-1.3.6.tar.gz",
+          "sha256": "83e6704730683d004d20e21b8f7f55dcb3383cdf84c0daedf30bde175f774638",
+          "size": 604469
+        },
+        {
+          "name": "libvpx-v1.16.0",
+          "url": "https://github.com/webmproject/libvpx/archive/v1.16.0.tar.gz",
+          "sha256": "7a479a3c66b9f5d5542a4c6a1b7d3768a983b1e5c14c60a9396edc9b649e015c",
+          "size": 5635379
+        },
+        {
+          "name": "libwebp-v1.6.0",
+          "url": "https://github.com/webmproject/libwebp/archive/v1.6.0.tar.gz",
+          "sha256": "93a852c2b3efafee3723efd4636de855b46f9fe1efddd607e1f42f60fc8f2136",
+          "size": 3833512
+        },
+        {
+          "name": "opus-1.6.1",
+          "url": "https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz",
+          "sha256": "6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1",
+          "size": 10472813
+        },
+        {
+          "name": "libunibreak-libunibreak_7_0",
+          "url": "https://github.com/adah1972/libunibreak/archive/libunibreak_7_0/libunibreak-7.0.tar.gz",
+          "sha256": "e4cb1a0d9aebb129c9856ec75e3d98e675997e385cce4e0106ef8f68e09afaa3",
+          "size": 175378
+        },
+        {
+          "name": "libvorbis-1.3.7",
+          "url": "https://downloads.xiph.org/releases/vorbis/libvorbis-1.3.7.tar.gz",
+          "sha256": "0e982409a9c3fc82ee06e08205b1355e5c6aa4c36bca58146ef399621b0ce5ab",
+          "size": 1658963
+        },
+        {
+          "name": "dav1d-1.5.4",
+          "url": "https://downloads.videolan.org/pub/videolan/dav1d/1.5.4/dav1d-1.5.4.tar.xz",
+          "sha256": "686616b7c69eb88d44459391ab25cac13b6647a3b288835c5784e71c1514a5c5",
+          "size": 1038852
+        },
+        {
+          "name": "fdk-aac-stripped",
+          "git": "https://gitlab.freedesktop.org/wtaymans/fdk-aac-stripped.git",
+          "commit": "9896ddc0d08bb3f764f01d5e372bec1c068ad8f5"
+        },
+        {
+          "name": "libass-0.17.5",
+          "url": "https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz",
+          "sha256": "2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc",
+          "size": 460148
+        },
+        {
+          "name": "libopenmpt-0.8.7+release.autotools",
+          "url": "https://lib.openmpt.org/files/libopenmpt/src/libopenmpt-0.8.7+release.autotools.tar.gz",
+          "sha256": "275c29ef47be9992f62a35fcc96f7ca05c06d2fd05c9298b8dee9f743f75b089",
+          "size": 1761893
+        },
+        {
+          "name": "libtheora-1.2.0",
+          "url": "https://downloads.xiph.org/releases/theora/libtheora-1.2.0.tar.gz",
+          "sha256": "279327339903b544c28a92aeada7d0dcfd0397b59c2f368cc698ac56f515906e",
+          "size": 2535283
+        },
+        {
+          "name": "OpenCL-Headers",
+          "git": "https://github.com/KhronosGroup/OpenCL-Headers.git",
+          "commit": "4fdcfb0ae675f2f63a9add9552e0af62c2b4ed30"
+        },
+        {
+          "name": "SVT-AV1",
+          "git": "https://gitlab.com/AOMediaCodec/SVT-AV1.git",
+          "commit": "e3d63405f9ba8219913a7276c2c47d10e5d022fe"
+        },
+        {
+          "name": "x264",
+          "git": "https://code.videolan.org/videolan/x264.git",
+          "commit": "0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee"
+        },
+        {
+          "name": "x265",
+          "git": "https://github.com/Multicorewareinc/x265.git",
+          "commit": "e9b88125dc21393b3fd8d68e98083bdfb89778a8"
+        },
+        {
+          "name": "zimg-release-3.0.6",
+          "url": "https://github.com/sekrit-twc/zimg/archive/release-3.0.6.tar.gz",
+          "sha256": "be89390f13a5c9b2388ce0f44a5e89364a20c1c57ce46d382b1fcc3967057577",
+          "size": 326725
+        },
+        {
+          "name": "AMF",
+          "git": "https://github.com/GPUOpen-LibrariesAndSDKs/AMF.git",
+          "commit": "eadd00804d5f7e5cd8c85d540073198312870776",
+          "paths": ["amf/public/include", "LICENSE.txt"]
+        },
+        {
+          "name": "nv-codec-headers",
+          "git": "https://github.com/FFmpeg/nv-codec-headers.git",
+          "commit": "451da99614412a7f9526ef301a5ee0c7a6f9ad76"
+        },
+        {
+          "name": "libvpl",
+          "git": "https://github.com/intel/libvpl.git",
+          "commit": "d77f9195cf495b937631607333288fd917ae8939"
+        },
+        {
+          "name": "OpenCL-ICD-Loader",
+          "git": "https://github.com/KhronosGroup/OpenCL-ICD-Loader.git",
+          "commit": "b1bce7c3c580a8345205cf65fc1a5f55ba9cdb01"
+        },
+        {
+          "name": "shaderc",
+          "git": "https://github.com/google/shaderc.git",
+          "commit": "d5f08ae5c5a9a45165578445cbd0f9adf0223448",
+          "deps": "git-sync-deps"
+        },
+        {
+          "name": "SPIRV-Cross",
+          "git": "https://github.com/KhronosGroup/SPIRV-Cross.git",
+          "commit": "1a6169566c73d3da552748fc372fe2bbb856e46e"
+        },
+        {
+          "name": "Vulkan-Headers",
+          "git": "https://github.com/KhronosGroup/Vulkan-Headers.git",
+          "commit": "6433e5c70bb9ec995f72d767934acaff8ef11ae3"
+        },
+        {
+          "name": "Vulkan-Shim-Loader",
+          "git": "https://github.com/BtbN/Vulkan-Shim-Loader.git",
+          "commit": "65b3936528cd92eb4ea3de485d03f858a3850484",
+          "submodules": true
+        },
+        {
+          "name": "libplacebo",
+          "git": "https://code.videolan.org/videolan/libplacebo.git",
+          "commit": "cee9b076f2c63104ccfd497fa79c39a867293ec4",
+          "submodules": true
+        },
+        {
+          "name": "SPIRV-Headers",
+          "git": "https://github.com/KhronosGroup/SPIRV-Headers.git",
+          "commit": "ad9184e76a66b1001c29db9b0a3e87f646c64de0"
+        }
+      ]
     },
     "gelato": {
       "version": "0.26.27.0",
@@ -150,14 +1185,31 @@
       "licenseText": {
         "url": "https://raw.githubusercontent.com/lostb1t/Gelato/v0.26.27.0/LICENSE",
         "sha256": "8b1ba204bb69a0ade2bfcf65ef294a920f6bb361b317dba43c7ef29d96332b9b"
-      }
+      },
+      "sources": [
+        {
+          "name": "Gelato",
+          "url": "https://github.com/lostb1t/Gelato/archive/refs/tags/v0.26.27.0.tar.gz",
+          "sha256": "cd6ac4c17af05c068a53b359493aa51dbf636fd5a5e17acb7a6c177fa0bc53c5",
+          "size": 1541715
+        }
+      ]
     },
     "aiostreams": {
       "version": "2.36.0",
       "license": "AGPL-3.0-only",
       "url": "https://github.com/Viren070/AIOStreams/archive/refs/tags/v2.36.0.tar.gz",
       "sha256": "291b628c491070e5157526c4f7883f4422369e46269b20e22baf7319f31fa6fa",
-      "source": "https://github.com/Viren070/AIOStreams/tree/v2.36.0"
+      "source": "https://github.com/Viren070/AIOStreams/tree/v2.36.0",
+      "sources": [
+        {
+          "name": "AIOStreams",
+          "url": "https://github.com/Viren070/AIOStreams/archive/refs/tags/v2.36.0.tar.gz",
+          "sha256": "291b628c491070e5157526c4f7883f4422369e46269b20e22baf7319f31fa6fa",
+          "size": 37890510,
+          "note": "what Loge builds AIOStreams from"
+        }
+      ]
     },
     "better-sqlite3": {
       "version": "12.11.1",

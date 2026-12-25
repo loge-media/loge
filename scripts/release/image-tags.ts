@@ -81,6 +81,10 @@ export function publishTags(p: Publishing): { digest: string; tags: string[] } {
   if (m.dryRun) throw new Error(`${MANIFEST} is of a dry run`);
   if (m.tag !== p.tag || !VERSION.test(m.version)) throw new Error(`${MANIFEST} is of ${m.tag}, not of ${p.tag}`);
   if (p.signature) throw new Error(`the release is not signed for updates: ${p.signature}`);
+  // what kept the draft from being complete keeps its image from servers too: the sources of Loge Desktop's programs
+  if (m.blockers?.length) throw new Error(`the release still lists what is open: ${m.blockers.join("; ")}`);
+  if (m.packages.some((x) => x.edition === "desktop") && !m.sources?.length)
+    throw new Error("the release has Loge Desktop packages without their sources");
   const image = m.packages.find((x) => x.id === "server-docker");
   if (!image || !("digest" in image)) throw new Error("the release has no server image");
   if (!/^sha256:[0-9a-f]{64}$/.test(image.digest)) throw new Error(`not an image digest: ${image.digest}`);

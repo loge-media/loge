@@ -317,9 +317,12 @@ The bundle has the licence texts and a component list with sources in `licenses/
    So a package may ship both, under GPL-3.0, with their source (point 2). Not legal advice.
    `pnpm desktop:build --without-gelato` still leaves Gelato out; setup then installs it from its own repository, as the
    server edition does (tested, about 10 s longer).
-2. **Source offer.** GPL and AGPL binaries need their exact source. Publish the source archives of the pinned versions next to
-   the package, with this build script.
-3. **npm and NuGet notices.** The npm packages carry their licence files. Jellyfin's NuGet dependencies need a collected notice.
+2. **Source offer** (done 2026-12-25). Each release attaches the source of every GPL, AGPL, LGPL and MPL component
+   of the packages, of exactly the pinned version and with what its build linked in, one archive per component
+   ([docs/release.md](release.md#sources)); `licenses/README.md` names them.
+3. **npm and NuGet notices** (done 2026-12-25). The npm packages carry their licence files; the one MPL-2.0 package
+   (lightningcss) has its source in the release. Jellyfin's NuGet packages are listed with their licences and texts in
+   `licenses/jellyfin-nuget.md`; five of them are LGPL or MPL, and their source is in the release's Jellyfin archive.
 4. **Codecs.** The GPL ffmpeg includes H.264, HEVC and AAC encoders; patents are a question per country.
 5. **Names.** "Jellyfin" is used to say what is inside, not as the product's name.
 

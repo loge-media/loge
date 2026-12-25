@@ -1,0 +1,1690 @@
+{
+  "jellyfin": "12.2",
+  "generated": "2026-12-25",
+  "targets": {
+    "linux-x64": [
+      "AsyncKeyedLock/8.0.2",
+      "bblanchon.PDFium.Linux/147.0.7690",
+      "BDInfo/0.8.0",
+      "BitFaster.Caching/2.6.1",
+      "BlurHashSharp.SkiaSharp/1.4.0-pre.1",
+      "BlurHashSharp/1.4.0-pre.1",
+      "CommandLineParser/2.9.1",
+      "Diacritics/4.1.8",
+      "DiscUtils.Core/0.16.13",
+      "DiscUtils.Iso9660/0.16.13",
+      "DiscUtils.Streams/0.16.13",
+      "DiscUtils.Udf/0.16.13",
+      "DotNet.Glob/3.1.3",
+      "ExCSS/4.3.1",
+      "HarfBuzzSharp.NativeAssets.Linux/8.3.1.5",
+      "HarfBuzzSharp/8.3.1.5",
+      "ICU4N.Transliterator/60.1.0-alpha.356",
+      "ICU4N/60.1.0-alpha.356",
+      "Ignore/0.2.1",
+      "J2N/2.0.0",
+      "Jellyfin.XmlTv/10.12.0-pre1",
+      "libse/4.0.12",
+      "LrcParser/2025.623.0",
+      "MetaBrainz.Common.Json/7.2.0",
+      "MetaBrainz.Common/4.1.1",
+      "MetaBrainz.MusicBrainz/8.0.1",
+      "Microsoft.AspNetCore.App.Runtime.linux-x64/10.0.12",
+      "Microsoft.Data.Sqlite.Core/10.0.11",
+      "Microsoft.EntityFrameworkCore.Abstractions/10.0.11",
+      "Microsoft.EntityFrameworkCore.Relational/10.0.11",
+      "Microsoft.EntityFrameworkCore.Sqlite.Core/10.0.11",
+      "Microsoft.EntityFrameworkCore.Sqlite/10.0.11",
+      "Microsoft.EntityFrameworkCore/10.0.11",
+      "Microsoft.Extensions.DependencyModel/10.0.11",
+      "Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore/10.0.11",
+      "Microsoft.NETCore.App.Runtime.linux-x64/10.0.12",
+      "Microsoft.OpenApi/2.7.5",
+      "Microsoft.Win32.SystemEvents/9.0.2",
+      "Morestachio/5.0.1.670",
+      "NEbml/1.1.0.5",
+      "Newtonsoft.Json/13.0.4",
+      "PDFtoImage/5.2.1",
+      "PlaylistsNET/1.4.1",
+      "Polly.Core/8.7.0",
+      "Polly/8.7.0",
+      "prometheus-net.AspNetCore/8.2.1",
+      "prometheus-net.DotNetRuntime/4.4.1",
+      "prometheus-net/8.2.1",
+      "Serilog.AspNetCore/10.0.0",
+      "Serilog.Enrichers.Thread/4.0.0",
+      "Serilog.Expressions/5.0.0",
+      "Serilog.Extensions.Hosting/10.0.0",
+      "Serilog.Extensions.Logging/10.0.0",
+      "Serilog.Formatting.Compact/3.0.0",
+      "Serilog.Settings.Configuration/10.0.1",
+      "Serilog.Sinks.Async/2.1.0",
+      "Serilog.Sinks.Console/6.1.1",
+      "Serilog.Sinks.Debug/3.0.0",
+      "Serilog.Sinks.File/7.0.0",
+      "Serilog.Sinks.Graylog/3.1.1",
+      "Serilog/4.3.0",
+      "SharpCompress/0.50.4",
+      "ShimSkiaSharp/3.7.0",
+      "SkiaSharp.HarfBuzz/3.119.4",
+      "SkiaSharp.NativeAssets.Linux/3.119.4",
+      "SkiaSharp/3.119.4",
+      "SQLitePCLRaw.bundle_e_sqlite3/2.1.12",
+      "SQLitePCLRaw.core/2.1.12",
+      "SQLitePCLRaw.lib.e_sqlite3/2.1.12",
+      "SQLitePCLRaw.provider.e_sqlite3/2.1.12",
+      "Svg.Custom/3.7.0",
+      "Svg.Model/3.7.0",
+      "Svg.Skia/3.7.0",
+      "Swashbuckle.AspNetCore.ReDoc/10.2.3",
+      "Swashbuckle.AspNetCore.Swagger/10.2.3",
+      "Swashbuckle.AspNetCore.SwaggerGen/10.2.3",
+      "Swashbuckle.AspNetCore.SwaggerUI/10.2.3",
+      "Swashbuckle.AspNetCore/10.2.3",
+      "System.Drawing.Common/9.0.2",
+      "TagLibSharp/2.3.0",
+      "TMDbLib/3.0.0",
+      "Ude.NetStandard/1.2.0",
+      "UTF.Unknown/2.7.0",
+      "z440.atl.core/7.18.0",
+      "zlib.net-mutliplatform/1.0.8"
+    ],
+    "macos-arm64": [
+      "AsyncKeyedLock/8.0.2",
+      "bblanchon.PDFium.macOS/147.0.7690",
+      "BDInfo/0.8.0",
+      "BitFaster.Caching/2.6.1",
+      "BlurHashSharp.SkiaSharp/1.4.0-pre.1",
+      "BlurHashSharp/1.4.0-pre.1",
+      "CommandLineParser/2.9.1",
+      "Diacritics/4.1.8",
+      "DiscUtils.Core/0.16.13",
+      "DiscUtils.Iso9660/0.16.13",
+      "DiscUtils.Streams/0.16.13",
+      "DiscUtils.Udf/0.16.13",
+      "DotNet.Glob/3.1.3",
+      "ExCSS/4.3.1",
+      "HarfBuzzSharp.NativeAssets.macOS/8.3.1.5",
+      "HarfBuzzSharp/8.3.1.5",
+      "ICU4N.Transliterator/60.1.0-alpha.356",
+      "ICU4N/60.1.0-alpha.356",
+      "Ignore/0.2.1",
+      "J2N/2.0.0",
+      "Jellyfin.XmlTv/10.12.0-pre1",
+      "libse/4.0.12",
+      "LrcParser/2025.623.0",
+      "MetaBrainz.Common.Json/7.2.0",
+      "MetaBrainz.Common/4.1.1",
+      "MetaBrainz.MusicBrainz/8.0.1",
+      "Microsoft.AspNetCore.App.Runtime.osx-arm64/10.0.12",
+      "Microsoft.Data.Sqlite.Core/10.0.11",
+      "Microsoft.EntityFrameworkCore.Abstractions/10.0.11",
+      "Microsoft.EntityFrameworkCore.Relational/10.0.11",
+      "Microsoft.EntityFrameworkCore.Sqlite.Core/10.0.11",
+      "Microsoft.EntityFrameworkCore.Sqlite/10.0.11",
+      "Microsoft.EntityFrameworkCore/10.0.11",
+      "Microsoft.Extensions.DependencyModel/10.0.11",
+      "Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore/10.0.11",
+      "Microsoft.NETCore.App.Runtime.osx-arm64/10.0.12",
+      "Microsoft.OpenApi/2.7.5",
+      "Microsoft.Win32.SystemEvents/9.0.2",
+      "Morestachio/5.0.1.670",
+      "NEbml/1.1.0.5",
+      "Newtonsoft.Json/13.0.4",
+      "PDFtoImage/5.2.1",
+      "PlaylistsNET/1.4.1",
+      "Polly.Core/8.7.0",
+      "Polly/8.7.0",
+      "prometheus-net.AspNetCore/8.2.1",
+      "prometheus-net.DotNetRuntime/4.4.1",
+      "prometheus-net/8.2.1",
+      "Serilog.AspNetCore/10.0.0",
+      "Serilog.Enrichers.Thread/4.0.0",
+      "Serilog.Expressions/5.0.0",
+      "Serilog.Extensions.Hosting/10.0.0",
+      "Serilog.Extensions.Logging/10.0.0",
+      "Serilog.Formatting.Compact/3.0.0",
+      "Serilog.Settings.Configuration/10.0.1",
+      "Serilog.Sinks.Async/2.1.0",
+      "Serilog.Sinks.Console/6.1.1",
+      "Serilog.Sinks.Debug/3.0.0",
+      "Serilog.Sinks.File/7.0.0",
+      "Serilog.Sinks.Graylog/3.1.1",
+      "Serilog/4.3.0",
+      "SharpCompress/0.50.4",
+      "ShimSkiaSharp/3.7.0",
+      "SkiaSharp.HarfBuzz/3.119.4",
+      "SkiaSharp.NativeAssets.macOS/3.119.4",
+      "SkiaSharp/3.119.4",
+      "SQLitePCLRaw.bundle_e_sqlite3/2.1.12",
+      "SQLitePCLRaw.core/2.1.12",
+      "SQLitePCLRaw.lib.e_sqlite3/2.1.12",
+      "SQLitePCLRaw.provider.e_sqlite3/2.1.12",
+      "Svg.Custom/3.7.0",
+      "Svg.Model/3.7.0",
+      "Svg.Skia/3.7.0",
+      "Swashbuckle.AspNetCore.ReDoc/10.2.3",
+      "Swashbuckle.AspNetCore.Swagger/10.2.3",
+      "Swashbuckle.AspNetCore.SwaggerGen/10.2.3",
+      "Swashbuckle.AspNetCore.SwaggerUI/10.2.3",
+      "Swashbuckle.AspNetCore/10.2.3",
+      "System.Drawing.Common/9.0.2",
+      "TagLibSharp/2.3.0",
+      "TMDbLib/3.0.0",
+      "Ude.NetStandard/1.2.0",
+      "UTF.Unknown/2.7.0",
+      "z440.atl.core/7.18.0",
+      "zlib.net-mutliplatform/1.0.8"
+    ],
+    "windows-x64": [
+      "AsyncKeyedLock/8.0.2",
+      "bblanchon.PDFium.Win32/147.0.7690",
+      "BDInfo/0.8.0",
+      "BitFaster.Caching/2.6.1",
+      "BlurHashSharp.SkiaSharp/1.4.0-pre.1",
+      "BlurHashSharp/1.4.0-pre.1",
+      "CommandLineParser/2.9.1",
+      "Diacritics/4.1.8",
+      "DiscUtils.Core/0.16.13",
+      "DiscUtils.Iso9660/0.16.13",
+      "DiscUtils.Streams/0.16.13",
+      "DiscUtils.Udf/0.16.13",
+      "DotNet.Glob/3.1.3",
+      "ExCSS/4.3.1",
+      "HarfBuzzSharp.NativeAssets.Win32/8.3.1.5",
+      "HarfBuzzSharp/8.3.1.5",
+      "ICU4N.Transliterator/60.1.0-alpha.356",
+      "ICU4N/60.1.0-alpha.356",
+      "Ignore/0.2.1",
+      "J2N/2.0.0",
+      "Jellyfin.XmlTv/10.12.0-pre1",
+      "libse/4.0.12",
+      "LrcParser/2025.623.0",
+      "MetaBrainz.Common.Json/7.2.0",
+      "MetaBrainz.Common/4.1.1",
+      "MetaBrainz.MusicBrainz/8.0.1",
+      "Microsoft.AspNetCore.App.Runtime.win-x64/10.0.12",
+      "Microsoft.Data.Sqlite.Core/10.0.11",
+      "Microsoft.EntityFrameworkCore.Abstractions/10.0.11",
+      "Microsoft.EntityFrameworkCore.Relational/10.0.11",
+      "Microsoft.EntityFrameworkCore.Sqlite.Core/10.0.11",
+      "Microsoft.EntityFrameworkCore.Sqlite/10.0.11",
+      "Microsoft.EntityFrameworkCore/10.0.11",
+      "Microsoft.Extensions.DependencyModel/10.0.11",
+      "Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore/10.0.11",
+      "Microsoft.NETCore.App.Runtime.win-x64/10.0.12",
+      "Microsoft.OpenApi/2.7.5",
+      "Microsoft.Win32.SystemEvents/9.0.2",
+      "Morestachio/5.0.1.670",
+      "NEbml/1.1.0.5",
+      "Newtonsoft.Json/13.0.4",
+      "PDFtoImage/5.2.1",
+      "PlaylistsNET/1.4.1",
+      "Polly.Core/8.7.0",
+      "Polly/8.7.0",
+      "prometheus-net.AspNetCore/8.2.1",
+      "prometheus-net.DotNetRuntime/4.4.1",
+      "prometheus-net/8.2.1",
+      "Serilog.AspNetCore/10.0.0",
+      "Serilog.Enrichers.Thread/4.0.0",
+      "Serilog.Expressions/5.0.0",
+      "Serilog.Extensions.Hosting/10.0.0",
+      "Serilog.Extensions.Logging/10.0.0",
+      "Serilog.Formatting.Compact/3.0.0",
+      "Serilog.Settings.Configuration/10.0.1",
+      "Serilog.Sinks.Async/2.1.0",
+      "Serilog.Sinks.Console/6.1.1",
+      "Serilog.Sinks.Debug/3.0.0",
+      "Serilog.Sinks.File/7.0.0",
+      "Serilog.Sinks.Graylog/3.1.1",
+      "Serilog/4.3.0",
+      "SharpCompress/0.50.4",
+      "ShimSkiaSharp/3.7.0",
+      "SkiaSharp.HarfBuzz/3.119.4",
+      "SkiaSharp.NativeAssets.Win32/3.119.4",
+      "SkiaSharp/3.119.4",
+      "SQLitePCLRaw.bundle_e_sqlite3/2.1.12",
+      "SQLitePCLRaw.core/2.1.12",
+      "SQLitePCLRaw.lib.e_sqlite3/2.1.12",
+      "SQLitePCLRaw.provider.e_sqlite3/2.1.12",
+      "Svg.Custom/3.7.0",
+      "Svg.Model/3.7.0",
+      "Svg.Skia/3.7.0",
+      "Swashbuckle.AspNetCore.ReDoc/10.2.3",
+      "Swashbuckle.AspNetCore.Swagger/10.2.3",
+      "Swashbuckle.AspNetCore.SwaggerGen/10.2.3",
+      "Swashbuckle.AspNetCore.SwaggerUI/10.2.3",
+      "Swashbuckle.AspNetCore/10.2.3",
+      "System.Drawing.Common/9.0.2",
+      "TagLibSharp/2.3.0",
+      "TMDbLib/3.0.0",
+      "Ude.NetStandard/1.2.0",
+      "UTF.Unknown/2.7.0",
+      "z440.atl.core/7.18.0",
+      "zlib.net-mutliplatform/1.0.8"
+    ]
+  },
+  "packages": {
+    "AsyncKeyedLock/8.0.2": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© 2026 Mark Cilia Vincenti",
+      "project": "https://github.com/MarkCiliaVincenti/AsyncKeyedLock",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "bblanchon.PDFium.Linux/147.0.7690": {
+      "license": "Apache-2.0",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright © Benoît Blanchon 2017-2025",
+      "project": "https://github.com/bblanchon/pdfium-binaries",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt"
+        }
+      ]
+    },
+    "bblanchon.PDFium.macOS/147.0.7690": {
+      "license": "Apache-2.0",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright © Benoît Blanchon 2017-2025",
+      "project": "https://github.com/bblanchon/pdfium-binaries",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt"
+        }
+      ]
+    },
+    "bblanchon.PDFium.Win32/147.0.7690": {
+      "license": "Apache-2.0",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright © Benoît Blanchon 2017-2025",
+      "project": "https://github.com/bblanchon/pdfium-binaries",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt"
+        }
+      ]
+    },
+    "BDInfo/0.8.0": {
+      "license": "LGPL-2.1-only",
+      "from": "nuspec licence expression",
+      "project": "https://github.com/jellyfin/BDInfo",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/LGPL-2.1-only.txt",
+          "sha256": "5749785c8bdefafcb5d798270ed0a967036fe2ca63dcedade1627565dfef81d2",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/LGPL-2.1-only.txt"
+        }
+      ]
+    },
+    "BitFaster.Caching/2.6.1": {
+      "license": "MIT",
+      "from": "licence file LICENSE in the package",
+      "copyright": "Copyright © Alex Peck 2026",
+      "project": "https://github.com/bitfaster/BitFaster.Caching",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "f3bf474c62109fbe7b81345419eff56bfd6e5b539accc877a9b840e2e7a5176b",
+          "url": "https://api.nuget.org/v3-flatcontainer/bitfaster.caching/2.6.1/bitfaster.caching.2.6.1.nupkg",
+          "archive": {
+            "sha256": "d5d4e946406b36f26236c6f140bc69de558aa854f17e6dad32a28bbb67637a20"
+          }
+        }
+      ]
+    },
+    "BlurHashSharp.SkiaSharp/1.4.0-pre.1": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "project": "https://github.com/Bond-009/BlurHashSharp",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "BlurHashSharp/1.4.0-pre.1": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "project": "https://github.com/Bond-009/BlurHashSharp",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "CommandLineParser/2.9.1": {
+      "license": "MIT",
+      "from": "licence file License.md in the package",
+      "copyright": "Copyright (c) 2005 - 2020 Giacomo Stelluti Scala & Contributors",
+      "project": "https://github.com/commandlineparser/commandline",
+      "files": [
+        {
+          "name": "License.md",
+          "sha256": "87a1efc79d6ee27ee9dcc01534e2be6f26839e4a6b8e53b6d91458aae08831fa",
+          "url": "https://api.nuget.org/v3-flatcontainer/commandlineparser/2.9.1/commandlineparser.2.9.1.nupkg",
+          "archive": {
+            "sha256": "02953dcb5c97eb475a4a33e4dca60305e27b5d9072296f21b1ef4d45919c8dea"
+          }
+        }
+      ]
+    },
+    "Diacritics/4.1.8": {
+      "license": "MIT",
+      "from": "licence file LICENSE in the package",
+      "copyright": "(c) 2026 superdev GmbH",
+      "project": "https://github.com/thomasgalliker/Diacritics.NET",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "7299399f201728c719aa41eb5543eb4fb3c7b13e5de7080bc369d6b9425df4bf",
+          "url": "https://api.nuget.org/v3-flatcontainer/diacritics/4.1.8/diacritics.4.1.8.nupkg",
+          "archive": {
+            "sha256": "2f2b17644a1e7b526edc71a2bdf5784ef7456334d8f9fd1cbbf214fc5a4e9f37"
+          }
+        }
+      ]
+    },
+    "DiscUtils.Core/0.16.13": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "project": "https://github.com/DiscUtils/DiscUtils",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "DiscUtils.Iso9660/0.16.13": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "project": "https://github.com/DiscUtils/DiscUtils",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "DiscUtils.Streams/0.16.13": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "project": "https://github.com/DiscUtils/DiscUtils",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "DiscUtils.Udf/0.16.13": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "project": "https://github.com/DiscUtils/DiscUtils",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "DotNet.Glob/3.1.3": {
+      "license": "MIT",
+      "from": "by hand: LICENSE of the nuspec's repository commit",
+      "project": "https://github.com/dazinator/DotNet.Glob",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/dazinator/DotNet.Glob/6f8a320a9cc6069e80f36bb24f777a21d1c48064/LICENSE",
+          "sha256": "429043163595c890afafb37d4cb2ab4f761c2a978682edbf9d37615d61960c03",
+          "url": "https://raw.githubusercontent.com/dazinator/DotNet.Glob/6f8a320a9cc6069e80f36bb24f777a21d1c48064/LICENSE"
+        }
+      ]
+    },
+    "ExCSS/4.3.1": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "project": "https://github.com/TylerBrinks/ExCSS",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "HarfBuzzSharp.NativeAssets.Linux/8.3.1.5": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://go.microsoft.com/fwlink/?linkid=868515",
+      "files": [
+        {
+          "name": "THIRD-PARTY-NOTICES.txt",
+          "sha256": "21504c46c4c58aa64c1055bd2dcbc5f9a136b4b8c412ed3cc6740e22c5b127f5",
+          "url": "https://api.nuget.org/v3-flatcontainer/harfbuzzsharp.nativeassets.linux/8.3.1.5/harfbuzzsharp.nativeassets.linux.8.3.1.5.nupkg",
+          "archive": {
+            "sha256": "6b95b9cddec035d0a85accd18a29c42038ac7714d366a004494de7f0b9b66157"
+          }
+        },
+        {
+          "name": "LICENSE.txt",
+          "sha256": "89101e35a8c66fd4d6dffc1763259161d35cb564c169714ec227a768c89f2938",
+          "url": "https://api.nuget.org/v3-flatcontainer/harfbuzzsharp.nativeassets.linux/8.3.1.5/harfbuzzsharp.nativeassets.linux.8.3.1.5.nupkg",
+          "archive": {
+            "sha256": "6b95b9cddec035d0a85accd18a29c42038ac7714d366a004494de7f0b9b66157"
+          }
+        }
+      ]
+    },
+    "HarfBuzzSharp.NativeAssets.macOS/8.3.1.5": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://go.microsoft.com/fwlink/?linkid=868515",
+      "files": [
+        {
+          "name": "THIRD-PARTY-NOTICES.txt",
+          "sha256": "21504c46c4c58aa64c1055bd2dcbc5f9a136b4b8c412ed3cc6740e22c5b127f5",
+          "url": "https://api.nuget.org/v3-flatcontainer/harfbuzzsharp.nativeassets.macos/8.3.1.5/harfbuzzsharp.nativeassets.macos.8.3.1.5.nupkg",
+          "archive": {
+            "sha256": "9f733df17a45794db221a592ee23b574302bbe354254656fa4dd495c4c9a104d"
+          }
+        },
+        {
+          "name": "LICENSE.txt",
+          "sha256": "89101e35a8c66fd4d6dffc1763259161d35cb564c169714ec227a768c89f2938",
+          "url": "https://api.nuget.org/v3-flatcontainer/harfbuzzsharp.nativeassets.macos/8.3.1.5/harfbuzzsharp.nativeassets.macos.8.3.1.5.nupkg",
+          "archive": {
+            "sha256": "9f733df17a45794db221a592ee23b574302bbe354254656fa4dd495c4c9a104d"
+          }
+        }
+      ]
+    },
+    "HarfBuzzSharp.NativeAssets.Win32/8.3.1.5": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://go.microsoft.com/fwlink/?linkid=868515",
+      "files": [
+        {
+          "name": "THIRD-PARTY-NOTICES.txt",
+          "sha256": "21504c46c4c58aa64c1055bd2dcbc5f9a136b4b8c412ed3cc6740e22c5b127f5",
+          "url": "https://api.nuget.org/v3-flatcontainer/harfbuzzsharp.nativeassets.win32/8.3.1.5/harfbuzzsharp.nativeassets.win32.8.3.1.5.nupkg",
+          "archive": {
+            "sha256": "940856fef8c9373754e5443e21e7f00c716c91e44e6d062d3ffce4c63bab2bcd"
+          }
+        },
+        {
+          "name": "LICENSE.txt",
+          "sha256": "89101e35a8c66fd4d6dffc1763259161d35cb564c169714ec227a768c89f2938",
+          "url": "https://api.nuget.org/v3-flatcontainer/harfbuzzsharp.nativeassets.win32/8.3.1.5/harfbuzzsharp.nativeassets.win32.8.3.1.5.nupkg",
+          "archive": {
+            "sha256": "940856fef8c9373754e5443e21e7f00c716c91e44e6d062d3ffce4c63bab2bcd"
+          }
+        }
+      ]
+    },
+    "HarfBuzzSharp/8.3.1.5": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://go.microsoft.com/fwlink/?linkid=868515",
+      "files": [
+        {
+          "name": "LICENSE.txt",
+          "sha256": "89101e35a8c66fd4d6dffc1763259161d35cb564c169714ec227a768c89f2938",
+          "url": "https://api.nuget.org/v3-flatcontainer/harfbuzzsharp/8.3.1.5/harfbuzzsharp.8.3.1.5.nupkg",
+          "archive": {
+            "sha256": "4d8b590d0311421ea7af39f99673c2220e97dbd4cf58a37fbbfd7145924c914b"
+          }
+        }
+      ]
+    },
+    "ICU4N.Transliterator/60.1.0-alpha.356": {
+      "license": "Apache-2.0",
+      "from": "licence file LICENSE.txt in the package",
+      "copyright": "Copyright © 2019 - 2022 ICU4N",
+      "project": "https://github.com/NightOwl888/ICU4N/",
+      "files": [
+        {
+          "name": "LICENSE.txt",
+          "sha256": "3ddf9be5c28fe27dad143a5dc76eea25222ad1dd68934a047064e56ed2fa40c5",
+          "url": "https://api.nuget.org/v3-flatcontainer/icu4n.transliterator/60.1.0-alpha.356/icu4n.transliterator.60.1.0-alpha.356.nupkg",
+          "archive": {
+            "sha256": "44b37040d56a373f0e99f6ff982febcd0595abc73bb829cd746daa8b8c4999db"
+          }
+        }
+      ]
+    },
+    "ICU4N/60.1.0-alpha.356": {
+      "license": "Apache-2.0",
+      "from": "licence file LICENSE.txt in the package",
+      "copyright": "Copyright © 2019 - 2022 ICU4N",
+      "project": "https://github.com/NightOwl888/ICU4N/",
+      "files": [
+        {
+          "name": "LICENSE.txt",
+          "sha256": "3ddf9be5c28fe27dad143a5dc76eea25222ad1dd68934a047064e56ed2fa40c5",
+          "url": "https://api.nuget.org/v3-flatcontainer/icu4n/60.1.0-alpha.356/icu4n.60.1.0-alpha.356.nupkg",
+          "archive": {
+            "sha256": "d50c8e80eee934c7a812006d97aa3c206e28f75c03da11548112348ccd25b716"
+          }
+        }
+      ]
+    },
+    "Ignore/0.2.1": {
+      "license": "MIT",
+      "from": "by hand: LICENSE of the nuspec's repository commit",
+      "project": "https://github.com/goelhardik/ignore",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/goelhardik/ignore/f7c6f07d66d0e1043d901a2ab2f58daca1862066/LICENSE",
+          "sha256": "cdfa38a69939d6cd5f6fd0e71fad9b051906f5aa3104f267be3054221ccfda34",
+          "url": "https://raw.githubusercontent.com/goelhardik/ignore/f7c6f07d66d0e1043d901a2ab2f58daca1862066/LICENSE"
+        }
+      ]
+    },
+    "J2N/2.0.0": {
+      "license": "Apache-2.0",
+      "from": "licence file LICENSE.txt in the package",
+      "copyright": "Copyright © 2019 - 2022 J2N",
+      "project": "https://github.com/NightOwl888/J2N/",
+      "files": [
+        {
+          "name": "LICENSE.txt",
+          "sha256": "4753a420125d1685de65b061413aa1ea86193ece84391721f129b78cc38e34a2",
+          "url": "https://api.nuget.org/v3-flatcontainer/j2n/2.0.0/j2n.2.0.0.nupkg",
+          "archive": {
+            "sha256": "62fb48584ae59b63b8f61837948466e476bcfe8c244247ccb9dcee95d0b71210"
+          }
+        }
+      ]
+    },
+    "Jellyfin.XmlTv/10.12.0-pre1": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "project": "https://github.com/jellyfin/Jellyfin.XmlTv",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "libse/4.0.12": {
+      "license": "LGPL-3.0-only",
+      "from": "by hand: LICENSE.txt in the package, and src/libse/LICENSE.txt of the nuspec's repository commit",
+      "project": "https://github.com/SubtitleEdit/subtitleedit/tree/main/src/libse",
+      "files": [
+        {
+          "name": "LICENSE.txt",
+          "sha256": "7d3a95e5e06978064ed3f8e2b7c8f845e7fd8a405294727cc708f94cb83b8059",
+          "url": "https://api.nuget.org/v3-flatcontainer/libse/4.0.12/libse.4.0.12.nupkg",
+          "archive": {
+            "sha256": "97b6a2e5afb5043e0b314e57edfe1970b640d90523a530823fc5c2ad14347e19"
+          }
+        }
+      ]
+    },
+    "LrcParser/2025.623.0": {
+      "license": "MIT",
+      "from": "by hand: LICENSE of the nuspec's repository commit",
+      "copyright": "https://github.com/karaoke-dev/LrcParser",
+      "project": "https://github.com/karaoke-dev/LrcParser",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/karaoke-dev/LrcParser/ae8e5a182e7841a8150e852bb8cd6a9e01be3548/LICENSE",
+          "sha256": "985b213d98d528977123277e30db371a95d5858160bffb00644066f8effaff23",
+          "url": "https://raw.githubusercontent.com/karaoke-dev/LrcParser/ae8e5a182e7841a8150e852bb8cd6a9e01be3548/LICENSE"
+        }
+      ]
+    },
+    "MetaBrainz.Common.Json/7.2.0": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright © 2020, 2021, 2022, 2023, 2025, 2026 Tim Van Holder. All rights reserved.",
+      "project": "https://github.com/Zastai/MetaBrainz.Common.Json/blob/main/README.md",
+      "files": [
+        {
+          "name": "LICENSE.md",
+          "sha256": "7d0dddc6a22cc8d2d0655c8e106f6540467321ec8d9686dc400278e0c2eea5e9",
+          "url": "https://api.nuget.org/v3-flatcontainer/metabrainz.common.json/7.2.0/metabrainz.common.json.7.2.0.nupkg",
+          "archive": {
+            "sha256": "f5529ceb626cbaec40a04f1327abab08ef92196f2fe6b85b796e87c9e29a3558"
+          }
+        }
+      ]
+    },
+    "MetaBrainz.Common/4.1.1": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright © 2022, 2023, 2025, 2026 Tim Van Holder. All rights reserved.",
+      "project": "https://github.com/Zastai/MetaBrainz.Common/blob/main/README.md",
+      "files": [
+        {
+          "name": "LICENSE.md",
+          "sha256": "b4754f6397a9eb2a5008293f5799c90f21eaa9c294abd48e981d770cdd0bf43e",
+          "url": "https://api.nuget.org/v3-flatcontainer/metabrainz.common/4.1.1/metabrainz.common.4.1.1.nupkg",
+          "archive": {
+            "sha256": "515dd50d4ee0d438117bca3ed1a849549bbef17a0e1654351709f46a4d98d4ff"
+          }
+        }
+      ]
+    },
+    "MetaBrainz.MusicBrainz/8.0.1": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright © 2016-2026 Tim Van Holder. All rights reserved.",
+      "project": "https://github.com/Zastai/MetaBrainz.MusicBrainz/blob/main/README.md",
+      "files": [
+        {
+          "name": "LICENSE.md",
+          "sha256": "cec4d187d702c40aba328475709f0c1eedaa47a60a466507d254c17c1dd7516f",
+          "url": "https://api.nuget.org/v3-flatcontainer/metabrainz.musicbrainz/8.0.1/metabrainz.musicbrainz.8.0.1.nupkg",
+          "archive": {
+            "sha256": "ad7ac24c1d35dfb79649f11427b6795464fb817b5cec9e1f2e3b0789bcf3ff8f"
+          }
+        }
+      ]
+    },
+    "Microsoft.AspNetCore.App.Runtime.linux-x64/10.0.12": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://asp.net/",
+      "files": [
+        {
+          "name": "LICENSE.txt",
+          "sha256": "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310",
+          "url": "https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.linux-x64/10.0.12/microsoft.aspnetcore.app.runtime.linux-x64.10.0.12.nupkg",
+          "archive": {
+            "sha256": "5e3883d280dac567a4bc19a52a75669bf96e24bd41e29ec9ea1baafbd1a6a800"
+          }
+        },
+        {
+          "name": "THIRD-PARTY-NOTICES.TXT",
+          "sha256": "52af3d603b6d069e635f8afd08ec44ec01559255b5f3afd161ae9e6fe7e7aa54",
+          "url": "https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.linux-x64/10.0.12/microsoft.aspnetcore.app.runtime.linux-x64.10.0.12.nupkg",
+          "archive": {
+            "sha256": "5e3883d280dac567a4bc19a52a75669bf96e24bd41e29ec9ea1baafbd1a6a800"
+          }
+        }
+      ]
+    },
+    "Microsoft.AspNetCore.App.Runtime.osx-arm64/10.0.12": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://asp.net/",
+      "files": [
+        {
+          "name": "LICENSE.txt",
+          "sha256": "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310",
+          "url": "https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.osx-arm64/10.0.12/microsoft.aspnetcore.app.runtime.osx-arm64.10.0.12.nupkg",
+          "archive": {
+            "sha256": "8507e0d702bc6451d7cfc4303f7964fc3f97f2234fe530848844c415c102150d"
+          }
+        },
+        {
+          "name": "THIRD-PARTY-NOTICES.TXT",
+          "sha256": "52af3d603b6d069e635f8afd08ec44ec01559255b5f3afd161ae9e6fe7e7aa54",
+          "url": "https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.osx-arm64/10.0.12/microsoft.aspnetcore.app.runtime.osx-arm64.10.0.12.nupkg",
+          "archive": {
+            "sha256": "8507e0d702bc6451d7cfc4303f7964fc3f97f2234fe530848844c415c102150d"
+          }
+        }
+      ]
+    },
+    "Microsoft.AspNetCore.App.Runtime.win-x64/10.0.12": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://asp.net/",
+      "files": [
+        {
+          "name": "LICENSE.txt",
+          "sha256": "d7a68596ab69b06f51ca278a6545148e4269a9381c26d597c13df5d88e08cf5b",
+          "url": "https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.win-x64/10.0.12/microsoft.aspnetcore.app.runtime.win-x64.10.0.12.nupkg",
+          "archive": {
+            "sha256": "59025d88c8f5178e8569f91c7cbc56ad3ead3d83a777477d17fade3f9cdd8103"
+          }
+        },
+        {
+          "name": "THIRD-PARTY-NOTICES.TXT",
+          "sha256": "307d014f65d8482314f1400ddeae7a0cbabb96c2207bcc77f6233cc10588e5d9",
+          "url": "https://api.nuget.org/v3-flatcontainer/microsoft.aspnetcore.app.runtime.win-x64/10.0.12/microsoft.aspnetcore.app.runtime.win-x64.10.0.12.nupkg",
+          "archive": {
+            "sha256": "59025d88c8f5178e8569f91c7cbc56ad3ead3d83a777477d17fade3f9cdd8103"
+          }
+        }
+      ]
+    },
+    "Microsoft.Data.Sqlite.Core/10.0.11": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://docs.microsoft.com/dotnet/standard/data/sqlite/",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "Microsoft.EntityFrameworkCore.Abstractions/10.0.11": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://docs.microsoft.com/ef/core/",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "Microsoft.EntityFrameworkCore.Relational/10.0.11": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://docs.microsoft.com/ef/core/",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "Microsoft.EntityFrameworkCore.Sqlite.Core/10.0.11": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://docs.microsoft.com/ef/core/",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "Microsoft.EntityFrameworkCore.Sqlite/10.0.11": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://docs.microsoft.com/ef/core/",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "Microsoft.EntityFrameworkCore/10.0.11": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://docs.microsoft.com/ef/core/",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "Microsoft.Extensions.DependencyModel/10.0.11": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://dot.net/",
+      "files": [
+        {
+          "name": "THIRD-PARTY-NOTICES.TXT",
+          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21",
+          "url": "https://api.nuget.org/v3-flatcontainer/microsoft.extensions.dependencymodel/10.0.11/microsoft.extensions.dependencymodel.10.0.11.nupkg",
+          "archive": {
+            "sha256": "8562aa2d3d08c791626e91abaf8fdcad9a527ca1cf09efac7d6cd65aedd8920c"
+          }
+        }
+      ]
+    },
+    "Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore/10.0.11": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://asp.net/",
+      "files": [
+        {
+          "name": "THIRD-PARTY-NOTICES.TXT",
+          "sha256": "307d014f65d8482314f1400ddeae7a0cbabb96c2207bcc77f6233cc10588e5d9",
+          "url": "https://api.nuget.org/v3-flatcontainer/microsoft.extensions.diagnostics.healthchecks.entityframeworkcore/10.0.11/microsoft.extensions.diagnostics.healthchecks.entityframeworkcore.10.0.11.nupkg",
+          "archive": {
+            "sha256": "7948e7ba2770eb04339bb28a3249269aab8783f028ede6a0903402b23b07cb3f"
+          }
+        }
+      ]
+    },
+    "Microsoft.NETCore.App.Runtime.linux-x64/10.0.12": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://dot.net/",
+      "files": [
+        {
+          "name": "LICENSE.TXT",
+          "sha256": "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310",
+          "url": "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.linux-x64/10.0.12/microsoft.netcore.app.runtime.linux-x64.10.0.12.nupkg",
+          "archive": {
+            "sha256": "8869e2fb974bc810ffe40b8fb8e18b7ffb1d1a03e52a094c804668c4d793b1ae"
+          }
+        },
+        {
+          "name": "THIRD-PARTY-NOTICES.TXT",
+          "sha256": "66f1d4e44973185519bb4aa8a9718eb22fc7af2cc532e3ae9cfc4c127ee7fc54",
+          "url": "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.linux-x64/10.0.12/microsoft.netcore.app.runtime.linux-x64.10.0.12.nupkg",
+          "archive": {
+            "sha256": "8869e2fb974bc810ffe40b8fb8e18b7ffb1d1a03e52a094c804668c4d793b1ae"
+          }
+        }
+      ]
+    },
+    "Microsoft.NETCore.App.Runtime.osx-arm64/10.0.12": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://dot.net/",
+      "files": [
+        {
+          "name": "LICENSE.TXT",
+          "sha256": "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310",
+          "url": "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.osx-arm64/10.0.12/microsoft.netcore.app.runtime.osx-arm64.10.0.12.nupkg",
+          "archive": {
+            "sha256": "2f0e72fdf79ead91d0e1ad4960ea3a9bdeba1b7cb08467e3ead0a427d1fd2e08"
+          }
+        },
+        {
+          "name": "THIRD-PARTY-NOTICES.TXT",
+          "sha256": "66f1d4e44973185519bb4aa8a9718eb22fc7af2cc532e3ae9cfc4c127ee7fc54",
+          "url": "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.osx-arm64/10.0.12/microsoft.netcore.app.runtime.osx-arm64.10.0.12.nupkg",
+          "archive": {
+            "sha256": "2f0e72fdf79ead91d0e1ad4960ea3a9bdeba1b7cb08467e3ead0a427d1fd2e08"
+          }
+        }
+      ]
+    },
+    "Microsoft.NETCore.App.Runtime.win-x64/10.0.12": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://dot.net/",
+      "files": [
+        {
+          "name": "LICENSE.TXT",
+          "sha256": "d7a68596ab69b06f51ca278a6545148e4269a9381c26d597c13df5d88e08cf5b",
+          "url": "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.win-x64/10.0.12/microsoft.netcore.app.runtime.win-x64.10.0.12.nupkg",
+          "archive": {
+            "sha256": "0f63dee7ca4383cb16848966f81e439399e2058e1671ebe27e5eaf4b200e8691"
+          }
+        },
+        {
+          "name": "THIRD-PARTY-NOTICES.TXT",
+          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21",
+          "url": "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.win-x64/10.0.12/microsoft.netcore.app.runtime.win-x64.10.0.12.nupkg",
+          "archive": {
+            "sha256": "0f63dee7ca4383cb16848966f81e439399e2058e1671ebe27e5eaf4b200e8691"
+          }
+        }
+      ]
+    },
+    "Microsoft.OpenApi/2.7.5": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://github.com/Microsoft/OpenAPI.NET",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "Microsoft.Win32.SystemEvents/9.0.2": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://dot.net/",
+      "files": [
+        {
+          "name": "LICENSE.TXT",
+          "sha256": "d7a68596ab69b06f51ca278a6545148e4269a9381c26d597c13df5d88e08cf5b",
+          "url": "https://api.nuget.org/v3-flatcontainer/microsoft.win32.systemevents/9.0.2/microsoft.win32.systemevents.9.0.2.nupkg",
+          "archive": {
+            "sha256": "59782ef32d8b4fc3ad412551a23ba6b654e42558dfbd7799f0df6244a216fe52"
+          }
+        },
+        {
+          "name": "THIRD-PARTY-NOTICES.TXT",
+          "sha256": "40686c6447a7d5b5d3693068e4571b5f483d7ed335aeee773ef662440de4c5d5",
+          "url": "https://api.nuget.org/v3-flatcontainer/microsoft.win32.systemevents/9.0.2/microsoft.win32.systemevents.9.0.2.nupkg",
+          "archive": {
+            "sha256": "59782ef32d8b4fc3ad412551a23ba6b654e42558dfbd7799f0df6244a216fe52"
+          }
+        }
+      ]
+    },
+    "Morestachio/5.0.1.670": {
+      "license": "CC-BY-SA-4.0",
+      "from": "by hand: LICENSE of the nuspec's repository commit",
+      "project": "https://github.com/JPVenson/morestachio",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/JPVenson/morestachio/e18f9ef71583a4967f29874497dc8b6d92d1e0e3/LICENSE",
+          "sha256": "1741267820224e1be0d4f02f7015276b22cc2eb0ad89d96086dedcc33bd56dd5",
+          "url": "https://raw.githubusercontent.com/JPVenson/morestachio/e18f9ef71583a4967f29874497dc8b6d92d1e0e3/LICENSE"
+        }
+      ]
+    },
+    "NEbml/1.1.0.5": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright (c) 2011-2025 Oleg Zee",
+      "project": "https://github.com/OlegZee/NEbml",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "Newtonsoft.Json/13.0.4": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright © James Newton-King 2008",
+      "project": "https://www.newtonsoft.com/json",
+      "files": [
+        {
+          "name": "LICENSE.md",
+          "sha256": "b98a397897ff55f76cddc380041507a95a896b2946e0188703bf0496793d6516",
+          "url": "https://api.nuget.org/v3-flatcontainer/newtonsoft.json/13.0.4/newtonsoft.json.13.0.4.nupkg",
+          "archive": {
+            "sha256": "f09081d457405baf35a973fa0c50d6bf272ed683f2568c5a620a49da952f6529"
+          }
+        }
+      ]
+    },
+    "PDFtoImage/5.2.1": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "project": "https://github.com/sungaila/PDFtoImage",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "PlaylistsNET/1.4.1": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "project": "https://github.com/tmk907/PlaylistsNET",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "Polly.Core/8.7.0": {
+      "license": "BSD-3-Clause",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright (c) 2015-2026, App vNext",
+      "project": "https://github.com/App-vNext/Polly",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "eae3ccee9064911010c23fe3d3c9fca687a6631f8452bfb11b939afbc89ba5a0",
+          "url": "https://api.nuget.org/v3-flatcontainer/polly.core/8.7.0/polly.core.8.7.0.nupkg",
+          "archive": {
+            "sha256": "d404f85f29bd867d80c20ba5f5612bc179366c13cde7c3fd5df444c6b20f22d8"
+          }
+        }
+      ]
+    },
+    "Polly/8.7.0": {
+      "license": "BSD-3-Clause",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright (c) 2015-2026, App vNext",
+      "project": "https://github.com/App-vNext/Polly",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "eae3ccee9064911010c23fe3d3c9fca687a6631f8452bfb11b939afbc89ba5a0",
+          "url": "https://api.nuget.org/v3-flatcontainer/polly/8.7.0/polly.8.7.0.nupkg",
+          "archive": {
+            "sha256": "88c36eb165bee27b88be434b51aa2bbb6dd1a1ef6fa42d78d133881db2ef7b01"
+          }
+        }
+      ]
+    },
+    "prometheus-net.AspNetCore/8.2.1": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright © prometheus-net developers",
+      "project": "https://github.com/prometheus-net/prometheus-net",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "prometheus-net.DotNetRuntime/4.4.1": {
+      "license": "MIT",
+      "from": "by hand: LICENSE.txt of the project (the nuspec names no commit; tag 4.4.1)",
+      "project": "https://github.com/djluck/prometheus-net.DotNetRuntime",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/djluck/prometheus-net.DotNetRuntime/4.4.1/LICENSE.txt",
+          "sha256": "a406579cd136771c705c521db86ca7d60a6f3de7c9b5460e6193a2df27861bde",
+          "url": "https://raw.githubusercontent.com/djluck/prometheus-net.DotNetRuntime/4.4.1/LICENSE.txt"
+        }
+      ]
+    },
+    "prometheus-net/8.2.1": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright © prometheus-net developers",
+      "project": "https://github.com/prometheus-net/prometheus-net",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "Serilog.AspNetCore/10.0.0": {
+      "license": "Apache-2.0",
+      "from": "nuspec licence expression",
+      "project": "https://github.com/serilog/serilog-aspnetcore",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt"
+        }
+      ]
+    },
+    "Serilog.Enrichers.Thread/4.0.0": {
+      "license": "Apache-2.0",
+      "from": "nuspec licence expression",
+      "project": "http://serilog.net/",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt"
+        }
+      ]
+    },
+    "Serilog.Expressions/5.0.0": {
+      "license": "Apache-2.0",
+      "from": "nuspec licence expression",
+      "project": "https://github.com/serilog/serilog-expressions",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt"
+        }
+      ]
+    },
+    "Serilog.Extensions.Hosting/10.0.0": {
+      "license": "Apache-2.0",
+      "from": "nuspec licence expression",
+      "project": "https://github.com/serilog/serilog-extensions-hosting",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt"
+        }
+      ]
+    },
+    "Serilog.Extensions.Logging/10.0.0": {
+      "license": "Apache-2.0",
+      "from": "nuspec licence expression",
+      "project": "https://github.com/serilog/serilog-extensions-logging",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt"
+        }
+      ]
+    },
+    "Serilog.Formatting.Compact/3.0.0": {
+      "license": "Apache-2.0",
+      "from": "nuspec licence expression",
+      "project": "https://github.com/serilog/serilog-formatting-compact",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt"
+        }
+      ]
+    },
+    "Serilog.Settings.Configuration/10.0.1": {
+      "license": "Apache-2.0",
+      "from": "nuspec licence expression",
+      "project": "https://github.com/serilog/serilog-settings-configuration",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt"
+        }
+      ]
+    },
+    "Serilog.Sinks.Async/2.1.0": {
+      "license": "Apache-2.0",
+      "from": "nuspec licence expression",
+      "project": "https://serilog.net/",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt"
+        }
+      ]
+    },
+    "Serilog.Sinks.Console/6.1.1": {
+      "license": "Apache-2.0",
+      "from": "nuspec licence expression",
+      "project": "https://github.com/serilog/serilog-sinks-console",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt"
+        }
+      ]
+    },
+    "Serilog.Sinks.Debug/3.0.0": {
+      "license": "Apache-2.0",
+      "from": "nuspec licence expression",
+      "project": "https://github.com/serilog/serilog-sinks-debug",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt"
+        }
+      ]
+    },
+    "Serilog.Sinks.File/7.0.0": {
+      "license": "Apache-2.0",
+      "from": "nuspec licence expression",
+      "project": "https://github.com/serilog/serilog-sinks-file",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt"
+        }
+      ]
+    },
+    "Serilog.Sinks.Graylog/3.1.1": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "Anton Volkov Copyright © 2023",
+      "project": "https://github.com/serilog-contrib/serilog-sinks-graylog",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "Serilog/4.3.0": {
+      "license": "Apache-2.0",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright © Serilog Contributors",
+      "project": "https://serilog.net/",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt"
+        }
+      ]
+    },
+    "SharpCompress/0.50.4": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright (c) 2025  Adam Hathcock",
+      "project": "https://github.com/adamhathcock/sharpcompress",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "ShimSkiaSharp/3.7.0": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright © Wiesław Šoltés 2026",
+      "project": "https://github.com/wieslawsoltes/Svg.Skia",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "SkiaSharp.HarfBuzz/3.119.4": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://go.microsoft.com/fwlink/?linkid=868515",
+      "files": [
+        {
+          "name": "LICENSE.txt",
+          "sha256": "89101e35a8c66fd4d6dffc1763259161d35cb564c169714ec227a768c89f2938",
+          "url": "https://api.nuget.org/v3-flatcontainer/skiasharp.harfbuzz/3.119.4/skiasharp.harfbuzz.3.119.4.nupkg",
+          "archive": {
+            "sha256": "c94b7aec7c6246b255ee8c88ecbdbc2b286e295605d694aec76b47a94b4caecb"
+          }
+        }
+      ]
+    },
+    "SkiaSharp.NativeAssets.Linux/3.119.4": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://go.microsoft.com/fwlink/?linkid=868515",
+      "files": [
+        {
+          "name": "LICENSE.txt",
+          "sha256": "89101e35a8c66fd4d6dffc1763259161d35cb564c169714ec227a768c89f2938",
+          "url": "https://api.nuget.org/v3-flatcontainer/skiasharp.nativeassets.linux/3.119.4/skiasharp.nativeassets.linux.3.119.4.nupkg",
+          "archive": {
+            "sha256": "fae0554059b1107ef7888e46c20bdfb548401ef7a7a6f7391ad4fadc7432d50a"
+          }
+        },
+        {
+          "name": "THIRD-PARTY-NOTICES.txt",
+          "sha256": "21504c46c4c58aa64c1055bd2dcbc5f9a136b4b8c412ed3cc6740e22c5b127f5",
+          "url": "https://api.nuget.org/v3-flatcontainer/skiasharp.nativeassets.linux/3.119.4/skiasharp.nativeassets.linux.3.119.4.nupkg",
+          "archive": {
+            "sha256": "fae0554059b1107ef7888e46c20bdfb548401ef7a7a6f7391ad4fadc7432d50a"
+          }
+        }
+      ]
+    },
+    "SkiaSharp.NativeAssets.macOS/3.119.4": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://go.microsoft.com/fwlink/?linkid=868515",
+      "files": [
+        {
+          "name": "LICENSE.txt",
+          "sha256": "89101e35a8c66fd4d6dffc1763259161d35cb564c169714ec227a768c89f2938",
+          "url": "https://api.nuget.org/v3-flatcontainer/skiasharp.nativeassets.macos/3.119.4/skiasharp.nativeassets.macos.3.119.4.nupkg",
+          "archive": {
+            "sha256": "f7f2f539ce5bba337aa4a8d6eac25caf58cbdd12edf3f32ddcc98294e730cf2c"
+          }
+        },
+        {
+          "name": "THIRD-PARTY-NOTICES.txt",
+          "sha256": "21504c46c4c58aa64c1055bd2dcbc5f9a136b4b8c412ed3cc6740e22c5b127f5",
+          "url": "https://api.nuget.org/v3-flatcontainer/skiasharp.nativeassets.macos/3.119.4/skiasharp.nativeassets.macos.3.119.4.nupkg",
+          "archive": {
+            "sha256": "f7f2f539ce5bba337aa4a8d6eac25caf58cbdd12edf3f32ddcc98294e730cf2c"
+          }
+        }
+      ]
+    },
+    "SkiaSharp.NativeAssets.Win32/3.119.4": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://go.microsoft.com/fwlink/?linkid=868515",
+      "files": [
+        {
+          "name": "LICENSE.txt",
+          "sha256": "89101e35a8c66fd4d6dffc1763259161d35cb564c169714ec227a768c89f2938",
+          "url": "https://api.nuget.org/v3-flatcontainer/skiasharp.nativeassets.win32/3.119.4/skiasharp.nativeassets.win32.3.119.4.nupkg",
+          "archive": {
+            "sha256": "5a5698b1b4e1fdc9ffe9868df6874db5fa69f21a4de76ba71a01a542e9b43391"
+          }
+        },
+        {
+          "name": "THIRD-PARTY-NOTICES.txt",
+          "sha256": "21504c46c4c58aa64c1055bd2dcbc5f9a136b4b8c412ed3cc6740e22c5b127f5",
+          "url": "https://api.nuget.org/v3-flatcontainer/skiasharp.nativeassets.win32/3.119.4/skiasharp.nativeassets.win32.3.119.4.nupkg",
+          "archive": {
+            "sha256": "5a5698b1b4e1fdc9ffe9868df6874db5fa69f21a4de76ba71a01a542e9b43391"
+          }
+        }
+      ]
+    },
+    "SkiaSharp/3.119.4": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://go.microsoft.com/fwlink/?linkid=868515",
+      "files": [
+        {
+          "name": "LICENSE.txt",
+          "sha256": "89101e35a8c66fd4d6dffc1763259161d35cb564c169714ec227a768c89f2938",
+          "url": "https://api.nuget.org/v3-flatcontainer/skiasharp/3.119.4/skiasharp.3.119.4.nupkg",
+          "archive": {
+            "sha256": "e32a449d31945c0b9d169eb5bc676e1e3f589aab69888e49d703fdc1c384c176"
+          }
+        }
+      ]
+    },
+    "SQLitePCLRaw.bundle_e_sqlite3/2.1.12": {
+      "license": "Apache-2.0",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright 2014-2024 SourceGear, LLC",
+      "project": "https://github.com/ericsink/SQLitePCL.raw",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt"
+        }
+      ]
+    },
+    "SQLitePCLRaw.core/2.1.12": {
+      "license": "Apache-2.0",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright 2014-2024 SourceGear, LLC",
+      "project": "https://github.com/ericsink/SQLitePCL.raw",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt"
+        }
+      ]
+    },
+    "SQLitePCLRaw.lib.e_sqlite3/2.1.12": {
+      "license": "Apache-2.0",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright 2014-2024 SourceGear, LLC",
+      "project": "https://github.com/ericsink/SQLitePCL.raw",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt"
+        }
+      ]
+    },
+    "SQLitePCLRaw.provider.e_sqlite3/2.1.12": {
+      "license": "Apache-2.0",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright 2014-2024 SourceGear, LLC",
+      "project": "https://github.com/ericsink/SQLitePCL.raw",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt"
+        }
+      ]
+    },
+    "Svg.Custom/3.7.0": {
+      "license": "MS-PL",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright © Wiesław Šoltés 2026",
+      "project": "https://github.com/wieslawsoltes/Svg.Skia",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MS-PL.txt",
+          "sha256": "7a162b1da10f1c22db4c68f07bec4a8355259f8d4aab5b00a2b2bbd423d833dd",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MS-PL.txt"
+        }
+      ]
+    },
+    "Svg.Model/3.7.0": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright © Wiesław Šoltés 2026",
+      "project": "https://github.com/wieslawsoltes/Svg.Skia",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "Svg.Skia/3.7.0": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright © Wiesław Šoltés 2026",
+      "project": "https://github.com/wieslawsoltes/Svg.Skia",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "Swashbuckle.AspNetCore.ReDoc/10.2.3": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright (c) 2016-2026 Richard Morris",
+      "project": "https://github.com/domaindrivendev/Swashbuckle.AspNetCore",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "Swashbuckle.AspNetCore.Swagger/10.2.3": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright (c) 2016-2026 Richard Morris",
+      "project": "https://github.com/domaindrivendev/Swashbuckle.AspNetCore",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "Swashbuckle.AspNetCore.SwaggerGen/10.2.3": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright (c) 2016-2026 Richard Morris",
+      "project": "https://github.com/domaindrivendev/Swashbuckle.AspNetCore",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "Swashbuckle.AspNetCore.SwaggerUI/10.2.3": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright (c) 2016-2026 Richard Morris",
+      "project": "https://github.com/domaindrivendev/Swashbuckle.AspNetCore",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "Swashbuckle.AspNetCore/10.2.3": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "project": "https://github.com/domaindrivendev/Swashbuckle.AspNetCore",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "System.Drawing.Common/9.0.2": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "project": "https://github.com/dotnet/winforms",
+      "files": [
+        {
+          "name": "LICENSE.TXT",
+          "sha256": "a89886665765362eb77e0f8e26602c924520041d1711b2eedc136434fe4d01ab",
+          "url": "https://api.nuget.org/v3-flatcontainer/system.drawing.common/9.0.2/system.drawing.common.9.0.2.nupkg",
+          "archive": {
+            "sha256": "4bb20c57847f9d66d9b3f602c08f54c302c70cfe7b3647d21086a860d6d1ab9e"
+          }
+        },
+        {
+          "name": "THIRD-PARTY-NOTICES.TXT",
+          "sha256": "2ffe89f325685881e9fb3a64451632abe784db07a193a2633b241ea8d85e7a85",
+          "url": "https://api.nuget.org/v3-flatcontainer/system.drawing.common/9.0.2/system.drawing.common.9.0.2.nupkg",
+          "archive": {
+            "sha256": "4bb20c57847f9d66d9b3f602c08f54c302c70cfe7b3647d21086a860d6d1ab9e"
+          }
+        }
+      ]
+    },
+    "TagLibSharp/2.3.0": {
+      "license": "LGPL-2.1-only",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright (c) 2006-2007 Brian Nickel.  Copyright (c) 2009-2020 Other contributors",
+      "project": "https://github.com/mono/taglib-sharp",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/LGPL-2.1-only.txt",
+          "sha256": "5749785c8bdefafcb5d798270ed0a967036fe2ca63dcedade1627565dfef81d2",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/LGPL-2.1-only.txt"
+        }
+      ]
+    },
+    "TMDbLib/3.0.0": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "Michael Bisbjerg 2013-2023, Jellyfin Contributors 2023-2026",
+      "project": "https://github.com/jellyfin/TMDbLib",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "Ude.NetStandard/1.2.0": {
+      "license": "MPL-1.1 OR GPL-2.0-or-later OR LGPL-2.1-or-later",
+      "from": "by hand: COPYING in the package points to license/; README.md of the repository, tag 1.2",
+      "project": "https://github.com/yinyue200/ude",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "7c102fa34ae773762ba480b71c05a2025d254b60b9b614c783b8e7e034e849f7",
+          "url": "https://api.nuget.org/v3-flatcontainer/ude.netstandard/1.2.0/ude.netstandard.1.2.0.nupkg",
+          "archive": {
+            "sha256": "f43abb504e4e8aebdc89445057c01ad777a5a25b757f30e1bc5f1cf18c739e1c"
+          }
+        },
+        {
+          "name": "https://raw.githubusercontent.com/yinyue200/ude/11a9ba81e2562e22129285b0c4a281b6f9f3e71f/license/MPL-1.1.txt",
+          "sha256": "53692a2ed6c6a2c6ec9b32dd0b820dfae91e0a1fcdf625ca9ed0bdf8705fcc4f",
+          "url": "https://raw.githubusercontent.com/yinyue200/ude/11a9ba81e2562e22129285b0c4a281b6f9f3e71f/license/MPL-1.1.txt"
+        }
+      ]
+    },
+    "UTF.Unknown/2.7.0": {
+      "license": "MPL-1.1",
+      "from": "nuspec licence expression",
+      "project": "https://github.com/CharsetDetector/UTF-unknown",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MPL-1.1.txt",
+          "sha256": "6214f8b1300bb9f37b16ebc146f8f61af0187e0025042ff95c8b3030744a8795",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MPL-1.1.txt"
+        }
+      ]
+    },
+    "z440.atl.core/7.18.0": {
+      "license": "MIT",
+      "from": "nuspec licence expression",
+      "copyright": "Zeugma440",
+      "project": "https://github.com/Zeugma440/atldotnet",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/MIT.txt"
+        }
+      ]
+    },
+    "zlib.net-mutliplatform/1.0.8": {
+      "license": "BSD-3-Clause",
+      "from": "nuspec licence expression",
+      "copyright": "Copyright © 2006-2007, ComponentAce, 2022-2024 Sjofn LLC",
+      "project": "https://github.com/cinderblocks/zlib.net",
+      "files": [
+        {
+          "name": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/BSD-3-Clause.txt",
+          "sha256": "5a93d5831e1297ab10fe643e1a631e83be392896da14ee2951285a79012df69d",
+          "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/BSD-3-Clause.txt"
+        }
+      ]
+    }
+  }
+}

@@ -42,7 +42,19 @@ import { parseArgs } from "node:util";
 import { signinFiles } from "../../src/desktop/open.ts";
 import { publicKey } from "../../src/desktop/update/minisign.ts";
 import { type Source, safeUrl } from "../../src/desktop/update/release.ts";
+import {
+  archiveName,
+  COPYLEFT,
+  type NoticeFile,
+  type NpmSources,
+  noticeDrift,
+  noticeMarkdown,
+  npmId,
+  npmProblems,
+  type Source as Pin,
+} from "../release/sources.ts";
 import { download } from "./download.ts";
+import { withoutAbsent } from "./lockfile.ts";
 import { buildName, packageVersion } from "./names.ts";
 
 interface Download {
@@ -54,6 +66,8 @@ interface Component extends Download {
   license: string;
   source: string;
   licenseText?: Download;
+  /** what a release attaches as this component's source (scripts/release/sources.ts) */
+  sources?: Pin[];
 }
 
 const HOST = `${process.platform === "darwin" ? "macos" : process.platform}-${process.arch}`;
@@ -286,6 +300,12 @@ async function aiostreams(nodeDist: string): Promise<string> {
   // only its loader: without the compiled addon (for usenet, which Loge does not set up) it uses Node's own crypto
   for (const f of ["index.js", "index.d.ts"]) cpSync(join(src, "packages/crypto", f), join(rt, "packages/crypto", f));
   writeFileSync(join(rt, "packages/crypto/build.js"), "");
+  if (win) {
+    const lock = join(rt, "pnpm-lock.yaml");
+    const pruned = withoutAbsent(readFileSync(lock, "utf8"), (p) => existsSync(join(rt, p, "package.json")));
+    writeFileSync(lock, pruned.lock);
+    say(`AIOStreams for Windows: left out of the install ${pruned.dropped.join(", ") || "nothing"}`);
+  }
   pnpm(["install", "--prod", "--frozen-lockfile", ...FOR_TARGET, "--filter", "@aiostreams/server..."], rt);
   const addon = packageIn(rt, "yencode");
   if (win) {
@@ -412,8 +432,42 @@ function updateSource(text: string): string {
   return text;
 }
 
+const npmSources = JSON.parse(readFileSync(join(root, "scripts/desktop/npm-sources.json"), "utf8")) as NpmSources;
+const noticePath = join(root, "scripts/desktop/notices", `jellyfin-${components.jellyfin.version}.json`);
+const notice = existsSync(noticePath) ? (JSON.parse(readFileSync(noticePath, "utf8")) as NoticeFile) : undefined;
+const releaseFile = (file: string) => `https://github.com/loge-media/loge/releases/download/v${loge}/${file}`;
+
 async function licenses(to: string, nodeDist: string, names: Name[]): Promise<void> {
   mkdirSync(to, { recursive: true });
+  if (!notice) throw new Error(`${noticePath} is missing: node scripts/desktop/nuget-notices.ts`);
+  // the copyleft packages inside Jellyfin have their source in the release's Jellyfin archive
+  const jellyfinSources = components.jellyfin.sources ?? [];
+  // the licence and notice texts, each by the hash the notice pins
+  const texts: Record<string, string> = {};
+  for (const k of notice.targets[target] ?? [])
+    for (const f of notice.packages[k]?.files ?? []) {
+      if (texts[f.sha256] !== undefined) continue;
+      const text = f.archive
+        ? execFileSync("unzip", ["-p", await fetched({ url: f.url, sha256: f.archive.sha256 }), f.name], {
+            encoding: "utf8",
+            maxBuffer: 1 << 26,
+          })
+        : readFileSync(await fetched({ url: f.url, sha256: f.sha256 }), "utf8");
+      if (sha(Buffer.from(text)) !== f.sha256) throw new Error(`${k}: ${f.name} is not the text the notice pins`);
+      texts[f.sha256] = text;
+    }
+  writeFileSync(
+    join(to, "jellyfin-nuget.md"),
+    noticeMarkdown(
+      notice,
+      target,
+      (pkg) =>
+        jellyfinSources.some((s) => "package" in s && s.package === pkg)
+          ? archiveName("jellyfin", components.jellyfin.version)
+          : undefined,
+      texts,
+    ),
+  );
   cpSync(join(root, "LICENSE"), join(to, "loge.txt"));
   cpSync(join(nodeDist, "LICENSE"), join(to, "node.txt"));
   const rows: string[] = [];
@@ -423,8 +477,12 @@ async function licenses(to: string, nodeDist: string, names: Name[]): Promise<vo
     // in the package itself
     if (n === "webview2")
       sh("unzip", ["-qjo", await fetched(c), "LICENSE.txt", "NOTICE.txt", "-d", join(to, "webview2")]);
-    rows.push(`| ${n} | ${c.version} | ${c.license} | ${c.source} |`);
+    const archive = COPYLEFT.test(c.license) ? archiveName(n, c.version) : "";
+    rows.push(`| ${n} | ${c.version} | ${c.license} | ${c.source}${archive ? `; all of it: ${archive}` : ""} |`);
   }
+  const npm = Object.entries(npmSources).map(
+    ([id, x]) => `| ${id} (npm, in app/node_modules) | ${x.license} | ${archiveName(...npmId(id))} |`,
+  );
   writeFileSync(
     join(to, "README.md"),
     `# Loge Desktop ${loge}: what is in it
@@ -432,11 +490,22 @@ async function licenses(to: string, nodeDist: string, names: Name[]): Promise<vo
 Loge itself is AGPL-3.0-only (loge.txt), source: https://github.com/loge-media/loge
 It starts the programs below as separate processes. They are unmodified, except that a sign-in page
 (loge-signin.html, loge-signin.js) lies next to Jellyfin's web files. The npm packages of Loge and AIOStreams carry
-their licences in their own folders (app/node_modules, runtime/aiostreams/node_modules).
+their licences in their own folders (app/node_modules, runtime/aiostreams/node_modules). Jellyfin's NuGet packages,
+with their licences and notices: jellyfin-nuget.md.
 
 | Component | Version | Licence | Source |
 |---|---|---|---|
 ${rows.join("\n")}
+
+The source of every component above under the GPL, AGPL, LGPL or MPL is attached to the release this package belongs
+to, as the files named in the table: ${releaseFile("")} followed by the name (for example
+${releaseFile(archiveName("jellyfin", components.jellyfin.version))}). Each holds the exact version shipped here, with
+the libraries its build linked in and the packages inside it under such a licence, and a SOURCES.md that says where
+each part comes from.
+
+| npm package | Licence | Source |
+|---|---|---|
+${npm.join("\n")}
 `,
   );
 }
@@ -668,6 +737,13 @@ async function main(): Promise<void> {
   // Not "jellyfin": codesign takes a folder named like the program in it for a bundle, and its signature is then invalid
   // at that place, however good the file is.
   untar(jellyfin as string, join(runtime, "jellyfin-server"), 1);
+  // the NuGet notice must be of exactly these packages
+  const drift = noticeDrift(
+    readFileSync(join(runtime, "jellyfin-server", "jellyfin.deps.json"), "utf8"),
+    notice,
+    target,
+  );
+  if (drift.length) throw new Error(`Jellyfin's NuGet notice is out of date:\n${drift.join("\n")}`);
   // Jellyfin for Windows comes with an ffmpeg of its own; the pinned one is the same for every system
   for (const f of ["ffmpeg.exe", "ffprobe.exe"]) rmSync(join(runtime, "jellyfin-server", f), { force: true });
   untar(ffmpeg as string, join(runtime, "ffmpeg"), 0);
@@ -680,6 +756,9 @@ async function main(): Promise<void> {
       join(runtime, "jellyfin-server"),
     ]);
   sh("cp", ["-a", aio, join(runtime, "aiostreams")]);
+  // its own source is in source-aiostreams; what it installed from npm is not
+  const aioCopyleft = npmProblems(join(runtime, "aiostreams"), {});
+  if (aioCopyleft.length) throw new Error(aioCopyleft.join("\n"));
   for (const [name, text] of Object.entries(signinFiles))
     writeFileSync(join(runtime, "jellyfin-server", "jellyfin-web", name), text);
   if (names.includes("gelato")) sh("unzip", ["-qjo", await fetched(components.gelato), "-d", join(runtime, "gelato")]);
@@ -696,6 +775,8 @@ async function main(): Promise<void> {
   for (const ui of ["web", "player"]) cpSync(join(root, ui, "dist"), join(app, ui, "dist"), { recursive: true });
   sh("corepack", ["pnpm", "install", "--prod", "--frozen-lockfile", "--ignore-workspace", ...FOR_TARGET], app, env);
   if (win) unlink(app);
+  const copyleft = npmProblems(app, npmSources);
+  if (copyleft.length) throw new Error(copyleft.join("\n"));
   // tells a running Loge from another package of the same version (src/desktop/paths.ts)
   writeFileSync(join(app, "build-id"), `${new Date().toISOString()} ${randomUUID()}\n`);
 

@@ -260,25 +260,88 @@ of each platform: [docs/desktop.md](desktop.md#open).
 
 ### Before a release is published
 
-The draft lists these under "Open before this is published" (`BLOCKERS` in `scripts/release/manifest.ts`), from
-[docs/desktop.md](desktop.md#licences). Both are still open; what is proposed for each:
+The draft lists what is still open under "Open before this is published" (`BLOCKERS` in
+`scripts/release/manifest.ts`). Since 2026-12-25 that is empty for a release run: the two licence points of
+[docs/desktop.md](desktop.md#licences) are done as below. A dry run on this computer (`pnpm release:dry`) fetches no
+sources and says so there.
 
-1. **Source offer** for the GPL and AGPL programs (Jellyfin and its web app, jellyfin-ffmpeg, AIOStreams, Gelato when
-   bundled). Today Loge's own source is attached and the upstream sources are only linked in each package's
-   `licenses/README.md`. A link to a repository that can move does not count as the exact source.
-   *Proposal:* pin a source archive per component next to its binary in `scripts/desktop/components.json`
-   (`sourceArchive: { url, sha256 }`: the tag's tarball on GitHub, or the project's own source release), and a step in
-   `assemble`'s job that downloads each pinned archive once, checks its checksum and attaches it to the release as
-   `source-<component>-<version>.tar.gz`, listed in `SHA256SUMS` and in the manifest as `source` packages. A test that
-   every GPL or AGPL entry of `components.json` has one. The archives are a few hundred MB per release, on GitHub's
-   storage, not in the packages.
-2. **A collected notice for Jellyfin's NuGet dependencies.** *Proposal:* a script that reads `jellyfin.deps.json` of the
-   pinned Jellyfin (it lists every NuGet package with its version), fetches each `.nuspec` from nuget.org and writes
-   `licenses/THIRD-PARTY-NOTICES-jellyfin.txt` (name, version, licence expression, project URL, the licence text where
-   the package has one). Committed per Jellyfin version, so a release only copies it into each package; a test that the
-   file names the version in `components.json`. A person reads it once per Jellyfin version.
+### Sources
 
-When both are done, they leave `BLOCKERS`, and the draft's notes stop listing them.
+GPL-2.0 §3, GPL-3.0 §6 and AGPL-3.0 §6 let a program be passed on in executable form only with its complete
+corresponding source, or with access to copy it "from the same place"; GPL-3.0 §1 counts the libraries a build links
+in as part of that source. LGPL-2.1 §6, LGPL-3.0 §4 and MPL-1.1 §3.2 / MPL-2.0 §3.2 ask the same for the library
+itself. A link to an upstream repository, which may move or vanish, is not the same. So every release attaches, next to
+the packages, one archive per copyleft component of the desktop packages:
+
+| Archive | What is in it |
+|---|---|
+| `source-jellyfin-<v>.tar` | Jellyfin and jellyfin-web at their tag, jellyfin-packaging at the tag that built the archives, the five NuGet packages inside Jellyfin under the LGPL or MPL (BDInfo, TagLibSharp, libse, Ude.NetStandard, UTF.Unknown), each at the commit its nuspec names, and jellyfin-web's subtitle renderer (npm `@jellyfin/libass-wasm`, LGPL-2.1-or-later for fribidi) with the libraries compiled into it |
+| `source-ffmpeg-<v>.tar` | jellyfin-ffmpeg at its tag (with its build recipes), and every library its portable build links in, per platform: 64 for Linux, 37 for the Mac, 43 for Windows |
+| `source-aiostreams-<v>.tar` | the tag's tarball Loge builds AIOStreams from |
+| `source-gelato-<v>.tar` | only when Gelato is bundled |
+| `source-lightningcss-<v>.tar` | the MPL-2.0 npm package in Loge's own `node_modules` (and its native builds) |
+
+Each archive has a `SOURCES.md`: every file, where it came from, its pin, and which platform's build used it. Each
+package's `licenses/README.md` names the archives and the release they are attached to. The manifest lists them under
+`sources`, `SHA256SUMS` has them.
+
+Size, measured 2026-12-25 for all three platforms: about 500 MB together (ffmpeg 373 MB, Jellyfin 83 MB of which 74 MB
+is the subtitle renderer with its libraries' test data, AIOStreams 38 MB, lightningcss 8 MB, Gelato 2 MB), on GitHub's
+release storage, not in the packages. The `sources` job takes
+about ten minutes; it runs alongside the builds.
+
+How it is made:
+
+- `scripts/desktop/components.json` pins, per target and component, `sources`: a tarball by SHA-256, a git checkout by
+  its commit (a tag is resolved once, it could move), Subversion by revision. `scripts/desktop/npm-sources.json` does
+  the same for npm packages.
+- ffmpeg's list is written by `node scripts/desktop/ffmpeg-sources.ts` from the pinned jellyfin-ffmpeg tag: what its
+  `builder/` (Linux, in a container), `builder/buildmac.sh` (Mac) and `msys2/PKGBUILD` (Windows) fetch, for the
+  target, as those scripts decide. Run it after a new ffmpeg version and read the diff. What it cannot read it refuses.
+- The release's `sources` job (`node scripts/release/sources.ts fetch`) fetches everything, checks every pin, and packs
+  the archives; `assemble` attaches them and refuses a release whose packages carry a copyleft component without its
+  archive, an archive that changed since, or one fetched for fewer platforms. A tag without them is not drafted.
+- `test/desktop-sources.test.ts` goes red for a copyleft component without sources, a component or a package inside
+  Jellyfin under a licence that nobody read (a licence is copyleft, known to be permissive, or unknown, and unknown is
+  red), or a pin that is not one. Two targets that pin the same commit share one archive with all that either fetches
+  of it.
+
+Exactness, as far as it can be checked:
+
+- Jellyfin, jellyfin-web, AIOStreams, Gelato, lightningcss and jellyfin-ffmpeg: the tag of the version shipped.
+  AIOStreams is built by Loge from that very tarball.
+- ffmpeg's libraries: the commits and tarballs its recipe at that tag names. The binary confirms some of them by
+  itself (`ffmpeg -version` says `8.1.3-Jellyfin` and lists the configure flags of the recipe; the Linux binary
+  carries libass' commit `4a05d812…`, dav1d's `54706fc`, `OpenSSL 3.6.3`, `fftw-3.3.11`); the others are taken from
+  the recipe, which is what built them.
+- One gap upstream: Linux's `25-fftw3f.sh` fetches a commit variable that is never set, so the build took fftw3's
+  default branch as it was then. The list pins the head of that branch on the build day (2026-11-03), with a note.
+- jellyfin-web ships as a webpack bundle; its npm dependencies are not in a `node_modules`, so no build check sees
+  them. Read by hand for 12.2 (its `package.json` and the bundle's `*.LICENSE.txt`): `@jellyfin/libass-wasm` 4.2.4 is
+  LGPL-2.1-or-later and is in the archive at the commit npm names for that version (`gitHead`); jszip (MIT or GPL-3.0)
+  and DOMPurify (Apache-2.0 or MPL-2.0) are taken under MIT and Apache-2.0; `libarchive.js` is MIT and builds
+  libarchive, zlib, xz, bzip2 and OpenSSL 1.0.2, all permissive. Read them again for a new Jellyfin version.
+- AIOStreams on Windows: pnpm's hoisted install (no links in an installer) took every project of AIOStreams' lockfile,
+  its docs site too, and so Next.js and sharp with libvips (LGPL-3.0) in its Windows build, which the server never
+  loads. Since 2026-12-25 the build leaves the projects that are not in the runtime out of the lockfile first
+  (`scripts/desktop/lockfile.ts`); Windows then has what Linux has.
+- Left out on purpose, each with its reason in the list: openssl's submodules (test suites and helpers; it is built
+  with `no-tests`), all of AMF but its headers (the only part the build copies), taglib-sharp's test media, and of
+  Subtitle Edit's repository all but `src/libse` (the library the package is).
+- Not in the archives: the compilers and the system libraries of the build machines (GCC's runtime, LLVM's libc++,
+  MinGW's runtime, macOS's SDK): GPL-3.0 §1 leaves out System Libraries, and those are under licences with a runtime
+  exception or permissive ones.
+
+### Notices of Jellyfin's NuGet packages
+
+`node scripts/desktop/nuget-notices.ts` reads `jellyfin.deps.json` of each target's pinned Jellyfin archive (95
+packages and runtime packs), and for each its nuspec and the licence and notice files inside the package on nuget.org,
+and writes `scripts/desktop/notices/jellyfin-<v>.json`, checked in. Seven packages name their licence in a way the
+script does not read (a licence URL, a file it does not recognise): `LICENSE_BY_HAND` in the script gives theirs, with
+where it was read. A licence it cannot name stops it. The build writes `licenses/jellyfin-nuget.md` of the package's
+target from it, and stops when the Jellyfin it unpacks has other packages than the notice (a new Jellyfin version:
+run the script again). It also stops for an npm package under a copyleft licence in the app, or in AIOStreams, that has
+no source in `npm-sources.json`; it reads pnpm's store and the flat tree Windows installs alike.
 
 Gelato inside Jellyfin is no longer on the list: it may ship under GPL-3.0 with its source, see
 [docs/desktop.md](desktop.md#licences). Release builds still leave it out unless the workflow is run with
@@ -327,7 +390,8 @@ image that is newer than its own (`src/releases.ts`), so that tag must not exist
 `publish.yml` runs on `release: published` (and by hand for a published tag, to repeat a failed run). It builds
 nothing: it takes the image's digest from the release's `loge-release.json`, refuses a manifest without a valid update
 signature (`.minisig`, keys in `scripts/desktop/update.json` of the tag's commit), one that lacks a platform, a dry
-run's manifest, or an `:X.Y.Z` that already points to another image (a registry error counts as a refusal, only "not
+run's manifest, one that still lists [blockers](#before-a-release-is-published) or has Loge Desktop packages
+without their [source archives](#sources), or an `:X.Y.Z` that already points to another image (a registry error counts as a refusal, only "not
 found" as absent), and then adds the tags to that digest (`docker buildx imagetools create`) and checks each one. A
 pre-release (`1.0.0-beta.1`) gets its own tag, which no server offers, and never `:latest`; a fix of an older line
 published after a newer release gets its own tag, and `:latest` stays on the newer one.
@@ -378,7 +442,8 @@ The maintainer, on GitHub and on the Mac with the Developer ID:
 - [ ] A dry run of all three platforms on master (Actions → release → Run workflow), green.
 - [ ] The update key pair (`minisign -G -E`), kept twice, offline; its public key in `scripts/desktop/update.json`
       `keys`, merged. Without it no Loge Desktop of this release can update itself later.
-- [ ] The [blockers](#before-a-release-is-published) settled, or accepted for this release in words.
+- [ ] The [blockers](#before-a-release-is-published) settled, or accepted for this release in words; the draft's
+      notes list the [source archives](#sources).
 - [ ] `versions.json` raised above the version master had, so that installs on `:latest` are offered the release
       ([Image tags](#image-tags)). Decided whether a release may leave out a platform (default: it may not).
 
@@ -450,8 +515,12 @@ platform is missing; `draft` attests every file and makes the draft release; `cl
       "digest": "sha256:…", "pull": "ghcr.io/loge-media/loge-server@sha256:…", "platforms": ["linux/amd64"], "signing": { … } },
     { "id": "source", "edition": "source", "format": "tar.gz", "file": "loge-0.2.2-source.tar.gz", "url": "…", "size": 0, "sha256": "…" }
   ],
+  "sources": [
+    { "component": "ffmpeg", "version": "8.1.3-2", "license": "GPL-3.0-or-later", "targets": ["linux-x64", "…"],
+      "file": "source-ffmpeg-8.1.3-2.tar", "url": "…", "size": 0, "sha256": "…" }
+  ],
   "unavailable": [ { "id": "desktop-macos-arm64", "label": "macOS (Apple Silicon), .dmg", "reason": "…" } ],
-  "blockers": [ "…" ]
+  "blockers": []
 }
 ```
 
