@@ -446,7 +446,7 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
     if (!parsed.ok) return parsed.res;
     const p = parsed.data;
     const app = c.get("app");
-    if (app && p.event === "stop") s.tickets.stop(app.id, p.playSessionId);
+    if (app) s.tickets[p.event === "stop" ? "stop" : "keep"](app.id, p.playSessionId);
     const api = jf(c);
     const report = {
       ItemId: id,

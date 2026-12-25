@@ -1,4 +1,5 @@
 // Loge's apps at the player (docs/player.md §2.4.1): signing in for a token, what the token opens, and every way it ends.
+import { getEventListeners } from "node:events";
 import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -123,6 +124,21 @@ describe("signing an app in", () => {
       ["Sec-Fetch-Site", "none"],
     ] as const)
       expect((await login({ [name]: value })).status, `${name}: ${value}`).toBe(403);
+    // a token makes no difference here, real or made up: nobody has looked at it yet
+    for (const token of ["loge_app_x", (await signIn(h)).token]) {
+      const res = await send(h, "/api/auth/login", {
+        body: { ...PHONE, ...ADA },
+        token,
+        headers: { Origin: "http://evil.example" },
+      });
+      expect(res.status).toBe(403);
+      for (const path of ["/api/auth/login", "/api/auth/handoff"]) {
+        const none = await send(h, path, { body: { ...ADA, code: "c".repeat(43) }, token });
+        expect(none.status, path).toBe(403);
+        expect(none.headers.getSetCookie()).toEqual([]);
+      }
+      expect((await send(h, "/api/auth/login", { body: { ...PHONE, ...ADA }, token })).status).toBe(200);
+    }
     // neither header and not an app: as before
     const plain = await login({}, false);
     expect(plain.status).toBe(403);
@@ -161,11 +177,25 @@ describe("signing an app in", () => {
     expect(one.status).toBe(200);
   });
 
-  it("wants a name that can stand in a list", async () => {
+  it("takes the name people gave their phone, without what nobody sees in it", async () => {
     const h = harness();
-    for (const device of ["", " ", "x".repeat(65), "a\nb", "a\u202eb"]) {
+    for (const [device, name] of [
+      ["Familie \u{1f468}\u200d\u{1f469}\u200d\u{1f467}", "Familie \u{1f468}\u200d\u{1f469}\u200d\u{1f467}"],
+      ["گوشی می\u200cخواهم", "گوشی می\u200cخواهم"],
+      ["  Dora's\u00a0phone\n", "Dora's phone"],
+      ["a\n\u2028b", "a b"],
+      ["a\u202eb\u0000\u200e\ud800c", "abc"],
+      [`${"x".repeat(64)}\u202e`, "x".repeat(64)],
+    ] as const) {
+      const got = await signIn(h, ADA, device);
+      expect(got.device.name, JSON.stringify(device)).toBe(name);
+      expect(h.jf.calls.at(-1)?.headers.get("authorization")).toContain(`Device="${encodeURIComponent(name)}"`);
+      expect(await me(h, got.token)).toBe(200);
+    }
+    for (const device of ["", " ", "x".repeat(65), "\u202e\n", "\u200d"]) {
       const res = await send(h, "/api/auth/login", { body: { client: "app", device, ...ADA } });
       expect(res.status, JSON.stringify(device)).toBe(400);
+      expect(await res.json()).toEqual({ error: "bad-request", detail: "device" });
     }
     const res = await send(h, "/api/auth/login", { body: { client: "app", ...ADA } });
     expect(((await res.json()) as AppSignIn).device.name).toBe("Loge app");
@@ -307,6 +337,9 @@ describe("the address of a film", () => {
       `Videos/${IDS.film}/stream.mkv?mediaSourceId=${IDS.source}&MediaSourceId=${IDS.streamSource}`,
       `Videos/${IDS.film}/stream.mkv?static=true`,
       `Videos/${IDS.film}/${IDS.streamSource}/Subtitles/3/Stream.vtt`,
+      `videos/${IDS.film}/master.m3u8`,
+      `videos/${IDS.film}/main.m3u8?MediaSourceId=${IDS.streamSource}`,
+      `videos/${IDS.film}/hls1/main/0.mp4?runtimeTicks=0`,
       `Items/${IDS.film}/Images/Primary`,
       "api/auth/me",
       `t/${"x".repeat(43)}/Videos/${IDS.film}/stream.mkv?mediaSourceId=${IDS.source}`,
@@ -316,6 +349,16 @@ describe("the address of a film", () => {
     expect((await send(h, url, { method: "POST", body: {} })).status).toBe(405);
     // and it is no token
     expect(await me(h, TICKET.exec(url)?.[1] ?? "")).toBe(401);
+  });
+
+  it("no older parameter names another version", async () => {
+    const h = harness();
+    const { token } = await signIn(h);
+    const { url } = await play(h, token);
+    for (const more of [`params=;;${IDS.streamSource}`, "%50arams=x", "LiveStreamId=x"]) {
+      expect((await send(h, `${url}&${more}`)).status, more).toBe(200);
+      expect([...(h.jf.calls.at(-1)?.query.keys() ?? [])].join(), more).not.toMatch(/params|livestreamid/i);
+    }
   });
 
   it("a bad one does not fall back to a cookie or a token", async () => {
@@ -374,32 +417,65 @@ describe("the address of a film", () => {
     expect(await Promise.race([next, late])).toBe("ended");
   });
 
-  it("lasts twelve hours after its last use, and a few minutes after the end of the film", async () => {
+  it("lasts an hour after its last use, and a report from the same device about the same film counts", async () => {
+    const h = harness();
+    const { token } = await signIn(h);
+    const other = await signIn(h, ADA, "Tablet");
+    const status = async (url: string) => (await send(h, url)).status;
+    const report = async (event: string, playSessionId: string, by = token) => {
+      const body = { mediaSourceId: IDS.source, positionTicks: 1, isPaused: false, method: "DirectPlay", event };
+      const res = await send(h, `/api/items/${IDS.film}/progress`, {
+        token: by,
+        body: { ...body, playSessionId, audioIndex: null, subtitleIndex: -1 },
+      });
+      expect(res.status).toBe(200);
+    };
+    const used = await play(h, token);
+    for (let i = 0; i < 3; i++) {
+      h.advance(55 * MINUTES);
+      expect(await status(used.url), String(i)).toBe(200);
+    }
+    h.advance(60 * MINUTES);
+    expect(await status(used.url)).toBe(401);
+
+    const { url, playSessionId } = await play(h, token);
+    for (const event of ["start", "progress", "progress"]) {
+      h.advance(55 * MINUTES);
+      await report(event, playSessionId);
+    }
+    h.advance(55 * MINUTES);
+    expect(await status(url)).toBe(200);
+    // somebody else's reports, and those about another film, change nothing
+    h.advance(55 * MINUTES);
+    await report("progress", "d".repeat(32));
+    await report("progress", playSessionId, other.token);
+    h.advance(6 * MINUTES);
+    // and a late one does not bring it back
+    await report("progress", playSessionId);
+    expect(await status(url)).toBe(401);
+  });
+
+  it("lasts a few minutes after the end of the film, whatever is reported then", async () => {
     const h = harness();
     const { token } = await signIn(h);
     const status = async (url: string) => (await send(h, url)).status;
-    const long = await play(h, token);
-    for (let i = 0; i < 3; i++) {
-      h.advance(11 * 60 * MINUTES);
-      expect(await status(long.url), String(i)).toBe(200);
-    }
-    h.advance(12 * 60 * MINUTES);
-    expect(await status(long.url)).toBe(401);
-
     const { url, playSessionId } = await play(h, token);
-    const report = { mediaSourceId: IDS.source, positionTicks: 1, isPaused: false, method: "DirectPlay" };
-    const stop = (id: string) =>
+    const report = (event: string, id: string) =>
       send(h, `/api/items/${IDS.film}/progress`, {
         token,
-        body: { ...report, event: "stop", playSessionId: id, audioIndex: null, subtitleIndex: -1 },
+        body: {
+          ...{ mediaSourceId: IDS.source, positionTicks: 1, isPaused: false, method: "DirectPlay" },
+          ...{ event, playSessionId: id, audioIndex: null, subtitleIndex: -1 },
+        },
       });
     // the end of something else changes nothing
-    await stop("d".repeat(32));
+    await report("stop", "d".repeat(32));
     h.advance(6 * MINUTES);
     expect(await status(url)).toBe(200);
-    await stop(playSessionId);
+    await report("stop", playSessionId);
     h.advance(4 * MINUTES);
     expect(await status(url)).toBe(200);
+    await report("progress", playSessionId);
     h.advance(2 * MINUTES);
     expect(await status(url)).toBe(401);
   });
@@ -546,6 +622,44 @@ describe("how a sign-in ends", () => {
     expect(await Promise.race([next, late])).toBe("ended");
   });
 
+  it("nothing is left behind of what was loaded before", async () => {
+    const found = vi.spyOn(AppDevices.prototype, "find");
+    const any = vi.spyOn(AbortSignal, "any");
+    try {
+      const h = harness();
+      const { token } = await signIn(h);
+      const load = (path: string, method = "GET") => send(h, path, { token, method });
+      const film = `/jf/Videos/${IDS.film}/stream.mkv?static=true&mediaSourceId=${IDS.source}`;
+      await (await load(`/jf/Items/${IDS.film}/Images/Primary`)).text();
+      await (await load(film)).text();
+      await load(film, "HEAD");
+      await (await load(`/jf/videos/${IDS.streamFilm}/main.m3u8?MediaSourceId=${IDS.streamSource}`)).text();
+      expect((await load(`/jf/videos/${IDS.streamFilm}/master.m3u8?big=3000000`)).status).toBe(502);
+      const none = await load(`/jf/Videos/${IDS.film}/${IDS.source}/Subtitles/3/0/Stream.vtt`);
+      expect(none.status).toBe(404);
+      await none.text();
+      const ended = found.mock.results[0]?.value.ended as AbortSignal;
+      const held = () => getEventListeners(ended, "abort").length;
+      expect(held()).toBe(0);
+      // a film that runs is held, until whoever watches goes away
+      const res = await load(`${film}&endless=1`);
+      expect(held()).toBe(1);
+      await res.body?.cancel();
+      expect(held()).toBe(0);
+      h.jf.setDown(true);
+      expect((await load(film)).status).toBe(502);
+      expect(held()).toBe(0);
+      h.player.settings.save(testSettings({ jellyfin: { url: "http://nowhere.test" } }));
+      expect((await load(film)).status).toBe(502);
+      expect(held()).toBe(0);
+      // the other way to tie signals together never lets go of a long-lived one
+      expect(any.mock.calls.flatMap(([signals]) => [...signals])).not.toContain(ended);
+    } finally {
+      found.mockRestore();
+      any.mockRestore();
+    }
+  });
+
   it("by signing out, there and in Jellyfin", async () => {
     const h = harness();
     const { token } = await signIn(h);
@@ -553,6 +667,69 @@ describe("how a sign-in ends", () => {
     expect(await me(h, token)).toBe(401);
     expect(h.jf.tokens.size).toBe(0);
     expect((JSON.parse(readFileSync(fileOf(h), "utf8")) as { devices: unknown[] }).devices).toEqual([]);
+  });
+
+  it("by signing out away from home too, and while Jellyfin refuses the account", async () => {
+    const h = harness({ profiles: [PROFILE] });
+    const away = await signIn(h);
+    h.advance(6 * MINUTES);
+    expect(await me(h, away.token, AWAY.peer)).toBe(403);
+    expect((await send(h, "/api/auth/logout", { token: away.token, body: {}, peer: AWAY.peer })).status).toBe(200);
+    expect(await me(h, away.token)).toBe(401);
+    // Jellyfin would refuse an address outside
+    const call = h.jf.calls.find((c) => c.path === "/Sessions/Logout");
+    expect(call?.headers.get("x-forwarded-for")).toBeNull();
+    expect(h.jf.tokens.size).toBe(0);
+    // nothing else of the kind: another device can wait until they are home
+    const [one, two] = [await signIn(h), await signIn(h, ADA, "Tablet")];
+    const path = `/api/auth/devices/${two.device.id}`;
+    expect((await send(h, path, { method: "DELETE", token: one.token, peer: AWAY.peer })).status).toBe(403);
+
+    h.jf.state.closed = true;
+    h.advance(6 * MINUTES);
+    expect(await me(h, one.token)).toBe(403);
+    expect((await send(h, "/api/auth/logout", { token: one.token, body: {} })).status).toBe(200);
+    h.jf.state.closed = false;
+    expect(await me(h, one.token)).toBe(401);
+    expect((await send(h, "/api/auth/logout", { token: one.token, body: {} })).status).toBe(401);
+  });
+
+  it("not while Jellyfin only refuses the account for now, which opens nothing meanwhile", async () => {
+    const h = harness();
+    const { token } = await signIn(h);
+    const cookie = await h.login("ada");
+    const film = `/jf/Videos/${IDS.film}/stream.mkv?static=true&mediaSourceId=${IDS.source}`;
+    expect((await send(h, film, { token })).status).toBe(200);
+    h.jf.state.closed = true;
+    h.advance(6 * MINUTES);
+    for (const path of ["/api/auth/me", "/api/home", film, film]) {
+      const res = await send(h, path, { token });
+      expect(res.status, path).toBe(403);
+      expect(await res.json()).toEqual({ error: "forbidden", detail: "not-now" });
+    }
+    // a browser signs in again, as before
+    expect((await h.get("/api/auth/me", cookie)).status).toBe(401);
+    h.jf.state.closed = false;
+    expect(await me(h, token)).toBe(200);
+    expect((await h.get("/api/auth/me", cookie)).status).toBe(401);
+
+    // deleted while it was refused: over with the next request
+    h.jf.state.closed = true;
+    h.advance(6 * MINUTES);
+    expect(await me(h, token)).toBe(403);
+    h.jf.tokens.clear();
+    expect(await me(h, token)).toBe(401);
+    expect(readFileSync(fileOf(h), "utf8")).not.toContain("Dora's phone");
+  });
+
+  it("when the account is switched off", async () => {
+    const h = harness();
+    const { token } = await signIn(h);
+    h.jf.state.policy = { IsDisabled: true };
+    h.advance(6 * MINUTES);
+    expect(await me(h, token)).toBe(401);
+    h.jf.state.policy = {};
+    expect(await me(h, token)).toBe(401);
   });
 
   it("with a new Loge password, if it was made with the old one", async () => {

@@ -118,6 +118,8 @@ export function fakeJellyfin() {
     /** titles outside the library, found by their name or their director as with the streaming plugin */
     catalogue: [] as Record<string, unknown>[],
     empty: false,
+    /** the account may do nothing right now (its hours, or no access from outside): 403 to a good token */
+    closed: false,
     /** what PlaybackInfo waits for before it answers */
     hang: null as Promise<void> | null,
   };
@@ -154,6 +156,7 @@ export function fakeJellyfin() {
 
   app.get("/Users/Me", (c) => {
     const u = user(c);
+    if (u && state.closed) return c.body(null, 403);
     return u ? c.json(userDto(u)) : c.body(null, 401);
   });
 
@@ -410,8 +413,11 @@ export function fakeJellyfin() {
   media.get("/videos/:id/main.m3u8", (c) => {
     const token = tokenOf(c.req.raw.headers);
     if (!user(c)) return c.body(null, 401);
+    // like Jellyfin: every line carries the playlist's own query
+    const version = new URL(c.req.url).searchParams.get("MediaSourceId");
+    const own = `${version ? `MediaSourceId=${version}&` : ""}ApiKey=${token}`;
     return c.body(
-      `#EXTM3U\n#EXT-X-MAP:URI="hls1/main/-1.mp4?ApiKey=${token}&x=1"\n#EXTINF:6.0,\nhls1/main/0.mp4?ApiKey=${token}&runtimeTicks=0\n#EXT-X-ENDLIST\n`,
+      `#EXTM3U\n#EXT-X-MAP:URI="hls1/main/-1.mp4?${own}&x=1"\n#EXTINF:6.0,\nhls1/main/0.mp4?${own}&runtimeTicks=0\n#EXT-X-ENDLIST\n`,
       200,
       { "Content-Type": "application/x-mpegURL" },
     );

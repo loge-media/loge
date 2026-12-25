@@ -49,13 +49,21 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
 /** Token parameters, in any spelling Jellyfin has ever used; removed from every address the player hands out. */
 const TOKEN_KEYS = new Set(["apikey", "api_key", "x-emby-token", "x-mediabrowser-token", "token"]);
 
+/**
+ * Older ways to say what the path and `mediaSourceId` say, which would win over them: `params` packs a whole request
+ * into one value, `liveStreamId` names a stream that is open already. Films need neither.
+ */
+const OVERRIDES = new Set(["params", "livestreamid"]);
+/** The path of a subtitle says these already. */
+const IN_SUBTITLE_PATH = new Set(["itemid", "mediasourceid", "index", "format"]);
+
 export interface MediaMatch {
   kind: MediaKind;
   /** the upstream path, rebuilt from the match (without the prefix) */
   path: string;
   /** the title it belongs to, as in the path */
   itemId: string;
-  /** every version the request names, in its path or its query */
+  /** every version the request names: in its query, or in the path of a subtitle */
   sourceIds: string[];
   /** the query to send upstream: only known keys, no tokens */
   query: string;
@@ -72,7 +80,7 @@ export function matchMedia(rawPath: string, rawQuery = ""): MediaMatch | undefin
   for (const r of RULES) {
     const m = r.re.exec(rest);
     if (!m) continue;
-    const query = cleanQuery(rawQuery);
+    const query = cleanQuery(rawQuery, r.kind === "subtitle" ? IN_SUBTITLE_PATH : undefined);
     // An SVG would run script on the player's origin if it were ever opened as a page. Checked after decoding, since
     // Jellyfin reads `%66ormat` and `FORMAT` as `format` too.
     if (
@@ -90,14 +98,16 @@ export function matchMedia(rawPath: string, rawQuery = ""): MediaMatch | undefin
 
 /**
  * The query to pass on: Jellyfin's media endpoints read many encoder parameters, and the variant playlists it writes
- * carry them all, so plain parameters pass; tokens never do (the player adds its own header), and odd names or long
- * values are dropped.
+ * carry them all, so plain parameters pass; tokens never do (the player adds its own header), and odd names, long
+ * values and what the path says already (`without`, in lower case) are dropped.
  */
-export function cleanQuery(raw: string): string {
+export function cleanQuery(raw: string, without: ReadonlySet<string> = new Set()): string {
   const out = new URLSearchParams();
   let n = 0;
   for (const [k, v] of new URLSearchParams(raw)) {
-    if (TOKEN_KEYS.has(k.toLowerCase()) || !/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(k) || v.length > 512) continue;
+    const key = k.toLowerCase();
+    if (TOKEN_KEYS.has(key) || OVERRIDES.has(key) || without.has(key)) continue;
+    if (!/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(k) || v.length > 512) continue;
     if (++n > 80) break;
     out.append(k, v);
   }

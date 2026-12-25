@@ -456,8 +456,22 @@ describe("/jf/ allowlist", () => {
     expect(matchMedia(p, "format=webp&maxWidth=300")?.query).toBe("format=webp&maxWidth=300");
   });
 
+  it("cleans the query of a subtitle, too", async () => {
+    const path = `/jf/Videos/${id}/${IDS.source}/Subtitles/3/Stream.vtt`;
+    const other = `itemId=${IDS.streamFilm}&MediaSourceId=${IDS.streamSource}&%69ndex=4&FORMAT=ass`;
+    const match = matchMedia(path, `${other}&copyTimestamps=true`);
+    expect(match).toMatchObject({ itemId: id, sourceIds: [IDS.source], query: "copyTimestamps=true" });
+    const h = harness();
+    expect((await h.get(`${path}?${other}`, await h.login())).status).toBe(200);
+    expect(h.jf.calls.at(-1)?.query.toString()).toBe("");
+    // a film's version is in its query
+    const film = matchMedia(`/jf/Videos/${id}/stream.mkv`, `mediaSourceId=${IDS.source}`);
+    expect(film).toMatchObject({ sourceIds: [IDS.source], query: `mediaSourceId=${IDS.source}` });
+  });
+
   it("drops tokens and odd parameters from the query, in any spelling", () => {
     expect(cleanQuery("ApiKey=a&api_key=b&X-Emby-Token=c&apikey=d&%41piKey=e&static=true")).toBe("static=true");
+    expect(cleanQuery("Params=a&%70arams=b&liveStreamId=c&LIVESTREAMID=d&static=true")).toBe("static=true");
     expect(cleanQuery(`a%20b=1&ok=2&x=${"y".repeat(600)}`)).toBe("ok=2");
     expect(stripToken("/videos/x/main.m3u8?a=1&ApiKey=secret&b=2")).toBe("/videos/x/main.m3u8?a=1&b=2");
     expect(stripToken("main.m3u8?API_KEY=s")).toBe("main.m3u8");

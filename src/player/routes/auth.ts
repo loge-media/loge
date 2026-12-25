@@ -242,7 +242,8 @@ export function authRoutes(s: Services): Hono<AppEnv> {
     if (!body.ok) return body.res;
     const session = c.get("session");
     try {
-      const status = await s.jellyfin.logout(authOf(session, addressFor(c, session.userId)));
+      // Without the visitor's address: Jellyfin refuses some accounts everything from outside, also this.
+      const status = await s.jellyfin.logout(authOf(session));
       s.logger.info("logout", { user: session.name, upstream: "jellyfin", upstreamStatus: status });
     } catch (err) {
       // The cookie goes anyway; the device can still be removed in Jellyfin's dashboard.

@@ -291,7 +291,11 @@ Content-Type: application/json
 { "client": "app", "device": "Mia's phone", "username": "Mia", "password": "4711" }
 ```
 
-`device` is a name of 1 to 64 characters for the list in step 5. A tile with `ask: false` opens with an empty password.
+`device` is a name for the list in step 5, best the one people gave their phone. The player makes line breaks and other
+spaces a plain space and takes out what nobody can see (control characters, marks that turn the text around); joined emoji
+and Persian or Arabic text stay as they are. What is left has 1 to 64 characters, counted in UTF-16 units: a family emoji
+is 8 of them. The app cuts a longer name itself, otherwise the answer is 400. Without `device` it is "Loge app". The
+answer has the name as it is kept. A tile with `ask: false` opens with an empty password.
 With a one-time code from the panel it is `POST /api/auth/handoff` and
 `{ "client": "app", "device": "…", "code": "…" }`. Both answer:
 
@@ -300,7 +304,8 @@ With a one-time code from the panel it is `POST /api/auth/handoff` and
 ```
 
 No cookie is set. The app keeps the token in the system's key store. These two requests must carry neither `Origin` nor
-`Sec-Fetch-Site`: that is how the player tells an app from a web page, which it holds to its own origin (D7).
+`Sec-Fetch-Site`: that is how the player tells an app from a web page, which it holds to its own origin (D7). A token sent
+along counts for nothing here.
 
 **3. Every other request**, pictures below `/jf/` included, carries `Authorization: Bearer loge_app_…`. Never put the
 token in an address. Writes are `application/json`, an empty body is `{}`, `DELETE` too. The rule about the origin does
@@ -316,19 +321,22 @@ and in every `subtitles[].url`:
 
 Playlists name the next address relative to their own, so the ticket goes along by itself. It is good for this version
 of this title only: the film, its playlists, segments and subtitles, with `GET` and `HEAD`; no pictures, nothing below
-`/api`. A cookie or token next to it does not count. It lasts 12 hours after its last use, 5 minutes after the app
-reported `stop`, and never longer than the device is signed in. It is not stored: when it is over, or the player was
-restarted, the answer is 401 and the app calls `play` again. Treat the address like a password while it lasts; Loge logs
-it nowhere.
+`/api`. Use the addresses as they are: without `mediaSourceId` in the query the answer is 404. A cookie or token next to it
+does not count. It lasts an hour after its last use, 5 minutes after the app reported `stop`, and never longer than the
+device is signed in. `start` and `progress` reports with its `playSessionId` count as use, too, but not after `stop`. It
+is not stored: when it is over, for example after a long pause, or the player was restarted, the answer is 401 and the app
+calls `play` again. Treat the address like a password while it lasts; Loge logs it nowhere.
 
 **4. What an error means**
 
 | Status, `error` | `detail` | What to do |
 |---|---|---|
-| 401 `invalid-credentials` | none | wrong name, password or PIN |
+| 400 `bad-request` | the fields, or `json` | the app sent something the player does not take, for example a `device` that is too long: trying again does not help |
+| 401 `invalid-credentials` | none | wrong name, password or PIN. Away from home also for the right PIN: the player does not say that it was right |
 | 401 `invalid-credentials` | `loge-login-unavailable` | the same, and the Loge login could not be checked |
 | 401 `unauthorized` | any | below `/api/`: this sign-in is over, forget the token and sign in again |
 | 403 `forbidden` | `home-only` | a profile without a real password, away from home: keep the token, it works again at home. Also in the middle of a film, which then ends with what is buffered |
+| 403 `forbidden` | `not-now` | Jellyfin allows this account nothing right now: outside its hours, or away from home without access from there. Keep the token, it works again by itself |
 | 403 `forbidden` | `origin` | the app sent `Origin`, or left out `client` |
 | 429 `rate-limited` | none or `loge-login-unavailable` | too many tries: wait `retryAfter` seconds |
 | 502, 503, 504 | | something behind the player is down: keep the token, try again |
@@ -341,7 +349,8 @@ another device at the same address. An error below `/jf/` never does: the app as
 - `GET /api/auth/devices` → `{ "devices": [{ "id", "name", "createdAt", "lastUsedAt", "current" }] }`, times in
   milliseconds, last used first. Apps only; a browser's session is in its cookie and in no list.
 - `DELETE /api/auth/devices/<id>` signs one out, `{ "ok": true }`; 404 for one that is not theirs.
-- `POST /api/auth/logout` signs this one out.
+- `POST /api/auth/logout` signs this one out, also away from home and while the answer to everything else is
+  `home-only` or `not-now`.
 
 **How the player keeps it** (`src/player/app-devices.ts`). 32 random bytes; the player stores their SHA-256 in
 `<data>/devices.json` (0600), with the name, the times and the Jellyfin session, which is encrypted with a key made from
@@ -349,8 +358,9 @@ the token and the session secret. So the file, even with `settings.json` next to
 
 - at once when it is signed out here or in the list, also in the middle of a film;
 - with the next request after a new Loge password, if it was made with the Loge login;
-- when Jellyfin says so (user deleted or switched off, password changed): with the next request that reaches Jellyfin, after
-  five minutes at the latest;
+- when Jellyfin says so with a 401 (user deleted or switched off, password changed): with the next request that reaches
+  Jellyfin, after five minutes at the latest. A 403 from Jellyfin opens nothing either, but the sign-in stays: that is
+  `not-now`, and Jellyfin is asked again with every request;
 - after 180 days without use, or when the same person signs in on a 31st device (the one unused for longest goes).
 
 A device signed out from another one after the player was restarted may stay in Jellyfin's own device list, because

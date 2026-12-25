@@ -198,16 +198,30 @@ export const ProfilesSchema = z.object({
 });
 export type Profiles = z.infer<typeof ProfilesSchema>;
 
+/**
+ * What people call their phones, fit for a list: every kind of space is one plain space, and characters that nobody sees
+ * go (control characters, marks that turn the text around). The two that join letters and emoji stay.
+ */
+const deviceName = (raw: string): string =>
+  raw
+    .replace(/(?![\s\u200c\u200d])\p{C}/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
 /** Loge's own apps ask for a token instead of a cookie, and give the device a name (docs/player.md §2.4.1). */
 const appFields = {
   client: z.literal("app").optional(),
-  /** shown in the list of devices and in Jellyfin's; no control characters */
+  /** shown in the list of devices and in Jellyfin's */
   device: z
     .string()
-    .trim()
-    .min(1)
-    .max(64)
-    .regex(/^\P{C}+$/u)
+    .max(1024)
+    .transform(deviceName)
+    .pipe(
+      z
+        .string()
+        .max(64)
+        .regex(/[^\s\u200c\u200d]/),
+    )
     .optional(),
 };
 

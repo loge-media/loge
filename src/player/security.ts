@@ -93,6 +93,7 @@ export function securityHeaders(): MiddlewareHandler<AppEnv> {
 export const isMediaPath = (path: string): boolean => path === "/jf" || path.toLowerCase().startsWith("/jf/");
 
 const SIGN_IN: ReadonlySet<string> = new Set(["/api/auth/login", "/api/auth/handoff"]);
+const SIGN_OUT = "/api/auth/logout";
 
 const JSON_TYPE = /^application\/json\s*(;|$)/i;
 
@@ -105,17 +106,15 @@ const JSON_TYPE = /^application\/json\s*(;|$)/i;
  * Loge's apps are no web pages. A request with an app's token needs no origin: no page can add that header without a
  * preflight, which nothing here answers, and the cookie does not count next to it (`requireSession`). To get the token
  * an app signs in with neither header, which no browser does; the route then wants `client: "app"` and sets no cookie.
+ * A token sent along with a sign-in counts for nothing: nobody has looked at it yet.
  */
 export function csrf(): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const method = c.req.method;
     if (method === "GET" || method === "HEAD" || method === "OPTIONS") return next();
-    if (!appTokenOf(c.req.header("authorization")) && !sameOrigin(c, c.get("net"))) {
-      if (
-        !SIGN_IN.has(c.req.path) ||
-        c.req.header("origin") !== undefined ||
-        c.req.header("sec-fetch-site") !== undefined
-      )
+    const signIn = SIGN_IN.has(c.req.path);
+    if ((signIn || !appTokenOf(c.req.header("authorization"))) && !sameOrigin(c, c.get("net"))) {
+      if (!signIn || c.req.header("origin") !== undefined || c.req.header("sec-fetch-site") !== undefined)
         return fail(c, "forbidden", { detail: "origin" });
       c.set("noBrowser", true);
     }
@@ -183,7 +182,6 @@ export function requireSession(s: Services): MiddlewareHandler<AppEnv> {
     const net = c.get("net");
     const now = s.now();
     const session = sessionOf(s, c);
-    const app = c.get("app");
     if (!session) {
       forget(s, c);
       return fail(c, "unauthorized");
@@ -199,11 +197,21 @@ export function requireSession(s: Services): MiddlewareHandler<AppEnv> {
     }
     // A phone leaves the house every day. Asked from there, Jellyfin would refuse a profile without a real password,
     // which looks like a dead token and would sign the app out for good.
+    const app = c.get("app");
+    // Signing out works from everywhere, whatever Jellyfin makes of the account right now.
+    if (app && c.req.path === SIGN_OUT) {
+      c.set("session", session);
+      return next();
+    }
     if (app && !reachable(c, session.userId)) return fail(c, "forbidden", { detail: "home-only" });
     let current: Session = session;
     let dirty = false;
     if (now - session.checkedAt > CHECK_EVERY_MS) {
       const result = await s.tokens.check(session, addressFor(c, session.userId), now);
+      // An account with set hours, or one for home only in Jellyfin: the app waits and keeps its sign-in. Asked anew with
+      // every request, so nothing opens before Jellyfin agrees.
+      if (result.status === "refused" && app) return fail(c, "forbidden", { detail: "not-now" });
+      if (result.status === "refused") return endSession(s, c, session);
       if (result.status === "revoked") {
         forget(s, c);
         return fail(c, "unauthorized");

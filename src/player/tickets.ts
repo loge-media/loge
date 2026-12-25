@@ -8,8 +8,8 @@ import { MEDIA_PREFIX } from "./contracts.ts";
 import { plainId } from "./jellyfin.ts";
 import type { MediaMatch } from "./media-paths.ts";
 
-/** A long pause is no reason to lose the film. */
-export const TICKET_IDLE_MS = 12 * 60 * 60_000;
+/** After its last use; the app's reports about the film count as use, so one that is loaded far ahead keeps it. */
+export const TICKET_IDLE_MS = 60 * 60_000;
 /** After the app said it stopped: what its player still has on the way may arrive. */
 export const TICKET_AFTER_STOP_MS = 5 * 60_000;
 /** For one device; one more, and the one unused for longest goes. */
@@ -38,9 +38,8 @@ export const withTicket = (url: string, ticket: string): string =>
 /** Whether the ticket was made for this: the film itself, its playlists, segments and subtitles, no pictures. */
 export function ticketFits(t: Ticket, m: MediaMatch): boolean {
   if (m.kind === "image" || plainId(m.itemId) !== t.itemId) return false;
-  // Jellyfin takes the first version it finds when a stream names none
-  if (m.kind === "stream" && m.sourceIds.length === 0) return false;
-  return m.sourceIds.every((id) => plainId(id) === t.sourceId);
+  // Jellyfin takes the first version it finds when none is named
+  return m.sourceIds.length > 0 && m.sourceIds.every((id) => plainId(id) === t.sourceId);
 }
 
 export class Tickets {
@@ -78,6 +77,11 @@ export class Tickets {
     if (!t.stopped) t.until = now + TICKET_IDLE_MS;
     this.#tickets.set(ticket, t);
     return t;
+  }
+
+  /** The app reported that this playback goes on. What has run out or was stopped stays so. */
+  keep(app: string, playSessionId: string): void {
+    for (const [k, t] of [...this.#tickets]) if (t.app === app && t.playSessionId === playSessionId) this.use(k);
   }
 
   /** The app reported the end of this playback. */

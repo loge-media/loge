@@ -119,7 +119,7 @@ export function passthrough(s: Services): MiddlewareHandler<AppEnv> {
         headers,
         headerTimeoutMs: HEADER_TIMEOUT_MS,
         // signing an app out also ends the film it is playing
-        signal: AbortSignal.any([c.req.raw.signal, ...(app ? [app.ended] : [])]),
+        signals: [c.req.raw.signal, ...(app ? [app.ended] : [])],
       });
     } catch (err) {
       if (!(err instanceof UpstreamError)) throw err;

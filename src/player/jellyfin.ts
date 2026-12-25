@@ -42,7 +42,8 @@ const toUser = (u: z.infer<typeof UserSchema>): JellyfinUser => ({
 });
 
 export type LoginResult = { ok: true; token: string; user: JellyfinUser } | { ok: false };
-export type MeResult = { ok: true; user: JellyfinUser } | { ok: false; status: number };
+/** `ended`: the token or the account is no good any more; without it Jellyfin only refuses right now. */
+export type MeResult = { ok: true; user: JellyfinUser } | { ok: false; status: number; ended: boolean };
 
 const BROWSERS: Array<[RegExp, string]> = [
   [/Edg(e|A|iOS)?\//, "Edge"],
@@ -58,6 +59,8 @@ export function browserFamily(userAgent: string | undefined): string {
   const ua = userAgent ?? "";
   return BROWSERS.find(([re]) => re.test(ua))?.[1] ?? "Browser";
 }
+
+type MediaInit = Omit<RequestInit, "signal"> & { headerTimeoutMs: number; signals: AbortSignal[] };
 
 export interface JellyfinOptions {
   /** the current base URL; null while the player has no settings */
@@ -131,12 +134,15 @@ export class JellyfinClient {
     return { ok: true, token: parsed.data.AccessToken, user: toUser(parsed.data.User) };
   }
 
-  /** `GET /Users/Me`: is this token still valid? 401/403 means revoked; other failures throw. */
+  /**
+   * `GET /Users/Me`: is this token still valid? 401 means it is not. 403 is Jellyfin's answer to a good token outside
+   * the account's hours, or from outside for an account that may only be used at home. Other failures throw.
+   */
   async me(auth: Auth): Promise<MeResult> {
     const res = await this.#call("/Users/Me", { headers: this.headers(auth, auth.token, auth.ip) });
     if (res.status === 401 || res.status === 403) {
       await res.body?.cancel();
-      return { ok: false, status: res.status };
+      return { ok: false, status: res.status, ended: res.status === 401 };
     }
     if (!res.ok) {
       await res.body?.cancel();
@@ -144,7 +150,7 @@ export class JellyfinClient {
     }
     const parsed = UserSchema.safeParse(await res.json().catch(() => null));
     if (!parsed.success) throw new UpstreamError("jellyfin", "invalid");
-    if (parsed.data.Policy?.IsDisabled) return { ok: false, status: 403 };
+    if (parsed.data.Policy?.IsDisabled) return { ok: false, status: 403, ended: true };
     return { ok: true, user: toUser(parsed.data) };
   }
 
@@ -204,28 +210,63 @@ export class JellyfinClient {
 
   /**
    * A media request below `/jf/` (pass-through): the rebuilt path, no redirects. The timeout covers the wait for the
-   * headers only; the body of a film streams for hours and ends when the client goes away (`signal`).
+   * headers only; the body of a film streams for hours and ends with the first of `signals`. An app's sign-in is one of
+   * them and lives for months, so it is let go of as soon as the body is through.
    */
-  async media(pathAndQuery: string, init: RequestInit & { headerTimeoutMs: number; signal: AbortSignal }) {
+  async media(pathAndQuery: string, init: MediaInit): Promise<Response> {
     const base = this.base;
     if (!base) throw new UpstreamError("jellyfin", "unreachable");
-    const { headerTimeoutMs, signal, ...rest } = init;
+    const { headerTimeoutMs, signals, ...rest } = init;
     const ctl = new AbortController();
-    const abort = () => ctl.abort(signal.reason);
-    if (signal.aborted) abort();
-    else signal.addEventListener("abort", abort, { once: true });
+    const release = () => {
+      for (const s of signals) s.removeEventListener("abort", abort);
+    };
+    const abort = () => {
+      release();
+      ctl.abort();
+    };
+    for (const s of signals) s.addEventListener("abort", abort);
+    if (signals.some((s) => s.aborted)) abort();
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
       ctl.abort();
     }, headerTimeoutMs);
     try {
-      return await this.#o.fetch(`${base}${pathAndQuery}`, { ...rest, signal: ctl.signal, redirect: "manual" });
+      const res = await this.#o.fetch(`${base}${pathAndQuery}`, { ...rest, signal: ctl.signal, redirect: "manual" });
+      if (res.body) return new Response(whenDone(res.body, release), res);
+      release();
+      return res;
     } catch {
-      signal.removeEventListener("abort", abort);
+      release();
       throw new UpstreamError("jellyfin", timedOut ? "timeout" : "unreachable");
     } finally {
       clearTimeout(timer);
     }
   }
+}
+
+/** The same body, and a call once nothing more comes of it: read to its end, broken off or failed. */
+function whenDone(body: ReadableStream<Uint8Array>, done: () => void): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(ctl) {
+        try {
+          const next = await reader.read();
+          if (!next.done) return ctl.enqueue(next.value);
+          ctl.close();
+        } catch (err) {
+          ctl.error(err);
+        }
+        done();
+      },
+      cancel(reason) {
+        done();
+        return reader.cancel(reason);
+      },
+    },
+    // nothing is read ahead: a paused film stays at Jellyfin
+    { highWaterMark: 0 },
+  );
 }
