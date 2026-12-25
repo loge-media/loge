@@ -379,6 +379,7 @@ describe("the Loge player in a browser", () => {
   it("starts no file that may be another film by itself, and lets the user pick it (2026-12-25)", async () => {
     try {
       // a sequel in better quality next to the film
+      await configure({ features: ALL });
       onlySources = [ownStream(1, "Invented Film 2 (2004)"), EXTRA_SOURCE];
       const { page } = await signedIn();
       await page.goto(`${base}/item/${IDS.film}`);
