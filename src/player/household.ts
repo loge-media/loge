@@ -5,7 +5,7 @@
 import { networkInterfaces } from "node:os";
 import type { Context } from "hono";
 import type { PlayerSettings } from "./contracts.ts";
-import { type Cidr, inCidr, type Net, normalizeIp, parseCidr } from "./net.ts";
+import { type Cidr, inCidr, type Net, normalizeIp, parseCidr, type Trusted } from "./net.ts";
 import type { AppEnv } from "./services.ts";
 
 export type Profile = PlayerSettings["profiles"][number];
@@ -52,6 +52,22 @@ export function placeOf(c: Context<AppEnv>, settings: PlayerSettings): Place {
   if (net.ip !== net.peer && c.req.header(TAILNET_USER) && TAILNET.some((r) => inCidr(ip, r))) return "tailnet";
   if (!HOME.some((r) => inCidr(ip, r))) return "away";
   return !settings.hiddenIsHome && isHidden(c) ? "away" : "home";
+}
+
+/**
+ * Whether this came straight from a device in the home network, over plain http. Only then does the player show who it is
+ * (proof.ts): a stranger elsewhere could pass an app's question on through any other way in, and the answer back. A
+ * proxy that says nothing about itself is caught by the HTTP/1.0 that some speak to the server behind them.
+ */
+export function straightFromHome(c: Context<AppEnv>, trusted: Trusted): boolean {
+  const net = c.get("net");
+  if (net.https || proxied(c)) return false;
+  // a proxy that does not say for whom it asks: one that Loge knows, or one that it does not
+  if (net.ip === net.peer && (trusted.has(net.peer) || c.req.header("x-forwarded-for") !== undefined)) return false;
+  const http = (c.env as { incoming?: { httpVersion?: string } } | undefined)?.incoming?.httpVersion;
+  if (http !== undefined && http !== "1.1") return false;
+  const ip = normalizeIp(net.ip);
+  return HOME.some((r) => inCidr(ip, r));
 }
 
 const proxied = (c: Context<AppEnv>): boolean => FOREIGN.some((h) => c.req.header(h) !== undefined);

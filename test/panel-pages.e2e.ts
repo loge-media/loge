@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve } from "@hono/node-server";
 import { type Browser, chromium, type Page } from "playwright";
+import { encode } from "uqr";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createApp } from "../src/panel/server.ts";
 
@@ -88,6 +89,7 @@ const answers = (): Record<string, unknown> => ({
   },
   "GET /api/access/front": { taken: [], proxy: null, lan: null },
   "GET /api/access/discovery": null,
+  "GET /api/access/app": null,
   "GET /api/adopt": { found: [], configured: {}, suggested: {}, add: [], changes: [], problems: [] },
   "POST /api/adopt/check": { found: [], configured: {}, suggested: {}, add: [], changes: [], problems: [] },
   "GET /api/catalog/indexers": [],
@@ -429,6 +431,57 @@ it("lets the apps find Loge at home, says how that goes, and can switch it off",
     const saved = page.waitForRequest((r) => r.method() === "PUT" && r.url().endsWith("/api/config"));
     await page.locator("#save").click();
     expect((await saved).postDataJSON().access).toMatchObject({ mode: "lan", discovery: false });
+    await page.close();
+  }
+});
+
+it("shows a code that brings a phone to this server, made in the browser and without a secret", async () => {
+  const id = "9f2c".repeat(8);
+  const home = { kind: "home", url: "http://192.168.1.10:8090" };
+  const tailnet = { kind: "tailnet", url: "https://loge-test.tail1234.ts.net:7443" };
+  const domain = { kind: "domain", url: "https://play.example.org" };
+  for (const width of [320, 1280]) {
+    const { page, api } = await open(width);
+    const config = (api["GET /api/config"] as { config: { plugins: string[] } }).config;
+    config.plugins = [...config.plugins, "player"];
+    const outside: string[] = [];
+    page.on("request", (r) => !r.url().startsWith(url) && outside.push(r.url()));
+    const card = page.locator("#on-phone");
+    // the pixels of the code, read back from the page
+    const shown = async () => {
+      const code = card.locator("svg.qr");
+      const size = (await code.getAttribute("viewBox"))?.split(" ")[2];
+      const d = await code.locator("path").getAttribute("d");
+      const on = new Set((d ?? "").match(/M\d+ \d+/g));
+      return Array.from({ length: Number(size) }, (_, y) =>
+        Array.from({ length: Number(size) }, (_, x) => on.has(`M${x} ${y}`)),
+      );
+    };
+    const is = (text: string) => encode(text, { ecc: "M", border: 4 }).data;
+
+    await page.goto(`${url}/access`);
+    await page.locator("#findable").waitFor();
+    expect(await card.count()).toBe(0);
+    api["GET /api/access/app"] = { serverId: id, addresses: [] };
+    await page.reload();
+    await card.filter({ hasText: "next Apply" }).waitFor();
+    expect(await card.locator("svg").count()).toBe(0);
+
+    api["GET /api/access/app"] = { serverId: id, addresses: [home, tailnet] };
+    await page.reload();
+    await card.locator("svg.qr").waitFor();
+    expect(await shown()).toEqual(is(`${home.url}/#loge=1&id=${id}&at=${tailnet.url}`));
+    expect(await card.textContent()).toContain(tailnet.url);
+    expect(await page.locator("#short-name").textContent()).toMatch(/This one is called "loge-test"/);
+    expect(await overflow(page)).toBe(0);
+
+    // with a domain the camera gets that one: it works from everywhere
+    api["GET /api/access/app"] = { serverId: id, addresses: [home, domain] };
+    await page.reload();
+    await card.filter({ hasText: domain.url }).waitFor();
+    expect(await shown()).toEqual(is(`${domain.url}/#loge=1&id=${id}&at=${home.url}`));
+    expect(await page.locator("#short-name").count()).toBe(0);
+    expect(outside).toEqual([]);
     await page.close();
   }
 });

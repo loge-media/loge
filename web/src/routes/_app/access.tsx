@@ -3,10 +3,12 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
+import { appLink, HOME_IPV4 } from "../../../../src/player/app-link.ts";
 import { api, type ConfigPatch, call, errText, frontQuery } from "../../lib/api.ts";
 import { HOST_PLACEHOLDER, isLocal, shownHost } from "../../lib/host.ts";
 import { Checks, Choice, Field, Notice, Pairs, Spinner, Text } from "../../ui/form.tsx";
 import { PageHead, Saved, usePage } from "../../ui/page.tsx";
+import { QrCode } from "../../ui/qr.tsx";
 import { Term } from "../../ui/term.tsx";
 
 export const Route = createFileRoute("/_app/access")({ component: AccessPage });
@@ -67,6 +69,8 @@ function AccessPage() {
     enabled: player,
     refetchInterval: (q) => (q.state.data?.state === "starting" ? 2_000 : 15_000),
   });
+  // the code for the apps: the addresses the last Apply set up
+  const app = useQuery({ queryKey: ["app"], queryFn: () => call(api.access.app.$get()), enabled: player });
   const local = isLocal(location.hostname);
   const host = shownHost(location.hostname, front.data?.lan) ?? HOST_PLACEHOLDER;
   const taken = front.data?.taken ?? [];
@@ -255,6 +259,12 @@ function AccessPage() {
             <pre className="cmd">
               {names.map((n) => `${hosts[n.key]}.example.com {\n  reverse_proxy ${host}:${n.port}\n}`).join("\n")}
             </pre>
+            {player ? (
+              <p className="muted" id="proxy-host">
+                nginx needs <code>proxy_set_header Host $host;</code> for the player. Without it nginx passes visitors
+                from the internet off as visitors at home.
+              </p>
+            ) : null}
           </>
         ) : null}
         {mode === "tailscale" && ts.data?.ok ? (
@@ -429,6 +439,7 @@ function AccessPage() {
         )}
       </section>
       {player ? <Findable on={findable} set={setFindable} saved={init?.discovery ?? true} now={search.data} /> : null}
+      {player && app.data ? <OnPhone {...app.data} /> : null}
       {err ? <Notice kind="error">{err}</Notice> : null}
       <div className="actions">
         <button type="button" id="save" className="primary" onClick={save}>
@@ -473,6 +484,48 @@ function Findable(p: { on: boolean; set: (on: boolean) => void; saved: boolean; 
           Starts with the next Apply.
         </p>
       ) : null}
+    </section>
+  );
+}
+
+const KINDS = { home: "At home", tailnet: "Tailscale", domain: "Own domain" };
+
+/** The code that brings an app, or a phone's camera, to this server (docs/player.md §2.4.4). */
+function OnPhone(p: { serverId: string; addresses: { kind: keyof typeof KINDS; url: string }[] }) {
+  const list = [...p.addresses];
+  // Docker Desktop hides the computer's address from Loge. The one this page is open at leads here all the same.
+  if (!list.some((a) => a.kind === "home") && HOME_IPV4.test(location.hostname))
+    list.unshift({ kind: "home", url: `http://${location.hostname}:8090` });
+  const domain = list.find((a) => a.kind === "domain");
+  // first the one a camera opens: with a domain it works from everywhere
+  const link = appLink(p.serverId, [...(domain ? [domain.url] : []), ...list.map((a) => a.url)]);
+  const tailnet = list.find((a) => a.kind === "tailnet");
+  const machine = tailnet ? new URL(tailnet.url).hostname.split(".")[0] : undefined;
+  return (
+    <section className="card" id="on-phone">
+      <h2>Loge on a phone</h2>
+      {link ? (
+        <div className="on-phone">
+          <QrCode text={link} label="Code with this server's addresses" />
+          <div>
+            <p>
+              Scan this code in the Loge app, and it knows this server
+              {list.length > 1 ? ", at home and on the way" : ""}. The phone's camera opens the player in the browser
+              instead. There is no password in it: everybody still signs in.
+            </p>
+            <Pairs rows={list.map((a) => ({ key: a.url, name: KINDS[a.kind] ?? "", value: <code>{a.url}</code> }))} />
+            {tailnet && machine !== "loge" ? (
+              <p className="muted" id="short-name">
+                A machine called "loge" in Tailscale is suggested by the app itself, without a code. This one is called
+                "{machine}". If you rename it there, run Apply again: every Tailscale address of this server changes
+                with it, for Jellyfin's apps too.
+              </p>
+            ) : null}
+          </div>
+        </div>
+      ) : (
+        <p className="muted">The code is here after the next Apply.</p>
+      )}
     </section>
   );
 }

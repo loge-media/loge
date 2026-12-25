@@ -591,6 +591,28 @@
     grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
     gap: 0 16px;
   }
+  .on-phone {
+    display: grid;
+    grid-template-columns: 208px minmax(0, 1fr);
+    gap: 0 24px;
+  }
+  .on-phone > div > :first-child {
+    margin-top: 0;
+  }
+  .qr {
+    display: block;
+    width: 100%;
+    border-radius: 12px;
+  }
+  @media (max-width: 640px) {
+    .on-phone {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .qr {
+      max-width: 240px;
+      margin: 0 0 14px;
+    }
+  }
   .grid3 {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));

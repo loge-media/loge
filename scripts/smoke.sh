@@ -59,10 +59,16 @@ panel_tables() {
 }
 
 # expect <exit code> <what> <command...>: run it, show its output, compare the exit code. The output stays in $OUT.
+# A panel that is running does its jobs, too (src/jobs.ts); a run that meets one of them is tried again.
 expect() {
-  local want="$1" what="$2" got=0
+  local want="$1" what="$2" got try
   shift 2
-  "$@" >"$OUT" 2>&1 || got=$?
+  for try in $(seq 30); do
+    got=0
+    "$@" >"$OUT" 2>&1 || got=$?
+    if [ "$got" != 3 ] || [ "$want" = 3 ] || [ "$try" = 30 ] || ! grep -q '^job .* is running since' "$OUT"; then break; fi
+    sleep 2
+  done
   cat "$OUT"
   [ "$got" = "$want" ] || fail "$what: exit code $got, expected $want"
   pass "$what (exit $got)"
@@ -692,6 +698,11 @@ EOF
   addr="$(jq -r '.[0].address' "$WORK/found.json")"
   [ "$(curl -fs "http://$addr:8090/api/health" | jq -r .serverId)" = "$lan_id" ] || fail "no Loge at the address found, $addr"
   pass "a search finds Loge at an address where it answers"
+  # an app that keeps the contract, and a stranger with the same id next to it
+  app() { LOGE_USER=admin LOGE_PASSWORD="$logepw" node "$HERE/smoke-app.ts" "http://$addr:8090" >"$WORK/list.json"; }
+  app || fail "an app does not find its server again, or a stranger gets its token"
+  jq -e 'all(.[]; .kind == "home")' "$WORK/list.json" >/dev/null || fail "addresses nobody set up: $(cat "$WORK/list.json")"
+  pass "a signed-in app learns the address at home, and gives its token to no stranger with the same id"
 
   say "apply again with the player: nothing may change"
   expect 0 "second apply with the player" loge apply
@@ -707,6 +718,18 @@ EOF
   [ -z "$(docker ps -aq --filter name=^/loge-discovery$)" ] || fail "loge-discovery is still there"
   if node "$HERE/find-loge.ts" 3 >/dev/null; then fail "Loge still answers a search"; fi
   pass "switched off, nothing answers and no container is left"
+
+  say "the apps' way through Tailscale (the fake tailscaled from before)"
+  indata "sed -i 's|^access:.*|access: { mode: tailscale, tailscale: { socket: $TS/tailscaled.sock } }|' /data/loge.yaml"
+  expect 0 "apply in mode tailscale with the player" loge apply
+  said ":8090, https://loge-test.tail1234.ts.net:7443" "the run names the addresses for the apps"
+  expect 0 "apply in mode tailscale with the player again" loge apply
+  said "all green, 0 changed" "the second apply changes nothing, the addresses included"
+  curl -fs http://127.0.0.1:8090/api/health | grep -q 'ts\.net' && fail "the tailnet name is in the public health"
+  app || fail "the app does not get from home into the tailnet"
+  jq -e 'any(.[]; .kind == "tailnet" and .url == "https://loge-test.tail1234.ts.net:7443")' "$WORK/list.json" >/dev/null ||
+    fail "the app does not learn the name in the tailnet: $(cat "$WORK/list.json")"
+  pass "the app learns the name in the tailnet and changes over to it away from home"
 }
 
 # ------------------------------------------------------------------ adopting a stack that is not Loge's (UX5)
