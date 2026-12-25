@@ -614,6 +614,25 @@ for (const engine of [chromium, webkit]) {
       expect(alone).toHaveLength(2);
     });
 
+    it("says why the film stalls right after a jump, too, when the browser reports the new position late", async () => {
+      const page = await watch(DESK);
+      await page.evaluate("localStorage.setItem('loge-player-quality', 'original')");
+      const plays = await slowly(page, [FHD], { mbit: 3 });
+      await rewatch(page, plays);
+      // the new position is there, the film waits at it, and only then comes the event for the position
+      await page.evaluate(`(() => {
+        const video = document.querySelector("video");
+        window.film.stuck = true;
+        window.film.time += 60;
+        video.dispatchEvent(new Event("waiting"));
+        video.dispatchEvent(new Event("timeupdate"));
+      })()`);
+      await page.getByText("Your connection is too slow").waitFor({ timeout: 12_000 });
+      // and it goes when the film goes on
+      await page.evaluate("window.film.stuck = false");
+      await page.getByText("Your connection is too slow").waitFor({ state: "detached" });
+    });
+
     it("a server that cannot keep up: offers the smaller version that is ready", async () => {
       const page = await watch(DESK);
       await page.evaluate("localStorage.setItem('loge-player-quality', '8000000')");
