@@ -27,7 +27,7 @@ function TitlePage() {
   if (opened.isError) {
     const gone = opened.error instanceof ApiError && opened.error.code === "not-found";
     return (
-      <div className="relative grid justify-items-start gap-5 pt-40 pr-(--lg-gutter-r) pl-(--lg-gutter-l) text-ink-3">
+      <div className="relative grid justify-items-start gap-5 pt-[calc(160px+var(--lg-topbar-inset))] pr-(--lg-gutter-r) pl-(--lg-gutter-l) text-ink-3">
         <BackButton />
         <p>{gone ? t("title.notYet") : errorText(opened.error, tr)}</p>
         <Link to="/search" className="lg-btn lg-btn-glass lg-glass">

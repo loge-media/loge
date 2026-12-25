@@ -43,6 +43,7 @@ import {
 } from "../jellyfin-map.ts";
 import { matchMedia, mediaUrl } from "../media-paths.ts";
 import type { AppEnv, Services } from "../services.ts";
+import { withTicket } from "../tickets.ts";
 
 /** A Jellyfin item id as the player hands them out. */
 export const ITEM_ID = /^[0-9a-f]{32}$/;
@@ -375,18 +376,22 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
       } else {
         return fail(c, "version-unavailable");
       }
+      // An app's video player sends no token of its own: its addresses carry a ticket for this version.
+      const app = c.get("app");
+      const ticket = app && s.tickets.issue({ app: app.id, itemId: id, sourceId, playSessionId: info.PlaySessionId });
+      const address = (to: string) => (ticket ? withTicket(to, ticket) : to);
       const body: PlayResponse = {
         playSessionId: info.PlaySessionId,
         mediaSourceId: src.Id,
         method,
-        url,
+        url: address(url),
         hls,
         videoTranscode,
         audio: tracks(src.MediaStreams, "Audio"),
         // Text tracks as WebVTT through the pass-through; Jellyfin's own DeliveryUrl would carry the token.
         subtitles: tracks(src.MediaStreams, "Subtitle").map((t) => ({
           ...t,
-          url: t.isText ? `${MEDIA_PREFIX}/Videos/${id}/${sourceId}/Subtitles/${t.index}/Stream.vtt` : null,
+          url: t.isText ? address(`${MEDIA_PREFIX}/Videos/${id}/${sourceId}/Subtitles/${t.index}/Stream.vtt`) : null,
         })),
         audioIndex: r.audioIndex ?? src.DefaultAudioStreamIndex ?? null,
         subtitleIndex: r.subtitleIndex,
@@ -440,6 +445,8 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
     const parsed = await readJson(c, ProgressRequestSchema);
     if (!parsed.ok) return parsed.res;
     const p = parsed.data;
+    const app = c.get("app");
+    if (app && p.event === "stop") s.tickets.stop(app.id, p.playSessionId);
     const api = jf(c);
     const report = {
       ItemId: id,

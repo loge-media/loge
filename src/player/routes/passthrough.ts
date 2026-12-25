@@ -9,6 +9,7 @@ import { UpstreamError } from "../http.ts";
 import { MEDIA_HEADERS, MEDIA_TYPES, type MediaMatch, matchMedia, stripPlaylist } from "../media-paths.ts";
 import { endSession, requireSession } from "../security.ts";
 import type { AppEnv, Services } from "../services.ts";
+import { splitTicket, ticketFits } from "../tickets.ts";
 
 const FORWARD_REQUEST = ["range", "if-range", "if-none-match", "if-modified-since", "accept"];
 const PASS_STATUS = new Set([200, 206, 304, 404, 416]);
@@ -66,8 +67,14 @@ export function passthrough(s: Services): MiddlewareHandler<AppEnv> {
       return empty(c, 405);
     }
     const { path, query } = rawTarget(c);
-    const match = matchMedia(path, query);
+    const own = splitTicket(path);
+    const match = matchMedia(own?.path ?? path, query);
     if (!match) return empty(c, 404);
+    if (own) {
+      const ticket = s.tickets.use(own.ticket);
+      if (ticket && !ticketFits(ticket, match)) return empty(c, 404);
+      c.set("ticket", ticket?.app ?? null);
+    }
     const settings = s.settings.current();
     if (!settings) return empty(c, 503);
     c.set("settings", settings);
@@ -81,6 +88,7 @@ export function passthrough(s: Services): MiddlewareHandler<AppEnv> {
 
   async function forward(c: Context<AppEnv>, match: MediaMatch): Promise<Response> {
     const session = c.get("session");
+    const app = c.get("app");
     const ip = addressFor(c, session.userId);
     const headers: Record<string, string> = {
       Authorization: s.jellyfin.authorization(session, session.token),
@@ -110,7 +118,8 @@ export function passthrough(s: Services): MiddlewareHandler<AppEnv> {
         method: c.req.method,
         headers,
         headerTimeoutMs: HEADER_TIMEOUT_MS,
-        signal: c.req.raw.signal,
+        // signing an app out also ends the film it is playing
+        signal: AbortSignal.any([c.req.raw.signal, ...(app ? [app.ended] : [])]),
       });
     } catch (err) {
       if (!(err instanceof UpstreamError)) throw err;

@@ -353,6 +353,17 @@ export function fakeJellyfin() {
     const data = "0123456789".repeat(10);
     const range = c.req.header("range");
     const q = new URL(c.req.url).searchParams;
+    // a film that never ends, as long as somebody is there to take it
+    if (q.get("endless") === "1") {
+      const signal = c.req.raw.signal;
+      const body = new ReadableStream<Uint8Array>({
+        start(ctl) {
+          ctl.enqueue(new TextEncoder().encode(data));
+          signal.addEventListener("abort", () => ctl.error(signal.reason));
+        },
+      });
+      return c.body(body, 200, { "Content-Type": "video/x-matroska" });
+    }
     const odd = q.get("odd") === "1";
     const type = odd ? "text/html" : "video/x-matroska";
     // What Node's fetch hands over from a server that compressed anyway: the body decoded, the headers as sent.

@@ -50,6 +50,10 @@ const SCRUB: Array<[RegExp, string]> = [
   [/\b(api_?key|x-emby-token|x-mediabrowser-token|access_?token|token)=[^&\s"'<>]+/gi, "$1=***"],
   [/\bToken="[^"]*"/gi, 'Token="***"'],
   [/\bBearer\s+[A-Za-z0-9._~+/=-]+/g, "Bearer ***"],
+  // an app's token, wherever it turns up (app-devices.ts)
+  [/\bloge_app_[A-Za-z0-9_-]+/g, "loge_app_***"],
+  // a ticket in the address of a film (tickets.ts)
+  [/(\/jf\/t\/)[^/\s"'<>]+/gi, "$1***"],
   [/\bX-Api-Key:\s*\S+/gi, "X-Api-Key: ***"],
   [/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*)?/g, "***jwt***"],
   // Debrid resolve links, which a stream's path in Jellyfin can hold.

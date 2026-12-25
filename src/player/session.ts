@@ -32,7 +32,7 @@ export const SessionSchema = z.object({
   name: z.string().min(1).max(256),
   isAdmin: z.boolean(),
   deviceId: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/),
-  /** the browser family sent as `Device=`, so Jellyfin's device list stays the same for this sign-in */
+  /** the browser family (or the name of an app's device) sent as `Device=`, so Jellyfin's device list stays the same for this sign-in */
   device: z.string().min(1).max(64),
   /** when Jellyfin last confirmed the token (ms) */
   checkedAt: z.number().int().nonnegative(),

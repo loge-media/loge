@@ -199,6 +199,11 @@ export function caddyfile(
       "\ttrusted_proxies_strict",
       "}",
     ]),
+    // The address of a film in Loge's app carries a ticket (src/player/tickets.ts), and Caddy logs the address of every
+    // request that fails.
+    ...(player
+      ? ["log default {", "\tformat filter {", "\t\trequest>uri regexp /jf/t/[^/?]+ /jf/t/***", "\t}", "}"]
+      : []),
   ];
   const blocks = [
     ...sites.map((h) =>

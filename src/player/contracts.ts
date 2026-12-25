@@ -5,6 +5,8 @@ import { z } from "zod";
 
 /** Bumped when a change would break an older SPA talking to a newer server (or the desktop to a home server). */
 export const API_VERSION = 1;
+/** The oldest `apiVersion` an app may have been built for and still work with this server (docs/player.md §2.4.1). */
+export const MIN_CLIENT_API = 1;
 
 /** Prefix on the player's origin for the few Jellyfin paths a browser loads (images, streams, playlists, subtitles). */
 export const MEDIA_PREFIX = "/jf";
@@ -181,6 +183,10 @@ export const HealthSchema = z.object({
   seerr: z.boolean().nullable(),
   release: z.string().nullable(),
   apiVersion: z.number().int(),
+  /** absent on a server from before Loge's apps could sign in */
+  minClientApi: z.number().int().optional(),
+  /** the same installation under every address it has; says nothing about it. Null before there are settings. */
+  serverId: z.string().nullable().optional(),
 });
 export type Health = z.infer<typeof HealthSchema>;
 
@@ -192,15 +198,29 @@ export const ProfilesSchema = z.object({
 });
 export type Profiles = z.infer<typeof ProfilesSchema>;
 
+/** Loge's own apps ask for a token instead of a cookie, and give the device a name (docs/player.md §2.4.1). */
+const appFields = {
+  client: z.literal("app").optional(),
+  /** shown in the list of devices and in Jellyfin's; no control characters */
+  device: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .regex(/^\P{C}+$/u)
+    .optional(),
+};
+
 /** `POST /api/auth/login`: the Loge login, a profile or any Jellyfin account. Jellyfin allows empty passwords. */
 export const LoginRequestSchema = z.object({
+  ...appFields,
   username: z.string().trim().min(1).max(128),
   password: z.string().max(1024),
 });
 export type LoginRequest = z.infer<typeof LoginRequestSchema>;
 
 /** `POST /api/auth/handoff`: the code from the URL fragment after "Open" in the panel. */
-export const HandoffLoginSchema = z.object({ code: z.string().min(32).max(128) });
+export const HandoffLoginSchema = z.object({ ...appFields, code: z.string().min(32).max(128) });
 
 /** `GET /api/auth/me`, also the answer to a sign-in. Never carries a token. */
 export const MeSchema = z.object({
@@ -218,6 +238,26 @@ export const MeSchema = z.object({
 export type Me = z.infer<typeof MeSchema>;
 
 export const LogoutRequestSchema = z.object({});
+
+/** An app that is signed in. */
+export const DeviceSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** ms; `lastUsedAt` is up to an hour behind */
+  createdAt: z.number().int(),
+  lastUsedAt: z.number().int(),
+  /** the one that asks */
+  current: z.boolean(),
+});
+export type Device = z.infer<typeof DeviceSchema>;
+
+/** `GET /api/auth/devices`: the apps the signed-in person is signed in with, last used first. */
+export const DevicesSchema = z.object({ devices: z.array(DeviceSchema) });
+export type Devices = z.infer<typeof DevicesSchema>;
+
+/** The answer to a sign-in with `client: "app"`. The only one that carries a token, and it is the player's own. */
+export const AppSignInSchema = z.object({ token: z.string(), device: DeviceSchema, me: MeSchema });
+export type AppSignIn = z.infer<typeof AppSignInSchema>;
 
 // ------------------------------------------------------------------ browse
 
@@ -411,7 +451,7 @@ export const PlayResponseSchema = z.object({
   playSessionId: z.string(),
   mediaSourceId: z.string(),
   method: PlayMethodSchema,
-  /** relative `/jf/…` address, never with a token */
+  /** relative `/jf/…` address, never with a token; for an app with a ticket (docs/player.md §2.4.1) */
   url: z.string(),
   hls: z.boolean(),
   videoTranscode: z.boolean(),

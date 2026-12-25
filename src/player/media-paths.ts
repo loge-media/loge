@@ -55,6 +55,8 @@ export interface MediaMatch {
   path: string;
   /** the title it belongs to, as in the path */
   itemId: string;
+  /** every version the request names, in its path or its query */
+  sourceIds: string[];
   /** the query to send upstream: only known keys, no tokens */
   query: string;
 }
@@ -79,7 +81,9 @@ export function matchMedia(rawPath: string, rawQuery = ""): MediaMatch | undefin
     ) {
       return undefined;
     }
-    return { kind: r.kind, path: r.build(m), itemId: m[1] ?? "", query };
+    const sourceIds = [...new URLSearchParams(query)].filter(([k]) => /^mediasourceid$/i.test(k)).map(([, v]) => v);
+    if (r.kind === "subtitle") sourceIds.push(m[2] ?? "");
+    return { kind: r.kind, path: r.build(m), itemId: m[1] ?? "", sourceIds, query };
   }
   return undefined;
 }

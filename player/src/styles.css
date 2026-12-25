@@ -208,6 +208,8 @@
   --lg-control-h-sm: 40px; /* search, avatar, icon buttons */
   --lg-tabbar-h: 64px; /* without the safe-area inset */
   --lg-topbar-h: 88px; /* desktop top bar incl. its padding; pages start below it */
+  /* What the status bar or a notch adds to the top bar's height: its padding is at least 14px anyway. */
+  --lg-topbar-inset: max(0px, env(safe-area-inset-top) - 14px);
 
   /* --- elevation --- */
   --lg-shadow-card: 0 12px 28px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.06);

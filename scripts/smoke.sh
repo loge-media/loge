@@ -657,6 +657,27 @@ EOF
   [ "$(player_login "$pw")" = 200 ] || fail "the login for apps no longer works in the player"
   pass "the player takes the Loge login and still the login for apps; Jellyfin does not know the Loge password"
 
+  # Loge's app: a token of its own instead of the cookie, through the real Caddy
+  curl -fs -X POST http://127.0.0.1:8090/api/auth/login -H 'Content-Type: application/json' -D "$WORK/app.headers" \
+    -d "$(jq -n --arg pw "$logepw" '{username: "admin", password: $pw, client: "app", device: "Smoke phone"}')" \
+    >"$WORK/app.json" || fail "the app cannot sign in with the Loge login"
+  apptoken="$(jq -r .token "$WORK/app.json")"
+  case "$apptoken" in loge_app_*) ;; *) fail "the app got no token of its own" ;; esac
+  if grep -qi '^set-cookie' "$WORK/app.headers"; then fail "the app got a cookie"; fi
+  app_me() { curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $apptoken" http://127.0.0.1:8090/api/auth/me; }
+  [ "$(app_me)" = 200 ] || fail "the app's token does not work"
+  docker exec loge-player cat /data/devices.json >"$WORK/devices.json" || fail "the player keeps no list of devices"
+  grep -qF 'Smoke phone' "$WORK/devices.json" || fail "the app is not in the player's list"
+  if grep -qF "$apptoken" "$WORK/devices.json"; then fail "the player stores the app's token"; fi
+  curl -s -o /dev/null "http://127.0.0.1:8090/jf/t/SMOKETICKET/videos/x/master.m3u8"
+  { docker logs loge-caddy; docker logs loge-player; } >"$WORK/logs" 2>&1
+  if grep -qE "SMOKETICKET|$apptoken" "$WORK/logs"; then fail "a ticket or token is in a log"; fi
+  curl -fs -o /dev/null -X DELETE -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:8090' \
+    -b "$WORK/player.cookies" -d '{}' "http://127.0.0.1:8090/api/auth/devices/$(jq -r .device.id "$WORK/app.json")" ||
+    fail "the browser cannot sign the app out"
+  [ "$(app_me)" = 401 ] || fail "the app's token works after it was signed out"
+  pass "the app signs in with a token of its own, which is in no log, and a browser can sign it out"
+
   say "apply again with the player: nothing may change"
   expect 0 "second apply with the player" loge apply
   said "all green, 0 changed" "the second apply with the player changes nothing"

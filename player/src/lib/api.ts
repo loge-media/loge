@@ -7,6 +7,7 @@ import {
   ApiErrorSchema,
   CreatedRequestSchema,
   type CreateRequest,
+  DevicesSchema,
   EpisodesSchema,
   type ErrorCode,
   HealthSchema,
@@ -189,6 +190,8 @@ export const api = {
   login: (body: LoginRequest) => request("POST", "/api/auth/login", MeSchema, body),
   handoff: (code: string) => request("POST", "/api/auth/handoff", MeSchema, { code }),
   logout: () => request("POST", "/api/auth/logout", OkSchema, {}),
+  devices: (o?: CallOptions) => request("GET", "/api/auth/devices", DevicesSchema, undefined, o),
+  signOutDevice: (id: string) => request("DELETE", `/api/auth/devices/${enc(id)}`, OkSchema, {}),
 
   home: (o?: CallOptions) => request("GET", "/api/home", HomeSchema, undefined, o),
   suggestions: (o?: CallOptions) => request("GET", "/api/suggestions", SuggestionsSchema, undefined, o),

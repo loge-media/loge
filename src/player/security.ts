@@ -1,7 +1,8 @@
 // The player's own guards (docs/player.md §0.3 D6, D7): who is asking and over what, the host names it answers for,
 // CSRF for writes, the session, and the headers on every answer.
 import type { Context, MiddlewareHandler } from "hono";
-import { addressFor } from "./household.ts";
+import { appTokenOf } from "./app-devices.ts";
+import { addressFor, reachable } from "./household.ts";
 import { fail } from "./http.ts";
 import { type Net, netOf, TrustedSet } from "./net.ts";
 import type { AppEnv, Services } from "./services.ts";
@@ -91,6 +92,8 @@ export function securityHeaders(): MiddlewareHandler<AppEnv> {
 
 export const isMediaPath = (path: string): boolean => path === "/jf" || path.toLowerCase().startsWith("/jf/");
 
+const SIGN_IN: ReadonlySet<string> = new Set(["/api/auth/login", "/api/auth/handoff"]);
+
 const JSON_TYPE = /^application\/json\s*(;|$)/i;
 
 /**
@@ -98,12 +101,24 @@ const JSON_TYPE = /^application\/json\s*(;|$)/i;
  * request's own origin (`null` and a missing `Origin` are refused); plus `Content-Type: application/json`, which no
  * cross-site form or beacon can send without a preflight. Browsers send no `Sec-Fetch-*` to plain-HTTP LAN addresses,
  * so the `Origin` rule is the usual one there.
+ *
+ * Loge's apps are no web pages. A request with an app's token needs no origin: no page can add that header without a
+ * preflight, which nothing here answers, and the cookie does not count next to it (`requireSession`). To get the token
+ * an app signs in with neither header, which no browser does; the route then wants `client: "app"` and sets no cookie.
  */
 export function csrf(): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const method = c.req.method;
     if (method === "GET" || method === "HEAD" || method === "OPTIONS") return next();
-    if (!sameOrigin(c, c.get("net"))) return fail(c, "forbidden", { detail: "origin" });
+    if (!appTokenOf(c.req.header("authorization")) && !sameOrigin(c, c.get("net"))) {
+      if (
+        !SIGN_IN.has(c.req.path) ||
+        c.req.header("origin") !== undefined ||
+        c.req.header("sec-fetch-site") !== undefined
+      )
+        return fail(c, "forbidden", { detail: "origin" });
+      c.set("noBrowser", true);
+    }
     if (!JSON_TYPE.test(c.req.header("content-type") ?? "")) return fail(c, "unsupported-media-type");
     await next();
   };
@@ -128,7 +143,37 @@ export function requireSettings(s: Services): MiddlewareHandler<AppEnv> {
 }
 
 /**
- * Opens the session cookie, re-checks the token when the last check is older than five minutes, re-seals a day-old
+ * Whose request this is: an app's by the ticket in a film's address or by its token, else a browser's by its cookie.
+ * Only the first of these that is there counts, also when it is no good.
+ */
+export function sessionOf(s: Services, c: Context<AppEnv>): Session | null {
+  const net = c.get("net");
+  const token = appTokenOf(c.req.header("authorization"));
+  const ticket = c.get("ticket");
+  let session: Session | null;
+  if (token || ticket !== undefined) {
+    const app = ticket === undefined ? s.apps.find(token ?? "") : ticket && s.apps.opened(ticket);
+    if (app) c.set("app", { id: app.id, ended: app.ended });
+    session = app ? app.session : null;
+  } else {
+    const sealer = s.sealer();
+    session = sealer && readSession(c, sealer, net.https, s.now(), s.cookieTag);
+  }
+  return session && !s.tokens.isRevoked(session.token) ? session : null;
+}
+
+/** Takes the sign-in away from whoever asks: the app's device, or the browser's cookie. */
+export function forget(s: Services, c: Context<AppEnv>): void {
+  const app = c.get("app");
+  if (app) s.apps.remove(app.id);
+  else if (c.get("ticket") === undefined && !appTokenOf(c.req.header("authorization"))) {
+    const { https } = c.get("net");
+    if (hasSessionCookie(c, https, s.cookieTag)) clearSession(c, https, s.cookieTag);
+  }
+}
+
+/**
+ * Opens the session (`sessionOf`), re-checks the token when the last check is older than five minutes, re-seals a day-old
  * seal, and clears a cookie that no longer works. Jellyfin being down keeps the session (the check is retried).
  */
 export function requireSession(s: Services): MiddlewareHandler<AppEnv> {
@@ -137,9 +182,10 @@ export function requireSession(s: Services): MiddlewareHandler<AppEnv> {
     if (!sealer) return fail(c, "unavailable", { detail: "not-configured" });
     const net = c.get("net");
     const now = s.now();
-    const session = readSession(c, sealer, net.https, now, s.cookieTag);
-    if (!session || s.tokens.isRevoked(session.token)) {
-      if (hasSessionCookie(c, net.https, s.cookieTag)) clearSession(c, net.https, s.cookieTag);
+    const session = sessionOf(s, c);
+    const app = c.get("app");
+    if (!session) {
+      forget(s, c);
       return fail(c, "unauthorized");
     }
     // Made with a Loge password that has been changed since: whoever still has the device is out. A session from before
@@ -151,12 +197,15 @@ export function requireSession(s: Services): MiddlewareHandler<AppEnv> {
       s.logger.info("session.ended", { user: session.name, reason: "loge-password-changed" });
       return endSession(s, c, session);
     }
+    // A phone leaves the house every day. Asked from there, Jellyfin would refuse a profile without a real password,
+    // which looks like a dead token and would sign the app out for good.
+    if (app && !reachable(c, session.userId)) return fail(c, "forbidden", { detail: "home-only" });
     let current: Session = session;
     let dirty = false;
     if (now - session.checkedAt > CHECK_EVERY_MS) {
       const result = await s.tokens.check(session, addressFor(c, session.userId), now);
       if (result.status === "revoked") {
-        clearSession(c, net.https, s.cookieTag);
+        forget(s, c);
         return fail(c, "unauthorized");
       }
       if (result.status === "ok") {
@@ -165,7 +214,8 @@ export function requireSession(s: Services): MiddlewareHandler<AppEnv> {
       }
     }
     if (dirty && now - current.issuedAt > RESEAL_AFTER_MS) current = { ...current, issuedAt: now };
-    if (dirty) writeSession(c, sealer, net.https, current, s.cookieTag);
+    if (dirty && app) s.apps.update(app.id, current);
+    else if (dirty) writeSession(c, sealer, net.https, current, s.cookieTag);
     c.set("session", current);
     await next();
   };
@@ -174,6 +224,6 @@ export function requireSession(s: Services): MiddlewareHandler<AppEnv> {
 /** After Jellyfin answered 401 to the session's token: the token is dead, so the session ends here too. */
 export function endSession(s: Services, c: Context<AppEnv>, session = c.get("session")): Response {
   s.tokens.revoke(session.token, s.now());
-  clearSession(c, c.get("net").https, s.cookieTag);
+  forget(s, c);
   return fail(c, "unauthorized");
 }
