@@ -49,7 +49,7 @@ and podcasts (Audiobookshelf) and, in hybrid mode, Keep favourites (a film marke
 kept, unless Jellyfin has it as a file already). Switching one off stops its containers and keeps their data.
 
 **Without internet:** "Download" on a film or an episode in Loge's player makes a small file for the way (480p is about
-450 MB an hour, 720p twice that) or gives you the original. The server converts one film at a time and pauses while
+470 MB an hour, 720p twice that) or gives you the original. The server converts one film at a time and pauses while
 somebody watches something it has to convert. Finished files are deleted after a day or three and take 20 GB at most;
 `player.downloadsGb` in `loge.yaml` changes that, and 0 switches it off.
 
