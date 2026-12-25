@@ -7,7 +7,7 @@
 //                                            [--smoke passed|not-run] [--built-on TEXT] [--app Loge.app] [--signing S]
 //       One platform's package under its release name, with meta.json: checksum, signature, test.
 //   node scripts/release/release.ts assemble --in DIR --out DIR [--version V] [--commit SHA] [--base URL] [--source FILE]
-//                                            [--docker-digest sha256:…] [--job TARGET=RESULT]… [--missing ID=REASON]…
+//                                            [--sources DIR] [--docker-digest sha256:…] [--job TARGET=RESULT]… [--missing ID=REASON]…
 //                                            [--require-signed] [--require-all] [--attested] [--dry-run]
 //       The release folder: the packages found under --in, SHA256SUMS, loge-release.json, RELEASE_NOTES.md; then verify.
 //   node scripts/release/release.ts verify DIR
@@ -58,6 +58,7 @@ import {
   VERSION,
   verify,
 } from "./manifest.ts";
+import type { Components, NpmSources } from "./sources.ts";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const pinned = () => (JSON.parse(readFileSync(join(root, "versions.json"), "utf8")) as { loge: string }).loge;
@@ -216,6 +217,8 @@ export interface AssembleArgs {
   commit: string;
   base: string;
   source?: string;
+  /** what scripts/release/sources.ts fetched */
+  sources?: string;
   dockerDigest?: string;
   dockerPlatforms: string[];
   missing: Record<string, string>;
@@ -224,6 +227,12 @@ export interface AssembleArgs {
   attested: boolean;
   dryRun: boolean;
   changes?: string;
+}
+
+/** The pins the sources are checked against. */
+function pins(): { components: Components; npm: NpmSources } {
+  const read = (f: string) => JSON.parse(readFileSync(join(root, "scripts/desktop", f), "utf8"));
+  return { components: read("components.json") as Components, npm: read("npm-sources.json") as NpmSources };
 }
 
 export async function assembleRelease(a: AssembleArgs): Promise<void> {
@@ -243,6 +252,8 @@ export async function assembleRelease(a: AssembleArgs): Promise<void> {
     base: a.base,
     metas,
     source: a.source,
+    sources: a.sources,
+    pins: a.sources ? pins() : undefined,
     docker: a.dockerDigest ? { digest: a.dockerDigest, platforms: a.dockerPlatforms } : undefined,
     missing: a.missing,
     requireSigned: a.requireSigned,
@@ -460,6 +471,7 @@ async function main(): Promise<void> {
         commit: { type: "string" },
         base: { type: "string", default: DEFAULT_BASE },
         source: { type: "string" },
+        sources: { type: "string" },
         "docker-digest": { type: "string" },
         "docker-platforms": { type: "string", default: "linux/amd64" },
         job: { type: "string", multiple: true, default: [] },
@@ -478,6 +490,7 @@ async function main(): Promise<void> {
       commit: values.commit ?? git("rev-parse", "HEAD"),
       base: values.base,
       source: values.source ? resolve(values.source) : undefined,
+      sources: values.sources ? resolve(values.sources) : undefined,
       dockerDigest: values["docker-digest"] || undefined,
       dockerPlatforms: values["docker-platforms"].split(",").filter(Boolean),
       missing: reasons(values.job, values.missing),

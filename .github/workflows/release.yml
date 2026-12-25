@@ -446,10 +446,40 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
+  # The source of each copyleft program in the desktop packages, of exactly the pinned version, with what its build linked
+  # in (scripts/release/sources.ts, docs/release.md "Sources"): fetched, each pin checked, one archive per component.
+  sources:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 # zizmor: ignore[cache-poisoning] v4 caches only with cache:
+        with:
+          node-version: 24
+      # lame comes from Subversion
+      - run: sudo apt-get install -y --no-install-recommends subversion
+      - name: fetch the sources
+        env:
+          PLATFORMS: ${{ needs.version.outputs.platforms }}
+        run: node scripts/release/sources.ts fetch --out "$RUNNER_TEMP/sources" --targets "$PLATFORMS" $WITHOUT_GELATO
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sources-${{ needs.version.outputs.version }}
+          path: ${{ runner.temp }}/sources
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: error
+
   # Only what was built and tested goes in; what is missing is named, with its reason, in the manifest and the notes.
   # Checksums, manifest and attestations come after the Mac's notarisation ticket is stapled: nothing changes the files later.
   assemble:
-    needs: [version, ci, linux-x64, macos-arm64, macos-sign, windows-programs, windows-x64, windows-smoke]
+    needs: [version, ci, sources, linux-x64, macos-arm64, macos-sign, windows-programs, windows-x64, windows-smoke]
     if: always() && needs.version.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
@@ -468,6 +498,11 @@ jobs:
         with:
           pattern: desktop-*
           path: ${{ runner.temp }}/in
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: needs.sources.result == 'success'
+        with:
+          name: sources-${{ needs.version.outputs.version }}
+          path: ${{ runner.temp }}/sources
       - name: source
         env:
           VERSION: ${{ needs.version.outputs.version }}
@@ -479,6 +514,7 @@ jobs:
           PUBLISH: ${{ needs.version.outputs.publish }}
           SIGN: ${{ needs.version.outputs.sign }}
           CI_RESULT: ${{ needs.ci.result }}
+          SOURCES: ${{ needs.sources.result }}
           REQUIRE_SIGNED: ${{ inputs.require-signed && 'yes' || '' }}
           # a tag needs every desktop package, unless the repository variable allows a release without some (docs/release.md)
           ALLOW_PARTIAL: ${{ vars.LOGE_RELEASE_ALLOW_PARTIAL }}
@@ -513,6 +549,10 @@ jobs:
           [ -n "$BASE" ] && flags+=(--base "$BASE")
           [ "$PUBLISH" = true ] || flags+=(--dry-run)
           [ "$PUBLISH" != true ] || [ "$ALLOW_PARTIAL" = true ] || flags+=(--require-all)
+          # a release carries the upstream sources; a dry run without them says so in its notes
+          if [ "$SOURCES" = success ]; then flags+=(--sources "$RUNNER_TEMP/sources")
+          elif [ "$PUBLISH" = true ]; then echo "::error::the sources job ended with \"$SOURCES\": no release without them"; exit 1
+          fi
           node scripts/release/release.ts assemble --in "$RUNNER_TEMP/in" --out "$RUNNER_TEMP/release" \
             --version "$VERSION" --commit "$GITHUB_SHA" \
             --source "$RUNNER_TEMP/loge-$VERSION-source.tar.gz" "${docker[@]}" \

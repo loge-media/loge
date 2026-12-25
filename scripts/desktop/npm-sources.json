@@ -1,0 +1,20 @@
+{
+  "lightningcss@1.33.0": {
+    "license": "MPL-2.0",
+    "packages": [
+      "lightningcss",
+      "lightningcss-linux-x64-gnu",
+      "lightningcss-darwin-arm64",
+      "lightningcss-win32-x64-msvc"
+    ],
+    "sources": [
+      {
+        "name": "lightningcss",
+        "url": "https://github.com/parcel-bundler/lightningcss/archive/refs/tags/v1.33.0.tar.gz",
+        "sha256": "3197aa5188b66d0d1e5026cbc8b65c4c0c53fdc949f9ed497fe75df2d13f722a",
+        "size": 7575095,
+        "note": "the native packages lightningcss-<platform> are built from the same tag"
+      }
+    ]
+  }
+}

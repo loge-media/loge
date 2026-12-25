@@ -15,6 +15,7 @@ import {
 import { join } from "node:path";
 import { readRelease } from "../../src/desktop/update/release.ts";
 import { releaseName, sourceName, TARGETS, type Target } from "../desktop/names.ts";
+import { archiveName, type Components, type Fetched, groups, type NpmSources } from "./sources.ts";
 
 export const SCHEMA = 1;
 export const MANIFEST = "loge-release.json";
@@ -126,10 +127,23 @@ export const NOT_BUILT: { id: string; label: string; reason: string }[] = [
  * What must be settled before a release is published for others (docs/desktop.md, "Licences"; docs/release.md). The
  * pipeline only ever makes a draft; these stand in its notes until they are done.
  */
-export const BLOCKERS = [
-  "Source offer: the GPL and AGPL programs in the desktop packages need their exact source next to the packages. The release carries Loge's own source; the upstream sources of the pinned versions are linked in each package's licenses/README.md, not attached.",
-  "Jellyfin's NuGet dependencies need a collected notice.",
-];
+export const BLOCKERS: string[] = [];
+/** Stands in the notes of a release whose upstream sources were not fetched (a local dry run, docs/release.md). */
+export const NO_SOURCES =
+  'Source offer: the copyleft programs in the desktop packages need their source next to the packages, and this release does not carry it (scripts/release/sources.ts fetch, docs/release.md "Sources").';
+
+/** The source of a copyleft component of the desktop packages, as the release attaches it (scripts/release/sources.ts). */
+export interface UpstreamSource {
+  component: string;
+  version: string;
+  license: string;
+  /** the desktop packages that carry it */
+  targets: string[];
+  file: string;
+  url: string;
+  size: number;
+  sha256: string;
+}
 
 export interface DesktopPackage {
   id: `desktop-${Target}`;
@@ -191,6 +205,8 @@ export interface Manifest {
   changes: string;
   links: { release: string; manifest: string; latestManifest: string; checksums: string; notes: string };
   packages: Package[];
+  /** The sources of the copyleft programs inside the desktop packages, attached to the release. */
+  sources: UpstreamSource[];
   unavailable: { id: string; label: string; reason: string }[];
   blockers: string[];
 }
@@ -288,6 +304,10 @@ export interface AssembleInput {
   /** The packages: meta.json and the file, each in a folder of its own (as CI's artifacts arrive). */
   metas: { meta: PackageMeta; dir: string }[];
   source?: string;
+  /** What scripts/release/sources.ts fetched: its folder, with sources.json. */
+  sources?: string;
+  /** components.json and npm-sources.json, to check that the sources are those of what the packages carry */
+  pins?: { components: Components; npm: NpmSources };
   docker?: { digest: string; platforms: string[] };
   /** Why a target has no package: the result of its job, or what a dry run left out. */
   missing: Partial<Record<Target | "server-docker", string>>;
@@ -405,6 +425,46 @@ export async function assemble(input: AssembleInput): Promise<Assembled> {
   }
   unavailable.push(...NOT_BUILT);
 
+  // the copyleft programs' sources: every one the packages need, of the versions they carry
+  const sources: UpstreamSource[] = [];
+  const desktops = packages.filter((p): p is DesktopPackage => p.edition === "desktop");
+  if (input.sources && desktops.length) {
+    if (!input.pins) throw new Error("sources without the pins they are checked against");
+    const fetched = JSON.parse(readFileSync(join(input.sources, "sources.json"), "utf8")) as Fetched[];
+    const bundled = desktops.some((p) => p.gelato === "bundled");
+    if (desktops.some((p) => (p.gelato === "bundled") !== bundled))
+      throw new Error("Gelato is bundled in some desktop packages, not in others");
+    const need = groups(
+      input.pins.components,
+      input.pins.npm,
+      desktops.map((p) => p.target),
+      bundled,
+    );
+    for (const g of need) {
+      const f = fetched.find((x) => x.component === g.component && x.version === g.version);
+      if (!f) throw new Error(`no source for ${g.component} ${g.version} (${g.license})`);
+      if (f.file !== archiveName(g.component, g.version))
+        throw new Error(`${f.file}: not the name of a source archive`);
+      const path = join(input.sources, f.file);
+      if (!existsSync(path)) throw new Error(`${f.file} is missing`);
+      const sha256 = await sha256File(path);
+      if (sha256 !== f.sha256) throw new Error(`${f.file}: SHA-256 is ${sha256}, sources.json says ${f.sha256}`);
+      const missingTargets = g.targets.filter((t) => !f.targets.includes(t));
+      if (missingTargets.length) throw new Error(`${f.file} was fetched without ${missingTargets.join(", ")}`);
+      files.set(f.file, path);
+      sources.push({
+        component: g.component,
+        version: g.version,
+        license: g.license,
+        targets: g.targets,
+        file: f.file,
+        url: url(f.file),
+        size: statSync(path).size,
+        sha256,
+      });
+    }
+  }
+
   // the image is pulled by digest from the registry; what a user downloads and runs are the desktop packages
   if (input.requireSigned) {
     const weak = packages.filter((p): p is DesktopPackage => p.edition === "desktop" && p.signing.status !== "signed");
@@ -434,8 +494,9 @@ export async function assemble(input: AssembleInput): Promise<Assembled> {
       notes: url(NOTES),
     },
     packages,
+    sources,
     unavailable,
-    blockers: BLOCKERS,
+    blockers: [...BLOCKERS, ...(desktops.length && !sources.length ? [NO_SOURCES] : [])],
   };
   return { manifest, files };
 }
@@ -478,6 +539,15 @@ export function notes(m: Manifest, changes: string): string {
       "",
     );
   if (source) lines.push(`**Source:** [${source.file}](${source.url}) (${size(source.size)}).`, "");
+  if (m.sources.length) {
+    const total = m.sources.reduce((n, s) => n + s.size, 0);
+    lines.push(
+      `**Sources of the programs inside Loge Desktop** (${size(total)} together), for their licences; each archive's SOURCES.md says where every part comes from:`,
+      "",
+      ...m.sources.map((s) => `- [${s.file}](${s.url}) (${s.license}, ${size(s.size)})`),
+      "",
+    );
+  }
   if (weak.length) {
     lines.push("## Signatures", "");
     for (const p of weak) lines.push(`- **${p.label}:** ${PLATFORMS[p.target].unsigned}`);
@@ -560,7 +630,18 @@ export async function verify(dir: string): Promise<string[]> {
       bad.push(`${MANIFEST}: ${p.id} is called ${p.file}`);
   }
   for (const u of m.unavailable) if (ids.has(u.id)) bad.push(`${MANIFEST}: ${u.id} is both there and unavailable`);
-  const named = new Set(m.packages.flatMap((p) => ("file" in p ? [p.file] : [])));
+  for (const s of m.sources ?? []) {
+    if (!present.has(s.file)) bad.push(`${MANIFEST}: the source ${s.file} is not there`);
+    else {
+      if (listed.get(s.file) !== s.sha256) bad.push(`${MANIFEST}: ${s.file}'s SHA-256 differs from ${SUMS}`);
+      if (statSync(join(dir, s.file)).size !== s.size) bad.push(`${MANIFEST}: ${s.file}'s size is wrong`);
+    }
+    if (!s.url.endsWith(`/download/${m.tag}/${s.file}`)) bad.push(`${MANIFEST}: ${s.file}'s link ${s.url}`);
+  }
+  const named = new Set([
+    ...m.packages.flatMap((p) => ("file" in p ? [p.file] : [])),
+    ...(m.sources ?? []).map((s) => s.file),
+  ]);
   for (const f of present)
     if (![MANIFEST, SIGNATURE, SUMS, NOTES].includes(f) && !named.has(f))
       bad.push(`${f}: in the release, not in ${MANIFEST}`);
