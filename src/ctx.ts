@@ -88,6 +88,8 @@ export interface Ctx {
   /** container id of a managed service (Loge Desktop: its process id) */
   container(service: string): string | undefined;
   log(msg: string): void;
+  /** Throws LockLostError once another process took over this run's lock: called before each container and each step. */
+  lockCheck?(): void;
 }
 
 /** What a wiring step returns: done = changed something, ok = already in the desired state. */

@@ -8,7 +8,7 @@ import { Docker, oldDockerNote } from "./docker.ts";
 import { cleanupHelpers } from "./helpers.ts";
 import { http, until } from "./http.ts";
 import { checkRelease, recordRelease } from "./installed.ts";
-import { acquireRunLock } from "./lock.ts";
+import { acquireRunLock, LockLostError } from "./lock.ts";
 import { ownImageMissing, resolveOwnImage } from "./own-image.ts";
 import { preseed, services } from "./plugins/index.ts";
 import { releaseServe } from "./plugins/tailnet.ts";
@@ -85,9 +85,11 @@ export async function run(
     const store = new Store(dataDir);
     const refuse = opts.cli ? await checkRelease(docker, dataDir, store) : undefined;
     const beforeImageChange = refuse ?? (await updateSnapshot(docker, dataDir, log));
-    const res = await runLocked(dataDir, config, log, skipWire, { beforeImageChange });
+    const res = await runLocked(dataDir, config, log, skipWire, { beforeImageChange, lockCheck: lock.check });
     if (refuse && !res.failed) recordRelease(store); // every service is on this release's versions
-    if (!skipWire) settlePlan(dataDir, res);
+    // the run that took the lock over settles an update's plan itself
+    const lost = res.results.some((r) => r.service === "loge" && r.step === "lock");
+    if (!skipWire && !lost) settlePlan(dataDir, res);
     opts.record?.(res);
     return res;
   } finally {
@@ -100,7 +102,7 @@ async function runLocked(
   config: Config,
   log: (m: string) => void,
   skipWire: boolean,
-  opts: { beforeImageChange?: (svc: Service, id?: string) => Promise<void> },
+  opts: { beforeImageChange?: (svc: Service, id?: string) => Promise<void>; lockCheck?: () => void },
 ): Promise<RunResult> {
   const t0 = Date.now();
   const store = new Store(dataDir);
@@ -126,6 +128,7 @@ async function runLocked(
     url: urlOf(wanted, adopted, () => inContainer),
     container: (svc) => ids.get(svc),
     log,
+    lockCheck: opts.lockCheck,
   };
   log(`loge ${versions.loge}: plugins ${config.plugins.join(", ")}, mode ${config.mode}`);
 
@@ -163,58 +166,67 @@ async function runLocked(
   const storage = await prepareStorage(ctx);
   results.push(storage);
   // Without its storage no service is useful (and a NAS volume must never be created empty), so stop here.
-  if (storage.status !== "failed") {
-    // The user's own containers first: found, reached and their keys read before anything is created next to them.
-    let adoptedOk: Endpoint["service"][] = [];
-    if (Object.keys(config.adopt ?? {}).length) {
-      await docker.ensureNetwork(NETWORK, { "loge.managed": "true" });
-      inContainer = await attachSelf(ctx);
-      // Loge's own container of a service that is adopted now answers to the same name on the loge network: it stops
-      // before the user's one is asked for its key (reconcile would stop it a moment later; its data is kept)
-      for (const c of await docker.listContainers("loge.managed=true")) {
-        const svc = c.Labels["loge.service"];
-        if (!svc || !isAdopted(config, svc) || c.State !== "running") continue;
-        await docker.stop(c.Id);
-        results.push({ service: svc, step: "container", status: "done", detail: "stopped (you adopted your own)" });
-      }
-      const res = await resolveAdopted(ctx, inContainer);
-      for (const e of res.endpoints) {
-        adopted.set(e.service, e);
-        ids.set(e.service, e.container);
-      }
-      results.push(...res.results);
-      adoptedOk = res.endpoints.map((e) => e.service);
-    }
-    const rec = await reconcile(ctx, wanted, (svc, id) => preseed(ctx, svc, id), opts.beforeImageChange);
-    for (const [k, v] of rec.ids) ids.set(k, v);
-    results.push(...rec.results);
-    inContainer = await attachSelf(ctx);
-
-    log("waiting for services");
-    const health = await waitHealthy(ctx, wanted, ids);
-    results.push(...health);
-    // adopted ones answered with their key just now; a short wait covers one that is still starting after a recreate
-    const adoptedHealthResults = await Promise.all(
-      adoptedOk.map(async (id): Promise<StepResult> => {
-        const url = ctx.url(id) + adoptedHealth(id);
-        try {
-          await until(`${id} health`, async () => (await http(url, { timeoutMs: 5000 })).status < 400, 30_000);
-          return { service: id, step: "health", status: "ok" };
-        } catch (e) {
-          return { service: id, step: "health", status: "failed", detail: (e as Error).message };
+  if (storage.status !== "failed")
+    try {
+      ctx.lockCheck?.();
+      // The user's own containers first: found, reached and their keys read before anything is created next to them.
+      let adoptedOk: Endpoint["service"][] = [];
+      if (Object.keys(config.adopt ?? {}).length) {
+        await docker.ensureNetwork(NETWORK, { "loge.managed": "true" });
+        inContainer = await attachSelf(ctx);
+        // Loge's own container of a service that is adopted now answers to the same name on the loge network: it stops
+        // before the user's one is asked for its key (reconcile would stop it a moment later; its data is kept)
+        for (const c of await docker.listContainers("loge.managed=true")) {
+          const svc = c.Labels["loge.service"];
+          if (!svc || !isAdopted(config, svc) || c.State !== "running") continue;
+          await docker.stop(c.Id);
+          results.push({ service: svc, step: "container", status: "done", detail: "stopped (you adopted your own)" });
         }
-      }),
-    );
-    results.push(...adoptedHealthResults);
+        const res = await resolveAdopted(ctx, inContainer);
+        for (const e of res.endpoints) {
+          adopted.set(e.service, e);
+          ids.set(e.service, e.container);
+        }
+        results.push(...res.results);
+        adoptedOk = res.endpoints.map((e) => e.service);
+      }
+      ctx.lockCheck?.();
+      const rec = await reconcile(ctx, wanted, (svc, id) => preseed(ctx, svc, id), opts.beforeImageChange);
+      for (const [k, v] of rec.ids) ids.set(k, v);
+      results.push(...rec.results);
+      inContainer = await attachSelf(ctx);
 
-    if (!skipWire) {
-      const healthy = new Set(
-        [...health, ...adoptedHealthResults].filter((h) => h.status === "ok").map((h) => h.service),
+      ctx.lockCheck?.();
+      log("waiting for services");
+      const health = await waitHealthy(ctx, wanted, ids);
+      results.push(...health);
+      // adopted ones answered with their key just now; a short wait covers one that is still starting after a recreate
+      const adoptedHealthResults = await Promise.all(
+        adoptedOk.map(async (id): Promise<StepResult> => {
+          const url = ctx.url(id) + adoptedHealth(id);
+          try {
+            await until(`${id} health`, async () => (await http(url, { timeoutMs: 5000 })).status < 400, 30_000);
+            return { service: id, step: "health", status: "ok" };
+          } catch (e) {
+            return { service: id, step: "health", status: "failed", detail: (e as Error).message };
+          }
+        }),
       );
-      const present = new Set([...wanted.map((s) => s.id), ...adoptedOk]);
-      results.push(...(await wire(ctx, present, healthy)));
+      results.push(...adoptedHealthResults);
+
+      if (!skipWire) {
+        const healthy = new Set(
+          [...health, ...adoptedHealthResults].filter((h) => h.status === "ok").map((h) => h.service),
+        );
+        const present = new Set([...wanted.map((s) => s.id), ...adoptedOk]);
+        results.push(...(await wire(ctx, present, healthy)));
+      }
+    } catch (e) {
+      // another process took the lock over (this one looked stale): stop before the two change the same containers
+      if (!(e instanceof LockLostError)) throw e;
+      log(e.message);
+      results.push({ service: "loge", step: "lock", status: "failed", detail: e.message });
     }
-  }
   const failed = results.filter((r) => r.status === "failed").length;
   // An install from 0.2.1 or older: once every step has passed, each service has its new login and the old password's
   // copy can go. With a failed step it stays, so the next run can still get in where it has to.

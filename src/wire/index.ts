@@ -10,6 +10,7 @@ export async function wire(
   const out: StepResult[] = [];
   for (const s of steps(ctx.config)) {
     if (!s.needs.every((n) => present.has(n))) continue;
+    ctx.lockCheck?.(); // outside the try below: a lost lock ends the run, not just this step
     const missing = s.needs.filter((n) => !healthy.has(n));
     if (missing.length) {
       out.push({ service: s.service, step: s.step, status: "skipped", detail: `not healthy: ${missing.join(", ")}` });

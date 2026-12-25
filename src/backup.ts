@@ -288,6 +288,7 @@ export function importBundle(
 
       const out: string[] = [];
       const placed: string[] = [];
+      lock.check(); // a run that took the lock over meanwhile keeps the files it is using
       try {
         for (const n of LIVE) {
           if (!lstatSync(join(dataDir, n), { throwIfNoEntry: false })) continue;

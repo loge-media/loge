@@ -30,6 +30,17 @@ export class LockedError extends Error {
   }
 }
 
+/** This run's lock was taken over by another process (it looked stale: a paused container, a clock step, a long block). */
+export class LockLostError extends Error {
+  readonly holder: LockInfo | undefined;
+  constructor(holder: LockInfo | undefined) {
+    super(
+      `another run took over the run lock${holder ? ` (${holder.owner} on ${holder.host})` : ""}; this run stopped`,
+    );
+    this.holder = holder;
+  }
+}
+
 const lockPath = (dataDir: string) => join(dataDir, "run.lock");
 
 function read(path: string): { raw: string; info?: LockInfo; mtime: number } | undefined {
@@ -62,7 +73,7 @@ const unknownHolder = (mtime: number): LockInfo => {
 
 export interface RunLock {
   release(): void;
-  /** Throws when another process took the lock over (this one was suspended for longer than STALE_MS). */
+  /** Throws LockLostError when another process took the lock over (this one was suspended for longer than STALE_MS). */
   check(): void;
 }
 
@@ -127,7 +138,13 @@ export function acquireRunLock(
   const ours = () => read(path)?.info?.token === token;
   const timer = setInterval(() => {
     try {
-      if (!ours()) return clearInterval(timer);
+      if (!ours()) {
+        const now = read(path)?.info;
+        log(
+          `run lock taken over by ${now ? `${now.owner} on ${now.host}` : "another run"}; this run stops at the next step`,
+        );
+        return clearInterval(timer);
+      }
       const tmp = `${path}.${token}`;
       writeFileSync(tmp, JSON.stringify(info()), { mode: 0o600 });
       renameSync(tmp, path);
@@ -145,7 +162,7 @@ export function acquireRunLock(
   };
   held.add(release);
   const check = () => {
-    if (!ours()) throw new Error("another run took over the run lock");
+    if (!ours()) throw new LockLostError(read(path)?.info);
   };
   return { release, check };
 }

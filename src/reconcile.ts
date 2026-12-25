@@ -85,6 +85,7 @@ export async function reconcile(
   const existing = await ctx.docker.listContainers("loge.managed=true");
 
   for (const [i, svc] of wanted.entries()) {
+    ctx.lockCheck?.(); // outside the try below: a lost lock ends the run, not just this service
     const pulled = pulls[i];
     if (pulled?.status === "rejected") {
       results.push({
