@@ -1,6 +1,7 @@
 // Which version to play on this device (docs/player.md). Pure: tests run it under Node.
 //
-// In order: a version with a preferred audio language (see language.ts), then one this device decodes as it is
+// A file that may be another film (`unsure`) comes last and is only played when the user picks it. The others in order:
+// a version with a preferred audio language (see language.ts), then one this device decodes as it is
 // (codec and HDR, so the server only has to pass it on), then the picture size: versions up to the screen's useful
 // height first, the tallest of those first; then a file on the server before a stream; then the server's order.
 
@@ -25,6 +26,7 @@ export function rankVersions(versions: readonly Version[], input: ChoiceInput): 
       v,
       order,
       key: [
+        v.unsure ? 1 : 0,
         languageRank(v, resolved),
         decodesVideo(input.caps, v) ? 0 : 1,
         fits ? 0 : 1,
@@ -44,17 +46,18 @@ export function rankVersions(versions: readonly Version[], input: ChoiceInput): 
   return scored.map((s) => s.v);
 }
 
-/** The version to start with, or undefined when there is none. */
+/** The version to start with, or undefined when there is none, or none that is surely this title. */
 export function chooseVersion(versions: readonly Version[], input: ChoiceInput): Version | undefined {
-  return rankVersions(versions, input)[0];
+  return rankVersions(versions, input).find((v) => !v.unsure);
 }
 
 /**
  * The order to try on "play": the wanted one (`?v=`) if it exists, then the ranking. A dead stream version answers
- * `version-unavailable` and the next one is tried.
+ * `version-unavailable` and the next one is tried, but none that may be another film.
  */
 export function playOrder(versions: readonly Version[], want: string | undefined, input: ChoiceInput): Version[] {
   const ranked = rankVersions(versions, input);
   const first = ranked.find((v) => v.id === want);
-  return first ? [first, ...ranked.filter((v) => v !== first)] : ranked;
+  const sure = ranked.filter((v) => v !== first && !v.unsure);
+  return first ? [first, ...sure] : sure;
 }

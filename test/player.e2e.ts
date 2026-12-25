@@ -29,6 +29,15 @@ const EXTRA_SOURCE = {
   ],
 };
 
+/** When set, the invented film has only these versions. */
+let onlySources: unknown[] | null = null;
+/** A stream as the add-on for the user's own files names it. */
+const ownStream = (n: number, line: string) => ({
+  ...EXTRA_SOURCE,
+  Id: hex(0x3b0 + n),
+  Name: `🚀 FHD\n🎬 ${line} \n📦 5 GB \n⚡Ready 📌 Library 🔍Account `,
+});
+
 const jf = fakeJellyfin();
 const seerr = fakeSeerr();
 const catalogue = fakeCatalogue();
@@ -70,7 +79,11 @@ const upstreamFetch = (async (input: string | URL | Request, init?: RequestInit)
         resume.ticks === null
           ? item.UserData
           : { ...item.UserData, PlaybackPositionTicks: resume.ticks, PlayedPercentage: 10 };
-      return Response.json({ ...item, UserData: userData, MediaSources: [...item.MediaSources, EXTRA_SOURCE] });
+      return Response.json({
+        ...item,
+        UserData: userData,
+        MediaSources: onlySources ?? [...item.MediaSources, EXTRA_SOURCE],
+      });
     }
     return res;
   }
@@ -363,6 +376,43 @@ describe("the Loge player in a browser", () => {
   });
 
   // Without the feature `keep` the heart is a plain Jellyfin favourite (docs/player.md), never "Keep".
+  it("starts no file that may be another film by itself, and lets the user pick it (2026-12-25)", async () => {
+    try {
+      // a sequel in better quality next to the film
+      onlySources = [ownStream(1, "Invented Film 2 (2004)"), EXTRA_SOURCE];
+      const { page } = await signedIn();
+      await page.goto(`${base}/item/${IDS.film}`);
+      const play = page.getByRole("link", { name: /Resume|Play/ }).first();
+      await expect.poll(() => play.getAttribute("href")).toContain(`v=${EXTRA_SOURCE.Id}`);
+      await page.getByRole("button", { name: "Version: 2 versions" }).click();
+      const last = page.getByRole("group").last();
+      await last.getByText("May be another film").waitFor();
+      expect(await last.textContent()).toContain("Invented Film 2 (2004)");
+      await closeAll();
+
+      // nothing but the sequel: no "Play", not even from an address or a card that leads straight to the player
+      onlySources = [ownStream(1, "Invented Film 2 (2004)")];
+      const { page: alone } = await signedIn();
+      await alone.goto(`${base}/watch/${IDS.film}`);
+      await alone.waitForURL(`${base}/item/${IDS.film}`);
+      await alone.getByText(/Loge doesn’t start anything here by itself/).waitFor();
+      expect(await alone.getByRole("link", { name: /Resume|Play/ }).count()).toBe(0);
+      await alone.getByRole("button", { name: "Version: 1 version" }).click();
+      await alone.getByRole("menuitemradio").click();
+      await expect
+        .poll(() =>
+          alone
+            .getByRole("link", { name: /Resume|Play/ })
+            .first()
+            .getAttribute("href"),
+        )
+        .toContain(`v=${hex(0x3b1)}`);
+    } finally {
+      onlySources = null;
+      await closeAll();
+    }
+  });
+
   it("marks a favourite with the heart when the feature keep is off", async () => {
     await configure({ features: ["films", "series", "streaming", "requests"] });
     try {

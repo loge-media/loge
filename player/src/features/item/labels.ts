@@ -50,6 +50,8 @@ export function versionLong(v: Version, tr: Translator): string {
 
 /** The second line in the version menu: audio and subtitle languages, or the stream's name. */
 export function versionDetail(v: Version, tr: Translator): string {
+  // here the name is what the user has to judge
+  if (v.unsure && v.name) return v.name;
   return versionLanguagesLine(v, tr) ?? v.name ?? (v.origin === "stream" ? tr.t("version.atStart") : "");
 }
 
@@ -58,20 +60,26 @@ export interface VersionGroup {
   versions: Version[];
 }
 
-/** The version menu's sections: in a preferred language, with no language given, in other languages. */
+/** The version menu's sections: in a preferred language, with no language given, in others, and what may be another film. */
 export function groupVersions(
   versions: readonly Version[],
   prefer: readonly string[],
   originalLanguage: string | null,
 ): VersionGroup[] {
   const resolved = resolvePrefer(prefer, originalLanguage);
+  const sure = versions.filter((v) => !v.unsure);
   const groups: VersionGroup[] = [
-    { label: "version.groupPreferred", versions: versions.filter((v) => languageRank(v, resolved) < resolved.length) },
-    { label: "version.groupUnknown", versions: versions.filter((v) => languageRank(v, resolved) === resolved.length) },
-    { label: "version.groupOther", versions: versions.filter((v) => languageRank(v, resolved) > resolved.length) },
+    { label: "version.groupPreferred", versions: sure.filter((v) => languageRank(v, resolved) < resolved.length) },
+    { label: "version.groupUnknown", versions: sure.filter((v) => languageRank(v, resolved) === resolved.length) },
+    { label: "version.groupOther", versions: sure.filter((v) => languageRank(v, resolved) > resolved.length) },
+    { label: "version.groupUnsure", versions: versions.filter((v) => v.unsure) },
   ];
   return groups.filter((g) => g.versions.length > 0);
 }
+
+/** Whether the menu names its sections: with more than one, or when the only one is a warning. */
+export const namesGroups = (groups: readonly VersionGroup[]): boolean =>
+  groups.length > 1 || groups[0]?.label === "version.groupUnsure";
 
 function channels(n: number | null, { t }: Translator): string | null {
   if (!n) return null;

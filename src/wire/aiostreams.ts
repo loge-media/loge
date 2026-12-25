@@ -5,10 +5,12 @@ import type { Config } from "../config.ts";
 import { type Ctx, done, type Outcome, ok } from "../ctx.ts";
 import { json } from "../http.ts";
 import { password } from "../secrets.ts";
+import { isOwnFiles, ownFilms } from "./own-files.ts";
 
 interface PresetMeta {
   ID: string;
   NAME: string;
+  DESCRIPTION?: string;
   SUPPORTED_RESOURCES: string[];
   SUPPORTED_SERVICES?: string[];
   SUPPORTED_STREAM_TYPES?: string[];
@@ -58,8 +60,6 @@ const LANG: Record<string, string> = {
   original: "Original",
 };
 
-/** AIOStreams' add-on for the files that are in the debrid account already. */
-const OWN_FILES = "library";
 const RES = ["2160p", "1440p", "1080p", "720p", "576p", "480p", "360p", "240p", "144p", "Unknown"];
 
 export async function catalog(ctx: Ctx): Promise<Status["data"]["settings"]> {
@@ -104,13 +104,15 @@ export function buildConfig(c: Config, presets: PresetMeta[], debridKey: string 
   });
 
   // Only when it is in the list: AIOStreams drops an unknown id from a filter, and one without ids is for every add-on.
-  const own = list.find((p) => p.type === OWN_FILES)?.instanceId;
+  const own = list.filter((p) => isOwnFiles(find(p.type))).map((p) => p.instanceId);
+  const films = ownFilms();
 
   const q = c.presets.quality;
   const preferredResolutions =
     q === "4k" ? RES : ["1080p", "2160p", ...RES.filter((r) => r !== "1080p" && r !== "2160p")];
   const langs = (l: string[]) => l.map((x) => LANG[x]).filter((x): x is string => !!x);
-  const rank = languageRanking(langs(c.presets.language.prefer), !!(c.sources.debrid && debridKey));
+  const languages = languageRanking(langs(c.presets.language.prefer), !!(c.sources.debrid && debridKey));
+  const rank = [...languages, ...(own.length ? films.ranked : [])];
 
   return {
     services:
@@ -126,10 +128,14 @@ export function buildConfig(c: Config, presets: PresetMeta[], debridKey: string 
     // biggest when it cannot read the episode in the names or the pack does not have it: "Play" then started episode 22
     // for every episode of a series (2026-12-22, #127). The other add-ons search for the episode and stay as they are:
     // they also find it under another numbering (S02E01 for the 13th episode), which this filter would drop.
-    ...(own
+    // Films: own-files.ts.
+    ...(own.length
       ? {
-          seasonEpisodeMatching: { enabled: true, strict: true, addons: [own] },
-          excludedStreamExpressions: [{ expression: "seasonPack(library(streams), 'onlySeasons')", enabled: true }],
+          seasonEpisodeMatching: { enabled: true, strict: true, addons: own },
+          excludedStreamExpressions: [
+            { expression: "seasonPack(library(streams), 'onlySeasons')", enabled: true },
+            ...films.excluded,
+          ],
         }
       : {}),
     excludedVisualTags: ["3D", "AI", "Upscaled", "H-OU", "H-SBS"],
@@ -165,7 +171,7 @@ export function buildConfig(c: Config, presets: PresetMeta[], debridKey: string 
       global: [
         { key: "cached", direction: "desc" },
         { key: "resolution", direction: "desc" },
-        ...(rank.length ? [{ key: "streamExpressionScore", direction: "desc" }] : []),
+        ...(languages.length ? [{ key: "streamExpressionScore", direction: "desc" }] : []),
         { key: "language", direction: "desc" },
         ...(q === "compatible" ? [{ key: "encode", direction: "desc" }] : [{ key: "visualTag", direction: "desc" }]),
         { key: "quality", direction: "desc" },

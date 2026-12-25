@@ -4,6 +4,7 @@
 import { z } from "zod";
 import type { ItemKind, MediaCard, Person, Track, Version } from "./contracts.ts";
 import { MEDIA_PREFIX } from "./contracts.ts";
+import { unsureFilm } from "./film-match.ts";
 import { plainId } from "./jellyfin.ts";
 import { toIso1 } from "./languages.ts";
 import { parseStreamName } from "./stream-names.ts";
@@ -54,6 +55,7 @@ const PersonDtoSchema = z.object({ Id: z.string(), Name: Str, Role: Str, Type: S
 export const DtoSchema = z.object({
   Id: z.string(),
   Name: Str,
+  OriginalTitle: Str,
   Type: Str,
   ProductionYear: Num,
   Overview: Str,
@@ -276,6 +278,10 @@ export function toVersions(item: Dto): Version[] {
       audio,
       subtitles: tracks(s.MediaStreams, "Subtitle"),
       languages: trackLangs.length > 0 ? trackLangs : origin === "stream" ? parsed.languages : [],
+      unsure:
+        item.Type === "Movie" &&
+        origin === "stream" &&
+        unsureFilm({ titles: [item.Name, item.OriginalTitle], year: item.ProductionYear }, s.Name),
     };
   });
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { groupVersions } from "../player/src/features/item/labels.ts";
 import { chooseVersion, playOrder, rankVersions } from "../player/src/features/player/choose-version.ts";
 import { desktop, hdrDesktop, phone, track, version } from "./player-web-fixtures.ts";
 
@@ -54,6 +55,27 @@ describe("version choice", () => {
       "en",
       "none",
       "fr",
+    ]);
+  });
+
+  it("never starts a file that may be another film by itself, however good it looks (2026-12-25)", () => {
+    const versions = [
+      version("sequel", { origin: "stream", height: 1080, languages: ["en"], unsure: true }),
+      version("film", { height: 720 }),
+    ];
+    const input = { prefer: ["en"], originalLanguage: null, caps: desktop };
+    expect(chooseVersion(versions, input)?.id).toBe("film");
+    expect(ids(rankVersions(versions, input))).toEqual(["film", "sequel"]);
+    // when the film's own version does not open, the other is not tried either
+    expect(ids(playOrder(versions, undefined, input))).toEqual(["film"]);
+    // picked by the user it plays
+    expect(ids(playOrder(versions, "sequel", input))).toEqual(["sequel", "film"]);
+    // nothing else there: nothing starts
+    expect(chooseVersion(versions.slice(0, 1), input)).toBeUndefined();
+    expect(playOrder(versions.slice(0, 1), undefined, input)).toEqual([]);
+    expect(groupVersions(versions, ["en"], null).map((g) => [g.label, ids(g.versions)])).toEqual([
+      ["version.groupUnknown", ["film"]],
+      ["version.groupUnsure", ["sequel"]],
     ]);
   });
 

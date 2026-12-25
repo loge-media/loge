@@ -8,7 +8,7 @@ import {
   PlayResponseSchema,
   SearchSchema,
 } from "../src/player/contracts.ts";
-import { DtoSchema, dedupeByProvider, originalLanguage, toCard } from "../src/player/jellyfin-map.ts";
+import { DtoSchema, dedupeByProvider, originalLanguage, toCard, toVersions } from "../src/player/jellyfin-map.ts";
 import { cleanQuery, matchMedia, mediaUrl, stripPlaylist, stripToken } from "../src/player/media-paths.ts";
 import { streamExt } from "../src/player/routes/media.ts";
 import { harness, hex, IDS, LOCAL_PATH, SECRET_PATH } from "./fakes/jellyfin.ts";
@@ -243,6 +243,47 @@ describe("mapping", () => {
       ],
     });
     expect(originalLanguage(item)).toBe("en");
+  });
+
+  it("knows a file from the debrid account by its title and year (a sequel started, 2026-12-25)", () => {
+    // the texts are what AIOStreams writes for such files (scripts/smoke-streams.ts)
+    const unsure = (line: string, over: Record<string, unknown> = {}, from = "📌 Library 🔍Account") =>
+      toVersions(
+        DtoSchema.parse({
+          ...{ Id: hex(1), Type: "Movie", LocationType: "Remote", Name: "Harbor", ProductionYear: 2003, ...over },
+          MediaSources: [{ Id: hex(2), Protocol: "Http", Name: `🚀 FHD\n${line} \n📦 5 GB \n⚡Ready (TB) ${from} ` }],
+        }),
+      )[0]?.unsure;
+    const sure = (line: string, over?: Record<string, unknown>) => unsure(line, over) === false;
+
+    expect(sure("🎬 Harbor (2003)")).toBe(true);
+    expect(sure("🎬 Harbor (2004)")).toBe(true); // a year off
+    expect(sure("🎬 Harbor German (2003)")).toBe(true);
+    expect(sure("🎬 Der Hafen (2003)")).toBe(true); // a translation has the exact year
+    // sequels, a remake, a film with a longer name, no year, a pack
+    for (const line of ["Harbor 2 (2004)", "Harbor Ii (2003)", "Harbor Chapter 2 (2004)", "Harbor Low Tide (2004)"])
+      expect(unsure(`🎬 ${line}`), line).toBe(true);
+    for (const line of ["Harbor (2021)", "Harbor Lights (2003)", "Harbor", "Grp-harbor", "Harbor (2003-2007)"])
+      expect(unsure(`🎬 ${line}`), line).toBe(true);
+    expect(unsure("")).toBe(true);
+
+    // numbers that belong to the title
+    expect(sure("🎬 Harbor Ii (2006)", { Name: "Harbor 2", ProductionYear: 2006 })).toBe(true);
+    expect(sure("🎬 Harbor 2049 (2017)", { Name: "Harbor 2049", ProductionYear: 2017 })).toBe(true);
+    expect(unsure("🎬 Harbor 2049", { Name: "Harbor 2049", ProductionYear: 2017 })).toBe(true);
+    expect(sure("🎬 1934 (2019)", { Name: "1934", ProductionYear: 2019 })).toBe(true);
+    // punctuation and accents; the server's language is not the file's
+    expect(sure("🎬 Harbor Low Tide (2006)", { Name: "Harbor: Low Tide", ProductionYear: 2006 })).toBe(true);
+    const german = { Name: "Der Hafen", OriginalTitle: "Hárbor", ProductionYear: 2003 };
+    expect(sure("🎬 Harbor (2004)", german)).toBe(true);
+    expect(unsure("🎬 Harbor 2 (2003)", german)).toBe(true);
+    // Jellyfin has no year: only the very title counts
+    expect(sure("🎬 Harbor (2003)", { ProductionYear: null })).toBe(true);
+    expect(unsure("🎬 Der Hafen (2003)", { ProductionYear: null })).toBe(true);
+
+    // the other add-ons were asked for this very film; an episode is checked in AIOStreams
+    expect(unsure("🎬 Harbor 2 (2004)", {}, "🔍Public")).toBe(false);
+    expect(unsure("🎬 Harbor 2 (2004)", { Type: "Episode" })).toBe(false);
   });
 
   it("picks a stream extension the pass-through accepts", () => {

@@ -385,6 +385,33 @@ the second time. So:
 - **"More like this"** is `GET /api/suggestions/similar/<id>`, a question of its own: the same candidates as "Because you
   watched", from the library and outside it, kept for 12 hours per user, with the same rules on who sees what.
 
+### 2.7c Which file is this film?
+
+The add-ons for files that are in the debrid account already search it by title, so they also find sequels, remakes and
+films with a longer name. "Play" started part 2 of a film that way (2026-12-25). AIOStreams' own title and year matching
+is refused without a TMDB key, so Loge writes stream expressions instead (`src/wire/own-files.ts`). They are for films
+from those add-ons only; the others are asked for the film itself. For an episode the file name must name the episode.
+
+| The file's name | In the list |
+| --- | --- |
+| title, then the year or one off | as every other stream |
+| another year (two or more off), or the title with a part ("2", "II", "Part Two", "Chapter 2") | not listed |
+| the year, but not right after the title (a translation, "Harbor.German.2003", a title with a colon or accent) | last |
+| anything else, above all no year | last, and not at all when there is nothing else |
+
+The last line is for Jellyfin's own apps: they start the first version, whatever it is. A title that has a number or a year
+itself ("Harbor 2049") is not held against a file with another one; such a file counts as "anything else".
+
+Loge's player sorts versions itself, so it reads title and year from the stream's text once more
+(`src/player/film-match.ts`). A file that may be another film stands last in the version menu, under "May be another
+film", and is only played when someone picks it. When there is nothing else, the title's page says so and has no "Play".
+
+`node scripts/smoke-streams.ts` runs all of this in the pinned AIOStreams, with made-up add-ons and titles.
+
+An installation gets the new expressions with the Apply after the update. Jellyfin keeps the versions it stored until it
+asks AIOStreams again, for a title at most an hour later, when someone opens it; the ones no longer listed go then. With
+several users a version stays in the database until each of them has opened the title, but is not shown to those who have.
+
 ### 2.8 Language and text
 
 - **Audio and subtitles** follow `presets.language.prefer`, sent with the settings: the first listed language a version

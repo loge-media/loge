@@ -51,7 +51,7 @@ const SOURCE_ID = /^[0-9a-f]{32}$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const PLAY_SESSION_ID = /^[0-9a-f]{1,64}$/i;
 
 const IMAGES = "Primary,Backdrop,Logo,Thumb";
-const DETAIL_FIELDS = "Overview,Genres,People,Taglines,MediaSources,ProviderIds,RecursiveItemCount";
+const DETAIL_FIELDS = "Overview,OriginalTitle,Genres,People,Taglines,MediaSources,ProviderIds,RecursiveItemCount";
 
 const SORTS: Record<z.infer<typeof LibrarySortSchema>, { SortBy: string; SortOrder: string }> = {
   added: { SortBy: "DateCreated,SortName", SortOrder: "Descending" },
