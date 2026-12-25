@@ -382,7 +382,7 @@ image that is newer than its own (`src/releases.ts`), so that tag must not exist
 
 | What happens | Tags pushed | By |
 |---|---|---|
-| A commit on master | `:edge`, `:<sha>`; and `:latest` **until the first release has its image** | `ci.yml` (`image`, `latest`) |
+| A commit on master | `:<sha>`, `:edge`; and `:latest` **until the first release has its image** | `ci.yml` (`image`, `latest`) |
 | A tag's release run | `:<sha>` only (the version must match `versions.json`) | `ci.yml` via `release.yml` |
 | "Publish" on the draft | `:X.Y.Z`, and `:latest` if it is the newest stable release | `publish.yml` |
 | A pull request, a dry run | nothing | |
@@ -396,11 +396,12 @@ found" as absent), and then adds the tags to that digest (`docker buildx imageto
 pre-release (`1.0.0-beta.1`) gets its own tag, which no server offers, and never `:latest`; a fix of an older line
 published after a newer release gets its own tag, and `:latest` stays on the newer one.
 
-On master, `image` builds and pushes `:edge` and `:<sha>`; then the small job `latest` copies that digest to `:latest`
-as long as it is still master's. It shares the concurrency group `ghcr-tags` with `publish.yml`, so the two never move
-`:latest` at the same time. GitHub keeps one waiting run per group: a newer master commit may replace a waiting
-`latest` (harmless, the newer one moves it) or a waiting "Publish" (then run `publish.yml` by hand for the tag; the
-checklist below has it). A tag's release run never moves `:latest`.
+On master, `image` builds and pushes `:<sha>`; then the small job `latest` moves `:edge`, and `:latest` as long as it
+is still master's. Both go to the newest commit on master that has an image, not to the run's own: after several merges
+in a row an older run may end last, and would put its older image back. The job shares the concurrency group `ghcr-tags`
+with `publish.yml`, so the two never move `:latest` at the same time. GitHub keeps one waiting run per group: another
+master run may replace a waiting `latest` (harmless, whichever is left sets the newest image) or a waiting "Publish"
+(then run `publish.yml` by hand for the tag; the checklist below has it). A tag's release run never moves either.
 
 The tag's run and master may both push `:<sha>` for the same commit; the second one wins that tag. "Publish" goes by
 the digest in the manifest, which stays in the registry untagged if it loses it: GitHub does not delete untagged

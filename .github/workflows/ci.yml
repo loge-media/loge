@@ -94,7 +94,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 # zizmor: ignore[cache-poisoning] v4 caches only with cache:
         with:
           node-version: 24
-      # master: :edge and the commit; a tag's release run: the commit only, :X.Y.Z comes with "Publish" (publish.yml).
+      # the commit only: :edge and :latest come with the job below, :X.Y.Z with "Publish" (publish.yml).
       # docs/release.md, "Image tags"
       - name: image tags
         id: tags
@@ -110,14 +110,14 @@ jobs:
           cache-from: ${{ inputs.publish != true && 'type=gha' || '' }}
           cache-to: ${{ inputs.publish != true && 'type=gha,mode=max' || '' }}
 
-  # :latest is master's image until the first release has its own (then publish.yml moves it), by digest
+  # :edge is master's newest image, and so is :latest until the first release has its own (then publish.yml moves it)
   latest:
     needs: image
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # with publish.yml: one after the other. A newer master run may replace a waiting one here, which only skips a
-    # commit that is not the newest any more
+    # with publish.yml: one after the other. Another master run may replace a waiting one here; whichever is left sets
+    # the newest image
     concurrency:
       group: ghcr-tags
       cancel-in-progress: false
@@ -132,24 +132,26 @@ jobs:
         with:
           node-version: 24
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-      - name: still master's?
+      # of all master runs, not this one's: they may end in any order
+      - name: master's newest image
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/release/image-tags.ts latest
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        if: steps.plan.outputs.move == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: move :latest
-        if: steps.plan.outputs.move == 'true'
+      - name: move :edge and :latest
         env:
-          DIGEST: ${{ needs.image.outputs.digest }}
+          DIGEST: ${{ steps.plan.outputs.digest }}
+          TAGS: ${{ steps.plan.outputs.tags }}
           IMAGE: ghcr.io/loge-media/loge-server
         run: |
-          [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest from the image job: $DIGEST"; exit 1; }
-          docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE@$DIGEST"
-          got=$(docker buildx imagetools inspect "$IMAGE:latest" --format '{{json .Manifest}}' | jq -r .digest)
-          [ "$got" = "$DIGEST" ] || { echo "::error::$IMAGE:latest is $got, not $DIGEST"; exit 1; }
+          [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest: $DIGEST"; exit 1; }
+          for tag in $TAGS; do
+            docker buildx imagetools create -t "$tag" "$IMAGE@$DIGEST"
+            got=$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' | jq -r .digest)
+            [ "$got" = "$DIGEST" ] || { echo "::error::$tag is $got, not $DIGEST"; exit 1; }
+          done

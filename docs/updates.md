@@ -114,7 +114,7 @@ as before the attempt: to go on, press "Update" or **"Roll back" once more**.
   working (the history then starts empty, and "Roll back" stays hidden until the next update).
 - **CI:** a tag `vX.Y.Z` builds and pushes the commit sha only, and fails if `versions.json` says another version;
   "Publish" on its release adds `:X.Y.Z` (and `:latest` for the newest stable one), so a server sees a version only
-  once it is published. `master` pushes `:edge` and the commit sha, and moves `:latest` until the first release has
+  once it is published. `master` pushes the commit sha and moves `:edge`, and `:latest` until the first release has
   its image (docs/release.md, "Image tags").
 
 ## Image name

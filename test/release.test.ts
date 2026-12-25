@@ -8,7 +8,15 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { buildName, releaseName, TARGETS } from "../scripts/desktop/names.ts";
-import { ciTags, digestOf, masterIsLatest, newer, publishTags } from "../scripts/release/image-tags.ts";
+import {
+  type Commit,
+  ciTags,
+  digestOf,
+  masterIsLatest,
+  newer,
+  newestImage,
+  publishTags,
+} from "../scripts/release/image-tags.ts";
 import {
   codesignStatus,
   debSignature,
@@ -749,7 +757,8 @@ describe("workflows", () => {
     expect(latest.needs).toBe("image");
     expect(latest.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/master'");
     expect(JSON.stringify(latest.steps)).toContain("image-tags.ts latest");
-    expect(JSON.stringify(latest.steps)).toContain("needs.image.outputs.digest");
+    // not this run's image: an older run may end after a newer one
+    expect(JSON.stringify(latest)).not.toContain("needs.image.outputs");
     expect((ci.jobs.image as { concurrency?: unknown }).concurrency).toBeUndefined();
     expect(JSON.stringify(ci.jobs.image?.steps)).toContain("image-tags.ts ci");
     // the tag reaches the shell through env only
@@ -794,15 +803,48 @@ describe("workflows", () => {
 describe("image tags", () => {
   const sha = "a".repeat(40);
   const IMG = "ghcr.io/loge-media/loge-server";
-  const base = { event: "push", sha, pinned: "0.3.0" };
 
-  it("master: :edge and the commit; :latest only until the first release has its own image", () => {
-    expect(ciTags({ ...base, ref: "refs/heads/master" })).toEqual([`${IMG}:edge`, `${IMG}:${sha}`]);
+  const base = { sha, pinned: "0.3.0" };
+
+  it("master: :latest only until the first release has its own image", () => {
     expect(masterIsLatest(undefined, undefined)).toBe(true);
     // published, but its publish.yml failed: :latest stays with master instead of standing still
     expect(masterIsLatest("v0.3.0", undefined)).toBe(true);
     expect(masterIsLatest("v0.3.0", `sha256:${"c".repeat(64)}`)).toBe(false);
     expect(() => masterIsLatest("nightly", undefined)).toThrow(/latest release is nightly/);
+  });
+
+  it("master's tags go to its newest commit with an image, whichever run ends last", () => {
+    // master as GitHub lists it: merges m1 to m4, with the commits of their branches in between
+    const commit = (sha: string, ...parents: string[]): Commit => ({ sha, parents: parents.map((p) => ({ sha: p })) });
+    const master = [
+      commit("m4", "m3", "b4"),
+      commit("b4", "m1"),
+      commit("m3", "m2", "b3"),
+      commit("m2", "m1", "b2"),
+      commit("b3", "m1"),
+      commit("b2", "m1"),
+      commit("m1", "m0"),
+    ];
+    const images: Record<string, string> = { m1: "d1", m2: "d2" };
+    const asked: string[] = [];
+    const imageOf = (s: string) => {
+      asked.push(s);
+      return images[s];
+    };
+    // m4's and m3's images are not there yet
+    expect(newestImage(master, imageOf)).toEqual({ sha: "m2", digest: "d2" });
+    expect(asked).toEqual(["m4", "m3", "m2"]); // the branches' own commits are not master's
+    // m3's run ends, then the slower one of m2: both set m3
+    images.m3 = "d3";
+    expect(newestImage(master, imageOf)).toEqual({ sha: "m3", digest: "d3" });
+    // a registry error is no missing image
+    expect(() =>
+      newestImage(master, () => {
+        throw new Error("toomanyrequests");
+      }),
+    ).toThrow(/toomanyrequests/);
+    expect(() => newestImage(master, () => undefined)).toThrow(/none of master's last 7 commits/);
   });
 
   it("an image's digest: absent only when the registry says so", () => {
@@ -823,12 +865,13 @@ describe("image tags", () => {
     expect(newer("1.0.1", "1.0.0")).toBe(true);
   });
 
-  it("a tag's release run: the commit only, nothing an installed Loge would offer", () => {
+  it("a build: the commit only, nothing an installed Loge would offer", () => {
     expect(ciTags({ ...base, ref: "refs/tags/v0.3.0" })).toEqual([`${IMG}:${sha}`]);
     expect(() => ciTags({ ...base, ref: "refs/tags/v0.3.1" })).toThrow(/versions.json says 0.3.0/);
+    // :edge and :latest follow in ci.yml's latest job
+    expect(ciTags({ ...base, ref: "refs/heads/master" })).toEqual([`${IMG}:${sha}`]);
     // a pull request or a dry run builds under the commit and pushes nothing (ci.yml's PUSH)
-    expect(ciTags({ ...base, event: "pull_request", ref: "refs/pull/1/merge" })).toEqual([`${IMG}:${sha}`]);
-    expect(ciTags({ ...base, event: "workflow_dispatch", ref: "refs/heads/master" })).toEqual([`${IMG}:${sha}`]);
+    expect(ciTags({ ...base, ref: "refs/pull/1/merge" })).toEqual([`${IMG}:${sha}`]);
     expect(() => ciTags({ ...base, ref: "refs/heads/master", sha: "nope" })).toThrow(/not a commit/);
   });
 

@@ -1,11 +1,12 @@
 // Which tags of the server image move, and when (docs/release.md, "Image tags").
 //
 //   node scripts/release/image-tags.ts ci
-//       For ci.yml's image job: the tags of this build, to $GITHUB_OUTPUT as list=… . Master: :edge and :<sha>. A
-//       tag's release run: :<sha> only, nothing an installed Loge would offer as an update.
+//       For ci.yml's image job: the tag of this build, to $GITHUB_OUTPUT as list=… : :<sha>, nothing an installed Loge
+//       would offer as an update.
 //   node scripts/release/image-tags.ts latest
-//       For ci.yml's latest job, after master's image is pushed: move=true while no release has its image yet, so that
-//       :latest follows master until the first release, and stops when that release's :X.Y.Z exists.
+//       For ci.yml's latest job, after master's image is pushed: digest=… of the newest commit on master that has an
+//       image, and tags=… that move to it: :edge, and :latest while no release has its image yet, so that it follows
+//       master until the first release, and stops when that release's :X.Y.Z exists.
 //   node scripts/release/image-tags.ts publish --tag vX.Y.Z --dir DIR
 //       For publish.yml, once a person pressed "Publish": DIR holds the release's loge-release.json and its .minisig.
 //       Checks the signature as Loge Desktop would, takes the image's digest from the manifest and writes digest=… and
@@ -25,23 +26,20 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const STABLE = /^\d+\.\d+\.\d+$/;
 
 export interface CiBuild {
-  event: string;
   ref: string;
   sha: string;
   /** versions.json's loge */
   pinned: string;
 }
 
-/** The tags ci.yml gives the image it builds; it pushes them only for master and a tag's release run. */
+/** The tag ci.yml gives the image it builds; it pushes it only for master and a tag's release run. */
 export function ciTags(b: CiBuild): string[] {
   if (!/^[0-9a-f]{40}$/.test(b.sha)) throw new Error(`not a commit: ${b.sha}`);
   if (b.ref.startsWith("refs/tags/v")) {
     const v = b.ref.slice("refs/tags/v".length);
     if (v !== b.pinned) throw new Error(`tag v${v}, but versions.json says ${b.pinned}`);
     // :X.Y.Z only once the release is published (publish.yml); until then the digest is in the draft's manifest
-    return [`${IMAGE}:${b.sha}`];
   }
-  if (b.event === "push" && b.ref === "refs/heads/master") return [`${IMAGE}:edge`, `${IMAGE}:${b.sha}`];
   return [`${IMAGE}:${b.sha}`];
 }
 
@@ -53,6 +51,29 @@ export function masterIsLatest(latestRelease: string | undefined, releaseImage: 
   if (latestRelease === undefined) return true;
   if (!/^v\d+\.\d+\.\d+$/.test(latestRelease)) throw new Error(`GitHub's latest release is ${latestRelease}`);
   return releaseImage === undefined;
+}
+
+export interface Commit {
+  sha: string;
+  parents: { sha: string }[];
+}
+
+/**
+ * The image of the newest commit on master that has one. Not the image of the run that asks: runs of merges in quick
+ * succession end in any order, and GitHub drops a waiting job for one that comes later, also when that one is of an
+ * older commit. `commits` is master as GitHub lists it, newest first, with the commits of merged branches in between.
+ */
+export function newestImage(
+  commits: Commit[],
+  imageOf: (sha: string) => string | undefined,
+): { sha: string; digest: string } {
+  const bySha = new Map(commits.map((c) => [c.sha, c]));
+  // a merge's first parent is master before it
+  for (let c = commits[0]; c; c = bySha.get(c.parents[0]?.sha ?? "")) {
+    const digest = imageOf(c.sha);
+    if (digest) return { sha: c.sha, digest };
+  }
+  throw new Error(`none of master's last ${commits.length} commits has an image`);
 }
 
 const parts = (v: string) => v.split(".").map(Number);
@@ -132,7 +153,6 @@ async function main() {
   const repo = process.env.GITHUB_REPOSITORY ?? "loge-media/loge";
   if (cmd === "ci") {
     const tags = ciTags({
-      event: process.env.GITHUB_EVENT_NAME ?? "",
       ref: process.env.GITHUB_REF ?? "",
       sha: process.env.GITHUB_SHA ?? "",
       pinned: (JSON.parse(readFileSync(join(root, "versions.json"), "utf8")) as { loge: string }).loge,
@@ -144,7 +164,14 @@ async function main() {
     if (!r.ok && !/HTTP 404/.test(r.err)) throw new Error(`GitHub's latest release: ${r.err}`);
     const release = r.ok ? r.out : undefined;
     const image = release ? digestOf(`${IMAGE}:${release.replace(/^v/, "")}`) : undefined;
-    output({ move: String(masterIsLatest(release, image)) });
+    const list = gh(["api", `repos/${repo}/commits?sha=master&per_page=100`]);
+    if (!list.ok) throw new Error(`master's commits: ${list.err}`);
+    const { sha, digest } = newestImage(JSON.parse(list.out) as Commit[], (c) => digestOf(`${IMAGE}:${c}`));
+    console.log(`master's newest image is of ${sha}`);
+    output({
+      digest,
+      tags: [`${IMAGE}:edge`, ...(masterIsLatest(release, image) ? [`${IMAGE}:latest`] : [])].join(" "),
+    });
   } else if (cmd === "publish") {
     const { values } = parseArgs({ args: argv, options: { tag: { type: "string" }, dir: { type: "string" } } });
     if (!values.tag || !values.dir) throw new Error("publish --tag vX.Y.Z --dir DIR");
