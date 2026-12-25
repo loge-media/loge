@@ -141,7 +141,7 @@ export const downloads: Plugin = {
   jobs: (c) => [
     {
       id: "first-imports",
-      title: "Show first downloads in Jellyfin",
+      title: "Show the first titles in Jellyfin",
       everyMinutes: 5,
       needs: ["jellyfin", ...arrApps(c.content)],
       run: jf.firstImports,
