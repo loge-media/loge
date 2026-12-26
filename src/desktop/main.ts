@@ -11,13 +11,13 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { versions } from "../catalog.ts";
 import { sleep } from "../http.ts";
-import { onCallOff } from "./calloff.ts";
+import { onCallOff, updating } from "./calloff.ts";
 import { ask, instanceHeld, ownLoge, type Status } from "./control.ts";
 import { buildId, bundle, dirs, openDirs, runningSocket } from "./paths.ts";
 import { runDesktop } from "./server.ts";
 import { misplaced, notify, openBrowser } from "./system.ts";
 import { checking, PROVES_MS, proves, record, type Turn, takeTurn, waitingFor } from "./update/handover.ts";
-import { ended, files, type Journal, type Mode, read } from "./update/journal.ts";
+import { files, type Journal, type Mode, read } from "./update/journal.ts";
 
 /** A first start on Windows, with the virus scanner reading every file, takes a while. */
 const START_MS = 90_000;
@@ -58,8 +58,11 @@ interface Child {
 }
 /** The Loge this launcher has started. */
 let launched: Child | undefined;
+/** The window has quit meanwhile (callOff). */
+let calledOff = false;
 
 function launch(): Child {
+  if (calledOff) process.exit(0);
   const d = openDirs();
   mkdirSync(d.logs, { recursive: true, mode: 0o700 });
   const path = join(d.logs, "loge.log");
@@ -98,11 +101,16 @@ export interface WindowStart {
   reopen: string;
 }
 
-/** The window quits before Loge is up: what this launcher has started ends, and it with it. */
+/**
+ * The window quits before Loge is up: what this launcher has started ends, and it with it. When it has started none yet,
+ * start() goes on until it would: the Loge of an earlier version that it is about to replace has to end all the same.
+ */
 async function callOff(): Promise<void> {
+  calledOff = true;
   const child = launched;
-  child?.stop();
-  for (const end = Date.now() + STOP_MS; child && !child.ended() && Date.now() < end; ) await sleep(50);
+  if (!child) return;
+  child.stop();
+  for (const end = Date.now() + STOP_MS; !child.ended() && Date.now() < end; ) await sleep(50);
   process.exit(0);
 }
 
@@ -132,6 +140,8 @@ async function start(browser: boolean, window = false): Promise<number> {
   // quit a moment ago: it keeps the data folder until its services have ended
   else if (now?.state === "stopping") await gone(now.pid);
   now = await status();
+  // no update begins for a window that is gone
+  if (calledOff && !now) return 0;
   let child: ReturnType<typeof launch> | undefined;
   const mode: Mode = window ? "window" : browser ? "browser" : "background";
   const d = openDirs();
@@ -266,7 +276,7 @@ async function main(): Promise<number> {
   if (cmd === "run") return (await runDesktop()) ? -1 : 0;
   if (cmd === "start" && values.window && process.platform !== "win32")
     onCallOff(process.stdin, {
-      updating: () => made() && !ended(read<Journal>(files(dirs().data).journal)),
+      updating: () => updating(dirs().data),
       stop: () => void callOff(),
     });
   if (cmd === "start") return start(!values["no-browser"] && !values.window, values.window);

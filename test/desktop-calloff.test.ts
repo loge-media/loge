@@ -1,13 +1,16 @@
 // Quit in the Mac's window while Loge starts: the line its launcher gets (src/desktop/calloff.ts).
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { expect, it } from "vitest";
-import { CALL_OFF, onCallOff } from "../src/desktop/calloff.ts";
+import { CALL_OFF, onCallOff, updating } from "../src/desktop/calloff.ts";
+import { files, openUpdates, type Phase, write } from "../src/desktop/update/journal.ts";
 
-function launcher(updating = false) {
+function launcher(busy = false) {
   const input = new PassThrough();
-  const seen = { updating, stops: 0 };
-  onCallOff(input, { updating: () => seen.updating, stop: () => seen.stops++ });
+  const seen = { busy, stops: 0 };
+  onCallOff(input, { updating: () => seen.busy, stop: () => seen.stops++ });
   const say = async (text: string) => {
     input.write(text);
     await new Promise((r) => setTimeout(r, 5));
@@ -37,6 +40,19 @@ it("lets an update and the first start after one come to their end (#84)", async
   const { seen, say } = launcher(true);
   await say(CALL_OFF);
   expect(seen.stops).toBe(0);
+});
+
+it("knows from the journal whether one is under way (#84)", () => {
+  const data = mkdtempSync(join(tmpdir(), "loge-calloff-"));
+  expect(updating(join(data, "not there"))).toBe(false);
+  openUpdates(data);
+  expect(updating(data)).toBe(false);
+  const at = (phase: Phase) => {
+    write(files(data).journal, { kind: "update", phase, from: "1.0.0", to: "1.1.0" });
+    return updating(data);
+  };
+  expect((["preparing", "swapping", "swapped", "reverting"] as const).map(at)).toEqual([true, true, true, true]);
+  expect((["confirmed", "reverted", "aborted"] as const).map(at)).toEqual([false, false, false]);
 });
 
 it("is the line that the Mac's window writes", () => {

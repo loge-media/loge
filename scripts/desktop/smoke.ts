@@ -279,9 +279,13 @@ async function main(): Promise<void> {
       const dir = join(work, `called off ${when}`);
       const window = spawn(launcher, [...launcherArgs, "start", "--window"], {
         env: { ...env, LOGE_DESKTOP_DATA: dir },
-        stdio: ["pipe", "ignore", "inherit"],
+        stdio: ["pipe", "pipe", "inherit"],
       });
-      const ended = new Promise((r) => window.once("exit", r));
+      let answer = "";
+      window.stdout.on("data", (d) => {
+        answer += d;
+      });
+      const ended = new Promise((r) => window.once("close", r));
       const t = Date.now();
       while (!(await begun(dir)) && Date.now() - t < 30_000) await sleep(20);
       // it may have answered and ended a moment ago; then the window stops its Loge as after any start
@@ -289,11 +293,12 @@ async function main(): Promise<void> {
       window.stdin.write(CALL_OFF);
       await ended;
       const after = await logeIn(dir, "status");
-      const stopped = after.code === 3 || (when !== "at once" && (await logeIn(dir, "stop")).code === 0);
+      // only a launcher that has answered leaves its Loge to the window
+      const stopped = after.code === 3 || (answer.includes('"pid"') && (await logeIn(dir, "stop")).code === 0);
       const left = execFileSync("ps", ["-A", "-ww", "-o", "args="], { encoding: "utf8" })
         .split("\n")
         .filter((l) => l.includes(dir));
-      check(stopped && !left.length, `a start is called off ${when}`, { after, left });
+      check(stopped && !left.length, `a start is called off ${when}`, { after, answer, left });
     }
 
     // ---------------------------------------------------------------- start, one instance, sign-in
