@@ -317,6 +317,33 @@ describe("helpers", () => {
   it("compares versions numerically", () => {
     expect(cmpVersion("0.26.30.2", "0.26.27.0")).toBeGreaterThan(0);
     expect(cmpVersion("0.26.27.0", "0.26.27.0")).toBe(0);
+    // Docker's API versions: two parts, and a missing part is 0
+    expect(cmpVersion("1.43", "1.47")).toBeLessThan(0);
+    expect(cmpVersion("1.43", "1.43.0")).toBe(0);
+  });
+
+  it("puts a pre-release before its version, as SemVer does", () => {
+    const sorted = [
+      "0.2.9",
+      "0.3.0-alpha",
+      "0.3.0-alpha.1",
+      "0.3.0-alpha.beta",
+      "0.3.0-beta.2",
+      "0.3.0-beta.11",
+      "0.3.0-rc.1",
+      "0.3.0",
+      "0.3.1-rc.1",
+      "0.3.1",
+      "0.10.0",
+    ];
+    for (const [i, a] of sorted.entries())
+      for (const [j, b] of sorted.entries()) expect(Math.sign(cmpVersion(a, b)), `${a} vs ${b}`).toBe(Math.sign(i - j));
+    // a server on a pre-release is offered the release and what comes after it (src/releases.ts)
+    expect([...sorted].reverse().sort(cmpVersion)).toEqual(sorted);
+    expect(cmpVersion("0.3.0+build.5", "0.3.0")).toBe(0);
+    expect(cmpVersion("0.3.0-rc.1+build.5", "0.3.0-rc.1")).toBe(0);
+    // Jellyfin's plugins: four parts, no pre-release
+    expect(cmpVersion("0.26.30.2", "0.26.30.10")).toBeLessThan(0);
   });
 
   it("writes qBittorrent's PBKDF2 format", () => {
