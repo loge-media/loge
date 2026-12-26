@@ -37,7 +37,12 @@ const until = async (fn: () => boolean, ms = 8000) => {
 };
 
 const SERVE = `require("node:http").createServer((q, r) => r.end("Healthy")).listen(process.env.PORT, "127.0.0.1");`;
-async function setup(code = SERVE, spec: Partial<ServiceSpec> = {}, dir = mkdtempSync(join(tmpdir(), "loge-sup-"))) {
+async function setup(
+  code = SERVE,
+  spec: Partial<ServiceSpec> = {},
+  dir = mkdtempSync(join(tmpdir(), "loge-sup-")),
+  brokenMs?: number,
+) {
   const p = await port();
   const log: string[] = [];
   const s = new Supervisor({
@@ -45,6 +50,7 @@ async function setup(code = SERVE, spec: Partial<ServiceSpec> = {}, dir = mkdtem
     pidDir: join(dir, "run"),
     log: (m) => log.push(m),
     backoffMs: 10,
+    ...(brokenMs ? { brokenMs } : {}),
   });
   s.add({
     id: "svc",
@@ -215,6 +221,85 @@ describe("supervisor", () => {
     const b = await setup(SERVE.replace("Healthy", "Unhealthy"), startup);
     await b.s.start("svc");
     await expect(b.s.ready("svc", 700, { patientMs: 60_000 })).rejects.toThrow(/did not come up within/);
+  });
+
+  /** Says what the file "says" holds; nothing while there is none. */
+  const saying = `const fs = require("node:fs"); require("node:http").createServer((q, r) => { if (fs.existsSync("says")) r.end(fs.readFileSync("says", "utf8")); }).listen(process.env.PORT, "127.0.0.1");`;
+
+  it("gives up on a service that keeps saying that its start failed, and starts it anew when asked (#84)", async () => {
+    const { s, dir, log } = await setup(saying, startup, undefined, 800);
+    writeFileSync(join(dir, "says"), "Unhealthy");
+    await s.start("svc");
+    const pid = s.pid("svc");
+    const t = Date.now();
+    await expect(s.ready("svc", 30_000)).rejects.toThrow(/not running \(its start failed\); its log: .*svc\.log/);
+    expect(Date.now() - t).toBeGreaterThanOrEqual(800);
+    expect(s.status("svc")).toMatchObject({ state: "failed", note: "its start failed" });
+    // the process still shows its log, and is told so once
+    expect(s.pid("svc")).toBe(pid);
+    expect(log.filter((l) => l.includes("its start failed"))).toHaveLength(1);
+    await expect(s.ready("svc", 30_000)).rejects.toThrow(/not running/);
+    writeFileSync(join(dir, "says"), "Healthy");
+    await s.restart("svc");
+    await s.ready("svc");
+    expect(s.pid("svc")).not.toBe(pid);
+    expect(s.status("svc").note).toBeUndefined();
+  });
+
+  it("leaves a service that gave up alone when its process ends (#84)", async () => {
+    const { s, dir } = await setup(saying, startup, undefined, 500);
+    writeFileSync(join(dir, "says"), "Unhealthy");
+    await s.start("svc");
+    await expect(s.ready("svc", 30_000)).rejects.toThrow(/its start failed/);
+    process.kill(s.pid("svc") as number, "SIGKILL");
+    await until(() => !s.pid("svc"));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(s.pid("svc")).toBeUndefined();
+    expect(s.status("svc")).toMatchObject({ state: "failed", note: "its start failed" });
+    writeFileSync(join(dir, "says"), "Healthy");
+    await s.start("svc");
+    await s.ready("svc");
+    expect(s.status("svc").state).toBe("running");
+  });
+
+  it("does not count the time in which nobody asked (#84)", async () => {
+    const { s, dir } = await setup(saying, startup, undefined, 700);
+    // the wait of the start itself asks on: until the first answer there is none for it to see
+    await s.start("svc");
+    const entry = (s as unknown as { services: Map<string, { broken?: { since: number; seen: number } }> }).services;
+    writeFileSync(join(dir, "says"), "Unhealthy");
+    await until(() => !!entry.get("svc")?.broken);
+    const e = entry.get("svc") as { broken?: { since: number; seen: number } };
+    e.broken = { since: Date.now() - 60_000, seen: Date.now() - 50_000 };
+    await new Promise((r) => setTimeout(r, 300));
+    expect(s.status("svc").state).toBe("starting");
+    await until(() => s.status("svc").state === "failed");
+  });
+
+  it("does not take a slow conversion, a silent service or a passing failure for one that gave up (#84)", async () => {
+    const { s, dir } = await setup(saying, startup, undefined, 800);
+    await s.start("svc");
+    const wait = s.ready("svc", 60_000);
+    const say = (what: string) => writeFileSync(join(dir, "says"), what);
+    const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    await pause(1200);
+    say("Degraded");
+    await pause(1200);
+    // twice for less than that long, with another answer in between
+    for (let i = 0; i < 2; i++) {
+      say("Unhealthy");
+      await pause(500);
+      say("Degraded");
+      await pause(600);
+      expect(s.status("svc").state).toBe("starting");
+    }
+    say("Healthy");
+    await wait;
+    expect(s.status("svc").state).toBe("running");
+    // one that runs already is not judged by it
+    say("Unhealthy");
+    await expect(s.ready("svc", 1500)).rejects.toThrow(/did not come up/);
+    expect(s.status("svc").state).toBe("running");
   });
 
   // Windows asks with Ctrl+Break, and only a service with a console of its own, which the ones of these tests are not

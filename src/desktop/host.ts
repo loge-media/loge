@@ -120,13 +120,19 @@ export function createHost(o: {
         for (const id of SERVICES) {
           lock.check();
           const outdated = supervisor.outdated(id);
-          if (supervisor.pid(id) && !outdated) continue;
-          await (outdated ? supervisor.restart(id) : supervisor.start(id));
+          // its process is there, but its start failed: only a new one can come up
+          const stuck = !!supervisor.pid(id) && supervisor.status(id).state === "failed";
+          if (supervisor.pid(id) && !outdated && !stuck) continue;
+          await (outdated || stuck ? supervisor.restart(id) : supervisor.start(id));
           results.push({
             service: id,
             step: "process",
             status: "done",
-            detail: outdated ? "restarted with the new settings" : "started",
+            detail: outdated
+              ? "restarted with the new settings"
+              : stuck
+                ? "restarted, its start had failed"
+                : "started",
           });
         }
         lock.check();
