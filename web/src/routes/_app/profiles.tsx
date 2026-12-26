@@ -12,6 +12,7 @@ export const Route = createFileRoute("/_app/profiles")({ component: ProfilesPage
 
 type Profile = NonNullable<ConfigPatch["profiles"]>[number];
 type OpenProfiles = NonNullable<NonNullable<ConfigPatch["player"]>["openProfiles"]>;
+type NewRequesters = NonNullable<NonNullable<ConfigPatch["player"]>["newRequesters"]>;
 type NewTitles = NonNullable<Profile["newTitles"]>;
 
 const NEW_TITLES: { value: NewTitles; label: string }[] = [
@@ -35,6 +36,8 @@ function ProfilesPage() {
   const before: OpenProfiles =
     c.player?.openProfiles === "tailnet" && !tailnet ? "home" : (c.player?.openProfiles ?? "home");
   const [openProfiles, setOpenProfiles] = useState<OpenProfiles>(before);
+  const asksBefore: NewRequesters = c.player?.newRequesters ?? "import";
+  const [newRequesters, setNewRequesters] = useState<NewRequesters>(asksBefore);
   const status = useQuery({ queryKey: ["profiles"], queryFn: () => call(api.profiles.$get()) });
   const s = status.data;
   const change = (id: string, patch: Partial<Profile>) =>
@@ -56,7 +59,11 @@ function ProfilesPage() {
     const list = add();
     try {
       // the section is saved as a whole: what else is in it stays
-      const player = openProfiles === before ? {} : { player: { ...c.player, openProfiles } };
+      const changed = {
+        ...(openProfiles === before ? {} : { openProfiles }),
+        ...(newRequesters === asksBefore ? {} : { newRequesters }),
+      };
+      const player = Object.keys(changed).length ? { player: { ...c.player, ...changed } } : {};
       await call(api.config.$put({ json: { profiles: list, ...player, step: page.next } }));
       await page.onSaved();
       await status.refetch();
@@ -153,6 +160,9 @@ function ProfilesPage() {
           </p>
         ) : null}
       </section>
+      {s?.player && s.newTitles && c.plugins?.includes("requests") && !page.wizard ? (
+        <FirstRequest ownSeerr={s.ownSeerr} value={newRequesters} onChange={setNewRequesters} />
+      ) : null}
       {s?.player && s.home && !page.wizard ? (
         <section className="card">
           <h2 id="open-profiles">Open profiles without signing in</h2>
@@ -210,6 +220,45 @@ function ProfilesPage() {
         </button>
       </div>
     </>
+  );
+}
+
+/** What the first request of somebody Seerr does not know yet leads to (docs/player.md D11). */
+function FirstRequest(p: { ownSeerr: boolean; value: NewRequesters; onChange: (v: NewRequesters) => void }) {
+  return (
+    <section className="card">
+      <h2 id="first-request">When someone new asks for a title</h2>
+      <p className="muted">
+        {p.ownSeerr
+          ? "This is about everyone who has no user in your Seerr yet, at their first request in Loge's player."
+          : "This is about people who sign in to Loge's player with a Jellyfin account that is not in the list above. For the people in the list, the choice next to their name counts."}
+      </p>
+      <Choice<NewRequesters>
+        name="newRequesters"
+        labelledBy="first-request"
+        value={p.value}
+        onChange={p.onChange}
+        options={[
+          {
+            value: "import",
+            label: "They can ask, and you decide",
+            hint: p.ownSeerr
+              ? "Loge makes them a user in Seerr, with the rights your Seerr gives new users. Usually each request then waits for your approval."
+              : "Loge makes them a user in Seerr. Each request waits there until you approve it.",
+          },
+          {
+            value: "auto",
+            label: "Approve everything automatically",
+            hint: `Whatever they ask for is downloaded at once, without you seeing it first: this request and all later ones.${p.ownSeerr ? ' People who are set to "asks first" above still ask first.' : ""} Choosing something else later does not take it away from people who have it already; you do that in Seerr.`,
+          },
+          {
+            value: "admin",
+            label: "Only people you add yourself",
+            hint: "The player refuses their requests until you import them in Seerr (Users → Import Jellyfin Users).",
+          },
+        ]}
+      />
+    </section>
   );
 }
 

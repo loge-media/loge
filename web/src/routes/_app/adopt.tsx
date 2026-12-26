@@ -5,6 +5,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
+import { serviceName } from "../../../../src/plugins/meta.ts";
 import { adoptQuery, api, call, errText } from "../../lib/api.ts";
 import { showsAdopt } from "../../lib/steps.ts";
 import { Field, Notice, Spinner } from "../../ui/form.tsx";
@@ -16,15 +17,6 @@ export const Route = createFileRoute("/_app/adopt")({ component: AdoptPage });
 const IDS = ["jellyfin", "sonarr", "radarr", "prowlarr", "bazarr", "seerr"] as const;
 type Id = (typeof IDS)[number];
 type Choice = Partial<Record<Id, { container: string; connect: boolean; languageProfile?: boolean }>>;
-const TITLE: Record<Id, string> = {
-  jellyfin: "Jellyfin",
-  sonarr: "Sonarr",
-  radarr: "Radarr",
-  prowlarr: "Prowlarr",
-  bazarr: "Bazarr (subtitles)",
-  seerr: "Requests (Seerr)",
-};
-const OWN: Record<Id, string> = { ...TITLE, bazarr: "Bazarr", seerr: "Seerr" };
 
 function AdoptPage() {
   const page = usePage("/adopt");
@@ -175,7 +167,7 @@ function AdoptPage() {
               const cur = sel?.[id];
               const f = r.found.find((x) => x.name === cur?.container);
               return (
-                <Field key={id} label={TITLE[id]}>
+                <Field key={id} label={serviceName(id)}>
                   <select
                     id={`adopt-${id}`}
                     value={cur?.container ?? ""}
@@ -183,7 +175,7 @@ function AdoptPage() {
                       set(id, e.target.value ? { container: e.target.value, connect: cur?.connect ?? true } : undefined)
                     }
                   >
-                    <option value="">Loge's own {OWN[id]}</option>
+                    <option value="">Loge's own</option>
                     {candidates(id).map((c) => (
                       <option key={c.name} value={c.name} disabled={!!c.blocked && c.name !== cur?.container}>
                         yours: {c.name} ({c.image.split("/").pop()}, {c.state}){c.blocked ? ", cannot be used" : ""}

@@ -2,9 +2,11 @@
 // limiters. Settings can change at run time (`PUT /internal/config`), so everything reads them per request.
 import type { AppDevices } from "./app-devices.ts";
 import type { Catalogue } from "./catalogue.ts";
+import type { ClipsToForget } from "./clips.ts";
 import type { PlayerSettings } from "./contracts.ts";
 import type { Downloads } from "./downloads.ts";
 import type { HandoffStore } from "./handoff.ts";
+import type { WatchHistory } from "./history.ts";
 import type { Fetch } from "./http.ts";
 import type { ItemAccess } from "./item-access.ts";
 import type { JellyfinClient } from "./jellyfin.ts";
@@ -35,6 +37,8 @@ export interface Services {
   catalogue: Catalogue;
   /** which version a resume point belongs to */
   lastPlayed: LastPlayed;
+  /** who watched what, and when */
+  history: WatchHistory;
   /** what each user searched for */
   searches: SearchHistoryStore;
   /** null before the first settings */
@@ -55,6 +59,8 @@ export interface Services {
   access: ItemAccess;
   /** the films that are playing, which downloads make way for */
   playing: Playing;
+  /** streams that Jellyfin remembers as a clip */
+  clips: ClipsToForget;
   /** films to take along (docs/player.md §2.4.6) */
   downloads: Downloads;
   logins: LoginLimiter;
@@ -64,6 +70,8 @@ export interface Services {
   handoffs: HandoffStore;
   /** wait after a wrong password, so guessing is slow even below the limits */
   failureDelayMs: number;
+  /** how long a request below `/jf/` waits without a sign that anything happens */
+  mediaPatienceMs: number;
 }
 
 export interface AppEnv {

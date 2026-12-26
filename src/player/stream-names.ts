@@ -25,6 +25,8 @@ export interface StreamName {
   bitrate: number | null;
   /** two-letter codes in the order they appear, plus "multi" for multi-language releases */
   languages: string[];
+  /** whether the debrid service has the file; null when the name does not say */
+  ready: boolean | null;
 }
 
 const B = "(?<![A-Za-z0-9])";
@@ -223,5 +225,41 @@ export function parseStreamName(raw: string | null | undefined): StreamName {
   const rate = BITRATE.exec(text);
   const bitrate = rate ? Math.round(Number(rate[1]) * (BIT_FACTOR[rate[2] ?? "M"] ?? 1e6)) : null;
 
-  return { name, height, hdr, sizeGb, bitrate, languages: streamLanguages(text) };
+  // as Loge has AIOStreams write it (src/wire/own-files.ts)
+  const ready = text.includes("❌ Not Ready") ? false : text.includes("⚡Ready") ? true : null;
+
+  return { name, height, hdr, sizeGb, bitrate, languages: streamLanguages(text), ready };
+}
+
+/** What changes in the name of one and the same file: whether it is ready, its seeders, its age, a note. */
+const PASSING = /⚡Ready|❌ Not Ready|📌 In your account|🌱 \S+|📅 \S+|ℹ️[^\n]*/gu;
+const GROUP = /🏷️ (\S+)/u;
+
+/**
+ * The same file in a newer list, by its name. AIOStreams encrypts part of a stream's address anew each time it makes the
+ * list, and Jellyfin's id for a stream comes from the address, so the id does not last. The size may differ a little: for
+ * a file the service did not have yet it is the torrent's.
+ */
+export function sameFile<T extends { Name?: string | null | undefined }>(name: string | null | undefined, list: T[]) {
+  const [text = ""] = (name ?? "").split(FOUND_BY_TITLE);
+  const plain = (n: string | null | undefined) =>
+    (n?.split(FOUND_BY_TITLE)[0] ?? "").replace(PASSING, "").replace(/\s+/g, " ").trim();
+  const mine = plain(text);
+  if (!mine) return undefined;
+  const exact = list.find((x) => plain(x.Name) === mine);
+  if (exact) return exact;
+  const group = GROUP.exec(text)?.[1];
+  const me = parseStreamName(text);
+  if (!group || !me.sizeGb) return undefined;
+  const close = list.filter((x) => {
+    const it = parseStreamName(x.Name);
+    return (
+      GROUP.exec(x.Name ?? "")?.[1] === group &&
+      it.height === me.height &&
+      it.hdr === me.hdr &&
+      Math.abs((it.sizeGb ?? 0) - (me.sizeGb ?? 0)) <= 0.1 * (me.sizeGb ?? 0)
+    );
+  });
+  // two that are alike are two files
+  return close.length === 1 ? close[0] : undefined;
 }

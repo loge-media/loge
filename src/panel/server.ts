@@ -17,6 +17,7 @@ import { inUnnamedVolume, unnamedVolumeNote } from "../data-volume.ts";
 import { lookAtHost } from "../discovery.ts";
 import { Docker } from "../docker.ts";
 import { makeCtx, run } from "../engine.ts";
+import { noticeNewImage, roomToFollow } from "../external-update.ts";
 import { cleanupHelpers } from "../helpers.ts";
 import { recordRelease } from "../installed.ts";
 import { startJobs } from "../jobs.ts";
@@ -28,7 +29,17 @@ import { attachSelf } from "../reconcile.ts";
 import { Store } from "../secrets.ts";
 import { cleanupProbes } from "../storage.ts";
 import { diskOf, keepStreamSpace, StreamSpace } from "../stream-space.ts";
-import { finishPlan, pendingPlan, readPlan, recoverSwap, startUpdateChecks, stepsFailed, swapping } from "../update.ts";
+import {
+  dropOldBackups,
+  finishPlan,
+  pendingPlan,
+  readPlan,
+  recoverSwap,
+  startUpdateChecks,
+  stepsFailed,
+  swapping,
+} from "../update.ts";
+import { forgetClips } from "../wire/clips.ts";
 import { internalUrl, playerBehind, sync } from "../wire/player.ts";
 import { buildApi, caddyAddresses, clientIpOf } from "./api.ts";
 import { API_TOKEN_HEADER, CLIENT_IP_HEADER, createAuth, type PanelAuth } from "./auth.ts";
@@ -292,7 +303,9 @@ export async function serve(dataDir: string): Promise<() => Promise<void>> {
   await cleanupAtStart(docker, (m) => console.log(m));
   await recoverSwap(docker, dataDir);
   try {
-    recordRelease(new Store(dataDir));
+    const store = new Store(dataDir);
+    await noticeNewImage(dataDir, store);
+    recordRelease(store);
   } catch (e) {
     console.error(`release not recorded: ${(e as Error).message}`);
   }
@@ -308,6 +321,7 @@ export async function serve(dataDir: string): Promise<() => Promise<void>> {
   const desired = new Desired(dataDir, store);
   const config = () => (desired.exists() ? desired.current() : undefined);
   keepPlayerTold(dataDir, store, config);
+  forgetClips(dataDir, store);
   watchExposure(docker, store);
   const space = new StreamSpace(docker, config, () => diskOf(dataDir));
   keepStreamSpace(space);
@@ -324,7 +338,10 @@ export async function serve(dataDir: string): Promise<() => Promise<void>> {
 
 const AGAIN_MS = 20_000;
 
-/** After a swap (update or rollback): bring the services to this release's versions with one Apply run. */
+/**
+ * After a swap (update or rollback), or a new image from outside the panel: bring the services to this release's versions
+ * with one Apply run.
+ */
 export async function finishUpdate(dataDir: string, docker: Docker, runner: Runner, againMs = AGAIN_MS): Promise<void> {
   const plan = await pendingPlan(docker, dataDir);
   if (!plan) return;
@@ -341,6 +358,7 @@ export async function finishUpdate(dataDir: string, docker: Docker, runner: Runn
   runner.start(plan.kind, async (log) => {
     log(`${plan.kind === "update" ? "update" : "rollback"} from Loge ${plan.from} to ${plan.to}: services follow`);
     try {
+      if (plan.external) await roomToFollow(docker, dataDir, log);
       const apply = () => run(dataDir, config, log, false, { owner: `panel ${plan.kind}` });
       let res = await apply();
       // a service that just got a new image may answer late, or the registry was busy: what is done stays done
@@ -353,7 +371,12 @@ export async function finishUpdate(dataDir: string, docker: Docker, runner: Runn
       const p = readPlan(dataDir) ?? plan;
       p.result = { changed: res.changed, failed: res.failed };
       if (res.failed) finishPlan(dataDir, p, "failed", stepsFailed(p, res.failed));
-      else finishPlan(dataDir, p, "done");
+      else {
+        finishPlan(dataDir, p, "done");
+        // only now: until the services run, an older copy may be the last good one (somebody set the image back before)
+        if (p.external)
+          await dropOldBackups(dataDir, p.backup).catch((e: Error) => log(`removing old copies: ${e.message}`));
+      }
       return res;
     } catch (e) {
       finishPlan(dataDir, readPlan(dataDir) ?? plan, "failed", (e as Error).message);

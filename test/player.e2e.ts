@@ -62,6 +62,19 @@ let openedTicks: number | null = null;
 let slowMs = 0;
 /** When set, the invented film has only these versions. */
 let onlySources: unknown[] | null = null;
+/** When set, the debrid service still has to fetch the version `later` of the film, and sends a clip of 8 seconds. */
+let fetching = false;
+const LATER = {
+  ...EXTRA_SOURCE,
+  Id: hex(0x3e0),
+  ETag: hex(0x3e0),
+  Name: "🚀 FHD\n🎬 Invented Film (2001) 1080p\n📦 9 GB\n❌ Not Ready 🔍Some add-on",
+};
+const THERE = {
+  ...EXTRA_SOURCE,
+  Id: hex(0x3e1),
+  Name: "🚀 HD\n🎬 Invented Film (2001) 720p\n📦 4 GB\n⚡Ready 🔍Some add-on",
+};
 /** A stream as the add-on for the user's own files names it. */
 const ownStream = (n: number, line: string) => ({
   ...EXTRA_SOURCE,
@@ -103,7 +116,15 @@ const upstreamFetch = (async (input: string | URL | Request, init?: RequestInit)
     if (resume.track && req.method === "POST" && url.pathname === "/Sessions/Playing/Stopped") {
       resume.ticks = ((await req.clone().json()) as { PositionTicks: number }).PositionTicks;
     }
+    const asks = fetching && req.method === "POST" ? req.clone() : null;
     const res = await jf.app.fetch(req);
+    if (asks && url.pathname === `/Items/${IDS.film}/PlaybackInfo` && res.ok) {
+      const { MediaSourceId } = (await asks.json()) as { MediaSourceId: string };
+      const info = (await res.json()) as { MediaSources: Record<string, unknown>[] };
+      const own =
+        MediaSourceId === LATER.Id ? { ...LATER, RunTimeTicks: 80_000_000, Bitrate: 74_376 } : { Id: MediaSourceId };
+      return Response.json({ ...info, MediaSources: info.MediaSources.map((m) => ({ ...m, ...own })) });
+    }
     if (swapped && url.pathname === `/Items/${IDS.film}/PlaybackInfo` && res.ok) {
       return Response.json(swap((await res.json()) as { MediaSources: Record<string, unknown>[] }));
     }
@@ -119,8 +140,8 @@ const upstreamFetch = (async (input: string | URL | Request, init?: RequestInit)
         UserData: Record<string, unknown>;
       };
       await new Promise((done) => setTimeout(done, slowMs));
-      // with these two a test starts without a resume point, whatever the ones before it played
-      const ticks = resume.ticks ?? (small || openedTicks ? 0 : null);
+      // with these a test starts without a resume point, whatever the ones before it played
+      const ticks = resume.ticks ?? (small || openedTicks || fetching ? 0 : null);
       const userData =
         ticks === null
           ? item.UserData
@@ -241,10 +262,23 @@ afterAll(async () => {
 async function open(options: BrowserContextOptions = {}): Promise<{ page: Page; urls: string[] }> {
   const context = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 800 }, ...options });
   contexts.push(context);
+  // The recorded film is four seconds long and stands for one of 90 minutes; the player does not play a stream that short.
+  await context.addInitScript(
+    `Object.defineProperty(HTMLMediaElement.prototype, "duration", {
+      get() { return this.readyState ? (window.fileSeconds ?? 5400) : NaN; },
+    })`,
+  );
   const page = await context.newPage();
   const urls: string[] = [];
   page.on("request", (r) => urls.push(r.url()));
   return { page, urls };
+}
+
+/** With SHOTS set to a folder: a picture for the pull request. */
+async function shot(page: Page, name: string) {
+  if (!process.env.SHOTS) return;
+  await page.waitForTimeout(500); // let it fade in
+  await page.screenshot({ path: join(process.env.SHOTS, `${name}.png`) });
 }
 
 async function closeAll() {
@@ -1218,6 +1252,81 @@ describe("the Loge player in a browser", () => {
     await closeAll();
   });
 
+  it("says that the debrid service is still fetching a version, and offers the others (2026-12-26)", async () => {
+    await configure({ features: ALL });
+    fetching = true;
+    onlySources = [LATER, THERE];
+    jf.state.original.data = "c".repeat(74_376);
+    try {
+      const { page } = await signedIn();
+      const plays = jf.state.playbackBodies.length;
+      const mark = jf.calls.length;
+      const asked = () => playbackSince(plays).map((b) => b.MediaSourceId);
+      // by itself it starts what is ready
+      await page.goto(`${base}/watch/${IDS.film}`);
+      await expect.poll(() => playedSeconds(page), { timeout: 5_000 }).toBeGreaterThan(0.5);
+      expect(asked()).toEqual([THERE.Id]);
+      // switching over goes on with what plays
+      await page.getByRole("button", { name: "Version", exact: true }).click();
+      await page.getByRole("menuitem", { name: /9 GB · not ready yet$/ }).click();
+      await page.getByText(/doesn't have this version ready yet/).waitFor();
+      expect(await page.getByRole("alert").count()).toBe(0);
+
+      // picked by hand: no other one in its place without a word
+      await page.goto(`${base}/watch/${IDS.film}?v=${LATER.Id}`);
+      const box = page.getByRole("alert");
+      await box.getByText(/only just started to fetch it, which can take minutes, but also hours/).waitFor();
+      await shot(page, "not-ready");
+      expect(asked()).toEqual([THERE.Id, LATER.Id, LATER.Id]);
+      await box.getByRole("button", { name: "Choose another version" }).click();
+      await shot(page, "other-version");
+      await page.getByRole("menuitem", { name: /4 GB$/ }).click();
+      await expect.poll(() => playedSeconds(page), { timeout: 5_000 }).toBeGreaterThan(0.5);
+      expect(await box.count()).toBe(0);
+
+      // nothing but that one: the same words, not "no playable version"
+      onlySources = [LATER];
+      await page.goto(`${base}/watch/${IDS.film}`);
+      await box.getByText(/doesn't have this version ready yet/).waitFor();
+      expect(await box.getByRole("button").allTextContents()).toEqual(["Try again"]);
+      const told = jf.calls.slice(mark).filter((c) => c.path === "/Sessions/Playing" && c.body.includes(LATER.Id));
+      expect(told).toEqual([]);
+
+      // and for a download
+      await page.goto(`${base}/item/${IDS.film}`);
+      await page.getByRole("button", { name: "Download", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Load onto this device" });
+      await dialog.getByText(/doesn't have this version ready yet/).waitFor();
+      await shot(page, "download");
+    } finally {
+      fetching = false;
+      onlySources = null;
+      jf.state.original = {};
+      await closeAll();
+    }
+  });
+
+  it("does not play a clip Jellyfin takes for the film, nor count it as watched", async () => {
+    await configure({ features: ALL });
+    try {
+      const { page } = await signedIn();
+      await page.addInitScript("window.fileSeconds = 8");
+      const mark = jf.calls.length;
+      onlySources = [{ ...THERE, Id: IDS.source }, EXTRA_SOURCE];
+      await page.goto(`${base}/watch/${IDS.film}?v=${IDS.source}`);
+      await page
+        .getByRole("alert")
+        .getByText(/doesn't have this version ready yet/)
+        .waitFor();
+      await page.getByRole("button", { name: "Back" }).first().click();
+      await until(() => callsTo("/Videos/ActiveEncodings", mark).length > 0, "the clean-up");
+      expect(jf.calls.slice(mark).filter((c) => c.path.startsWith("/Sessions/Playing"))).toEqual([]);
+    } finally {
+      onlySources = null;
+      await closeAll();
+    }
+  });
+
   it("an explicit switch to a version that can't play says so and keeps the current one", async () => {
     const { page } = await signedIn();
     await playFilm(page);
@@ -1473,6 +1582,92 @@ describe("the Loge player in a browser", () => {
     const box = await tabs.boundingBox();
     expect(box && box.y + box.height).toBeGreaterThan(844 - 120);
     await closeAll();
+  });
+
+  describe("the watch history", () => {
+    const MIN = 60_000;
+    /** `ago`: minutes */
+    const played = (user: keyof typeof USERS, ago: number, name: string, over: Record<string, unknown> = {}) => ({
+      ...{ userId: USERS[user].id, itemId: hex(0xf000 + ago), start: Date.now() - ago * MIN, exact: true },
+      ...{ end: Date.now() - (ago - 5) * MIN, finished: true, progress: null },
+      title: { kind: "Movie", name, year: 2001, seriesName: null, season: null, episode: null },
+      ...over,
+    });
+    const bring = async (plays: unknown[]) => {
+      const users = Object.values(USERS).map(({ id, name }) => ({ id, name }));
+      for (let i = 0; i < plays.length; i += 50) {
+        const body = JSON.stringify({ users, plays: plays.slice(i, i + 50), until: null });
+        expect((await internal("/internal/history", { method: "POST", body })).status).toBe(200);
+      }
+    };
+    const entries = (page: Page) => page.locator("#main li");
+    const DAYS = 24 * 60;
+
+    beforeAll(async () => {
+      await configure();
+      await bring([
+        played("ada", 2 * DAYS, "Invented Film", { itemId: IDS.film }),
+        played("ben", 3 * DAYS, "Pilot", {
+          ...{ finished: false, progress: 0.42 },
+          title: { kind: "Episode", name: "Pilot", year: 2020, seriesName: "Invented Series", season: 1, episode: 2 },
+        }),
+        played("ben", 40 * DAYS, "Old Film", { exact: false }),
+        ...Array.from({ length: 60 }, (_, i) => played("ben", (41 + i) * DAYS, `Film ${i}`)),
+      ]);
+    });
+
+    it("an administrator sees the household, one person of it, and the older ones by scrolling", async () => {
+      const { page } = await signedIn("ben");
+      const recent = page.locator("section", { has: page.getByRole("heading", { name: "Recently watched" }) });
+      await recent.getByRole("link", { name: /All/ }).click();
+      await page.getByRole("heading", { name: "Watch history", level: 1 }).waitFor();
+      await expect.poll(() => entries(page).count()).toBe(40);
+      const [first, second, third] = await entries(page).allTextContents();
+      expect(first).toMatch(/^.*ada watched Invented Film at \d+:\d\d [AP]M2001Watched to the end$/);
+      expect(second).toMatch(/You watched Invented Series at .*S1 · E2 · Pilot.*Watched up to 42 %$/);
+      // a day only, and no word of a time
+      expect(third).toMatch(/You watched Old Film2001Time not known · Watched to the end$/);
+
+      await page.evaluate("scrollTo(0, document.body.scrollHeight)");
+      await expect.poll(() => entries(page).count()).toBe(63);
+
+      await page.getByRole("button", { name: "ada" }).click();
+      await expect.poll(() => entries(page).count()).toBe(1);
+      expect(page.url()).toContain(`person=${USERS.ada.id}`);
+      await page.reload();
+      await expect.poll(() => entries(page).count()).toBe(1);
+      expect(await page.getByRole("button", { name: "ada" }).getAttribute("aria-pressed")).toBe("true");
+      await entries(page).getByRole("link").focus();
+      await page.keyboard.press("Enter");
+      await page.getByRole("heading", { name: "Invented Film", level: 1 }).waitFor();
+      await closeAll();
+    });
+
+    it("a member sees their own on a phone, in German, and can delete it", async () => {
+      const phone = { locale: "de-CH", viewport: { width: 390, height: 844 }, hasTouch: true };
+      const { page } = await signedIn("ada", phone);
+      await page.getByRole("button", { name: /ada/ }).click();
+      await page.getByRole("menuitem", { name: "Verlauf" }).click();
+      await page.getByRole("heading", { name: "Verlauf", level: 1 }).waitFor();
+      await expect.poll(() => entries(page).count()).toBe(1);
+      expect(await entries(page).textContent()).toMatch(/Du hast um \d\d:\d\d Invented Film geschaut/);
+      expect(await page.locator("#main").textContent()).not.toMatch(/ben|Invented Series/);
+      expect(await page.evaluate("document.documentElement.scrollWidth - innerWidth")).toBe(0);
+      // a link to somebody else's opens one's own
+      await page.goto(`${base}/history?person=${USERS.ben.id}`);
+      await expect.poll(() => entries(page).count()).toBe(1);
+      expect(await entries(page).textContent()).toContain("Invented Film");
+
+      await page.getByRole("button", { name: "Meinen Verlauf löschen" }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "Abbrechen" }).click();
+      expect(await entries(page).count()).toBe(1);
+      await page.getByRole("button", { name: "Meinen Verlauf löschen" }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "Löschen" }).click();
+      await page.getByRole("heading", { name: "Noch nichts geschaut" }).waitFor();
+      expect(player.services.history.page(USERS.ada.id, null, 10).views).toEqual([]);
+      expect(player.services.history.page(USERS.ben.id, null, 1).views).toHaveLength(1);
+      await closeAll();
+    });
   });
 
   it("sends security headers with the page and keeps /internal off the public listener", async () => {

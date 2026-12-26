@@ -19,6 +19,8 @@ export type StallReason =
   /** nothing to measure on the server, the device could receive enough: the remote source is slow */
   | "source-slow"
   | "server-slow"
+  /** the server converts, and the first piece from here on is not done yet */
+  | "server-first"
   /** the line carries less than the stream needs */
   | "device-bandwidth"
   /** the buffer fills slower than real time while the server keeps up */
@@ -37,6 +39,8 @@ export interface StallFacts {
   fillRate: number | null;
   /** The source is a stream from the internet, not a file on the server. */
   remote: boolean;
+  /** Nothing of the film is here yet, because it has just begun or was moved, and the encoder gets on. */
+  first?: boolean;
   /** Jellyfin's encoder for this playback; null = not encoding, undefined = unknown (not asked or failed). */
   server: PlayHealth["transcode"] | undefined;
 }
@@ -81,6 +85,15 @@ export function diagnose(f: StallFacts): Diagnosis {
 
   if (!f.online) return result("offline", "offline", {});
 
+  const { bandwidth, bitrate, fillRate } = f;
+  const thin = bandwidth !== null && bitrate !== null && bandwidth < bitrate * ROOM;
+
+  // It makes pictures, but no piece of the film is whole yet. When it is quick and the line is not, the piece is on its way.
+  if (f.first && t && t.speed !== null && !t.videoDirect && !(thin && t.speed >= TOO_SLOW)) {
+    const slow = t.speed < TOO_SLOW;
+    return result("server", "server-first", { lower: slow, other: slow }, { speed: t.speed, hardware: t.hardware });
+  }
+
   // Jellyfin does not wait for the device, so a slow encoder is never the line's fault.
   if (t && t.speed !== null && t.speed < TOO_SLOW) {
     // Hardware is quick: when it still waits, then for the file.
@@ -90,8 +103,7 @@ export function diagnose(f: StallFacts): Diagnosis {
     return result("server", "server-slow", { lower: true, other: true }, { speed: t.speed, hardware: t.hardware });
   }
 
-  const { bandwidth, bitrate, fillRate } = f;
-  if (bandwidth !== null && bitrate !== null && bandwidth < bitrate * ROOM) {
+  if (thin) {
     return result("device", "device-bandwidth", { lower: true, other: true }, { bandwidth });
   }
   const roomy = bandwidth !== null && bitrate !== null;

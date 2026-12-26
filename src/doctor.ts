@@ -14,18 +14,17 @@ import {
   hostProblems,
   LEFT_OUT,
   loadConfig,
+  proxyProblem,
   RUNS_IN_UTC,
-  redactMountError,
   timeZoneProblem,
 } from "./config.ts";
 import { Secrets } from "./ctx.ts";
 import { inUnnamedVolume, unnamedVolumeNote } from "./data-volume.ts";
-import { AREAS, type Area, type DoctorCheck, type Fix, fixLabel } from "./diagnosis.ts";
+import { AREAS, type Area, checkTitle, type DoctorCheck, type Fix, fixLabel } from "./diagnosis.ts";
 import { lookAtHost } from "./discovery.ts";
 import { type ContainerSummary, Docker, oldDockerNote } from "./docker.ts";
 import { FRONT } from "./front.ts";
 import { HELPER_LABEL, leftover } from "./helpers.ts";
-import { redact } from "./http.ts";
 import { fromTheFuture, type JobState, jobStates, nextRun } from "./jobs.ts";
 import { LockedError, lockHolder, lockProblem } from "./lock.ts";
 import { notifyState } from "./notify.ts";
@@ -36,9 +35,13 @@ import { jobs, services } from "./plugins/index.ts";
 import type { Job } from "./plugins/types.ts";
 import { quickHealth } from "./probe.ts";
 import { portOwner, selfId } from "./reconcile.ts";
+import { type CheckResult, lastCheck } from "./releases.ts";
+import { scrub, secretValues } from "./scrub.ts";
 import { Store } from "./secrets.ts";
 import { nasVolumesFor } from "./storage.ts";
 import { LOW } from "./stream-space.ts";
+import { peekPlan } from "./update.ts";
+import { cmpVersion } from "./version.ts";
 
 export type { DoctorCheck } from "./diagnosis.ts";
 
@@ -220,8 +223,18 @@ async function collect(
     );
   } else {
     try {
-      config = loadConfig(configPath);
+      let unknown: string[] = [];
+      config = loadConfig(configPath, (keys) => {
+        unknown = keys;
+      });
       add("loge.yaml", true, describe(config), "system");
+      if (unknown.length)
+        add(
+          "loge.yaml keys",
+          false,
+          `unknown and ignored: ${unknown.join(", ")}. A typo, or a setting of a newer Loge`,
+          "system",
+        );
       const zone = timeZoneProblem(config.timezone);
       if (zone)
         add("Time zone", false, `${zone}. ${RUNS_IN_UTC}`, "system", { fix: { kind: "page", to: "/language" } });
@@ -230,6 +243,12 @@ async function collect(
         add("Host names", false, `${names.join("; ")}. ${LEFT_OUT}`, "system", {
           fix: { kind: "page", to: "/access" },
         });
+      const proxies =
+        config.access.mode === "proxy" && config.plugins.includes("player")
+          ? (config.player?.trustedProxies ?? []).flatMap((p) => proxyProblem(p) ?? [])
+          : [];
+      if (proxies.length)
+        add("Trusted proxies", false, `${proxies.join("; ")}.`, "system", { fix: { kind: "page", to: "/access" } });
     } catch (e) {
       // a YAML syntax error quotes the offending lines after a blank line; those may hold credentials
       add("loge.yaml", false, (e as Error).message.split("\n\n")[0] ?? "", "system", {
@@ -339,7 +358,13 @@ async function collect(
     add("state.json", false, `${(e as Error).message} Last run and jobs are unknown.`, "system");
   }
 
-  // 7. Leftovers
+  // 7. Updates and the clock, from what the daily release check and the last update left on disk
+  try {
+    checks.push(...releaseChecks(lastCheck(store), now));
+  } catch {} // state.json: reported above
+  checks.push(...planChecks(dataDir, now));
+
+  // 8. Leftovers
   if (all) {
     const helpers = all.filter((c) => c.Labels[HELPER_LABEL] === "true");
     const left = helpers.filter((c) => leftover(c, now));
@@ -398,7 +423,7 @@ export async function runDoctor(dataDir: string, opts: DoctorOpts & { json?: boo
 }
 
 export function formatChecks(checks: Check[]): string {
-  const rows = checks.map((c) => [c.ok ? "ok" : "FAILED", c.name, c.detail.replace(/\s+/g, " ").trim()]);
+  const rows = checks.map((c) => [c.ok ? "ok" : "FAILED", checkTitle(c.name), c.detail.replace(/\s+/g, " ").trim()]);
   const head = ["status", "check", "detail"];
   const w = head.map((h, i) => Math.max(h.length, ...rows.map((r) => (r[i] ?? "").length)));
   const line = (r: string[]) => r.map((c, i) => (i === 2 ? c : c.padEnd(w[i] ?? 0))).join("  ");
@@ -735,6 +760,99 @@ function jobChecks(states: Record<string, JobState>, active: Job[] | undefined, 
   });
 }
 
+const UPDATES: Fix = { kind: "page", to: "/updates" };
+/** The check runs daily, so three days without one means that nothing runs it. */
+const CHECK_STALE_MS = 3 * 24 * 3_600_000;
+/** Sessions, certificates and jobs put up with less than this. */
+const CLOCK_OFF_MS = 2 * 60_000;
+
+/** What the last look for a new release found, and what it says about this server's clock. */
+function releaseChecks(c: CheckResult | undefined, now: number): DoctorCheck[] {
+  const area = "system";
+  const release = { name: "Release check", area } as const;
+  const clock = { name: "Clock", area } as const;
+  if (!c)
+    return [
+      { ...release, ok: true, unknown: true, detail: "none yet: the panel looks a minute after its start, then daily" },
+      { ...clock, ok: true, unknown: true, detail: "not compared yet: the release check does that" },
+    ];
+  const checked = `checked ${ago(now - Date.parse(c.at))}`;
+  const newer = c.latest && cmpVersion(c.latest.version, versions.loge) > 0 ? c.latest.version : undefined;
+  const found = newer ? `Loge ${newer} is out` : "no newer release";
+  const stale = now - Date.parse(c.at) > CHECK_STALE_MS;
+  const out: DoctorCheck[] = [
+    c.error
+      ? { ...release, ok: false, detail: `the last one failed (${checked}): ${c.error}`, fix: UPDATES }
+      : stale
+        ? { ...release, ok: false, detail: `${found}, but ${checked}. It is due daily: is the panel running?` }
+        : { ...release, ok: true, detail: `${found} (${checked})` },
+  ];
+  const off = c.clockOffsetMs;
+  const set = "Set the server's time, for example with NTP, then check for updates again on the Updates page";
+  if (off !== undefined && Math.abs(off) >= CLOCK_OFF_MS)
+    out.push({
+      ...clock,
+      ok: false,
+      detail: `this server's clock was ${span(Math.abs(off))} ${off > 0 ? "behind" : "ahead"} (${checked}, against the image registry). Sign-ins, certificates and jobs can fail because of that. ${set}`,
+      fix: UPDATES,
+    });
+  // a clock that is off by months gets no answer at all
+  else if (/certificate (is not yet valid|has expired)/i.test(c.error ?? ""))
+    out.push({
+      ...clock,
+      ok: false,
+      detail: `probably wrong: to this server the registry's certificate is not valid now. It takes the time for ${new Date(now).toISOString().slice(0, 16).replace("T", " ")} UTC. ${set}`,
+      fix: UPDATES,
+    });
+  else if (off === undefined)
+    out.push({ ...clock, ok: true, unknown: true, detail: `not compared: no answer with a date (${checked})` });
+  else out.push({ ...clock, ok: true, detail: `right (${checked}, against the image registry)` });
+  return out;
+}
+
+/** An update takes minutes; one that brings many services along takes longer. */
+const STUCK_MS = 30 * 60_000;
+
+/** How the last update or rollback ended, or whether one hangs. */
+function planChecks(dataDir: string, now: number): DoctorCheck[] {
+  const name = "Last update";
+  const area = "system";
+  const { plan: p, broken } = peekPlan(dataDir);
+  const out: DoctorCheck[] = broken.map((path) => ({
+    name: "Update files",
+    area,
+    ok: false,
+    detail: `${path} cannot be read. The panel moves it aside and goes on without it; a rollback may not be offered then`,
+  }));
+  if (!p) {
+    if (!broken.length) out.push({ name, area, ok: true, detail: "no update or rollback from the panel yet" });
+    return out;
+  }
+  const what = `${p.kind} from Loge ${p.from} to ${p.to}`;
+  const when = ago(now - Date.parse(p.done ?? p.at));
+  if (p.status === "swapping" || p.status === "applying") {
+    const stuck = now - Date.parse(p.at) > STUCK_MS;
+    out.push({
+      name,
+      area,
+      ok: !stuck,
+      detail: `${what} is ${p.status === "swapping" ? "replacing Loge" : "bringing the services along"}, started ${when}${stuck ? ". That is unusually long: if the Updates page shows no progress, restart Loge's container" : ""}`,
+      ...(stuck ? { fix: UPDATES } : {}),
+    });
+  } else if (p.status === "failed") {
+    // history once another release runs, for example one that was installed by hand since
+    const current = versions.loge === (p.swapped ? p.to : p.from);
+    out.push({
+      name,
+      area,
+      ok: !current,
+      detail: `${what} failed ${when}: ${p.detail || "no reason noted"}${current ? "" : ` (Loge ${versions.loge} runs now)`}`,
+      ...(current ? { fix: UPDATES } : {}),
+    });
+  } else out.push({ name, area, ok: true, detail: `${what} done ${when}` });
+  return out;
+}
+
 /** A failed storage step that is about who may write: a folder's owner or mode, a share's rights. */
 const PERMISSION = /permission|denied|EACCES|EPERM|cannot (write|create)|read-only/i;
 
@@ -922,40 +1040,13 @@ const gb = (bytes: number) => `${(bytes / 2 ** 30).toFixed(bytes < 10 * 2 ** 30 
 /** "4 min ago"; "3 h from now" for a time saved while the clock was ahead. */
 function ago(ms: number): string {
   if (Number.isNaN(ms)) return "at an unknown time";
-  const min = Math.round(Math.abs(ms) / 60_000);
-  if (min < 1) return "just now";
+  return Math.abs(ms) < 30_000 ? "just now" : `${span(Math.abs(ms))} ${ms < 0 ? "from now" : "ago"}`;
+}
+
+function span(ms: number): string {
+  const min = Math.round(ms / 60_000);
   const h = Math.round(min / 60);
-  const span = min < 120 ? `${min} min` : h < 48 ? `${h} h` : `${Math.round(h / 24)} days`;
-  return `${span} ${ms < 0 ? "from now" : "ago"}`;
-}
-
-/** Every secret value doctor can find, longest first, so none of them reaches the output whatever text carries it. */
-function secretValues(dataDir: string, config: Config | undefined): string[] {
-  const out = new Set<string>();
-  const take = (path: string | undefined) => {
-    try {
-      if (!path || statSync(path).size > 65536) return;
-      const v = readFileSync(path, "utf8").trim();
-      if (v.length >= 6) out.add(v);
-    } catch {}
-  };
-  const dir = join(dataDir, "secrets");
-  try {
-    for (const f of readdirSync(dir)) take(join(dir, f));
-  } catch {}
-  take(config?.sources.debrid?.keyFile);
-  take(config?.admin.passwordFile);
-  if (config?.storage.nas?.type === "smb") take(config.storage.nas.passwordFile);
-  return [...out].sort((a, b) => b.length - a.length);
-}
-
-/** `key=value` and `key: value` for names that hold credentials, wherever they stand (redact() only knows query strings). */
-const KEYED = /((?:api[_-]?key|passkey|token|password|passwd|secret|cookie)["']?\s*[=:]\s*["']?)[^\s"'&,;]+/gi;
-
-function scrub(text: string, secrets: string[]): string {
-  let t = text;
-  for (const v of secrets) t = t.replaceAll(v, "***");
-  return redactMountError(redact(t)).replace(KEYED, "$1***");
+  return min < 120 ? `${min} min` : h < 48 ? `${h} h` : `${Math.round(h / 24)} days`;
 }
 
 // ------------------------------------------------------------------ the support report

@@ -15,6 +15,7 @@ import {
   EpisodesSchema,
   type ErrorCode,
   HealthSchema,
+  HistorySchema,
   HomeSchema,
   ItemDetailSchema,
   type LibraryKind,
@@ -46,6 +47,8 @@ import {
 export type ClientErrorCode = ErrorCode | "network" | "bad-response";
 
 const TIMEOUT_MS = 15_000;
+/** "Play" for a stream nobody has looked into yet, or whose film has just arrived. */
+const PLAY_MS = 60_000;
 /** The server looks into the file first, and one on the internet takes a while to answer. */
 const LOOK_MS = 90_000;
 
@@ -206,6 +209,11 @@ export const api = {
   signOutDevice: (id: string) => request("DELETE", `/api/auth/devices/${enc(id)}`, OkSchema, {}),
 
   home: (o?: CallOptions) => request("GET", "/api/home", HomeSchema, undefined, o),
+  history: (user: string | null, before: string | null, o?: CallOptions) => {
+    const q = new URLSearchParams({ ...(user ? { user } : {}), ...(before ? { before } : {}) });
+    return request("GET", `/api/history?${q}`, HistorySchema, undefined, o);
+  },
+  clearHistory: () => request("DELETE", "/api/history", OkSchema, {}),
   suggestions: (o?: CallOptions) => request("GET", "/api/suggestions", SuggestionsSchema, undefined, o),
   openTitle: (kind: string, tmdb: string, o?: CallOptions) =>
     request("GET", `/api/suggestions/open/${enc(kind)}/${enc(tmdb)}`, OpenedSchema, undefined, o),
@@ -227,8 +235,14 @@ export const api = {
   forgetSearch: (id: string) => request("DELETE", `/api/search/history/${enc(id)}`, SearchHistorySchema, {}),
   forgetSearches: () => request("DELETE", "/api/search/history", SearchHistorySchema, {}),
   favorite: (id: string, on: boolean) => request("POST", `/api/items/${enc(id)}/favorite`, OkSchema, { on }),
+  /** A long series takes Jellyfin a while. */
+  played: (id: string, on: boolean) =>
+    request("POST", `/api/items/${enc(id)}/played`, OkSchema, { on }, { timeoutMs: 45_000 }),
 
-  play: (id: string, body: PlayRequest) => request("POST", `/api/items/${enc(id)}/play`, PlayResponseSchema, body),
+  play: (id: string, body: PlayRequest) =>
+    request("POST", `/api/items/${enc(id)}/play`, PlayResponseSchema, body, {
+      timeoutMs: PLAY_MS,
+    }),
   warm: (id: string, mediaSourceId: string) =>
     request("POST", `/api/items/${enc(id)}/warm`, OkSchema, { mediaSourceId, wait: true }),
   playHealth: (id: string, playSessionId: string, fps: number | null) =>
