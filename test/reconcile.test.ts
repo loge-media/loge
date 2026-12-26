@@ -559,9 +559,10 @@ describe("waitHealthy with a broken container", () => {
     let i = 0;
     const docker = {
       inspect: async () => ({ Id: "id1", ...seq[Math.min(i++, seq.length - 1)] }),
-      logs: async () => "starting\nError: cannot open /config/config.xml\n",
+      logs: async () => "starting\nError: cannot open /config/config.xml?apikey=abc123\n",
     } as unknown as Docker;
-    const ctx = { docker, log: () => {}, url: () => base } as unknown as Ctx;
+    const store = { dataDir: "/nonexistent" };
+    const ctx = { docker, store, log: () => {}, url: () => base } as unknown as Ctx;
     const app: Service = { ...svc, health };
     return waitHealthy(ctx, [app], new Map([["app", "id1"]]), 3000, 10);
   }
@@ -573,7 +574,7 @@ describe("waitHealthy with a broken container", () => {
     const t0 = Date.now();
     const [r] = await run([{ State: running }, { State: { Running: false, Status: "exited", ExitCode: 1 } }], base);
     expect(r).toMatchObject({ status: "failed" });
-    expect(r?.detail).toBe("app exited with code 1 | log: Error: cannot open /config/config.xml");
+    expect(r?.detail).toBe("app exited with code 1 | log: Error: cannot open /config/config.xml?apikey=***");
     expect(Date.now() - t0).toBeLessThan(1000);
   });
 

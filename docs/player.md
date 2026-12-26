@@ -1158,6 +1158,11 @@ last playback of a title only. An app that vanished without a "stop" ended when 
   it for films and series, so for an episode the server asks for the series. Where Jellyfin is older or knows none, or the
   library's files are only dubbed, it is the language of the file's default track, or of the first one when none is
   flagged. `DefaultAudioStreamIndex` never decides: that is the track this user picked last.
+- **Jellyfin's own apps** know nothing of the preset, so Apply puts its first language into the accounts Loge made: its
+  own user and the profiles (`src/wire/audio-language.ts`). It becomes the preferred audio and subtitle language, and
+  "Play default audio track regardless of language" goes off, because with it Jellyfin does not look at languages. With
+  "original" first nothing is set, or Jellyfin's defaults come back. What somebody chose in Jellyfin stays from then on,
+  and an account Loge did not make is never touched. Jellyfin knows one language only, not the whole list.
 - **Before the start** a title's page shows beside "Play" the audio and the subtitles it starts with, and lets both be
   picked. "Play" asks for them right away, so nothing is switched afterwards; so do "Resume", the start page and the next
   episode. Switching the audio of a running film takes seconds, because the server has to begin a new stream.

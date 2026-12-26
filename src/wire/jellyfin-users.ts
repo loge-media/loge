@@ -200,6 +200,22 @@ export async function appsLogin(ctx: Ctx): Promise<Outcome> {
   );
 }
 
+/** Change some of a user's own settings, the rest goes back as it was. */
+export async function saveConfiguration(
+  ctx: Pick<Ctx, "url">,
+  headers: Record<string, string>,
+  u: { Id: string; Configuration?: Record<string, unknown> },
+  change: Record<string, unknown>,
+): Promise<void> {
+  const J = ctx.url("jellyfin");
+  const req = { headers, body: { ...u.Configuration, ...change } };
+  const r = await http(`${J}/Users/Configuration?userId=${u.Id}`, req);
+  // before Jellyfin 10.9 the user id was part of the path
+  const res = r.status === 404 || r.status === 405 ? await http(`${J}/Users/${u.Id}/Configuration`, req) : r;
+  if (res.status < 200 || res.status >= 300)
+    throw new Error(`Jellyfin did not take ${Object.keys(change).join(", ")}: ${res.status} ${res.text.slice(0, 200)}`);
+}
+
 const SUBTITLES_KEY = "jellyfin.subtitles";
 
 /**
@@ -225,13 +241,7 @@ export async function subtitleMode(ctx: Ctx): Promise<Outcome> {
     ctx.store.set(SUBTITLES_KEY, u.Id);
     return ok(`kept as set in Jellyfin (${cur})`);
   }
-  const body = { ...u.Configuration, SubtitleMode: "OnlyForced" };
-  const r = await http(`${J}/Users/Configuration?userId=${u.Id}`, { headers: h, body });
-  // before Jellyfin 10.9 the user id was part of the path
-  const res =
-    r.status === 404 || r.status === 405 ? await http(`${J}/Users/${u.Id}/Configuration`, { headers: h, body }) : r;
-  if (res.status < 200 || res.status >= 300)
-    throw new Error(`Jellyfin did not take the subtitle setting: ${res.status} ${res.text.slice(0, 200)}`);
+  await saveConfiguration(ctx, h, u, { SubtitleMode: "OnlyForced" });
   ctx.store.set(SUBTITLES_KEY, u.Id);
   return done(`${u.Name}: only forced subtitles by themselves (Jellyfin → Settings → Subtitles changes it)`);
 }
@@ -317,4 +327,4 @@ export async function logeUser(ctx: Ctx): Promise<Outcome> {
 }
 
 /** The id of the user Loge added to an adopted Jellyfin (so Loge knows the account is its own). */
-const LOGE_USER_KEY = "jellyfin.logeUser";
+export const LOGE_USER_KEY = "jellyfin.logeUser";

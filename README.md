@@ -176,6 +176,8 @@ failed), the jobs, the last release check and update, and the clock, and changes
 does not know, for example a typo, is named there and by `apply`; it is ignored and stops nothing. For an issue, take the "Support report" on the panel's Doctor page: names and addresses
 are replaced in it. The command's output leaves out keys and passwords only, not the names of folders, hosts and containers. Without `--network loge` it still runs, but cannot ask the services whether they answer;
 `--json` prints the same list as JSON, and the exit code is 1 when a check failed.
+The logs of the last 10 runs are in `/data/logs` and under "Download log" below a run's result, a service's own log is on the
+Services page; keys, passwords and links to files are replaced by `***` in both.
 
 **What does Loge run?** `docker run --rm --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" compose > compose.yaml`
 writes its containers as a Compose file, to read, to compare after an update, or to go on without Loge: it uses the

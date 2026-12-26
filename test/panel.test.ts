@@ -84,7 +84,15 @@ describe("panel setup and auth", () => {
     expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     const get = (path: string, extra: Record<string, string> = {}) =>
       app.request(path, { headers: { ...H, Cookie: cookie, ...extra } });
-    for (const path of ["/api/config", "/api/services", "/api/update", "/api/run", "/api/run/events", "/api/jobs"])
+    for (const path of [
+      "/api/config",
+      "/api/services",
+      "/api/update",
+      "/api/run",
+      "/api/run/events",
+      "/api/run/logs",
+      "/api/jobs",
+    ])
       expect((await get(path)).status, path).toBe(401);
     expect((await post("/api/apply", {}, cookie)).status).toBe(401);
     const put = await app.request("/api/config", {
