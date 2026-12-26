@@ -55,7 +55,7 @@ export function episodeLabel(item: Pick<MediaCard, "season" | "episode">, { t }:
 }
 
 /** The line under an episode's title: "S1 · E2 · Name". */
-export function episodeLine(item: MediaCard, tr: Translator): string {
+export function episodeLine(item: Pick<MediaCard, "season" | "episode" | "name">, tr: Translator): string {
   return [episodeLabel(item, tr), item.name].filter(Boolean).join(" · ");
 }
 

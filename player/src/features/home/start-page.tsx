@@ -23,7 +23,7 @@ export function StartPage({ me }: { me: Me }) {
   const [now] = useState(() => new Date());
   const home = useQuery({ queryKey: ["home"], queryFn: ({ signal }) => api.home({ signal }), staleTime: 60_000 });
   const suggestions = useSuggestions();
-  const { features } = useConfig();
+  const { features, history } = useConfig();
   useLibraryAhead(
     me.userId,
     (["films", "series"] as const)
@@ -147,7 +147,16 @@ export function StartPage({ me }: { me: Me }) {
           </>
         )}
         {data && data.recent.length > 0 && (
-          <Row title={t("start.recent")}>
+          <Row
+            title={t("start.recent")}
+            aside={
+              history && (
+                <Link to="/history" className="text-sm text-ink-3 hover:text-ink">
+                  {t("common.all")}
+                </Link>
+              )
+            }
+          >
             {data.recent.map((item) => (
               <WideCard key={item.id} item={item} />
             ))}

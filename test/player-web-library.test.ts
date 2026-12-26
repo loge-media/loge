@@ -1,4 +1,4 @@
-// The library's lists in the browser (docs/player.md §2.7i): what is kept, for whom and how long, and what is loaded ahead.
+// The library's lists in the browser (docs/player.md §2.7j): what is kept, for whom and how long, and what is loaded ahead.
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { libraryQuery, librarySearch, staysFor, tooOld, uniqueItems } from "../player/src/features/library/queries.ts";

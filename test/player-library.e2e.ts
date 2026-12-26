@@ -1,4 +1,4 @@
-// The library's lists in a real browser (docs/player.md §2.7i): loaded ahead, another order without an empty page, and never a
+// The library's lists in a real browser (docs/player.md §2.7j): loaded ahead, another order without an empty page, and never a
 // title that is gone or somebody else's. The real player server on loopback, with a Jellyfin that sorts and pages.
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";

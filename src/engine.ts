@@ -100,6 +100,16 @@ export async function run(
   }
 }
 
+/** The containers loge.yaml asks for, as a run and its preview (src/preview.ts) plan them. Changes nothing itself. */
+export async function wantedServices(docker: Docker, config: Config, secrets: Secrets): Promise<Service[]> {
+  // the player runs from Loge's own image, which planning needs to know
+  if (config.plugins.includes("player")) {
+    await resolveOwnImage(docker);
+    await lookAtHost(docker).catch(() => undefined);
+  }
+  return services(config, secrets);
+}
+
 async function runLocked(
   dataDir: string,
   config: Config,
@@ -117,12 +127,7 @@ async function runLocked(
   const released = await releaseAdopted(docker, store, config);
   // the same for Loge's Tailscale Serve entries once loge.yaml no longer has the tailscale section
   released.push(...(await releaseServe(docker, store, config)));
-  // the player runs from Loge's own image, which planning needs to know
-  if (config.plugins.includes("player")) {
-    await resolveOwnImage(docker);
-    await lookAtHost(docker).catch(() => undefined);
-  }
-  const wanted = services(config, secrets);
+  const wanted = await wantedServices(docker, config, secrets);
   const ids = new Map<string, string>();
   const adopted = new Map<string, Endpoint>();
   let inContainer = false;
