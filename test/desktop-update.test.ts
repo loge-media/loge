@@ -120,6 +120,12 @@ describe("releases", () => {
     const sorted = ["1.0.0-alpha", "1.0.0-beta.2", "1.0.0-beta.10", "1.0.0", "1.0.1-beta.1", "1.2.0", "1.10.0"];
     expect([...sorted].reverse().sort(compare)).toEqual(sorted);
     expect(compare("1.0.0", "1.0.0")).toBe(0);
+    // a number with leading zeros is that number, and what follows it still counts; nothing beyond 2^53 is rounded
+    expect(compare("1.0.0-rc.01.9", "1.0.0-rc.1.2")).toBeGreaterThan(0);
+    expect(compare("1.0.0-rc.1.2", "1.0.0-rc.01.9")).toBeLessThan(0);
+    expect(compare("1.01.0", "1.1.0")).toBe(0);
+    expect(compare("1.0.0-rc.9007199254740993", "1.0.0-rc.9007199254740992")).toBeGreaterThan(0);
+    expect(compare("9007199254740993.0.0", "9007199254740992.0.0")).toBeGreaterThan(0);
     expect(() => compare("1.0", "1.0.0")).toThrow(/not a version/);
     expect(channelOf("1.0.0-beta.1")).toBe("beta");
   });
