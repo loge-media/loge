@@ -8,7 +8,7 @@ import { plainId } from "./jellyfin.ts";
 import { type Dto, DtoSchema, parseItems } from "./jellyfin-map.ts";
 import { endSession } from "./security.ts";
 import type { AppEnv, Services } from "./services.ts";
-import { authOf } from "./session.ts";
+import { authOf, type Session } from "./session.ts";
 
 const IMAGES = "Primary,Backdrop,Logo,Thumb";
 export const CARD_FIELDS = "Genres,ProviderIds,RecursiveItemCount";
@@ -21,9 +21,21 @@ export const kinds = (c: Context<AppEnv>, wanted: ("Movie" | "Series" | "Episode
 
 export type AsUser = ReturnType<typeof asUser>;
 
-export function asUser(s: Services, c: Context<AppEnv>) {
+/** Somebody Jellyfin is asked for, and from where: `unknown` when it is not their request that asks. */
+export interface Who {
+  session: Session;
+  ip: string;
+}
+
+export function whoOf(c: Context<AppEnv>): Who {
   const session = c.get("session");
-  const auth = authOf(session, addressFor(c, session.userId));
+  return { session, ip: addressFor(c, session.userId) };
+}
+
+export const asUser = (s: Services, c: Context<AppEnv>) => as(s, whoOf(c));
+
+export function as(s: Services, { session, ip }: Who) {
+  const auth = authOf(session, ip);
   const get = (path: string, query: Query = {}, timeoutMs?: number, signal?: AbortSignal) =>
     s.jellyfin.call("GET", path, auth, {
       query: { userId: session.userId, ...query },

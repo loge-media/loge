@@ -34,9 +34,14 @@ export function sizeLabel(d: Pick<DownloadChoice, "bytes" | "exact">, tr: Transl
   return d.exact ? size : tr.t("download.about", { size });
 }
 
+/** It waits until the debrid service has the film. Nobody knows how far that is. */
+export const forService = (d: Pick<Download, "state" | "detail">): boolean =>
+  d.state === "queued" && d.detail === "not-ready";
+
 /** The line below a download: what it does, or what it waits for. */
 export function stateLabel(d: Download, tr: Translator): string {
   const { t } = tr;
+  if (d.state === "failed" && d.detail === "given-up") return t("download.failed.given-up");
   if (d.state === "failed") return noFilmText(d.detail, tr) ?? t(`download.failed.${d.error ?? "source"}`);
   if (d.state === "ready") return d.expiresAt ? t("download.readyUntil", { date: formatDate(d.expiresAt) }) : "";
   const percent = formatNumber(Math.floor(d.progress * 100));
@@ -44,6 +49,7 @@ export function stateLabel(d: Download, tr: Translator): string {
     return d.secondsLeft === null
       ? t("download.converting", { percent })
       : t("download.convertingLeft", { percent, time: formatWait(d.secondsLeft, tr) });
+  if (forService(d)) return t("download.waiting.service");
   return t(`download.waiting.${d.waiting ?? "queue"}`);
 }
 

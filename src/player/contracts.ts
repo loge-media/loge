@@ -697,6 +697,11 @@ export const DownloadOptionsSchema = z.object({
   suggestedSubtitle: z.number().int().nullable(),
   /** the film comes from the internet: for a text subtitle the server has to fetch all of it first */
   remote: z.boolean(),
+  /**
+   * The debrid service does not have this version yet. It can be asked for all the same and then waits for the service.
+   * The sizes are guesses and the tracks are not known.
+   */
+  pending: z.boolean().nullish(),
 });
 export type DownloadOptions = z.infer<typeof DownloadOptionsSchema>;
 
@@ -709,6 +714,11 @@ export const DownloadRequestSchema = z.object({
   subtitleIndex: z.number().int().min(-1).max(999).default(-1),
   /** the subtitle becomes part of the picture instead of a file of its own */
   burnIn: z.boolean().default(false),
+  /** for a version whose tracks are not known yet (`pending`): the language to take, or `original` */
+  audioLanguage: z
+    .string()
+    .regex(/^(original|[a-z]{2})$/)
+    .nullish(),
 });
 export type DownloadRequest = z.input<typeof DownloadRequestSchema>;
 
@@ -724,8 +734,9 @@ export const DownloadSchema = z.object({
   /** why it failed */
   error: DownloadErrorSchema.nullable(),
   /**
-   * More about `error`, for a better sentence: `not-ready` (the debrid service does not have this version yet). A reader
-   * takes one it does not know for null; there may be more.
+   * More, for a better sentence. While it is `queued` (`waiting` is then `retry`): `not-ready`, the debrid service does not
+   * have this version yet, and it starts by itself once it does. When it `failed`: `given-up`, the service did not have it
+   * in two days, or `not-ready`. A reader takes one it does not know for null; there may be more.
    */
   detail: z.string().nullish(),
   item: z.object({

@@ -324,6 +324,9 @@ export const de: Catalog = {
     "Die Datei, wie sie ist, mit allen Tonspuren und Untertiteln. Nicht jedes Gerät kann sie abspielen.",
   "download.start": "Umwandeln",
   "download.startOriginal": "Herunterladen",
+  "download.startLater": "Laden, sobald bereit",
+  "download.pendingHint":
+    "Der Debrid-Dienst hat diese Version noch nicht und holt sie vielleicht gerade erst. Das kann Minuten dauern, aber auch Stunden. Der Download startet von selbst, sobald sie bereit ist. Die Größen sind geschätzt. Umgewandelt wird mit dem Ton in deiner Sprache, falls der Film sie hat, und ohne Untertitel.",
   "download.starting": "Startet …",
   "download.notAllowed": "Dein Konto darf nichts herunterladen. Wer Loge betreibt, kann das erlauben.",
   "download.list": "Downloads",
@@ -344,6 +347,9 @@ export const de: Catalog = {
   "download.waiting.playback": "Pausiert, solange jemand schaut",
   "download.waiting.sign-in": "Geht gleich weiter",
   "download.waiting.retry": "Unterbrochen; geht bald von selbst weiter",
+  "download.waiting.service": "Wartet auf den Debrid-Dienst, startet von selbst, sobald er bereit ist",
+  "download.failed.given-up":
+    "Der Debrid-Dienst hatte diese Version auch nach zwei Tagen nicht. Wähle eine andere Version.",
   "download.failed.source": "Der Film ließ sich nicht umwandeln. Vielleicht klappt es mit einer anderen Version.",
   "download.failed.storage": "Auf dem Server ging der Platz aus.",
   "download.failed.gone": "Den Film gibt es nicht mehr.",

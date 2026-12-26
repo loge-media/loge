@@ -318,6 +318,9 @@ export const en = {
   "download.originalHint": "The file as it is, with all its audio and subtitles. Not every device can play it.",
   "download.start": "Convert",
   "download.startOriginal": "Download",
+  "download.startLater": "Load when ready",
+  "download.pendingHint":
+    "The debrid service doesn't have this version yet and may only just be fetching it, which can take minutes, but also hours. The download starts by itself once it is ready. The sizes are estimates. It is converted with the audio in your language, if the film has it, and without subtitles.",
   "download.starting": "Starting …",
   "download.notAllowed": "Your account may not download. Whoever runs Loge can allow it.",
   "download.list": "Downloads",
@@ -338,6 +341,9 @@ export const en = {
   "download.waiting.playback": "Paused while somebody is watching",
   "download.waiting.sign-in": "Goes on in a moment",
   "download.waiting.retry": "Interrupted; goes on by itself shortly",
+  "download.waiting.service": "Waiting for the debrid service, starts by itself once it is ready",
+  "download.failed.given-up":
+    "The debrid service still didn't have this version after two days. Choose another version.",
   "download.failed.source": "The film couldn't be converted. Another version may work.",
   "download.failed.storage": "The server ran out of room.",
   "download.failed.gone": "The film isn't there any more.",
