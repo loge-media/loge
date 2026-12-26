@@ -1051,6 +1051,28 @@ finish a segment that is too short. With room on the disk none of this happens.
   free it does not start at all, though: then the leftovers stay until there is room again.
 - `loge doctor` says when there is little room. Loge Desktop has the two switches and not the watch.
 
+### 2.7g The library without waiting
+
+Most of the wait was not Loge's. With some thousand titles Jellyfin takes a quarter of a second for one page of a list,
+in every order, because it sorts all of them each time. A cover asked for the first time has to be made smaller first, which
+takes a few seconds for one screen of them on two cores. And a phone needs a while to draw sixty cards. So:
+
+- **Ahead of time** (`player/src/features/library/ahead.ts`): once the start page and the pictures on the screen are there,
+  the first page of "Films" and of "Series" and the covers of their first screen, with low priority, one list after the
+  other, two covers at a time. On an open list the first page of the other orders follows, then their covers. Leaving
+  the page ends it, so a film has the line and the server to itself.
+- **Holding back** (`thrift.ts`): nothing with "save data" or on 2G; the lists without covers on 3G, on mobile data, on a line
+  timed below 4 Mbit/s (2.7e), or when a list itself took over a second.
+- **Another order** leaves the list on the screen until the next one is there; the button turns at once. The order is in the
+  address (`/films?sort=name`), so going back finds it, and the place in the list with it.
+- **A list that was kept** is shown at once and asked for again behind that if it is older than five seconds. One of more than
+  five minutes ago holds its place with empty cards until the server has confirmed it: a title may be gone, or above an age
+  limit by now. It is kept for four hours, for the way back from a long film.
+- **Whose it is**: the account's id is part of every list's key, and a list never stands in for another account's. When a
+  different account has signed in from another tab, everything the last one was shown is forgotten.
+- **Covers** are asked for in the size a phone shows them (360 instead of 480 pixels wide), and the first cards are drawn
+  before the ones below the screen.
+
 ### 2.8 Language and text
 
 - **Audio and subtitles** follow `presets.language.prefer`, sent with the settings: the first listed language a version

@@ -86,6 +86,8 @@ export function setSessionLostHandler(fn: (() => void) | undefined): void {
 export interface CallOptions {
   signal?: AbortSignal | undefined;
   timeoutMs?: number;
+  /** `low`: asked for ahead of time; whatever the page itself loads goes first */
+  priority?: "low" | undefined;
 }
 
 type Method = "GET" | "POST" | "DELETE";
@@ -107,6 +109,7 @@ async function send(method: Method, path: string, body: unknown, options?: CallO
       body: payload,
       credentials: "same-origin",
       cache: "no-store",
+      ...(options?.priority ? { priority: options.priority } : {}),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
   } catch (err) {

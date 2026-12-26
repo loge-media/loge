@@ -12,6 +12,9 @@ import { EmptyState } from "../../ui/empty-state.tsx";
 import { episodeLine, metaLine, PosterCard, Row, RowSkeleton, WideCard } from "../../ui/media.tsx";
 import { PosterWall } from "../../ui/poster-wall.tsx";
 import { greetingKey } from "../auth/session.ts";
+import { useLibraryAhead } from "../library/ahead.ts";
+import { DEFAULT_SORT } from "../library/queries.ts";
+import { useConfig } from "../shell/config.ts";
 import { SuggestionRow, useSuggestions } from "./suggestions.tsx";
 
 export function StartPage({ me }: { me: Me }) {
@@ -20,6 +23,14 @@ export function StartPage({ me }: { me: Me }) {
   const [now] = useState(() => new Date());
   const home = useQuery({ queryKey: ["home"], queryFn: ({ signal }) => api.home({ signal }), staleTime: 60_000 });
   const suggestions = useSuggestions();
+  const { features } = useConfig();
+  useLibraryAhead(
+    me.userId,
+    (["films", "series"] as const)
+      .filter((kind) => features.includes(kind))
+      .map((kind) => ({ kind, sort: DEFAULT_SORT })),
+    { ready: home.isSuccess && !home.isFetching, at: home.dataUpdatedAt },
+  );
   const more = suggestions.data;
   const data = home.data;
   const empty =

@@ -1,15 +1,17 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { Film, Tv } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { LIBRARY_PAGE_SIZE, type LibraryKind, type LibrarySort } from "../../../../src/player/contracts.ts";
+import { Film, LoaderCircle, Tv } from "lucide-react";
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import type { LibraryKind, LibrarySort, MediaCard } from "../../../../src/player/contracts.ts";
 import { desktop } from "../../../../web/src/lib/edition.ts";
 import type { MessageKey } from "../../i18n/en.ts";
 import { useT } from "../../i18n/index.ts";
-import { api } from "../../lib/api.ts";
 import { cn } from "../../lib/cn.ts";
 import { EmptyState } from "../../ui/empty-state.tsx";
-import { PosterCard, PosterGrid } from "../../ui/media.tsx";
+import { PosterCard, PosterGrid, PosterSkeletons } from "../../ui/media.tsx";
 import { PageHeader } from "../../ui/page-header.tsx";
+import { firstScreen } from "../../ui/poster-image.ts";
+import { useLibraryAhead } from "./ahead.ts";
+import { DEFAULT_SORT, libraryQuery, staysFor, tooOld, uniqueItems } from "./queries.ts";
 
 const SORTS: Array<[LibrarySort, MessageKey]> = [
   ["added", "sort.added"],
@@ -18,38 +20,76 @@ const SORTS: Array<[LibrarySort, MessageKey]> = [
   ["rating", "sort.rating"],
 ];
 
-const SKELETON = Array.from({ length: 18 }, (_, i) => `sk-${i}`);
+const SKELETON = 18;
 
-export function LibraryPage({ kind, title }: { kind: LibraryKind; title: string }) {
+const NOTHING: MediaCard[] = [];
+/** A card of a list that has not changed is not worked out again. */
+const Card = memo(PosterCard);
+
+export function LibraryPage({
+  userId,
+  kind,
+  title,
+  sort = DEFAULT_SORT,
+  onSort,
+}: {
+  userId: string;
+  kind: LibraryKind;
+  title: string;
+  sort: LibrarySort | undefined;
+  onSort: (sort: LibrarySort) => void;
+}) {
   const { t, tn } = useT();
-  const [sort, setSort] = useState<LibrarySort>("added");
   const query = useInfiniteQuery({
-    queryKey: ["library", kind, sort],
-    queryFn: ({ pageParam, signal }) => api.library(kind, sort, pageParam, { signal }),
-    initialPageParam: 0,
-    getNextPageParam: (last) => {
-      const next = last.start + LIBRARY_PAGE_SIZE;
-      return next < last.total ? next : undefined;
+    ...libraryQuery(userId, kind, sort),
+    placeholderData: (previous, from) => {
+      if (!from || !staysFor(userId, kind, from.queryKey)) return undefined;
+      const unconfirmed = from.state.fetchStatus !== "idle" && tooOld(from.state.dataUpdatedAt);
+      return unconfirmed ? undefined : previous;
     },
-    staleTime: 60_000,
   });
-  const items = query.data?.pages.flatMap((p) => p.items) ?? [];
-  const total = query.data?.pages[0]?.total;
+  // The next order is on its way, and the list on the screen is still the last one.
+  const changing = query.isPlaceholderData;
+  const [opened, setOpened] = useState(() => ({ sort, at: Date.now() }));
+  // The button answers the tap by itself; the address and the list follow it.
+  const [picked, setPicked] = useState(sort);
+  if (opened.sort !== sort) {
+    setOpened({ sort, at: Date.now() });
+    setPicked(sort);
+  }
+  const waiting = changing || picked !== sort;
+  const unconfirmed = query.isSuccess && !changing && tooOld(query.dataUpdatedAt, opened.at);
+  const known = useMemo(() => uniqueItems(query.data?.pages ?? []), [query.data]);
+  const items = unconfirmed || (query.isError && tooOld(query.dataUpdatedAt, opened.at)) ? NOTHING : known;
+  const total = unconfirmed ? undefined : query.data?.pages[0]?.total;
+  // What one sees at first is drawn at once and the others right after, so a tap is answered without them.
+  const [screen] = useState(() => firstScreen(window.innerWidth, window.innerHeight) + 3);
+  const later = useDeferredValue(items, NOTHING);
+  const first = items.slice(0, screen);
+  const ids = new Set(first.map((x) => x.id));
+  const others = later[0]?.id === items[0]?.id ? later.slice(screen).filter((x) => !ids.has(x.id)) : NOTHING;
+  useLibraryAhead(
+    userId,
+    SORTS.filter(([value]) => value !== sort).map(([value]) => ({ kind, sort: value })),
+    { ready: query.isSuccess && !query.isFetching, soon: true },
+  );
 
   const sentinel = useRef<HTMLDivElement>(null);
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = query;
+  const { isFetching, isFetchingNextPage, fetchNextPage } = query;
+  const hasNextPage = query.hasNextPage && !changing && !unconfirmed;
   useEffect(() => {
     const el = sentinel.current;
     if (!el || !hasNextPage) return;
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting) && !isFetchingNextPage) void fetchNextPage();
+        // not while the list is being confirmed: the next page would take the place of that
+        if (entries.some((e) => e.isIntersecting) && !isFetching) void fetchNextPage();
       },
       { rootMargin: "800px" },
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+  }, [hasNextPage, isFetching, fetchNextPage]);
 
   return (
     <>
@@ -60,11 +100,22 @@ export function LibraryPage({ kind, title }: { kind: LibraryKind; title: string 
             <button
               key={value}
               type="button"
-              aria-pressed={sort === value}
-              onClick={() => setSort(value)}
-              className={cn("lg-btn lg-btn-sm", sort === value ? "lg-btn-primary" : "lg-btn-glass lg-glass")}
+              aria-pressed={picked === value}
+              onClick={() => {
+                if (value === picked) return;
+                setPicked(value);
+                // Drawn first: a list that is there already comes so fast that the button would wait for its cards.
+                requestAnimationFrame(() => setTimeout(() => onSort(value)));
+              }}
+              className={cn("lg-btn lg-btn-sm relative", picked === value ? "lg-btn-primary" : "lg-btn-glass lg-glass")}
             >
-              {t(label)}
+              <span className={cn(waiting && picked === value && "opacity-30")}>{t(label)}</span>
+              {waiting && picked === value && (
+                <LoaderCircle
+                  aria-hidden="true"
+                  className="absolute inset-0 m-auto animate-spin motion-reduce:animate-none"
+                />
+              )}
             </button>
           ))}
           {total != null && <span className="text-sm text-ink-3 sm:ml-2">{tn("library.count", total)}</span>}
@@ -81,18 +132,15 @@ export function LibraryPage({ kind, title }: { kind: LibraryKind; title: string 
             {t(desktop ? "library.emptyBodyDesktop" : "library.emptyBody")}
           </EmptyState>
         ) : (
-          <PosterGrid>
-            {items.map((item) => (
-              <PosterCard key={item.id} item={item} className="w-auto" />
+          <PosterGrid busy={changing}>
+            {[...first, ...others].map((item) => (
+              <Card key={item.id} item={item} className="w-auto" />
             ))}
-            {(query.isPending || isFetchingNextPage) &&
-              SKELETON.map((k) => (
-                <li
-                  key={k}
-                  aria-hidden="true"
-                  className="aspect-[2/3] animate-pulse rounded-lg bg-surface-2 motion-reduce:animate-none"
-                />
-              ))}
+            {others.length === 0 && items.length > screen && <PosterSkeletons count={items.length - screen} />}
+            {/* a kept list that is not confirmed yet holds its place, so going back ends where one was */}
+            {(query.isPending || unconfirmed || isFetchingNextPage) && (
+              <PosterSkeletons count={unconfirmed ? known.length : SKELETON} />
+            )}
           </PosterGrid>
         )}
       </div>
