@@ -63,7 +63,9 @@ function ItemPage() {
 
   return (
     <div className="relative isolate">
-      {!item.isError && <TitlePicture backdrop={shown?.backdrop ?? null} poster={shown?.poster ?? null} />}
+      {(item.data || !item.isError) && (
+        <TitlePicture backdrop={shown?.backdrop ?? null} poster={shown?.poster ?? null} />
+      )}
       {/* Stays when the details come: a transition ends with an element it was shown (page-transition.ts). */}
       <div data-title-text>
         <BackButton />

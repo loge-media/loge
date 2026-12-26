@@ -48,7 +48,7 @@ const titlePicture = () => {
 };
 
 /** `over` settles when the pictures stand still again. */
-let turning: { over: Promise<void>; skip: () => void } | null = null;
+let turning: { over: Promise<void>; skip: () => void; clean: () => void } | null = null;
 
 /** Runs `change` between the two pictures. `null` where there is none: then only the pages fade. */
 function turn(change: () => Promise<void>, from: Element | null, to: () => Element | null): Promise<void> {
@@ -61,6 +61,8 @@ function turn(change: () => Promise<void>, from: Element | null, to: () => Eleme
     call(el, on ? "title-picture" : "");
     call(el?.closest("[data-hero]")?.querySelector("[data-hero-text]"), on ? "hero-text" : "");
   };
+  // One that still runs is cut short by this. Its names go now: later they would be this one's.
+  turning?.clean();
   let arrived: Element | null = null;
   // Only for as long as it runs: a name makes a layer of its own.
   root.dataset.turning = "";
@@ -68,20 +70,25 @@ function turn(change: () => Promise<void>, from: Element | null, to: () => Eleme
   const transition = document.startViewTransition(async () => {
     name(from, false);
     await change();
+    // Overtaken by the next one already.
+    if (turning !== now) return;
     arrived = to();
     name(arrived, true);
   });
   // Refused in a hidden tab, or when the next one has begun: the page is there all the same.
   transition.ready.catch(() => undefined);
-  const over = transition.finished
-    .catch(() => undefined)
-    .then(() => {
-      name(arrived, false);
-      if (turning !== now) return;
-      turning = null;
-      delete root.dataset.turning;
-    });
-  const now = { over, skip: () => transition.skipTransition() };
+  const now = {
+    over: transition.finished
+      .catch(() => undefined)
+      .then(() => {
+        if (turning !== now) return;
+        now.clean();
+        turning = null;
+        delete root.dataset.turning;
+      }),
+    skip: () => transition.skipTransition(),
+    clean: () => name(arrived, false),
+  };
   turning = now;
   return transition.updateCallbackDone;
 }
@@ -118,9 +125,14 @@ export function installPageTransitions(router: AppRouter): void {
     },
     true,
   );
-  window.addEventListener("popstate", (e) => {
-    shown = "hasUAVisualTransition" in e && e.hasUAVisualTransition === true;
-  });
+  // Before the router's own, which starts to change the page.
+  window.addEventListener(
+    "popstate",
+    (e) => {
+      shown = "hasUAVisualTransition" in e && e.hasUAVisualTransition === true;
+    },
+    true,
+  );
 
   router.startViewTransition = (change) => {
     const from = router.state.resolvedLocation;
@@ -146,8 +158,8 @@ export function installPageTransitions(router: AppRouter): void {
     }
     if (TITLE.test(to.pathname) && tapped?.href === to.href) {
       const picture = tapped.picture?.isConnected && inView(tapped.picture) ? tapped.picture : null;
+      opened.delete(key);
       if (key && picture) {
-        opened.delete(key);
         opened.set(key, { href: tapped.href, was: middle(picture) });
         if (opened.size > MAX) opened.delete(opened.keys().next().value as string);
       }

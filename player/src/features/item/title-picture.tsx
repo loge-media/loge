@@ -15,6 +15,7 @@ export function TitlePicture({ backdrop, poster }: { backdrop: string | null; po
     <div data-title-picture className="absolute inset-x-0 top-0 -z-10 h-[clamp(460px,72vh,760px)] overflow-hidden">
       {poster && (
         <img
+          key={poster}
           src={sized(poster, 360)}
           alt=""
           className="absolute inset-0 size-full scale-110 object-cover opacity-60 blur-2xl"
@@ -56,6 +57,9 @@ export function TitleName({ name, logo }: { name: string; logo: string | null })
   );
 }
 
-/** The head of the page. On a phone its text starts at the same place with and without the details, and grows downwards. */
+/**
+ * The head of the page. Its text starts at the same place with and without the details and grows downwards. On a large
+ * window that is so far up that an ordinary text ends where the picture does.
+ */
 export const TITLE_HEAD =
-  "relative isolate flex min-h-[clamp(460px,72vh,760px)] items-end pt-[calc(160px+var(--lg-topbar-inset))] pr-(--lg-gutter-r) pb-8 pl-(--lg-gutter-l) max-md:items-start";
+  "relative isolate flex min-h-[clamp(460px,72vh,760px)] items-start pt-[calc(160px+var(--lg-topbar-inset))] pr-(--lg-gutter-r) pb-8 pl-(--lg-gutter-l) md:pt-[max(160px+var(--lg-topbar-inset),clamp(460px,72vh,760px)-440px)]";

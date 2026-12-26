@@ -25,18 +25,23 @@ export async function behindCurtain(ready: Promise<unknown>, go: () => Promise<v
   curtain.setAttribute("aria-hidden", "true");
   curtain.innerHTML = `<div data-veil></div><div data-grows><div data-lid></div>${RING}</div>`;
   document.body.append(curtain);
+  // The form behind it takes no second Enter.
+  const form = document.getElementById("root");
+  form?.toggleAttribute("inert", true);
   try {
     const closed = curtain.animate({ opacity: [0, 1] }, { duration: CLOSE_MS, easing: "ease-out", fill: "backwards" });
     await Promise.all([
       Promise.race([closed.finished.catch(() => undefined), pause(CLOSE_MS + LATE_MS)]),
       Promise.race([ready.catch(() => undefined), pause(PATIENCE_MS)]),
     ]);
+    form?.toggleAttribute("inert", false);
     await go();
     // Painted before it shows. In a hidden tab there are no frames.
     await Promise.race([frame().then(frame), pause(LATE_MS)]);
     curtain.style.pointerEvents = "none";
     await Promise.race([open(curtain), pause(OPEN_MS + LATE_MS)]);
   } finally {
+    form?.toggleAttribute("inert", false);
     curtain.remove();
   }
 }

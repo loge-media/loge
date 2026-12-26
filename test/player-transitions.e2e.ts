@@ -69,6 +69,9 @@ afterAll(() => {
 /** Writes down each view transition: which parts it has, and whether it was cut short. */
 const WATCH = `(() => {
   window.turns = [];
+  addEventListener("popstate", (e) => {
+    if (window.swiped) Object.defineProperty(e, "hasUAVisualTransition", { value: true });
+  }, true);
   const start = document.startViewTransition;
   if (!start) return;
   document.startViewTransition = function (change) {
@@ -143,9 +146,13 @@ for (const engine of [chromium, webkit]) {
       name: await page.getByRole("heading", { name: "Invented Film", level: 1 }).boundingBox(),
     });
 
-    it("leaves the picture and the name where they are when the details come (2026-12-26)", async () => {
+    it.each([
+      ["on a phone", PHONE],
+      ["in a window", { viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false }],
+      ["on a large screen", { viewport: { width: 1920, height: 1080 }, isMobile: false, hasTouch: false }],
+    ])("leaves the picture and the name where they are when the details come, %s (2026-12-26)", async (_, options) => {
       const release = hold("details");
-      const page = await start();
+      const page = await start(options);
       await card(page).click();
       await page.getByRole("status").getByText("Loading").waitFor({ state: "attached" });
       await over(page, 1);
@@ -154,7 +161,7 @@ for (const engine of [chromium, webkit]) {
       await page.getByRole("link", { name: /^Resume/ }).waitFor();
       // The text has become taller than the picture, which used to grow with it.
       const head = await page.locator("main section").first().boundingBox();
-      expect(head?.height).toBeGreaterThan((before.picture?.height ?? 0) + 50);
+      if (options === PHONE) expect(head?.height).toBeGreaterThan((before.picture?.height ?? 0) + 50);
       expect(await boxes(page)).toEqual(before);
     });
 
@@ -175,6 +182,23 @@ for (const engine of [chromium, webkit]) {
       expect(back?.parts).toContain("title-picture");
       // Nothing keeps a name, and with it a layer of its own.
       expect(await page.locator('[data-turning], [style*="view-transition-name"]').count()).toBe(0);
+    });
+
+    it("turns round when somebody goes back on the way, and keeps out of a swipe the browser has shown", async () => {
+      const page = await start();
+      await card(page).click();
+      await soon(async () => (await turns(page))[0]?.parts.length).toBeGreaterThan(0);
+      await page.evaluate("history.back()");
+      await card(page).waitFor();
+      const [, back] = await over(page, 2);
+      expect(back?.parts).toContain("title-picture");
+      expect(await page.locator('[data-turning], [style*="view-transition-name"]').count()).toBe(0);
+
+      await card(page).click();
+      await over(page, 3);
+      await page.evaluate("window.swiped = true; history.back()");
+      await card(page).waitFor();
+      expect((await turns(page)).length).toBe(3);
     });
 
     it("takes a tap while it moves", async () => {
