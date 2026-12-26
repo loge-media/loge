@@ -2,11 +2,20 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { type Service, specHash, volumesOf } from "../src/catalog.ts";
+import { type Service, specHash, versions, volumesOf } from "../src/catalog.ts";
 import { configSchema, parseConfig } from "../src/config.ts";
 import { Secrets } from "../src/ctx.ts";
+import { setOwnImageForTest } from "../src/own-image.ts";
 import { activePlugins, jobs, services, siteHosts, steps } from "../src/plugins/index.ts";
-import { arrApps, goOnWithout, META, PLUGIN_IDS, pluginProblems, unavailable } from "../src/plugins/meta.ts";
+import {
+  arrApps,
+  goOnWithout,
+  META,
+  PLUGIN_IDS,
+  pluginProblems,
+  serviceName,
+  unavailable,
+} from "../src/plugins/meta.ts";
 import { Store } from "../src/secrets.ts";
 import { profileFor, subtitleLanguages } from "../src/wire/bazarr.ts";
 import { recyclarrYaml } from "../src/wire/recyclarr.ts";
@@ -55,6 +64,33 @@ describe("going on without a service that does not start", () => {
     expect(goOnWithout(["audiobookshelf"], ["core", "downloads"], video)).toBeUndefined();
     // audiobooks are all the user wanted
     expect(goOnWithout(["audiobookshelf"], ["core", "audiobooks"], [])).toBeUndefined();
+  });
+});
+
+describe("services by what they do (#75)", () => {
+  it("has a role for every service and every step's service of every plugin", () => {
+    setOwnImageForTest("example/loge:1");
+    try {
+      const debrid = { debrid: { provider: "torbox", keyFile: "/x" } };
+      const ids = [undefined, debrid].flatMap((sources) =>
+        ["domain", "tailscale"].flatMap((mode) => {
+          const access = { mode, domain: "example.org" };
+          const c = parseConfig({ ...raw, plugins: [...PLUGIN_IDS], access, ...(sources ? { sources } : {}) });
+          return [...services(c, secrets).map((s) => s.id), ...steps(c).map((s) => s.service)];
+        }),
+      );
+      expect(ids).toEqual(expect.arrayContaining(["bazarr", "player", "caddy", "tailscale", "torbox", "rdtclient"]));
+      const images = Object.keys(versions.images).filter((id) => id !== "helper");
+      for (const id of [...ids, ...images]) expect(serviceName(id), id).not.toBe(id);
+    } finally {
+      setOwnImageForTest(undefined);
+    }
+  });
+
+  it("puts the role first, and leaves an unknown id as it is", () => {
+    expect(serviceName("bazarr")).toBe("Subtitles (Bazarr)");
+    expect(serviceName("radarr")).toBe("Film downloads (Radarr)");
+    expect(serviceName("something-new")).toBe("something-new");
   });
 });
 

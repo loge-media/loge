@@ -356,7 +356,8 @@ export async function resolveAdopted(
   return { results, endpoints: eps };
 }
 
-async function gateway(docker: AdoptDocker): Promise<string | undefined> {
+/** The loge network's address on this host: what reaches a container through a published port from this host has it. */
+export async function gateway(docker: Pick<AdoptDocker, "call">): Promise<string | undefined> {
   const n = await docker.call<{ IPAM?: { Config?: { Gateway?: string }[] } }>("GET", `/networks/${NETWORK}`);
   return n.IPAM?.Config?.find((x) => x.Gateway && !x.Gateway.includes(":"))?.Gateway;
 }

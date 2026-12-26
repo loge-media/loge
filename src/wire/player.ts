@@ -84,6 +84,7 @@ export function settingsFor(
     trustedProxies: fronted(c) ? ["caddy"] : (c.player?.trustedProxies ?? []),
     allowedHosts: [],
     cookies: { secure: fronted(c) ? "auto" : (c.player?.cookies ?? "auto") },
+    hsts: fronted(c),
     features: seerr ? features : features.filter((f) => f !== "requests"),
     nav: [],
     language: {

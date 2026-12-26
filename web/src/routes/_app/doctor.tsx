@@ -3,7 +3,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Fragment, useState } from "react";
-import { AREAS, type Fix, fixEffect, fixLabel } from "../../../../src/diagnosis.ts";
+import { AREAS, checkTitle, type Fix, fixEffect, fixLabel } from "../../../../src/diagnosis.ts";
+import { serviceName } from "../../../../src/plugins/meta.ts";
 import { api, call, errText } from "../../lib/api.ts";
 import { CopyText } from "../../ui/copy.tsx";
 import { Notice, Spinner } from "../../ui/form.tsx";
@@ -46,7 +47,7 @@ function useFix(onDone: (text: string) => void) {
           return "";
         case "restart":
           await call(api.services[":id"].restart.$post({ param: { id: f.service } }));
-          return `${f.service} was restarted. Check again in a moment to see whether it answers.`;
+          return `${serviceName(f.service)} was restarted. Check again in a moment to see whether it answers.`;
         case "job": {
           const r = await call(api.jobs[":id"].run.$post({ param: { id: f.job } }));
           return `The job ran: ${r.status}${r.detail ? `, ${r.detail}` : ""}.`;
@@ -219,7 +220,7 @@ function DoctorPage() {
                       <Fragment key={key}>
                         <div className={`svc job${c.ok ? "" : " unwell"}`} data-check={c.name}>
                           <div className="name">
-                            <b>{c.name}</b>
+                            <b>{checkTitle(c.name)}</b>
                           </div>
                           <div className="state">
                             <span>

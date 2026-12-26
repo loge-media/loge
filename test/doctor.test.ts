@@ -197,7 +197,7 @@ describe("loge doctor", () => {
     expect(out.join("\n")).toContain("checks ok");
     expect(code).toBe(0);
     expect(out.join("\n")).toMatch(
-      /^ok +Service jellyfin +running; matches loge\.yaml; image \S+; health URL answers$/m,
+      /^ok +Media server \(Jellyfin\) +running; matches loge\.yaml; image \S+; health URL answers$/m,
     );
     expect(out.join("\n")).toMatch(/^ok +Docker +Docker 28\.3\.1, API 1\.47, root dir \/var\/lib\/docker$/m);
     expect(out.join("\n")).toMatch(/^ok +Last run +apply on 2026-11-14 11:30 UTC \(30 min ago\): 0 failed, 3 changed/m);
@@ -240,6 +240,20 @@ describe("loge doctor", () => {
     const checks = await run(s.dir, services(c, new Secrets(store, c)).map(box));
     expect(failed(checks)).toEqual(["Host names"]);
     expect(find(checks, "Host names")?.detail).toMatch(/"watch tv" is not a host name; .*LAN keep working\.$/);
+  });
+
+  it("names a trusted proxy that lets strangers in, only where it counts", async () => {
+    const s = setup();
+    const path = join(s.dir, "loge.yaml");
+    const raw = parse(readFileSync(path, "utf8"));
+    raw.player = { trustedProxies: ["0.0.0.0/0", "192.168.20.10"] };
+    raw.plugins = [...raw.plugins, "player"];
+    const proxies = async (mode: string) => {
+      writeFileSync(path, stringify({ ...raw, access: { mode } }));
+      return find(await run(s.dir, s.containers), "Trusted proxies");
+    };
+    expect(await proxies("lan")).toBeUndefined();
+    expect((await proxies("proxy"))?.detail).toMatch(/^"0\.0\.0\.0\/0" is too wide: [^;]*own address\.$/);
   });
 
   it("reports a missing container", async () => {
