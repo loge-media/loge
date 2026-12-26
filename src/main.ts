@@ -1,5 +1,6 @@
 // loge serve (default): setup panel + controller. loge apply: one reconcile run of loge.yaml (B0 behaviour), exit code
 // (3: another run holds the lock). Ctrl-C or `docker stop` ends a command with 130 or 143 and releases the run lock.
+// loge apply --dry-run: what that run would do to the containers, without doing it (src/preview.ts).
 // loge doctor: read-only checks to paste into an issue (src/doctor.ts); --json prints them as a list.
 // loge job <id>: run one plugin job now; 0 when it ran or had nothing to do (a service it needs is missing), 1 when it
 // failed, 3 as above. loge swap: the update helper (started by the panel, see src/update.ts).
@@ -59,6 +60,22 @@ async function apply(): Promise<number> {
     return 3;
   }
   return report(r.results, r.seconds) ? 1 : 0;
+}
+
+/** `loge apply --dry-run`: what an Apply would do to the containers. Takes no lock and changes nothing. */
+async function dryRun(): Promise<number> {
+  const [{ loadConfig }, { formatPreview, preview }] = await Promise.all([
+    import("./config.ts"),
+    import("./preview.ts"),
+  ]);
+  const path = values.config ?? join(values.data, "loge.yaml");
+  if (!existsSync(path)) {
+    console.error(`no config at ${path} (see docs/example/loge.yaml, or start the panel: loge serve)`);
+    return 2;
+  }
+  const p = await preview(values.data, loadConfig(path));
+  console.log(values.json ? JSON.stringify(p, null, 2) : formatPreview(p));
+  return 0;
 }
 
 /** Run one plugin job now (e.g. `loge job favourites`), whatever its schedule. */
@@ -127,7 +144,7 @@ async function main(): Promise<number> {
   // serve, player and announce install their own handlers below. swap, the update helper, keeps Node's default as
   // before: the update plan (src/update.ts) handles an interrupted swap.
   if (!["serve", "player", "announce", "swap"].includes(cmd)) exitOnSignals();
-  if (cmd === "apply") return apply();
+  if (cmd === "apply") return values["dry-run"] ? dryRun() : apply();
   if (cmd === "doctor")
     return (await import("./doctor.ts")).runDoctor(values.data, { configPath: values.config, json: values.json });
   if (cmd === "job") return job(positionals[1]);

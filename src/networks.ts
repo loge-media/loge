@@ -80,7 +80,7 @@ export async function startAgain(
 
 /** state.json: the user's networks of a service whose container is being made anew, until the new one runs. */
 const networksKey = (id: string) => `networks.${id}`;
-const pending = (ctx: Ctx, id: string) => ctx.store.get<Endpoint[]>(networksKey(id)) ?? [];
+const pending = (ctx: Pick<Ctx, "store">, id: string) => ctx.store.get<Endpoint[]>(networksKey(id)) ?? [];
 /** "host" and "none" are listed like networks, but nothing can be connected next to them. */
 const names = (c: ContainerSummary) =>
   Object.keys(c.NetworkSettings?.Networks ?? {}).filter((n) => n !== "host" && n !== "none");
@@ -120,4 +120,4 @@ export async function startOnNetworks(ctx: Ctx, id: string, container: string, c
 }
 
 /** Whether an earlier run left networks for this service that its container may not have yet. */
-export const hasNoted = (ctx: Ctx, id: string) => pending(ctx, id).length > 0;
+export const hasNoted = (ctx: Pick<Ctx, "store">, id: string) => pending(ctx, id).length > 0;
