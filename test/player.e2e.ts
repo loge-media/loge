@@ -477,6 +477,19 @@ describe("the Loge player in a browser", () => {
     await closeAll();
   });
 
+  it("shows what was watched lately last on Start, below every other row", async () => {
+    await configure({ catalog: CATALOG_URL });
+    const { page } = await signedIn();
+    const rows = page.locator("#main section h2");
+    await page.getByRole("heading", { name: "Popular series" }).waitFor();
+    const names = await rows.allTextContents();
+    expect(names.slice(0, 2)).toEqual(["Continue watching", "Next up"]);
+    expect(names.at(-1)).toBe("Recently watched");
+    expect(names.filter((n) => n === "Recently watched")).toHaveLength(1);
+    await closeAll();
+    await configure();
+  });
+
   it("browses films (with a sort change), a film's versions and heart, and a series' seasons and episodes", async () => {
     const { page } = await signedIn();
     await mainNav(page).getByRole("link", { name: "Films" }).click();
