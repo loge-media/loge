@@ -18,8 +18,10 @@ import { PersonCard } from "../../features/item/person-card.tsx";
 import { previewOf } from "../../features/item/preview.ts";
 import { PreviewPage } from "../../features/item/preview-page.tsx";
 import { itemQuery, similarQuery } from "../../features/item/queries.ts";
+import { TITLE_HEAD, TitleName, TitlePicture } from "../../features/item/title-picture.tsx";
 import { TrackPicker } from "../../features/item/track-picker.tsx";
 import { useStays, useWarmStream } from "../../features/item/use-warm-stream.ts";
+import { useCanMark, WatchedButton } from "../../features/item/watched-button.tsx";
 import { usePrefer } from "../../features/player/audio-preference.ts";
 import { type ChoiceInput, chooseVersion } from "../../features/player/choose-version.ts";
 import { languageRank, resolvePrefer, versionLanguages } from "../../features/player/language.ts";
@@ -57,24 +59,32 @@ function ItemPage() {
   const tr = useT();
   const { id } = Route.useParams();
   const item = useQuery(itemQuery(id));
+  const preview = previewOf(id);
+  const shown = item.data ?? preview;
   useDocumentTitle(item.data?.name ?? tr.t("action.details"));
 
   return (
-    <div className="relative">
-      <BackButton />
-      {item.data ? (
-        <>
-          {item.data.id !== id && <Navigate to="/item/$id" params={{ id: item.data.id }} replace />}
-          {/* Key: a different title gets fresh state (version choice). */}
-          <Detail key={item.data.id} item={item.data} />
-        </>
-      ) : item.isError ? (
-        <div className="pt-[calc(160px+var(--lg-topbar-inset))] pr-(--lg-gutter-r) pl-(--lg-gutter-l) text-ink-3">
-          {errorText(item.error, tr)}
-        </div>
-      ) : (
-        <PreviewPage preview={previewOf(id)} />
+    <div className="relative isolate">
+      {(item.data || !item.isError) && (
+        <TitlePicture backdrop={shown?.backdrop ?? null} poster={shown?.poster ?? null} />
       )}
+      {/* Stays when the details come: a transition ends with an element it was shown (page-transition.ts). */}
+      <div data-title-text>
+        <BackButton />
+        {item.data ? (
+          <>
+            {item.data.id !== id && <Navigate to="/item/$id" params={{ id: item.data.id }} replace />}
+            {/* Key: a different title gets fresh state (version choice). */}
+            <Detail key={item.data.id} item={item.data} />
+          </>
+        ) : item.isError ? (
+          <div className="pt-[calc(160px+var(--lg-topbar-inset))] pr-(--lg-gutter-r) pl-(--lg-gutter-l) text-ink-3">
+            {errorText(item.error, tr)}
+          </div>
+        ) : (
+          <PreviewPage preview={preview} />
+        )}
+      </div>
     </div>
   );
 }
@@ -102,6 +112,7 @@ function Detail({ item }: { item: ItemDetail }) {
   const tr = useT();
   const { t } = tr;
   const config = useConfig();
+  const canMark = useCanMark();
   const household = usePrefer(config.language.audio);
   const title = titleOf(item);
   const canPick = useRouter().routesById["/_app/watch/$id"].options.staticData?.startsAsPicked === true;
@@ -175,35 +186,14 @@ function Detail({ item }: { item: ItemDetail }) {
 
   return (
     <>
-      <section className="relative isolate flex min-h-[clamp(460px,72vh,760px)] items-end pt-[calc(160px+var(--lg-topbar-inset))] pr-(--lg-gutter-r) pb-8 pl-(--lg-gutter-l)">
-        <div className="absolute inset-0 -z-10 overflow-hidden">
-          {item.backdrop && (
-            <img
-              src={sized(item.backdrop, 1920, 78)}
-              alt=""
-              className="absolute inset-0 size-full object-cover object-[70%_20%]"
-            />
-          )}
-          <div className="lg-hero-scrim" />
-        </div>
+      <section className={TITLE_HEAD}>
         <div className="max-w-[680px]">
           {item.kind === "Episode" && item.seriesId && (
             <Link to="/item/$id" params={{ id: item.seriesId }} className="lg-eyebrow mb-3 hover:underline">
               {item.seriesName}
             </Link>
           )}
-          {item.logo ? (
-            <img
-              src={sized(item.logo, 800, 90)}
-              alt=""
-              className="max-h-[clamp(72px,12vw,150px)] w-auto max-w-[min(520px,80vw)] object-contain object-left"
-            />
-          ) : null}
-          <h1
-            className={item.logo ? "sr-only" : "text-display leading-[1.02] font-black tracking-tighter text-balance"}
-          >
-            {item.name}
-          </h1>
+          <TitleName name={item.name} logo={item.logo} />
           <p className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-2">
             <span>{item.kind === "Episode" ? episodeLabel(item, tr) : metaLine(item, tr)}</span>
             {item.rating != null && (
@@ -267,6 +257,7 @@ function Detail({ item }: { item: ItemDetail }) {
               />
             )}
             {item.kind !== "Episode" && <HeartButton item={item} keep={keep} />}
+            {canMark && <WatchedButton target={{ ...item, title: item.name }} />}
             {isSeries && config.features.includes("requests") && item.tmdbId != null && (
               <>
                 <button type="button" className="lg-btn lg-btn-glass lg-glass" onClick={() => setRequestOpen(true)}>
@@ -296,7 +287,7 @@ function Detail({ item }: { item: ItemDetail }) {
       </section>
 
       <div className="grid grid-cols-1 gap-(--lg-row-gap) pb-12">
-        {isSeries && item.seasons.length > 0 && <Seasons seriesId={item.id} seasons={item.seasons} />}
+        {isSeries && item.seasons.length > 0 && <Seasons series={item} seasons={item.seasons} />}
         {item.people.length > 0 && (
           <Row title={t("item.cast")}>
             {item.people.map((p) => (
@@ -419,9 +410,11 @@ function HeartButton({ item, keep }: { item: ItemDetail; keep: boolean }) {
   );
 }
 
-function Seasons({ seriesId, seasons }: { seriesId: string; seasons: Season[] }) {
+function Seasons({ series, seasons }: { series: ItemDetail; seasons: Season[] }) {
   const { t } = useT();
+  const seriesId = series.id;
   const canDownload = useCanDownload();
+  const canMark = useCanMark();
   const [seasonId, setSeasonId] = useState(seasons[0]?.id ?? "");
   const episodes = useQuery({
     queryKey: ["episodes", seriesId, seasonId],
@@ -429,6 +422,8 @@ function Seasons({ seriesId, seasons }: { seriesId: string; seasons: Season[] })
     enabled: Boolean(seasonId),
     staleTime: 30_000,
   });
+  const nameOf = (s: Season) => (s.index != null ? t("meta.season", { n: s.index }) : s.name);
+  const season = seasons.find((s) => s.id === seasonId);
   return (
     <section aria-label={t("item.episodes")} className="min-w-0">
       <fieldset className="mb-3 flex flex-wrap gap-2 pr-(--lg-gutter-r) pl-(--lg-gutter-l)">
@@ -441,9 +436,21 @@ function Seasons({ seriesId, seasons }: { seriesId: string; seasons: Season[] })
             onClick={() => setSeasonId(s.id)}
             className={cn("lg-btn lg-btn-sm", s.id === seasonId ? "lg-btn-primary" : "lg-btn-glass lg-glass")}
           >
-            {s.index != null ? t("meta.season", { n: s.index }) : s.name}
+            {nameOf(s)}
           </button>
         ))}
+        {canMark && season?.played !== undefined && (
+          <WatchedButton
+            key={season.id}
+            target={{
+              id: season.id,
+              kind: "Season",
+              seriesId,
+              title: t("watched.season", { series: series.name, season: nameOf(season) }),
+              played: season.played,
+            }}
+          />
+        )}
       </fieldset>
       <ul className="lg-row flex snap-x scroll-pr-(--lg-gutter-r) scroll-pl-(--lg-gutter-l) gap-3 overflow-x-auto pr-(--lg-gutter-r) pb-2 pl-(--lg-gutter-l)">
         {episodes.data?.episodes.map((e) => (
@@ -452,7 +459,10 @@ function Seasons({ seriesId, seasons }: { seriesId: string; seasons: Season[] })
             item={e}
             play
             inSeries
-            action={canDownload && <DownloadButton small target={{ itemId: e.id, title: e.name }} />}
+            action={[
+              canDownload && <DownloadButton key="load" small target={{ itemId: e.id, title: e.name }} />,
+              canMark && <WatchedButton key="watched" small target={{ ...e, title: e.name }} />,
+            ]}
           />
         ))}
       </ul>

@@ -1411,6 +1411,47 @@ it("starts with a profile for the owner, and says where profiles open without si
   await page.close();
 });
 
+it("asks what the first request of someone new leads to, and leaves the player's other settings alone", async () => {
+  const api = answers();
+  const { config } = api["GET /api/config"] as { config: Record<string, unknown> };
+  // "tailnet" without Loge's own way into it shows as "at home": saving something else must not write that down
+  config.player = { newRequesters: "import", openProfiles: "tailnet", trustedProxies: ["192.168.20.10"] };
+  config.access = { mode: "lan" };
+  const { page } = await open(390, api);
+  let sent: unknown;
+  page.on("request", (r) => {
+    if (r.method() === "PUT") sent = r.postDataJSON();
+  });
+  const choice = page.getByRole("radiogroup", { name: "When someone new asks for a title" });
+  // without requests there is nobody to ask
+  config.plugins = ["core", "downloads", "player"];
+  await page.goto(`${url}/profiles`);
+  await page.getByRole("radiogroup", { name: "Open profiles without signing in" }).waitFor();
+  expect(await choice.count()).toBe(0);
+
+  config.plugins = ["core", "downloads", "requests", "player"];
+  await page.goto(`${url}/profiles`);
+  await expect.poll(() => choice.getByRole("radio", { name: /^They can ask/ }).isChecked()).toBe(true);
+  await page.getByText("a Jellyfin account that is not in the list above").waitFor();
+  await choice.getByText("is downloaded at once, without you seeing it first").waitFor();
+  await choice.getByRole("radio", { name: /^Approve everything/ }).check();
+  expect(await overflow(page)).toBe(0);
+  await page.locator("#save").click();
+  await page.locator("#to-apply").waitFor();
+  expect((sent as { player: unknown }).player).toEqual({
+    newRequesters: "auto",
+    openProfiles: "tailnet",
+    trustedProxies: ["192.168.20.10"],
+  });
+
+  // the user's own Seerr: nobody there has rights from Loge, so it is about the profiles, too
+  (api["GET /api/profiles"] as { ownSeerr: boolean }).ownSeerr = true;
+  await page.goto(`${url}/profiles`);
+  await page.getByText("everyone who has no user in your Seerr yet").waitFor();
+  await choice.getByText('People who are set to "asks first" above still ask first.').waitFor();
+  await page.close();
+});
+
 it("says why the player shows no profiles where Docker hides the visitors' addresses", async () => {
   const api = answers();
   const list = [

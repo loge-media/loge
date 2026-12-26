@@ -1,6 +1,6 @@
 // Jellyfin's BaseItemDto → the player's small objects (contracts.ts). Only the fields named in these schemas survive
-// the parse, so `MediaSource.Path` (a file path on the server, or a debrid link for a stream) never reaches the
-// browser, and image addresses are rebuilt as relative `/jf/…` paths instead of being taken from Jellyfin.
+// the parse, so `MediaSource.Path` (a file path on the server) never reaches the browser: only whether it is a stream's
+// is kept, and image addresses are rebuilt as relative `/jf/…` paths instead of being taken from Jellyfin.
 import { z } from "zod";
 import type { ItemKind, MediaCard, Person, Track, Version } from "./contracts.ts";
 import { MEDIA_PREFIX } from "./contracts.ts";
@@ -31,8 +31,13 @@ const MediaStreamSchema = z.object({
 });
 type MediaStream = z.infer<typeof MediaStreamSchema>;
 
+/** What Gelato writes in place of a stream's address, for everybody. */
+const STREAM_PATH = "/stub";
+
 export const MediaSourceSchema = z.object({
   Id: z.string(),
+  /** a file's path stays out */
+  Path: Str.transform((p) => (p === STREAM_PATH ? p : null)).optional(),
   /** Gelato: the id of the stream's own row; stays on the server */
   ETag: Str,
   Name: Str,
@@ -222,10 +227,13 @@ export function toPeople(d: Dto, max = 20): Person[] {
 
 // ---------------------------------------------------------------- versions and tracks
 
-/** A stream version (from the add-ons) or a file on disk: Remote items are all streams, else by protocol. */
+/**
+ * A stream version (from the add-ons) or a file on disk. All of a Remote item's are streams. Next to a file of the user's
+ * own only the path tells: Gelato gives its streams the protocol of a file.
+ */
 export function sourceOrigin(item: Pick<Dto, "LocationType">, s: MediaSource): "local" | "stream" {
   if (isStreamOnly(item)) return "stream";
-  if (s.Protocol === "Http" || s.IsRemote === true) return "stream";
+  if (s.Path === STREAM_PATH || s.Protocol === "Http" || s.IsRemote === true) return "stream";
   return "local";
 }
 
@@ -328,6 +336,7 @@ export function toVersions(item: Dto): Version[] {
       unsure: isUnsure(item, s),
       runtimeTicks: fileRuntime(item, s),
       bitrate: fileBitrate(item, s),
+      ready: origin === "stream" ? parsed.ready : null,
     };
   });
 }

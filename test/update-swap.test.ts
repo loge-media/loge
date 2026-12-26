@@ -48,7 +48,7 @@ vi.mock("../src/releases.ts", async (original) => ({
     imageId: "sha256:me",
     dataSource: "loge-data",
     compose,
-    raw: { Config: { Env: [] }, HostConfig: {} },
+    raw: { Config: { Env: [] }, HostConfig: {}, Mounts: [{ Type: "volume", Name: "loge-data", Destination: dir }] },
   }),
 }));
 
@@ -99,6 +99,8 @@ function world(opts: { tar?: (cmd: string, vol: string) => string | undefined; v
   const calls: string[] = [];
   const vols = new Map(Object.entries(opts.vols ?? {}));
   const names = new Map([["loge", "old"]]);
+  /** what each created container was told to mount */
+  const binds = new Map<string, string[] | null | undefined>();
   const up = new Set(["old", "radarr", "jellyfin"]);
   const leftovers = new Set<string>();
   const userOf = (v: string) => (v === RADARR ? "radarr" : v === JELLYFIN ? "jellyfin" : undefined);
@@ -112,7 +114,7 @@ function world(opts: { tar?: (cmd: string, vol: string) => string | undefined; v
     ...running,
   });
   const docker = {
-    call: async (method: string, path: string) => {
+    call: async (method: string, path: string, body?: unknown) => {
       if (path === "/system/df") return { Volumes: [], Containers: [] };
       if (path.startsWith("/images/")) return { Config: {} };
       if (path.startsWith("/containers/json")) {
@@ -126,6 +128,7 @@ function world(opts: { tar?: (cmd: string, vol: string) => string | undefined; v
       if (path.startsWith("/containers/create")) {
         const name = path.split("name=")[1] ?? "";
         calls.push(`create ${name}`);
+        binds.set(name, (body as { HostConfig: { Binds?: string[] | null } } | undefined)?.HostConfig.Binds);
         names.set(name, "new");
         return { Id: "new" };
       }
@@ -169,7 +172,7 @@ function world(opts: { tar?: (cmd: string, vol: string) => string | undefined; v
       return { code: fails ? 1 : 0, output: fails ?? "" };
     },
   };
-  return { docker: docker as unknown as Docker, raw: docker, calls, vols, up, leftovers };
+  return { docker: docker as unknown as Docker, raw: docker, calls, vols, up, leftovers, binds };
 }
 const FAST = { startMs: 0, lockMs: 50 };
 const at = (copy: string) => join(dir, "update", copy);
@@ -438,6 +441,7 @@ describe("one thing at a time during a swap (#48)", () => {
     let alive = true;
     w.raw.inspect = async (n: string) => (n === "loge-updater" && w.calls.length && alive ? running : undefined);
     await startSwap(w.docker, dir, "update", { version: NEWER, image: "x" }, () => {}, 5);
+    expect(w.binds.get("loge-updater")).toEqual([`loge-data:${dir}`]); // started without `-v …:/data`: named here
     await new Promise((r) => setTimeout(r, 30));
     expect(lockHolder(dir)?.owner).toBe("panel update");
     alive = false;
@@ -460,7 +464,7 @@ describe("one thing at a time during a swap (#48)", () => {
     const w = world();
     compose = { project: "media", service: "loge", swapped: false };
     const go = startSwap(w.docker, dir, "update", { version: NEWER, image: "r/loge:99.0.0" }, () => {}, 5);
-    await expect(go).rejects.toThrow(/project media, service loge.*r\/loge:99\.0\.0.*press Apply/);
+    await expect(go).rejects.toThrow(/project media, service loge.*r\/loge:99\.0\.0.*follow by themselves/);
     expect(w.calls).toEqual([]);
     expect(readPlan(dir)).toBeUndefined();
     expect(swapping()).toBe(false);
@@ -500,8 +504,8 @@ describe("the helper's swap", () => {
     await new Promise<void>((r) => panel?.listen(0, "127.0.0.1", r));
     const port = (panel.address() as AddressInfo).port;
     const call = w.raw.call;
-    w.raw.call = async (m: string, p: string) => {
-      const x = await call(m, p);
+    w.raw.call = async (m: string, p: string, body?: unknown) => {
+      const x = await call(m, p, body);
       if (p === "/containers/localhost/json") Object.assign(x, { Config: { Env: [`LOGE_PORT=${port}`] } });
       return x;
     };
@@ -529,6 +533,8 @@ describe("the helper's swap", () => {
     await checkCopy(at(BACKUP));
     expect(get(`update/${BACKUP}/data/loge.yaml`)).toBe("mine");
     expect(w.calls.at(-1)).toBe("remove old");
+    // this controller was started without `-v …:/data`: the new one still gets its volume, not an empty one
+    expect(w.binds.get("localhost")).toEqual([`loge-data:${dir}`]);
   });
 
   it("update: a new release that does not start gives way to the old one with its settings", async () => {

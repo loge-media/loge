@@ -2,7 +2,7 @@
 // formatter writes is still to be checked on a real install (docs/player.md §0.2, question 1).
 import { describe, expect, it } from "vitest";
 import { toIso1 } from "../src/player/languages.ts";
-import { codecInName, parseStreamName } from "../src/player/stream-names.ts";
+import { codecInName, parseStreamName, sameFile } from "../src/player/stream-names.ts";
 
 describe("stream names", () => {
   it.each([
@@ -33,7 +33,9 @@ describe("stream names", () => {
     ["  \n  ", null, null, null, null, []],
     ["DVD 576i", "DVD 576i", 576, null, null, []],
   ] as const)("%s", (raw, name, height, hdr, sizeGb, languages) => {
-    expect(parseStreamName(raw)).toEqual({ bitrate: null, name, height, hdr, sizeGb, languages: [...languages] });
+    expect(parseStreamName(raw)).toEqual({
+      ...{ bitrate: null, name, height, hdr, sizeGb, languages: [...languages], ready: null },
+    });
   });
 
   it("reads the data rate, and the small pictures of Loge's own format", () => {
@@ -69,5 +71,31 @@ describe("stream names", () => {
     expect(toIso1("und")).toBeNull();
     expect(toIso1("")).toBeNull();
     expect(toIso1("xyz")).toBeNull();
+  });
+
+  it("knows whether the debrid service has the file, when the name says so", () => {
+    const line = (mark: string) => `🚀 FHD\n🎬 Quiet Harbor (2003)\n📦 5 GB\n${mark} (RG) 🔍Some add-on`;
+    expect(parseStreamName(line("⚡Ready")).ready).toBe(true);
+    expect(parseStreamName(line("❌ Not Ready")).ready).toBe(false);
+    expect(parseStreamName("Ready or Not Ready 1080p").ready).toBeNull();
+  });
+
+  it("knows a file again once it is ready, by all that does not change with that", () => {
+    const line = (size: string, group: string, last: string, height = "🚀 FHD") =>
+      `${height}\n🎬 Quiet Harbor (2003)\n📦 ${size} ${last.includes("Not") ? "🌱 12 " : ""}\n🏷️ ${group} 📡 Some indexer\n${last} (RG) 🔍Some add-on`;
+    const before = line("5 GB", "GROUP", "❌ Not Ready");
+    const same = { Name: line("5 GB", "GROUP", "⚡Ready") };
+    const others = [
+      { Name: line("5 GB", "OTHER", "⚡Ready") },
+      { Name: line("9 GB", "GROUP", "⚡Ready") },
+      { Name: line("5 GB", "GROUP", "⚡Ready", "💿 HD") },
+    ];
+    expect(sameFile(before, [...others, same])).toBe(same);
+    // the file in the torrent is a little smaller than the torrent
+    const smaller = { Name: line("4.8 GB", "GROUP", "⚡Ready") };
+    expect(sameFile(before, [...others, smaller])).toBe(smaller);
+    expect(sameFile(before, [smaller, { Name: line("4.9 GB", "GROUP", "⚡Ready") }])).toBeUndefined();
+    expect(sameFile(before, others)).toBeUndefined();
+    for (const nothing of [null, undefined, ""]) expect(sameFile(nothing, [{ Name: null }, same])).toBeUndefined();
   });
 });

@@ -108,8 +108,11 @@ formatter), 4 (Seerr 3.5.0 user lookup and import), 7 (plain-HTTP behaviour in F
   the Seerr key on the server).
 - **D11 Requests.** As in 2.7, plus: `X-API-User` is always set by the server from the mapped Seerr user and never
   taken from the client; deleting a request checks ownership and state first. What happens to a household member
-  without a Seerr user is the setting `player.newRequesters` (`import`, the default; `auto`; `admin`), in `loge.yaml`
-  for now; its control in the panel comes later.
+  without a Seerr user is the setting `player.newRequesters`: `import` (default) makes the user in Seerr, `auto` also
+  approves everything they ask for, `admin` refuses until somebody imports them there. Settings → Profiles, "When someone
+  new asks for a title". Profiles have a Seerr user already, with the rights of `newTitles`; only in an adopted Seerr the
+  setting is about them, too, and one with `newTitles: ask` is never approved automatically. It counts once, when the user
+  is made: a later change leaves the rights of existing users alone.
 - **D12 Container.** `ContainerSpec` gains `readOnly`, `capDrop` and `tmpfs` (in the spec hash only when set). The
   player container overrides the image's panel health check. Loge's own image id is looked up once before planning
   (`LOGE_PLAYER_IMAGE` outside a container); without one the player service is skipped with a line in the run.
@@ -140,7 +143,6 @@ real Jellyfin in CI beyond `scripts/smoke.sh`). Then on a test install and real 
 the pass-through with a real library; Tailscale Serve; own domain; existing proxy; an update from the release before (no other
 container recreated, Jellyfin keeps tailnet 443); Safari/iOS native HLS and Android; then `defaultOn: true`.
 Music, the TV app and remote control (B2.4) attach through `Plugin.app().nav` and stay out of this branch.
-
 
 ## 2. Design
 
@@ -244,6 +246,11 @@ too.
   asks Docker for Caddy's addresses; the player has no socket, so it resolves the name `caddy` on the loge network. In
   access mode "existing proxy" the socket address counts, unless the user has named their proxy (D6).
 
+**Into the start page** (`features/auth/curtain.ts`, 2026-12-26): once the sign-in is accepted, a curtain with Loge's
+ring closes over the form, also when a profile is picked. The start page is asked for at the same moment, and the
+curtain opens with its answer, after 1.2 s at the latest; the page takes taps as soon as it moves. Not with reduced
+motion. Signing out, or going back to the profiles, fades.
+
 **"Open" in the panel** signs the admin in without typing, in the way UX4 does for Seerr:
 
 1. `FRONT` gets `player: "signin"`. `/api/open/player` sends the browser to `/.loge/signin?code=…` on the player's
@@ -344,6 +351,8 @@ after `stop`. It is not stored: when it is over, for example after a long pause,
 | 403 `forbidden` | `not-now` | Jellyfin allows this account nothing right now: outside its hours, or away from home without access from there. Keep the token, it works again by itself. A film that is running ends |
 | 403 `forbidden` | `origin` | the app sent `Origin`, or left out `client` |
 | 429 `rate-limited` | none or `loge-login-unavailable` | too many tries: wait `retryAfter` seconds |
+| 422 `version-unavailable` | none | `play`: this version does not open right now, another one may |
+| 422 `version-unavailable` | `not-ready` | `play`: the debrid service does not have this version yet and sends a clip in its place (2.7j). Say that it is usually being fetched, which can take minutes or hours, and offer the other versions |
 | 502, 503, 504 | | something behind the player is down: keep the token, try again |
 
 Only a 401 from `/api/` with this JSON body ends a sign-in. Anything else that says 401 may be a proxy, a hotel's Wi-Fi or
@@ -653,6 +662,10 @@ There is none for the original either, which has all its tracks. Until then the 
 to answer this question. They cost hardly any time, with one exception: to get at a text subtitle of a film from the
 internet (`"remote": true`) Jellyfin reads the whole film once before anything else. The page says so.
 
+**A version the debrid service does not have yet** (2.7j) is answered with `"pending": true`. The sizes are then guesses from
+the stream's name, and `audio` and `subtitles` are empty, because nobody knows the tracks. It can be asked for like any
+other. An app that does not know `pending` shows the sizes and no tracks, which is right as well.
+
 **2. Ask for it.**
 
 ```
@@ -666,6 +679,8 @@ A text subtitle comes as a file of its own (`subtitleUrl`, there with `ready`; n
 which the app shows itself. With `burnIn: true` it becomes part of
 the picture; that is what the web player asks for, and what always happens to an image subtitle (`isText: false`).
 With `maxBitrate: null` nothing is burnt in, and `audioIndex` changes nothing.
+For a version with `pending` there is `"audioLanguage": "de"` (or `original`) in place of `audioIndex`; left out, it is the
+household's. An older server ignores it.
 
 **3. How far is it?** `GET /api/downloads/<id>`, or `GET /api/downloads` for `{ "downloads": […] }`, newest first. Every 3 to
 5 seconds is often enough while somebody looks, once a minute in the background.
@@ -684,12 +699,12 @@ With `maxBitrate: null` nothing is burnt in, and `audioIndex` changes nothing.
 
 | `state` | |
 |---|---|
-| `queued` | not started or interrupted; `waiting` says for what: `queue` (others are first), `playback` (somebody is watching, see below), `sign-in` (the server was restarted: it goes on with the next request of this user), `retry` (Jellyfin or the source does not answer; tried again by itself) |
+| `queued` | not started or interrupted; `waiting` says for what: `queue` (others are first), `playback` (somebody is watching, see below), `sign-in` (the server was restarted: it goes on with the next request of this user), `retry` (Jellyfin or the source does not answer; tried again by itself). With `retry` and `"detail": "not-ready"` it waits until the debrid service has the film, and starts by itself then: say so, and show no progress and no time left, because nobody knows them |
 | `converting` | `progress` 0 to 1, `secondsLeft` once it can be told |
 | `ready` | `url` is there, and `subtitleUrl` if there is one; `bytes` is exact |
-| `failed` | `error`: `source` (this version cannot be converted), `storage` (the server's disk is full), `gone` (the title is no longer there for this user) |
+| `failed` | `error`: `source` (this version cannot be converted), `storage` (the server's disk is full), `gone` (the title is no longer there for this user). With `source` there may be a `detail`: `given-up`, the debrid service did not have the version within two days. One the app does not know counts as none |
 
-An original has nothing to wait for and is `ready` at once.
+An original has nothing to wait for and is `ready` at once, unless the debrid service does not have it yet.
 
 **4. Load it.** `GET <url>` answers with the whole file, or with `Range` with a part of it, and has a `Content-Length` and an
 `ETag`. When the line breaks, the app goes on with `Range: bytes=<what it has>-` and `If-Range: <ETag>`: 206 is the rest, 200
@@ -715,7 +730,7 @@ title was played somewhere else after that, the report is dropped, and the answe
 |---|---|---|
 | 403 `forbidden` | `downloads` | this account may not download (Jellyfin's "Allow media downloads"), or not convert; also for a file that is ready |
 | 404 `not-found` | | no such title or download for this user; somebody else's looks the same |
-| 422 `version-unavailable` | | the version does not open right now |
+| 422 `version-unavailable` | none | the version does not open right now |
 | 429 `queue-full` | | 20 of this user are waiting already |
 | 503 `unavailable` | `downloads` | switched off on this server |
 | 507 `no-space` | `limit`, `disk` | the room for downloads is used up, or the server's disk is nearly full: a smaller quality, or delete one |
@@ -903,6 +918,18 @@ the second time. So:
 - **"More like this"** is `GET /api/suggestions/similar/<id>`, a question of its own: the same candidates as "Because you
   watched", from the library and outside it, kept for 12 hours per user, with the same rules on who sees what.
 
+- **Nothing jumps when the details come** (2026-12-26). The picture behind the head has a height of its own and stays the
+  same element; it used to grow with the text over it, 13 % on a phone with a long description, which looked like a
+  zoom. The name (or the picture of it) is in its place from the start, with room below for the lines to come. Until the
+  large picture is there, the poster the card had loaded stands in, blurred.
+- **The card's picture becomes the page's, and back** (`features/shell/page-transition.ts`), with the browser's view
+  transitions. A picture that can do this carries `data-title-art`, inside the link or beside it in a `data-hero`. The
+  details are asked for before anything moves, and what is tapped meanwhile is the new page. Browsers without view
+  transitions (Safari before 18) fade the new page in, and so does a device on which the browser needs more than 90 ms
+  for its picture of the old page twice in a row; the page never waits longer than that; with reduced motion there is neither. A swipe back that the browser
+  has shown already is not shown twice. An element that has a name in a transition must stay while that runs, or the
+  browser cuts it short.
+
 ### 2.7c Which file is this film?
 
 The add-ons for files that are in the debrid account already search it by title, so they also find sequels, remakes and
@@ -951,9 +978,10 @@ then the length is unknown, unless the add-on puts it in the stream's text.
 - **The same length** means within 10 %, and at least 3 minutes: short episodes differ by more.
 - **Too short:** the version goes behind the others in its language, but only once another one is known to have the right
   length; the title's own length may be off. A longer file is mostly a longer cut and loses nothing.
-- **Under 10 minutes and less than half the title:** a sample, or a clip a service plays instead of the film. Jellyfin is
-  not told that it was played, or it would mark the title as watched. Longer files are always reported, because an
-  episode's length in Jellyfin can be wrong. Such a file also goes behind all others, in whatever language.
+- **Under 10 minutes and less than half the title:** a sample, or a clip a service plays instead of the film. A stream like
+  that mostly does not play at all (2.7j). Where it does, and for a file of the user's own, Jellyfin is not told that it
+  was played, or it would mark the title as watched. Longer files are always reported, because an episode's length in
+  Jellyfin can be wrong. Such a file also goes behind all others, in whatever language.
 - **"Resume" takes the version played last,** on every device. Jellyfin keeps the position but not the file, and with
   streams the title's id moves to another file when the list changes. So the player notes the file per user and title in
   `last-played.json` on its volume: ids, a length and a time, no names; the oldest go after 5,000. When the title was
@@ -971,6 +999,17 @@ then the length is unknown, unless the add-on puts it in the stream's text.
   file of another length, and a look into the wrong one costs nothing.
 
 A file of another film that is not too short still marks the title as watched when it is played to its end.
+
+**Marking by hand:** `POST /api/items/<id>/played` with `{ "on": true }` or `false`, for a film, an episode, a season or a
+series; anything else is a 404. It changes only the account that asks, in Jellyfin itself, so its other apps see it too.
+- A season or series marks each of its episodes, and `seasons[].played` in `GET /api/items/<id>` says whether that is so.
+  The page asks first, because nobody can undo it: which episodes were watched before is forgotten.
+- Both ways the resume point is gone, and the title leaves "Continue watching".
+- It is no playback: nothing is reported to Jellyfin, whose log does not have it. But Jellyfin gives a title that was never
+  played the date of the marking (seen on 12.2), so it shows in "Recently watched" and leads to suggestions. That row looks
+  further back when one series fills it.
+- **Apps:** a server that can do this says `"watched": true` in `GET /api/config`. An older one does not, answers 404, and its
+  seasons have no `played`: there the page is as before, without the buttons.
 
 ### 2.7e Slow lines, and the quality
 
@@ -1016,6 +1055,19 @@ the piece has come (`hls-loader.ts`). An app that plays HLS itself should do the
 position in it, then open the stream. Safari on an iPhone picks its own order. The pieces are not made shorter than
 Jellyfin's 6 seconds: it can only cut a copied film at a keyframe but lists pieces of equal length, so with 3 seconds and a
 keyframe every 5 it would list 100 pieces where there are 60, and the film would hang near its end.
+
+**The first piece may take long.** A slow server, or one with two films at once, can need a minute until it has a piece.
+Jellyfin says in `GET /Sessions` how far its encoder is in the film. While that number changes, the player server goes on
+waiting for the piece, 5 minutes at most. When it has not changed for 30 s the request ends with 504, as it does when
+Jellyfin does not answer at all (`whileItWorks`). Before the first picture there is no number, and a slow start looks like
+a hang: those 30 s hold for it, too.
+
+- `GET /api/items/:id/play-health` has the number as `reached` (percent; null or missing: not known), also before the
+  playback was reported.
+- The browser's player says "The server is preparing the film …" as long as `reached` moves and nothing of the film is
+  there. Where it used to give up after a few failed requests, it asks `reached` first and tries on, 10 minutes at most
+  since the first one that failed. Asking again does not make Jellyfin start over: the encoder goes on where it is.
+- An app has limits of its own. It should wait 60 s or more for a piece, and look at `reached` before it gives up.
 
 **When it hangs** the player says who is slow. The line is timed while the film waits, because an empty buffer alone does not
 tell a slow line from a slow source. "Lower quality" is there when the line or the server is too slow, for a stream from
@@ -1148,6 +1200,69 @@ last playback of a title only. An app that vanished without a "stop" ended when 
 - `"history": true` in `GET /api/config` says that a server has it. For an app nothing changes: its reports count as they
   are. A playback without a `start` report comes from Jellyfin's log, up to 5 minutes later.
 - `silent` playbacks are in neither source and not in the history.
+
+### 2.7j What a debrid service does not have yet
+
+A version the debrid service does not have comes as a clip of a few seconds ("not available, try again in a few minutes"),
+with a normal answer and as a normal film file. Asking for it is what makes the service fetch the film, which takes minutes
+or hours, and nobody says how far it is. Loge neither plays nor keeps such a clip (`src/player/clips.ts`).
+
+**What counts as one:** a stream under 10 minutes and less than half as long as the title; an episode has to be under 2
+minutes, because Jellyfin often has a wrong length for those and a short cartoon must still play. Without a length of the
+title nothing is refused. A longer cut, a shorter one and a file of the user's own always play and load. Next to such a
+file a stream is known by its path: Gelato writes `/stub` in place of the address.
+
+**Jellyfin keeps what it saw first.** Gelato looks into a stream once and stores the length, so Jellyfin says "8 seconds"
+when the film has long been there, and the other way round when the service has thrown it away (tried with 12.2 and Gelato
+0.26.27). So before the player refuses a version it asks its source for one byte, which tells how big the file is now:
+
+- far more than the clip has: the film is there. Jellyfin has to forget the clip, which takes an administrator's rights the
+  player does not have. The controller does it: it keeps a question open at `GET /internal/clips`, deletes the stream's row
+  as Gelato's own (never the title, never a file; favourites and the resume point stay) and has the title's streams
+  asked for anew. The same version then plays, about a second later. It may have a new id by then, because AIOStreams
+  encrypts part of the address anew each time: it is found again by its name (`sameFile`), and the answer's
+  `mediaSourceId` is the one to use from there on. When the controller does not answer, the version stays "not ready".
+- as little as before: `422 version-unavailable` with the detail `not-ready`. Everybody can ask again at any time.
+
+**The stream's name** says "⚡Ready" or "❌ Not Ready", as AIOStreams knew it when Jellyfin last asked, up to an hour ago
+(`ready` of a version). A version that is not ready stands behind the others in its language and says so in the menu. It
+does not decide by itself: a film Jellyfin remembers behind that name is only refused when the byte says it is gone.
+
+**In the player:** "Play" goes on to the next version by itself. One that was picked by hand is not swapped without a word:
+the page says that the service is still fetching it and offers the other versions. When a clip still gets through because
+Jellyfin remembers a film there, the web player sees its length when it opens the file, stops and says the same, and
+Jellyfin is not told that anything was played. In a stream the server converts it cannot see that.
+
+**Downloads wait for it** (`#look` in `src/player/downloads.ts`, `src/player/download-look.ts`). The queue looks again after 1,
+2, 4, 8, 15 and 30 minutes, then every 30. Every look makes the service do something, and some allow only 60 such requests
+an hour, so there is one at a time and two minutes between any two, however many downloads wait. When the film is there,
+the download gets its tracks, its size and maybe a new id, and takes its place in the queue; an original is `ready` right
+away. It takes no room until then; when there is none left on arrival, it fails with `storage`. After two days it fails with
+`given-up`. It can be called off at any time. After a restart it goes on with the next request of its user, like every
+download, because the look is made as them. One that turns out to be a clip only while it is converted, or when the file is
+finished, goes back to waiting too, and the two days count from the first time.
+
+### 2.7k The library without waiting
+
+Most of the wait was not Loge's. Jellyfin sorts all titles again for every page of a list, so each order takes longer the
+bigger the library is. A cover asked for the first time has to be made smaller first: for one screen of them that takes about
+ten times as long as the list. And a phone needs a while to draw sixty cards. So:
+
+- **Ahead of time** (`player/src/features/library/ahead.ts`): once the start page and the pictures on the screen are there,
+  the first page of "Films" and of "Series" and the covers of their first screen, with low priority, one list after the
+  other, two covers at a time. On an open list the first page of the other orders follows, then their covers. Leaving
+  the page ends it, so a film has the line and the server to itself.
+- **Holding back** (`thrift.ts`): nothing with "save data" or on 2G; the lists without covers on 3G, on mobile data, on a line
+  timed below 4 Mbit/s (2.7e), or when a list itself took over a second.
+- **Another order** leaves the list on the screen until the next one is there; the button turns at once. The order is in the
+  address (`/films?sort=name`), so going back finds it, and the place in the list with it.
+- **A list that was kept** is shown at once and asked for again behind that if it is older than five seconds. One of more than
+  five minutes ago holds its place with empty cards until the server has confirmed it: a title may be gone, or above an age
+  limit by now. It is kept for four hours, for the way back from a long film.
+- **Whose it is**: the account's id is part of every list's key, and a list never stands in for another account's. When a
+  different account has signed in from another tab, everything the last one was shown is forgotten.
+- **Covers** are asked for in the size a phone shows them (360 instead of 480 pixels wide), and the first cards are drawn
+  before the ones below the screen.
 
 ### 2.8 Language and text
 

@@ -3,9 +3,9 @@ import { existsSync } from "node:fs";
 import { versions } from "./catalog.ts";
 import type { Docker } from "./docker.ts";
 import { http } from "./http.ts";
+import { pullOwn } from "./images.ts";
 import { selfId } from "./reconcile.ts";
 import type { Store } from "./secrets.ts";
-import { ensureImage } from "./storage.ts";
 import { cmpVersion } from "./version.ts";
 
 type Versions = typeof versions;
@@ -191,6 +191,30 @@ export async function self(docker: Docker, dataDir: string): Promise<Me | undefi
   };
 }
 
+/**
+ * What `c` was told to mount, with the volume at `dataDir` named. A Loge started without `-v loge-data:/data` was told
+ * nothing about it (Docker made a volume because the image declares one), and with `-v /data` no name: another container
+ * made from the same settings would get an empty volume of its own there.
+ */
+export function mountsWithData(
+  c: Pick<Inspect, "HostConfig" | "Mounts">,
+  dataDir: string,
+): { Binds: string[] | null; Mounts: unknown[] | null } {
+  const trim = (p?: string) => (p ?? "").replace(/\/+$/, "");
+  const here = (p?: string) => trim(p) === trim(dataDir);
+  const { Binds, Mounts } = c.HostConfig;
+  const asked = { Binds: Binds ?? null, Mounts: Mounts ?? null };
+  const data = c.Mounts.find((m) => here(m.Destination));
+  if (data?.Type !== "volume" || !data.Name) return asked;
+  const mounts = (Mounts ?? []) as { Source?: string; Target?: string }[];
+  if (Binds?.some((b) => here(b.split(":")[1])) || mounts.some((m) => here(m.Target) && m.Source)) return asked;
+  const others = mounts.filter((m) => !here(m.Target));
+  return {
+    Binds: [...(Binds ?? []).filter((b) => !here(b)), `${data.Name}:${data.Destination}`],
+    Mounts: others.length ? others : null,
+  };
+}
+
 /** The network a container without `--network` is created on. */
 const onDefault = (mode: string) => ["", "default", "bridge"].includes(mode);
 const empty = (v?: object | null) => !v || Object.keys(v).length === 0;
@@ -365,7 +389,7 @@ async function runCheck(docker: Docker, dataDir: string, store: Store, log: (m: 
       if (prev?.latest?.image === image) latest = prev.latest;
       else {
         log(`new release ${newest}: pull ${image}`);
-        await ensureImage(docker, image, log);
+        await pullOwn(docker, dataDir, image, log);
         const v = await readVersions(docker, image);
         if (!v) throw new Error(`${image} has no versions.json; not a Loge release`);
         if (v.loge !== newest) throw new Error(`${image} says it is Loge ${v.loge}`);

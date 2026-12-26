@@ -8,6 +8,8 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { AppDevices } from "./app-devices.ts";
 import { Catalogue } from "./catalogue.ts";
+import { ClipsToForget } from "./clips.ts";
+import { lookAgain } from "./download-look.ts";
 import { Downloads } from "./downloads.ts";
 import { HandoffStore } from "./handoff.ts";
 import { WatchHistory } from "./history.ts";
@@ -46,6 +48,8 @@ export interface PlayerOptions {
   /** where films to take along are kept (default: `downloads` in `dataDir`), and what is free there */
   downloadsDir?: string;
   freeBytes?: () => Promise<number>;
+  /** how long to wait for Jellyfin to forget a clip (tests) */
+  clipPatienceMs?: number;
   /** the controller's secret for the internal listener */
   token: string;
   /** the built SPA; default `player/dist` next to this source tree */
@@ -61,6 +65,8 @@ export interface PlayerOptions {
   logSink?: (line: string) => void;
   /** wait after a wrong password (default 1 s); tests pass 0 */
   failureDelayMs?: number;
+  /** how long a film may give no sign of life before the request for it ends (default 30 s) */
+  mediaPatienceMs?: number;
 }
 
 export interface Player {
@@ -140,6 +146,7 @@ export function createPlayer(opts: PlayerOptions): Player {
   const playing = new Playing(now);
   const services: Services = {
     playing,
+    clips: new ClipsToForget(now, opts.clipPatienceMs),
     downloads: new Downloads({
       dir: opts.downloadsDir ?? join(opts.dataDir, "downloads"),
       now,
@@ -148,6 +155,7 @@ export function createPlayer(opts: PlayerOptions): Player {
       logger,
       maxBytes: () => settings.current()?.downloads.maxBytes ?? 0,
       secret: () => settings.current()?.session.secret ?? null,
+      look: (session, e) => lookAgain(services, session, e),
       ...(opts.freeBytes ? { free: opts.freeBytes } : {}),
     }),
     apps: new AppDevices({
@@ -199,6 +207,7 @@ export function createPlayer(opts: PlayerOptions): Player {
       );
     }),
     failureDelayMs: opts.failureDelayMs ?? 1_000,
+    mediaPatienceMs: opts.mediaPatienceMs ?? 30_000,
   };
 
   services.catalogue.warm();

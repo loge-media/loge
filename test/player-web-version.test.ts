@@ -20,6 +20,15 @@ describe("version choice", () => {
     );
   });
 
+  it("then one the debrid service has ready, but never in another language for that (2026-12-26)", () => {
+    const fetching = version("4k", { languages: ["de"], height: 1080, ready: false });
+    const ready = version("hd", { languages: ["de"], height: 720, ready: true });
+    const silent = version("sd", { languages: ["de"], height: 480 });
+    const english = version("en", { languages: ["en"], height: 1080, ready: true });
+    const input = { prefer: ["de"], originalLanguage: null, caps: desktop };
+    expect(rankVersions([english, fetching, silent, ready], input).map((v) => v.id)).toEqual(["hd", "sd", "4k", "en"]);
+  });
+
   it("then one the device plays as it is: HEVC HDR only where the screen and decoder can", () => {
     const versions = [
       version("hevc-hdr", { height: 2160, videoCodec: "hevc", hdr: "HDR10", languages: ["en"] }),

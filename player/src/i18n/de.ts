@@ -243,6 +243,10 @@ export const de: Catalog = {
   "version.audio": "Ton: {list}",
   "version.subs": "Untertitel: {list}",
   "version.size": "{size} GB",
+  "version.notReady": "noch nicht bereit",
+  "version.other": "Andere Version wählen",
+  "version.fetching":
+    "Der Debrid-Dienst hat diese Version noch nicht bereit. Meist holt er sie gerade erst, das kann Minuten, aber auch Stunden dauern. Versuche es später nochmals oder wähle eine andere Version.",
   "version.atStart": "Details beim Start",
   "version.groupPreferred": "In deinen Sprachen",
   "version.groupOther": "Andere Sprachen",
@@ -267,6 +271,22 @@ export const de: Catalog = {
   "item.favourite": "Favorit",
   "item.favouriteTitle": "Als Favorit markieren",
   "item.favouriteOnTitle": "Ein Favorit. Nochmals drücken, um ihn zu entfernen.",
+  "watched.mark": "Als gesehen markieren",
+  "watched.on": "Gesehen",
+  "watched.onTitle": "Gesehen. Nochmals drücken, um als ungesehen zu markieren.",
+  "watched.markSeason": "Staffel als gesehen markieren",
+  "watched.seasonOn": "Staffel gesehen",
+  "watched.markOne": "„{title}“ als gesehen markieren",
+  "watched.unmarkOne": "„{title}“ als ungesehen markieren",
+  "watched.season": "{series}, {season}",
+  "watched.askOn": "Alle Folgen als gesehen markieren?",
+  "watched.askOff": "Alle Folgen als ungesehen markieren?",
+  "watched.askOnLead":
+    "{title}: Jede Folge gilt als gesehen, und wo du darin aufgehört hast, wird vergessen. Das ändert nur dein eigenes Konto.",
+  "watched.askOffLead":
+    "{title}: Jede Folge gilt als ungesehen, und welche du schon gesehen hattest, wird vergessen. Das ändert nur dein eigenes Konto.",
+  "watched.confirmOn": "Als gesehen markieren",
+  "watched.confirmOff": "Als ungesehen markieren",
   "item.saveFailed": "Das konnte nicht gespeichert werden. Bitte nochmals versuchen.",
   "item.unsureOnly":
     "Loge startet hier nichts von selbst: Die Namen der gefundenen Dateien belegen nicht, dass es dieser Film ist. Unter «Version» kannst du eine auswählen.",
@@ -304,6 +324,9 @@ export const de: Catalog = {
     "Die Datei, wie sie ist, mit allen Tonspuren und Untertiteln. Nicht jedes Gerät kann sie abspielen.",
   "download.start": "Umwandeln",
   "download.startOriginal": "Herunterladen",
+  "download.startLater": "Laden, sobald bereit",
+  "download.pendingHint":
+    "Der Debrid-Dienst hat diese Version noch nicht und holt sie vielleicht gerade erst. Das kann Minuten dauern, aber auch Stunden. Der Download startet von selbst, sobald sie bereit ist. Die Größen sind geschätzt. Umgewandelt wird mit dem Ton in deiner Sprache, falls der Film sie hat, und ohne Untertitel.",
   "download.starting": "Startet …",
   "download.notAllowed": "Dein Konto darf nichts herunterladen. Wer Loge betreibt, kann das erlauben.",
   "download.list": "Downloads",
@@ -324,7 +347,10 @@ export const de: Catalog = {
   "download.waiting.playback": "Pausiert, solange jemand schaut",
   "download.waiting.sign-in": "Geht gleich weiter",
   "download.waiting.retry": "Unterbrochen; geht bald von selbst weiter",
-  "download.failed.source": "Der Film ließ sich nicht umwandeln.",
+  "download.waiting.service": "Wartet auf den Debrid-Dienst, startet von selbst, sobald er bereit ist",
+  "download.failed.given-up":
+    "Der Debrid-Dienst hatte diese Version auch nach zwei Tagen nicht. Wähle eine andere Version.",
+  "download.failed.source": "Der Film ließ sich nicht umwandeln. Vielleicht klappt es mit einer anderen Version.",
   "download.failed.storage": "Auf dem Server ging der Platz aus.",
   "download.failed.gone": "Den Film gibt es nicht mehr.",
 
@@ -442,8 +468,11 @@ export const de: Catalog = {
   "stall.offline.title": "Kein Internet",
   "stall.source.title": "Die Quelle liefert zu langsam",
   "stall.server.title": "Der Server kommt nicht nach",
+  "stall.first.title": "Der Server bereitet den Film vor …",
   "stall.device.title": "Deine Verbindung ist zu langsam",
   "stall.unknown.title": "Lädt …",
+  "stall.detail.server-first":
+    "Er rechnet schon um. Bis die ersten Bilder da sind, kann es eine Minute dauern, und länger, wenn noch jemand schaut.",
   "stall.detail.offline": "Dieses Gerät hat gerade keine Verbindung.",
   "stall.detail.source-slow-to-server":
     "Der Server bekommt diese Version nur mit {speed} Echtzeit von ihrer Quelle. Eine andere Version hilft meist.",
