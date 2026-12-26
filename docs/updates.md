@@ -124,6 +124,19 @@ Loge then puts its settings back at its start, and after a cut short rollback al
 them. With large volumes the panel takes a while to appear; `docker logs loge` shows what it does. After that everything is
 as before the attempt: to go on, press "Update" or **"Roll back" once more**.
 
+## Old images
+
+After every Apply without failures (also the one after an update or a rollback) Loge removes images of earlier versions,
+one line in the log says which (`src/images.ts`). A failure there changes nothing about the run. It removes an image only when
+all of this holds, and never with force:
+
+- **Loge pulled it itself.** Each pull is noted by name and id in `/data/update/images.json`. An image that was on the host
+  before, that was pulled again or got another name since, is taken for somebody else's. The small helper image, and what a
+  Loge without this list pulled, stay too; `docker image ls` shows them, `docker image rm` removes them.
+- **No container uses it,** running or not, Loge's or anybody's.
+- **It is not needed:** not a pin of this release, not the release on offer, and not what a copy in `/data/update/` ran on.
+  Those are Loge's image of that release and the images named in the copy's `state.json`. If a copy does not tell, all stay.
+
 ## Files
 
 - `plan.json` and `history.json` (the last ten updates) are written through a temp file and a rename. One that does not

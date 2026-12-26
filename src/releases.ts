@@ -3,9 +3,9 @@ import { existsSync } from "node:fs";
 import { versions } from "./catalog.ts";
 import type { Docker } from "./docker.ts";
 import { http } from "./http.ts";
+import { pullOwn } from "./images.ts";
 import { selfId } from "./reconcile.ts";
 import type { Store } from "./secrets.ts";
-import { ensureImage } from "./storage.ts";
 import { cmpVersion } from "./version.ts";
 
 type Versions = typeof versions;
@@ -343,7 +343,7 @@ async function runCheck(docker: Docker, dataDir: string, store: Store, log: (m: 
       if (prev?.latest?.image === image) latest = prev.latest;
       else {
         log(`new release ${newest}: pull ${image}`);
-        await ensureImage(docker, image, log);
+        await pullOwn(docker, dataDir, image, log);
         const v = await readVersions(docker, image);
         if (!v) throw new Error(`${image} has no versions.json; not a Loge release`);
         if (v.loge !== newest) throw new Error(`${image} says it is Loge ${v.loge}`);

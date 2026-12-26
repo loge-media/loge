@@ -15,6 +15,7 @@ import { NETWORK, type Service, versions, volumesOf } from "./catalog.ts";
 import type { ContainerSummary, Docker } from "./docker.ts";
 import { syncDir, writeDurable } from "./fsutil.ts";
 import { http } from "./http.ts";
+import { pullOwn } from "./images.ts";
 import { acquireRunLock, dropDeadLock, LockedError, type RunLock } from "./lock.ts";
 import { connect, startAgain } from "./networks.ts";
 import {
@@ -27,7 +28,6 @@ import {
   repoOf,
   self,
 } from "./releases.ts";
-import { ensureImage } from "./storage.ts";
 import {
   backupData,
   checkCopy,
@@ -265,7 +265,7 @@ export async function startSwap(
     const ref = parseRef(process.env.LOGE_IMAGE ?? me.image);
     const fromImage = `${repoOf(ref)}:${versions.loge}`;
     await docker.tag(me.imageId, repoOf(ref), versions.loge);
-    await ensureImage(docker, to.image);
+    await pullOwn(docker, dataDir, to.image);
 
     for (const n of [`${me.name}-updater`, `${me.name}-previous`]) {
       const x = await docker.inspect(n);
@@ -593,7 +593,7 @@ function treeSize(path: string): number {
   return n;
 }
 
-const gb = (bytes: number) => `${(bytes / 2 ** 30).toFixed(bytes < 10 * 2 ** 30 ? 1 : 0)} GB`;
+export const gb = (bytes: number) => `${(bytes / 2 ** 30).toFixed(bytes < 10 * 2 ** 30 ? 1 : 0)} GB`;
 /** Kept free on top of the copies, for state.json, panel.db and the logs written meanwhile. */
 const SPARE = 2 ** 30;
 

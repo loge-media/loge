@@ -73,7 +73,9 @@ again with the same options (with Compose: `docker compose pull`, then `docker c
 day for a newer release and lists what it changes; "Update" restarts Loge on the new image through a short-lived helper
 container (if the new one does not come up, the old one is started again), then the services with a new pin restart once.
 Before that, `/data` and those services' volumes are copied to `/data/update/`, and "Roll back" returns to the previous
-release from that copy (changes made since the update are lost). Only the newest copy is kept. Jellyfin's cache volume is
+release from that copy (changes made since the update are lost). Only the newest copy is kept. After a good
+Apply, Loge removes the images it pulled for earlier versions, except those that copy needs; images you had already, or that
+any container uses, stay. Jellyfin's cache volume is
 not copied (Jellyfin rebuilds it), and "Update" refuses to start when the copies would not fit in the data folder with
 1 GB to spare. If you run Loge with
 Compose (also through Portainer or a NAS's container app), the panel does not swap it: the "Updates" tab says which image
