@@ -949,8 +949,11 @@ A file of another film that is not too short still marks the title as watched wh
 The player used to ask for 120 Mbit/s and find out by hanging. Now it knows the line before it starts.
 
 **The line.** `GET /api/speed?bytes=…` (signed in, 2 MiB at most) answers with random bytes, and the app times them: 64 KB
-first, more only when that was too quick to tell. A slow line is known after the first answer, a fast one after 2.6 MB.
-It happens while a title's page is open, "Play" waits 2.5 s at most, and without a number nothing is limited. The number
+first, more only when that was too quick to tell. A slow line is known after 200 KB, a fast one after 2.6 MB.
+It happens while a title's page is open, "Play" waits 2.5 s at most, and without a number nothing is limited. The page's
+pictures share the line and made 5 Mbit/s look like 1.3, so it is timed when they are through, and again when one came in
+between (`timeWhenQuiet`). "Play" before that stops the pictures and times the line at once. WebKit, so every iPhone, goes
+on loading them: such a number can be too small, so it counts for this film only. Every other number
 stays in memory for ten minutes and goes when the device changes networks or was away for more than 30 s. A stall
 measures again, for the next film too.
 
