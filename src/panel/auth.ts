@@ -97,19 +97,40 @@ export async function createAuth(dataDir: string, store: Store, cookiePrefix?: s
   const prefix = `${cookiePrefix ?? "better-auth"}.`;
   const secureName = `${prefix}${SECURE_MARK}`;
   const cookieList = (headers: Headers) => (headers.get("cookie") ?? "").split(/;\s*/).filter(Boolean);
+  const isSecure = (cookie: string) => cookie.startsWith(secureName);
+  /** The browser says it is on plain http: a cookie with the Secure name is then none of Loge's (any service can set one). */
+  const onHttp = (headers: Headers) => !!headers.get("origin")?.startsWith("http://");
+  const withCookies = (headers: Headers, list: string[]) => {
+    const out = new Headers(headers);
+    out.set("cookie", list.join("; "));
+    return out;
+  };
+  const isPlainSession = (cookie: string) => cookie.startsWith(`${prefix}session_token=`);
+  const withPlain = (headers: Headers) =>
+    withCookies(
+      headers,
+      cookieList(headers).filter((c) => !isSecure(c)),
+    );
   /** The request as better-auth reads it: the Secure cookies under their usual names, in place of plain ones. */
   const cookiesIn = (headers: Headers): Headers => {
     const list = cookieList(headers);
-    if (!list.some((c) => c.startsWith(secureName))) return headers;
-    const out = new Headers(headers);
-    const kept = list.filter((c) => !c.startsWith(prefix) || c.startsWith(secureName));
-    out.set("cookie", kept.map((c) => (c.startsWith(secureName) ? prefix + c.slice(secureName.length) : c)).join("; "));
-    return out;
+    if (!list.some(isSecure)) return headers;
+    if (onHttp(headers)) return withPlain(headers);
+    const kept = list.filter((c) => !c.startsWith(prefix) || isSecure(c));
+    return withCookies(
+      headers,
+      kept.map((c) => (isSecure(c) ? prefix + c.slice(secureName.length) : c)),
+    );
   };
   /** The answer's cookies: Secure when the request shows that the browser is on HTTPS. */
-  const cookiesOut = (request: Headers, set: string[]): string[] => {
+  const cookiesOut = (request: Headers, set: string[], signOut = false): string[] => {
     const had = cookieList(request);
-    const secure = had.some((c) => c.startsWith(secureName));
+    const secure = had.some(isSecure);
+    if (onHttp(request)) {
+      // one that is not Secure goes, so it cannot stand in the way of this session; a browser keeps a real one
+      const strange = had.filter(isSecure).map((c) => `${c.slice(0, c.indexOf("="))}=; Max-Age=0; Path=/`);
+      return [...set, ...strange];
+    }
     if (!secure && !request.get("origin")?.startsWith("https://")) return set;
     return set.flatMap((c) => {
       if (!c.startsWith(prefix)) return [c];
@@ -119,8 +140,8 @@ export async function createAuth(dataDir: string, store: Store, cookiePrefix?: s
       const value = pair.slice(pair.indexOf("=") + 1);
       const gone = [`${prefix}${name}=`, "Max-Age=0", ...attributes.filter((a) => !/^(max-age|expires)=/i.test(a))];
       const out = [[`${secureName}${name}=${value}`, ...attributes, "Secure"].join("; ")];
-      // a plain one from before is replaced, and signing out takes both along
-      if (!value || (!secure && had.some((x) => x.startsWith(`${prefix}${name}=`)))) out.push(gone.join("; "));
+      // a plain one from before is replaced, and signing out takes both along; a session of its own over http stays
+      if (signOut || (!secure && had.some((x) => x.startsWith(`${prefix}${name}=`)))) out.push(gone.join("; "));
       if (name === "session_token") {
         const pass = value && appsPass(decodeURIComponent(value).split(".")[0] ?? "");
         if (pass || !value) out.push([`${prefix}${APPS_COOKIE}=${pass}`, ...attributes].join("; "));
@@ -177,10 +198,15 @@ export async function createAuth(dataDir: string, store: Store, cookiePrefix?: s
     async handle(request: Request): Promise<Response> {
       const res = await auth.handler(new Request(request, { headers: cookiesIn(request.headers) }));
       const set = res.headers.getSetCookie();
+      const signOut = new URL(request.url).pathname === "/api/auth/sign-out" && res.ok;
+      // signing out on HTTPS ends the session over plain http too, not only its cookie
+      const list = cookieList(request.headers);
+      if (signOut && !onHttp(request.headers) && list.some(isSecure) && list.some(isPlainSession))
+        await auth.api.signOut({ headers: withPlain(request.headers) });
       if (!set.length) return res;
       const out = new Response(res.body, res);
       out.headers.delete("set-cookie");
-      for (const c of cookiesOut(request.headers, set)) out.headers.append("set-cookie", c);
+      for (const c of cookiesOut(request.headers, set, signOut)) out.headers.append("set-cookie", c);
       return out;
     },
     apiTokenFor,

@@ -94,8 +94,11 @@ describe("the panel's session cookie", () => {
     });
     await made.auth.createAdmin("admin", PASSWORD, new Headers({ Host: HOST }));
   });
+  let n = 0;
   beforeEach(() => {
-    b = new Browser((path, init) => made.app.request(path, init));
+    // sign-ins are limited per address, so each test comes from another one
+    const incoming = { socket: { remoteAddress: `192.168.1.${++n}`, remotePort: 1, remoteFamily: "IPv4" } };
+    b = new Browser((path, init) => made.app.request(path, init, { incoming }));
   });
 
   it("is Secure on HTTPS and never leaves over plain http", async () => {
@@ -156,6 +159,56 @@ describe("the panel's session cookie", () => {
     }
     b.jar.set("better-auth.apps_pass", { value: pass, secure: false });
     expect(await arr()).toBe(200);
+  });
+
+  it("signs in over plain http although another service set a cookie with the Secure name", async () => {
+    b.jar.set("better-auth.https_session_token", { value: "made-up", secure: false });
+    const token = await signIn(HTTP);
+    expect(await user(HTTP, token)).toBe("admin");
+    expect(b.jar.has("better-auth.https_session_token")).toBe(false);
+  });
+
+  it("keeps the session over http when the one on HTTPS has ended", async () => {
+    const https = await signIn(HTTPS);
+    const secure = b.jar.get("better-auth.https_session_token");
+    await b.send(HTTPS, "/api/auth/sign-out", {});
+    const http = await signIn(HTTP);
+    if (secure) b.jar.set("better-auth.https_session_token", secure);
+    expect(await user(HTTPS, https)).toBeNull();
+    await b.send(HTTPS, "/api/auth/get-session");
+    expect(b.jar.has("better-auth.https_session_token")).toBe(false);
+    expect(await user(HTTP, http)).toBe("admin");
+  });
+
+  it("ends the session over http too when signing out on HTTPS", async () => {
+    await signIn(HTTPS);
+    const http = await signIn(HTTP);
+    const plain = b.jar.get("better-auth.session_token");
+    expect((await b.send(HTTPS, "/api/auth/sign-out", {})).status).toBe(200);
+    expect([...b.jar.keys()]).toEqual([]);
+    if (plain) b.jar.set("better-auth.session_token", plain);
+    expect(await user(HTTP, http)).toBeNull();
+  });
+
+  it("changes the password over HTTPS: a new Secure cookie, and the old pass opens nothing", async () => {
+    const token = await signIn(HTTPS);
+    const pass = b.jar.get("better-auth.apps_pass");
+    const change = (currentPassword: string, newPassword: string, t: string) =>
+      b.send(
+        HTTPS,
+        "/api/auth/change-password",
+        { currentPassword, newPassword, revokeOtherSessions: true },
+        { "X-Loge-Token": t },
+      );
+    const r = await change(PASSWORD, `${PASSWORD} 2`, token);
+    expect(r.status).toBe(200);
+    const next = r.headers.get("x-loge-token") ?? "";
+    expect(await user(HTTPS, next)).toBe("admin");
+    expect([...b.jar.keys()].sort()).toEqual(["better-auth.apps_pass", "better-auth.https_session_token"]);
+    expect(await arr()).toBe(200);
+    if (pass) b.jar.set("better-auth.apps_pass", pass);
+    expect(await arr()).toBe(401);
+    expect((await change(`${PASSWORD} 2`, PASSWORD, next)).status).toBe(200);
   });
 
   it("ends everything with the sign-out", async () => {

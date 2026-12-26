@@ -1,6 +1,8 @@
 // Whether the panel answers over plain http where the internet may reach it: on a rented server, or behind a port the
 // router passes on. Loge only says so (web/src/ui/shell.tsx, src/doctor.ts) and never closes the way in, because it may
 // be the only one. Only IPv4 counts: at home every device has a public IPv6 address, usually behind the router's firewall.
+// A rented server whose own address is private (its provider maps the public one) is not recognised here; the panel's page
+// still notices it by the address the visitor uses or comes from (src/panel/api.ts).
 import { existsSync } from "node:fs";
 import { isIP } from "node:net";
 import { isPrivate, lanAddress, PANEL_PORT } from "../access.ts";
