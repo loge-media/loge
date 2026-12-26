@@ -93,7 +93,9 @@ without it:
 docker run --rm --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" apply
 ```
 
-reconciles `loge.yaml` once, prints a table and exits (non-zero if a step failed). Running it again is safe. The command
+reconciles `loge.yaml` once, prints a table and exits (non-zero if a step failed). Running it again is safe. With
+`--dry-run` after `apply` it only says what it would do to each container (create, recreate and why, start, stop) and which
+images it would pull, and changes nothing; `--json` prints that as JSON. The command
 takes the image and the folders of your Loge container (named `loge` here), running or stopped. Do not use an image
 without a version there: it can be another release, and `apply` is not a way to update. It copies nothing first, so it
 stops without changing anything when the installed release is another one. Images from before this check do not stop.
@@ -174,8 +176,25 @@ are replaced in it. The command's output leaves out keys and passwords only, not
 `--json` prints the same list as JSON, and the exit code is 1 when a check failed.
 `docker run --rm ghcr.io/loge-media/loge-server --help` lists every command, `version` prints Loge's version.
 
+**Messages when something breaks (off by default).** Loge's jobs look after the debrid account, the download apps and more. With an
+address in `/data/loge.yaml` Loge sends one message there when a job fails twice in a row, when it works again, and when it has a
+warning (premium ends in a week):
+
+```yaml
+notify: { url: https://push.example/loge-alerts }
+```
+
+Any push service or webhook that takes a `POST` with text works (the title comes as the header `Title`; a login goes in front of the
+host, `https://user:password@…`). The message names the job, never a film, a person or a server; the reason is in the panel under
+Services. A job that goes back and forth sends at most one of each kind a day, and `loge doctor` says when a message did not arrive.
+Keep the address to yourself: whoever knows it can often read along.
+
 The image has a Docker health check (`GET /api/health` of the panel every 30 s), so `docker ps`, Portainer or an Uptime
 Kuma Docker monitor show the Loge container as `healthy` or `unhealthy`; one-shot runs such as `doctor` or `export` pass it.
+That check is about the panel only. To hear when any part of Loge is down, add an HTTP monitor (Uptime Kuma, Gatus) for
+`http://<host>:8080/api/health/stack`: it answers `200` while every container Loge runs or uses is up and no regular job has
+failed, else `503`. It needs no sign-in and tells nothing but `{"ok":true}` or `{"ok":false}`; the panel says what is wrong. The
+answer can be 30 seconds old, and while an Apply or an update is at work it stays as it was.
 
 ## On one laptop, without Docker
 

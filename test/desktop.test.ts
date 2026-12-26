@@ -586,6 +586,7 @@ describe("panel", () => {
       "/api/update",
       "/api/doctor",
       "/api/access/front",
+      "/api/health/stack",
     ])
       expect((await req("GET", p, user)).status, p).toBe(404);
     for (const p of [
