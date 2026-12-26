@@ -185,6 +185,31 @@ it("opens a service's log under its own row and keeps the navigation on screen",
   await page.close();
 });
 
+it("an indexer unticked on Sources says what becomes of it, and can be ticked again", async () => {
+  const { page, api } = await open(390);
+  const cfg = api["GET /api/config"] as { config: object };
+  cfg.config = { ...cfg.config, sources: { indexers: ["ours", "kept"], streamAddons: [] } };
+  const def = { description: "", privacy: "public", protocol: "torrent", language: "en-US", fit: true, fields: [] };
+  api["GET /api/catalog/indexers"] = [
+    { ...def, name: "ours", title: "Fixture one", installed: true, byLoge: true },
+    { ...def, name: "kept", title: "Fixture two", installed: true, byLoge: false },
+    { ...def, name: "theirs", title: "Fixture three", installed: true, byLoge: false },
+  ];
+  await page.goto(`${url}/sources`);
+  const row = (title: string) => page.locator("#indexers li", { hasText: title });
+  await row("Fixture one").locator("input").uncheck();
+  await row("Fixture one").getByText("removed from Prowlarr with the next Apply").waitFor();
+  await row("Fixture two").locator("input").uncheck();
+  await row("Fixture two").getByText("stays in Prowlarr").waitFor();
+  await row("Fixture one").locator("input").check();
+  expect(await row("Fixture one").textContent()).toContain("· in Prowlarr");
+  // the user's own, never picked here: shown, not Loge's to change
+  expect(await row("Fixture three").locator("input").isDisabled()).toBe(true);
+  expect(await row("Fixture three").locator("input").isChecked()).toBe(true);
+  expect(await overflow(page)).toBe(0);
+  await page.close();
+});
+
 it("centres the folder picker, and leads from a saved page to Apply", async () => {
   const { page } = await open(1280);
   await page.goto(`${url}/storage`);
