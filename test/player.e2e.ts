@@ -792,7 +792,9 @@ describe("the Loge player in a browser", () => {
   });
 
   const menu = (page: Page, name: string | RegExp) => page.getByRole("button", { name });
-  const option = (page: Page, name: string | RegExp) => page.getByRole("menuitemradio", { name });
+  /** Of the open menu: one that was just left is still there while it fades out. */
+  const option = (page: Page, name: string | RegExp) =>
+    page.locator("[role=menu][data-open]").getByRole("menuitemradio", { name });
   const keptPicks = (page: Page) =>
     page.evaluate("JSON.parse(localStorage.getItem('loge-player-titles') ?? '{}')") as Promise<Record<string, unknown>>;
 
@@ -804,6 +806,7 @@ describe("the Loge player in a browser", () => {
     await menu(page, "Audio: English").waitFor();
     // By the rules an English film would come without subtitles here.
     await menu(page, /^Subtitles/).tap();
+    await option(page, /./).first().waitFor();
     expect(await option(page, /./).allTextContents()).toEqual([
       "Off",
       "English",
@@ -914,6 +917,7 @@ describe("the Loge player in a browser", () => {
     opened = true;
     looked();
     await menu(page, "Audio: English").click();
+    await option(page, /./).first().waitFor();
     expect(await option(page, /./).allTextContents()).toEqual(["Japanese", "English"]);
     await page.waitForTimeout(2_500);
     expect(looks).toBe(1);
