@@ -107,6 +107,7 @@ interface ArrServer {
   hostname: string;
   port: number;
   apiKey: string;
+  baseUrl?: string;
   activeProfileId: number;
   activeDirectory: string;
   is4k: boolean;
@@ -179,6 +180,23 @@ const sameServer = (cur: ArrServer, body: Record<string, unknown>) =>
   cur.activeProfileId === body.activeProfileId &&
   cur.activeDirectory === body.activeDirectory;
 
+/**
+ * Loge's entry among the servers of its own Seerr: the one for the Radarr/Sonarr Loge uses, by host and key, wherever it
+ * stands in the list. Every other entry is the user's. A 4K entry for the same Radarr is theirs too, unless it has Loge's
+ * name. Without a match an entry of Loge's name whose key or host has changed since is brought up to date, so that no
+ * dead one stays behind: `app` as a host is Loge's own container.
+ */
+function ownEntry(have: ArrServer[], app: "radarr" | "sonarr", host: string, key: string): ArrServer | undefined {
+  const exact = have.filter((x) => x.hostname === host && x.apiKey === key);
+  const named = (x: ArrServer) => x.name === TITLE[app];
+  return (
+    exact.find((x) => named(x) && !x.is4k) ??
+    exact.find((x) => !x.is4k) ??
+    exact.find(named) ??
+    have.find((x) => named(x) && !x.is4k && (x.apiKey === key || x.hostname === app))
+  );
+}
+
 async function arrServers(ctx: Ctx, c: ReturnType<typeof client>): Promise<string[]> {
   const out: string[] = [];
   const apps = arrApps(ctx.config.content);
@@ -194,8 +212,9 @@ async function arrServers(ctx: Ctx, c: ReturnType<typeof client>): Promise<strin
     }
     const to = await target(ctx, app);
     const body = serverBody(ctx, app, TITLE[app], at, to, true);
-    const cur = (await c.get<ArrServer[]>(`/settings/${app}`))[0];
-    if (cur && sameServer(cur, body)) continue;
+    const cur = ownEntry(await c.get<ArrServer[]>(`/settings/${app}`), app, at.host, ctx.secrets.apiKey(app));
+    // without a default server Seerr accepts requests and sends them nowhere
+    if (cur && sameServer(cur, body) && (cur.baseUrl ?? "") === at.urlBase && cur.isDefault && !cur.is4k) continue;
     if (cur) await c.put(`/settings/${app}/${cur.id}`, body);
     else await c.post(`/settings/${app}`, body);
     out.push(`${body.name} (${to.prof.name})`);
