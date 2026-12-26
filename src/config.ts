@@ -44,17 +44,26 @@ export const nasSchema = z.discriminatedUnion("type", [
 ]);
 export type Nas = z.infer<typeof nasSchema>;
 
+/** The names Loge publishes its sites under, below the user's domain, unless they pick others. */
+export const DEFAULT_HOSTS = {
+  jellyfin: "watch",
+  seerr: "requests",
+  panel: "loge",
+  audiobooks: "books",
+  player: "play",
+};
+
 const hostName = () => z.string().trim().toLowerCase();
 /** Any text loads: older releases took it, and such an install must keep running after an update (hostProblems). */
 const hostsSchema = z
   .object({
-    jellyfin: hostName().default("watch"),
-    seerr: hostName().default("requests"),
-    panel: hostName().default("loge"),
-    audiobooks: hostName().default("books"),
-    player: hostName().default("play"),
+    jellyfin: hostName().default(DEFAULT_HOSTS.jellyfin),
+    seerr: hostName().default(DEFAULT_HOSTS.seerr),
+    panel: hostName().default(DEFAULT_HOSTS.panel),
+    audiobooks: hostName().default(DEFAULT_HOSTS.audiobooks),
+    player: hostName().default(DEFAULT_HOSTS.player),
   })
-  .default({ jellyfin: "watch", seerr: "requests", panel: "loge", audiobooks: "books", player: "play" });
+  .default(DEFAULT_HOSTS);
 
 /**
  * The player's port on the tailnet name when loge.yaml names none (docs/player.md §0.3 D5): Jellyfin keeps 443, where TV
@@ -119,7 +128,7 @@ export const accessSchema = z
     mode: "lan",
     remote: [],
     discovery: true,
-    hosts: { jellyfin: "watch", seerr: "requests", panel: "loge", audiobooks: "books", player: "play" },
+    hosts: DEFAULT_HOSTS,
   });
 
 /** Services Loge can take over from an existing stack instead of creating its own (UX5 and UX5.1, src/adopt.ts). */

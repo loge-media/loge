@@ -372,15 +372,18 @@ function SourcesPage() {
     </Field>
   );
 
+  const savedIdx = new Set(Object.keys(fromIndexers(c.sources?.indexers ?? [])).map((n) => n.toLowerCase()));
   const indexerItem = (d: IndexerDef) => {
     const on = d.name in indexers;
+    // one the user put into Prowlarr is shown as such; one unticked here just now can be ticked again
+    const theirs = d.installed && !on && !savedIdx.has(d.name.toLowerCase());
     return (
       <li key={d.name} className={on ? "on" : ""}>
         <label className="check">
           <input
             type="checkbox"
-            checked={on || d.installed}
-            disabled={d.installed && !on}
+            checked={on || theirs}
+            disabled={theirs}
             onChange={() => toggle(setIndexers, d.name)}
           />
           <b>{d.title}</b>{" "}
@@ -388,7 +391,13 @@ function SourcesPage() {
             {d.language ? d.language : ""}
             {d.privacy !== "public" ? ` · ${d.privacy === "private" ? "account needed" : "free account needed"}` : ""}
             {d.protocol !== "torrent" ? ` · ${d.protocol}` : ""}
-            {d.installed ? " · in Prowlarr" : ""}
+            {!d.installed
+              ? ""
+              : on || theirs
+                ? " · in Prowlarr"
+                : d.byLoge
+                  ? " · removed from Prowlarr with the next Apply"
+                  : " · stays in Prowlarr, Loge has no record of adding it"}
           </small>
         </label>
         {d.description ? (
@@ -674,6 +683,10 @@ function SourcesPage() {
           <ul className="catalog" id="indexers">
             {shown.map(indexerItem)}
           </ul>
+          <p className="muted">
+            An indexer you untick is removed from Prowlarr with the next Apply. The ones you added or changed in
+            Prowlarr yourself stay.
+          </p>
           <button type="button" className="link" id="idxall" onClick={() => setAllIdx(!allIdx)}>
             {allIdx ? "Only the ones that fit" : `Show all ${cat.length}`}
           </button>

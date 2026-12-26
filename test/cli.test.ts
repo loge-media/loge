@@ -1,9 +1,13 @@
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { stringify } from "yaml";
 import { versions } from "../src/catalog.ts";
 import { HELP, parseCli, USAGE } from "../src/cli.ts";
+import { acquireRunLock } from "../src/lock.ts";
 
 const main = new URL("../src/main.ts", import.meta.url);
 const loge = (...args: string[]) =>
@@ -70,6 +74,33 @@ describe("command line", () => {
     const cmd = await loge("aply");
     expect(cmd.status).toBe(2);
     expect(cmd.stderr).toMatch(/^unknown command "aply"/);
+  });
+
+  it("exits 3 from a job while another run holds the lock, and stores nothing (#23)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "loge-cli-"));
+    writeFileSync(
+      join(dir, "loge.yaml"),
+      stringify({
+        version: 1,
+        mode: "hybrid",
+        storage: { media: "/m", downloads: "/m/dl" },
+        admin: { passwordFile: "/x" },
+        plugins: ["core", "downloads", "streaming", "favourites"],
+        sources: {
+          debrid: { provider: "example", keyFile: join(dir, "debrid.key") },
+          indexers: ["example-indexer"],
+          streamAddons: ["example-addon"],
+        },
+      }),
+    );
+    const lock = acquireRunLock(dir, "panel apply");
+    const job = await loge("job", "favourites", "--data", dir).finally(() => lock.release());
+    expect(job).toEqual({
+      status: 3,
+      stdout: "",
+      stderr: expect.stringMatching(/^panel apply is running since \d\d:\d\d\n$/),
+    });
+    expect(existsSync(join(dir, "state.json"))).toBe(false);
   });
 
   it("loads the controller only for a command that needs it", () => {

@@ -4,7 +4,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { appLink, HOME_IPV4 } from "../../../../src/player/app-link.ts";
-import { api, type ConfigPatch, call, errText, frontQuery } from "../../lib/api.ts";
+import { api, type ConfigPatch, call, errText, frontQuery, targetsQuery } from "../../lib/api.ts";
 import { HOST_PLACEHOLDER, isLocal, shownHost } from "../../lib/host.ts";
 import { Checks, Choice, Field, Notice, Pairs, Spinner, Text } from "../../ui/form.tsx";
 import { PageHead, Saved, usePage } from "../../ui/page.tsx";
@@ -14,8 +14,7 @@ import { Term } from "../../ui/term.tsx";
 export const Route = createFileRoute("/_app/access")({ component: AccessPage });
 
 type Access = NonNullable<ConfigPatch["access"]>;
-type Hosts = { jellyfin: string; seerr: string; panel: string; audiobooks: string; player: string };
-const HOSTS: Hosts = { jellyfin: "watch", seerr: "requests", panel: "loge", audiobooks: "books", player: "play" };
+type Hosts = { jellyfin: string; seerr: string; panel: string; audiobooks?: string; player?: string };
 type Mode = "lan" | "domain" | "proxy" | "tailscale";
 // the player's port is optional (docs/player.md D5): unset, it is 7443, and Jellyfin keeps 443
 type TsPorts = { jellyfin: number; seerr: number; panel: number; audiobooks: number; player?: number };
@@ -41,7 +40,7 @@ function AccessPage() {
   const tsFound = !!ts.data?.found || init?.mode === "tailscale";
   const [domain, setDomain] = useState(init?.domain ?? "");
   const [email, setEmail] = useState(init?.email ?? "");
-  const [hosts, setHosts] = useState<Hosts>({ ...HOSTS, ...init?.hosts });
+  const [hosts, setHosts] = useState<Hosts>(init?.hosts ?? { jellyfin: "watch", seerr: "requests", panel: "loge" });
   const initCa = init?.acme?.ca;
   const [caKind, setCaKind] = useState<"le" | "staging" | "custom">(
     !initCa ? "le" : initCa === STAGING ? "staging" : "custom",
@@ -57,9 +56,7 @@ function AccessPage() {
     .split(/[\s,;]+/)
     .map((x) => x.trim())
     .filter(Boolean);
-  const requests = page.cfg.config.plugins?.includes("requests") ?? true;
   const player = page.cfg.config.plugins?.includes("player") ?? false;
-  const audiobooks = page.cfg.config.plugins?.includes("audiobooks") ?? false;
   // What stands at this host's front door already, and the host's address on the LAN: on the server itself the
   // browser's "127.0.0.1" is no address a TV could use.
   const front = useQuery(frontQuery);
@@ -123,15 +120,32 @@ function AccessPage() {
     }
   };
 
-  const names = [
-    { what: "Jellyfin", key: "jellyfin" as const, port: 8096 },
-    ...(requests ? [{ what: "Requests (Seerr)", key: "seerr" as const, port: 5055 }] : []),
-    ...(audiobooks ? [{ what: "Audiobooks", key: "audiobooks" as const, port: 13378 }] : []),
-    ...(player ? [{ what: "Loge player", key: "player" as const, port: 8090 }] : []),
-    { what: "This panel", key: "panel" as const, port: 8080 },
-  ];
-  const targets = (
-    <Pairs rows={names.map((n) => ({ key: n.key, name: n.what, value: <code>{`http://${host}:${n.port}`}</code> }))} />
+  const sites = useQuery(targetsQuery);
+  const names = sites.data ?? [];
+  /** while the list is on its way, or why there is none */
+  const waiting = sites.error ? (
+    <Notice kind="error">The list of addresses: {errText(sites.error)}</Notice>
+  ) : sites.isPending ? (
+    <p className="muted">
+      <Spinner /> Looking up the ports…
+    </p>
+  ) : null;
+  const targets = waiting ?? (
+    <>
+      <Pairs
+        rows={names.map((n) => ({
+          key: n.key,
+          name: n.title,
+          value: n.port ? <code>{`http://${host}:${n.port}`}</code> : <span className="muted">port not known</span>,
+        }))}
+      />
+      {names.some((n) => !n.port) ? (
+        <p className="muted" id="port-unknown">
+          "Port not known" is a service of your own: Apply looks its port up, and finds none if the container publishes
+          none.
+        </p>
+      ) : null}
+    </>
   );
 
   return (
@@ -260,7 +274,9 @@ function AccessPage() {
             {targets}
             <p>Example (Caddy; nginx and Traefik look alike):</p>
             <pre className="cmd">
-              {names.map((n) => `${hosts[n.key]}.example.com {\n  reverse_proxy ${host}:${n.port}\n}`).join("\n")}
+              {names
+                .map((n) => `${hosts[n.key] ?? n.host}.example.com {\n  reverse_proxy ${host}:${n.port ?? "<port>"}\n}`)
+                .join("\n")}
             </pre>
             {player ? (
               <p className="muted" id="proxy-host">
@@ -341,16 +357,17 @@ function AccessPage() {
               </Field>
             </div>
             <p>Create these DNS records (A/AAAA to your public IP) and forward ports 80 and 443 to this host:</p>
+            {waiting}
             <Pairs
               rows={names.map((n) => ({
                 key: n.key,
-                name: n.what,
+                name: n.title,
                 value: (
                   <span className="hostname">
                     <Text
                       className="short"
-                      label={`Host name for ${n.what}`}
-                      value={hosts[n.key]}
+                      label={`Host name for ${n.title}`}
+                      value={hosts[n.key] ?? n.host}
                       onChange={(v) => setHosts({ ...hosts, [n.key]: v })}
                     />
                     <code>.{domain || "example.com"}</code>
@@ -512,9 +529,11 @@ function OnPhone(p: { serverId: string; addresses: { kind: keyof typeof KINDS; u
           <QrCode text={link} label="Code with this server's addresses" />
           <div>
             <p>
-              Scan this code in the Loge app, and it knows this server
-              {list.length > 1 ? ", at home and on the way" : ""}. The phone's camera opens the player in the browser
-              instead. There is no password in it: everybody still signs in.
+              Scan this code in the Loge app and confirm the address it shows. It is
+              {list.length > 1 ? " one of those below" : " the one below"}. Then the app knows this server
+              {list.length > 1 ? ", at home and on the way, and asks again before you sign in at another address" : ""}.
+              The phone's camera opens the player in the browser instead. There is no password in the code: everybody
+              still signs in.
             </p>
             <Pairs rows={list.map((a) => ({ key: a.url, name: KINDS[a.kind] ?? "", value: <code>{a.url}</code> }))} />
             {tailnet && machine !== "loge" ? (

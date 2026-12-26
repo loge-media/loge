@@ -31,8 +31,9 @@ import { internalUrl, playerBehind, sync } from "../wire/player.ts";
 import { buildApi, caddyAddresses, clientIpOf } from "./api.ts";
 import { API_TOKEN_HEADER, CLIENT_IP_HEADER, createAuth, type PanelAuth } from "./auth.ts";
 import { Desired } from "./desired.ts";
+import { panelPortOf } from "./port.ts";
 import { Runner, recoverInterruptedRun } from "./runner.ts";
-import { buildSso, hostnameOf, panelPortOf, type SsoDeps, tailnetOrigins } from "./sso.ts";
+import { buildSso, hostnameOf, type SsoDeps, tailnetOrigins } from "./sso.ts";
 
 /**
  * The better-auth endpoints the panel uses. The list is closed on purpose: better-auth serves more (sign-in by e-mail
@@ -136,7 +137,8 @@ export async function createApp(
   const caddy = desktop ? async () => [] : caddyAddresses(docker);
   const clientIp = clientIpOf(caddy);
   const runner = new Runner(store);
-  const api = buildApi({ dataDir, store, docker, auth, clientIp, runner, native });
+  const panelPort = opts.panelPort ?? panelPortOf(docker);
+  const api = buildApi({ dataDir, store, docker, auth, clientIp, runner, native, panelPort });
   const desired = new Desired(dataDir, store);
   const config = () => (desired.exists() ? desired.current() : undefined);
   const authPaths = desktop ? DESKTOP_AUTH_PATHS : AUTH_PATHS;
@@ -155,8 +157,8 @@ export async function createApp(
             } catch {}
             return !!remote && (await caddy()).includes(remote);
           },
-          panelPort: panelPortOf(docker),
           ...opts,
+          panelPort,
         });
 
   // The tailnet name Loge publishes on, looked up at most every few seconds (it is asked for on every request).

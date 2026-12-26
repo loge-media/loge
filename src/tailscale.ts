@@ -9,7 +9,7 @@ import { existsSync } from "node:fs";
 import * as http from "node:http";
 import { basename, dirname } from "node:path";
 import { PANEL_PORT } from "./access.ts";
-import { type Docker, DockerError, demux } from "./docker.ts";
+import { type Docker, DockerError, LOG_CONFIG } from "./docker.ts";
 import { helperLabels } from "./helpers.ts";
 import { selfId } from "./reconcile.ts";
 
@@ -108,6 +108,7 @@ export function helperApi(docker: Docker, image: string, socket: string): LocalA
           Labels: helperLabels(timeoutMs),
           HostConfig: {
             NetworkMode: "none",
+            LogConfig: LOG_CONFIG,
             Mounts: [{ Type: "bind", Source: dirname(socket), Target: "/ts", ReadOnly: true }],
           },
         },
@@ -121,9 +122,9 @@ export function helperApi(docker: Docker, image: string, socket: string): LocalA
       await docker.start(id);
       const timer = setTimeout(() => void docker.raw("POST", `/containers/${id}/kill`).catch(() => {}), timeoutMs);
       const wait = await docker.wait(id, timeoutMs).finally(() => clearTimeout(timer));
-      const out = demux((await docker.raw("GET", `/containers/${id}/logs?stdout=1`)).body);
+      const out = await docker.helperOutput(id, ["stdout"]);
       if (wait.StatusCode !== 0) {
-        const err = demux((await docker.raw("GET", `/containers/${id}/logs?stderr=1`)).body).trim();
+        const err = (await docker.helperOutput(id, ["stderr"])).trim();
         throw socketError(socket, err || `helper exit code ${wait.StatusCode}`);
       }
       return JSON.parse(out) as LocalRes;
@@ -145,9 +146,13 @@ export async function selfContainer(docker: Docker): Promise<{ image: string; pa
   return { image: c.Image, panel: panelTarget(c.NetworkSettings?.Ports?.[`${PANEL_PORT}/tcp`]) };
 }
 
+/** The binding of a published port that names a host port; Docker lists one per address family. */
+export const publishedAt = <B extends { HostPort?: string }>(bindings: B[] | null | undefined): B | undefined =>
+  bindings?.find((x) => x.HostPort);
+
 /** Where tailscaled (on the host) reaches the panel: its host port on loopback, or the one address it is bound to. */
 export function panelTarget(bindings: { HostIp: string; HostPort: string }[] | null | undefined): string | undefined {
-  const b = bindings?.find((x) => x.HostPort) ?? undefined;
+  const b = publishedAt(bindings);
   if (!b) return undefined;
   const ip = ["", "0.0.0.0", "::"].includes(b.HostIp) ? "127.0.0.1" : b.HostIp;
   return `http://${ip.includes(":") ? `[${ip}]` : ip}:${b.HostPort}`;

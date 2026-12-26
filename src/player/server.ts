@@ -242,6 +242,13 @@ export function createPlayer(opts: PlayerOptions): Player {
   return { app, internal: internalApp(services, opts.token), settings, services };
 }
 
+/**
+ * How long a connection stays open for the next request. Counted from the last byte handed to the system, which on a
+ * slow line is still on its way for a while: after Node's 5 s a phone that loads a film in parts found the connection
+ * closed. A little longer than Caddy keeps its own to here (2 minutes), so that not both end it at the same moment.
+ */
+const KEEP_ALIVE_MS = 130_000;
+
 /** Starts both listeners from the environment. Refuses to start without a long enough internal token. */
 export async function runPlayer(env: NodeJS.ProcessEnv = process.env): Promise<{ close(): Promise<void> }> {
   const token = env.LOGE_PLAYER_TOKEN ?? "";
@@ -270,7 +277,10 @@ export async function runPlayer(env: NodeJS.ProcessEnv = process.env): Promise<{
   });
   const listen = (fetchFn: typeof app.fetch | typeof internal.fetch, p: number) =>
     new Promise<ReturnType<typeof serve>>((resolve, reject) => {
-      const server = serve({ fetch: fetchFn, port: p, hostname }, () => resolve(server));
+      const server = serve(
+        { fetch: fetchFn, port: p, hostname, serverOptions: { keepAliveTimeout: KEEP_ALIVE_MS } },
+        () => resolve(server),
+      );
       server.once("error", reject);
     });
   const publicServer = await listen(app.fetch, port);

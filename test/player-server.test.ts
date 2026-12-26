@@ -64,6 +64,8 @@ describe("runPlayer", () => {
       const base = `http://127.0.0.1:${port}`;
       const live = await fetch(`${base}/api/health/live`);
       expect(await live.json()).toEqual({ ok: true });
+      // longer than Caddy's two minutes: on a slow line the last answer may still be on its way for a while
+      expect(live.headers.get("keep-alive")).toBe("timeout=130");
       const config = async () => PublicConfigSchema.parse(await (await fetch(`${base}/api/config`)).json());
       expect((await config()).configured).toBe(false);
       expect((await fetch(`${base}/internal/health`, { headers: { Authorization: `Bearer ${TOKEN}` } })).status).toBe(

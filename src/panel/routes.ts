@@ -20,6 +20,8 @@ export interface Deps {
   runner?: Runner;
   /** Loge Desktop: the services are processes, and `docker` is not to be used */
   native?: NativeHost;
+  /** the host port the panel is published on (src/panel/port.ts) */
+  panelPort?: () => Promise<number>;
   /** how often a silent run log says that it is still there (default 15 s) */
   keepAliveMs?: number;
 }

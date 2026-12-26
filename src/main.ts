@@ -1,7 +1,8 @@
 // loge serve (default): setup panel + controller. loge apply: one reconcile run of loge.yaml (B0 behaviour), exit code
 // (3: another run holds the lock). Ctrl-C or `docker stop` ends a command with 130 or 143 and releases the run lock.
 // loge doctor: read-only checks to paste into an issue (src/doctor.ts); --json prints them as a list.
-// loge job <id>: run one plugin job now. loge swap: the update helper (started by the panel, see src/update.ts).
+// loge job <id>: run one plugin job now; 0 when it ran or had nothing to do (a service it needs is missing), 1 when it
+// failed, 3 as above. loge swap: the update helper (started by the panel, see src/update.ts).
 // loge export / loge import FILE: the settings in /data as one backup file and back (src/backup.ts).
 // loge password: a new password for the panel's admin when the old one is forgotten (printed once; all sessions end).
 // loge help / --help, loge version / --version: usage and version (src/cli.ts), without Docker or /data.
@@ -10,7 +11,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { versions } from "./catalog.ts";
 import { type CliValues, HELP, parseCli, USAGE } from "./cli.ts";
-import { LockedError, lockHolder } from "./lock.ts";
+import { LockedError } from "./lock.ts";
 import { exitOnSignals } from "./signals.ts";
 
 // Each command loads what it needs itself: the whole controller takes a second or more, which help, version and a typo
@@ -80,12 +81,11 @@ async function job(id: string | undefined): Promise<number> {
     );
     return 2;
   }
-  const holder = lockHolder(dataDir);
-  if (holder) {
-    console.error(new LockedError(holder).message);
+  const s = await runJob(dataDir, new Store(dataDir), j, (m) => console.log(m));
+  if (s.locked) {
+    console.error(s.detail);
     return 3;
   }
-  const s = await runJob(dataDir, new Store(dataDir), j, (m) => console.log(m));
   console.log(`${j.id}: ${s.status}${s.detail ? ` (${s.detail})` : ""}`);
   return s.status === "failed" ? 1 : 0;
 }

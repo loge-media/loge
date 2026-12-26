@@ -8,6 +8,7 @@ import { DEBRID_SERVICES, debridService } from "../debridServices.ts";
 import { indexerFits, sourceLanguages } from "../sources.ts";
 import { catalog as aioCatalog } from "../wire/aiostreams.ts";
 import { arrClient } from "../wire/arr.ts";
+import type { Known } from "../wire/indexers.ts";
 import { fetchPreset } from "./importUrl.ts";
 import { type Env, type Routes, S, v } from "./routes.ts";
 
@@ -66,8 +67,14 @@ export function sourceRoutes({ need, ctxFor, store, desired, requireUser, native
         const p = arrClient(await ctxFor(cfg), "prowlarr");
         const [schema, have] = await Promise.all([
           p.get<IndexerDef[]>("/indexer/schema"),
-          p.get<{ definitionName?: string; name: string }[]>("/indexer"),
+          p.get<{ id?: number; added?: string; definitionName?: string; name: string }[]>("/indexer"),
         ]);
+        const added = Object.values(store.get<Record<string, Known>>("prowlarr.added") ?? {});
+        const ofLoge = (h: { id?: number; added?: string }) =>
+          added.some((k) => !!k.loge && k.loge.id === h.id && k.loge.added === h.added);
+        const byLoge = new Set(
+          have.filter(ofLoge).flatMap((h) => [h.definitionName?.toLowerCase(), h.name.toLowerCase()]),
+        );
         const installed = new Set(have.flatMap((h) => [h.definitionName?.toLowerCase(), h.name.toLowerCase()]));
         const langs = sourceLanguages(cfg);
         return c.json(
@@ -91,6 +98,8 @@ export function sourceRoutes({ need, ctxFor, store, desired, requireUser, native
               cfg.content,
             ),
             installed: installed.has((s.definitionName ?? s.name).toLowerCase()) || installed.has(s.name.toLowerCase()),
+            /** Loge added it, so unticking removes it again */
+            byLoge: byLoge.has((s.definitionName ?? s.name).toLowerCase()) || byLoge.has(s.name.toLowerCase()),
             fields: (s.fields ?? [])
               .filter(
                 (f) =>

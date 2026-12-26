@@ -128,9 +128,13 @@ export function createHost(o: {
           });
         }
         lock.check();
-        log("waiting for services");
-        // two at once would get in each other's way; if it failed, the wizard step says why
-        await claiming?.catch(() => {});
+        // name what it waits for: one service that hangs is otherwise only "waiting" until it gives up
+        const waiting = new Set<string>(SERVICES);
+        log(`waiting for ${[...waiting].join(", ")}`);
+        const left = (id: string, how: string) => {
+          waiting.delete(id);
+          if (waiting.size) log(`${id} ${how}; waiting for ${[...waiting].join(", ")}`);
+        };
         const health = await Promise.all(
           SERVICES.map(async (id): Promise<StepResult> => {
             try {
@@ -138,8 +142,13 @@ export function createHost(o: {
               const slow = id === "aiostreams" && config.content.includes("anime");
               if (slow) log("aiostreams loads its anime data at the first start; that can take some minutes");
               await supervisor.ready(id, slow ? 10 * 60_000 : undefined);
+              // Two at once would get in each other's way; if it failed, the wizard step says why. Only once Jellyfin
+              // answers: the account's attempts wait for it up to five times, which made a stuck Jellyfin cost 12 minutes.
+              if (id === "jellyfin") await claiming?.catch(() => {});
+              left(id, "answers");
               return { service: id, step: "health", status: "ok" };
             } catch (e) {
+              left(id, "did not come up");
               return { service: id, step: "health", status: "failed", detail: (e as Error).message };
             }
           }),
