@@ -289,7 +289,7 @@ async function main(): Promise<void> {
       window.stdin.write(CALL_OFF);
       await ended;
       const after = await logeIn(dir, "status");
-      const stopped = after.code === 3 || (await logeIn(dir, "stop")).code === 0;
+      const stopped = after.code === 3 || (when !== "at once" && (await logeIn(dir, "stop")).code === 0);
       const left = execFileSync("ps", ["-A", "-ww", "-o", "args="], { encoding: "utf8" })
         .split("\n")
         .filter((l) => l.includes(dir));
