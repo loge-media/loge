@@ -510,11 +510,14 @@ for (const engine of [chromium, webkit]) {
     async function slowly(
       page: Page,
       versions: Record<string, unknown>[],
-      { mbit, health = null }: { mbit: number; health?: Record<string, unknown> | null },
+      { mbit: line, health = null }: { mbit: number | (() => number); health?: Record<string, unknown> | null },
     ) {
       const plays: { id: string; cap: number }[] = [];
       await page.route("**/api/speed?*", async (route) => {
         const bytes = Number(new URL(route.request().url()).searchParams.get("bytes"));
+        // what is asked for in the same moment shares the line, too
+        if (typeof line !== "number") await new Promise((ok) => setTimeout(ok, 100));
+        const mbit = typeof line === "number" ? line : line();
         if (!mbit) return route.abort();
         await new Promise((ok) => setTimeout(ok, (bytes * 8) / (mbit * 1000)));
         await route
@@ -570,6 +573,55 @@ for (const engine of [chromium, webkit]) {
       const fast = await slowly(page, [FHD, HD], { mbit: 400 });
       await rewatch(page, fast);
       expect(fast).toEqual([{ id: FHD.id, cap: 120_000_000 }]);
+    });
+
+    /** The film's page, whose pictures take `ms` and leave a sixth of a line of 5 Mbit/s to anything else meanwhile. */
+    async function pictures(page: Page, ms: number) {
+      const loading = new Set<unknown>();
+      const isPicture = (r: { url(): string }) => r.url().includes("/Images/");
+      page.on("request", (r) => isPicture(r) && loading.add(r));
+      page.on("requestfinished", (r) => loading.delete(r));
+      page.on("requestfailed", (r) => loading.delete(r));
+      await page.route("**/Images/**", async (route) => {
+        await new Promise((ok) => setTimeout(ok, ms));
+        await route.fulfill({ body: "JPEGDATA", contentType: "image/jpeg" }).catch(() => undefined);
+      });
+      const plays = await slowly(page, [FHD, HD], { mbit: () => (loading.size ? 0.8 : 5) });
+      await page.goto(`${base}/item/${IDS.film}`);
+      const play = page.getByRole("link", { name: /^(Play|Resume)/ }).first();
+      await play.waitFor();
+      return { plays, loading, play };
+    }
+
+    it("the line is timed when the pictures of the film's page are through, not in their company", async () => {
+      const page = await watch(DESK);
+      const timed = page.waitForResponse((r) => r.url().includes("/api/speed?bytes=65536"));
+      const { plays, loading, play } = await pictures(page, 1_500);
+      expect(loading.size).toBeGreaterThan(0);
+      await timed;
+      expect(loading.size).toBe(0);
+      await page.waitForTimeout(1_000);
+      await play.click();
+      await expect.poll(() => plays.length, { timeout: 8_000 }).toBe(1);
+      expect(plays[0]?.cap).toBeGreaterThan(2_500_000);
+      expect(plays[0]?.cap).toBeLessThan(4_000_000);
+    });
+
+    it("'Play' before that does not wait for the pictures, and what it times then is not kept", async () => {
+      const page = await watch(DESK);
+      const { plays, loading, play } = await pictures(page, 6_000);
+      expect(loading.size).toBeGreaterThan(0);
+      let timed = 0;
+      page.on("request", (r) => {
+        if (r.url().includes("/api/speed?bytes=65536")) timed += 1;
+      });
+      await play.click();
+      await expect.poll(() => plays.length, { timeout: 8_000 }).toBe(1);
+      // only Chromium stops loading the pictures of a page that was left
+      if (engine === chromium) expect(plays[0]?.cap).toBeGreaterThan(2_500_000);
+      expect(timed).toBe(1);
+      await page.goBack();
+      await expect.poll(() => timed, { timeout: 15_000 }).toBe(2);
     });
 
     it("says that the line is slow, not the source, and offers a lower quality for a stream from the internet", async () => {

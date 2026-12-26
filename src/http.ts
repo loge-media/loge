@@ -87,7 +87,7 @@ export async function json<T = unknown>(url: string, r: Req = {}): Promise<T> {
       res.text,
       `${r.method ?? (r.body === undefined ? "GET" : "POST")} ${redact(new URL(url).pathname)} → ${res.status} ${why}`,
     );
-  if (res.status < 200 || res.status >= 300) throw failed(errorText(res.text));
+  if (res.status < 200 || res.status >= 300) throw failed(errorText(res.text, res.headers));
   if (isHtml(res.text, res.headers.get("content-type")))
     throw failed("but an HTML page instead of JSON (wrong URL base, or a proxy in front?)");
   if (!res.text) return undefined as T;
@@ -99,7 +99,60 @@ export async function json<T = unknown>(url: string, r: Req = {}): Promise<T> {
 }
 
 /** Drop query-string secrets (api keys) from URLs before they reach logs; in a sentence only the value goes. */
-export const redact = (url: string) => url.replace(/([?&](api_?key|apikey|token)=)[^&\s]+/gi, "$1***");
+export const redact = (url: string) =>
+  url.replace(/([?&](?:[\w-]*(?:api[_-]?key|token|password|secret)|passkey)=)[^&\s]+/gi, "$1***");
+
+/**
+ * Where a redirect leads, safe to show: no sign-in, no fragment, no value from the query (a sign-in page gets the whole
+ * first address, key included, as `returnUrl`), and no part of the path that looks like a key.
+ */
+function target(location: string): string {
+  const [address = "", query] = location
+    .trim()
+    .replace(/#.*$/s, "")
+    .split(/\?(.*)/s);
+  const path = address
+    .replace(/^([a-z][\w+.-]*:)?\/\/[^/]*@/i, "$1//")
+    .replace(/;[^/]*/g, "")
+    .replace(/(?<=\/)(?=[^/]*\d)[\w%~=+-]{20,}(?=\/|$)/g, "***");
+  const names = query
+    ?.split("&")
+    .filter(Boolean)
+    .map((p) => (p.includes("=") ? `${p.slice(0, p.indexOf("="))}=***` : "***"))
+    .join("&");
+  return (names ? `${path}?${names}` : path).slice(0, 200);
+}
+
+const ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  ndash: "–",
+  mdash: "—",
+  hellip: "…",
+  middot: "·",
+  bull: "•",
+  raquo: "»",
+  laquo: "«",
+};
+
+const decode = (html: string) =>
+  html.replace(/&(?:#(\d{1,7})|#x([\da-f]{1,6})|([a-z]+));/gi, (all, dec, hex, name) => {
+    if (name) return ENTITIES[name.toLowerCase()] ?? all;
+    const code = dec ? Number(dec) : Number.parseInt(hex, 16);
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : all;
+  });
+
+/** An error's own words without the secrets of an address in them: sign-in, key, and a key inside an encoded address. */
+const clean = (text: string) =>
+  redact(text)
+    .replace(/\/\/[^\s/@]+@/g, "//")
+    .replace(/((?:%3F|%26)[\w-]*(?:key|token|password|secret)%3D)[^&%\s]+/gi, "$1***");
+
+const oneLine = (text: string) => clean(text.replace(/\s+/g, " ").trim());
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -128,8 +181,11 @@ export async function until<T>(
   throw new Error(`timeout waiting for ${what}${last instanceof Error ? ` (${last.message})` : ""}`);
 }
 
-/** The useful part of an error body (AIOStreams, *arr validation lists, Jellyfin/Seerr messages). */
-export function errorText(text: string): string {
+/**
+ * The useful part of an error answer: the message in its JSON (AIOStreams, *arr validation lists, Jellyfin/Seerr), where
+ * it redirects to, the title of a web page (a proxy's or the service's own), or the text itself.
+ */
+export function errorText(text: string, headers?: Headers): string {
   try {
     const j = JSON.parse(text) as unknown;
     const pick = (x: unknown): string | undefined => {
@@ -139,7 +195,13 @@ export function errorText(text: string): string {
       return pick(o.errorMessage) ?? pick(o.message) ?? pick(o.error) ?? pick(o.title) ?? pick(o.detail);
     };
     const m = pick(j);
-    if (m) return m.slice(0, 400);
+    if (m) return clean(m).slice(0, 400);
   } catch {}
-  return text.slice(0, 300);
+  const location = headers?.get("location");
+  if (location) return `redirected to ${target(location)}`;
+  if (isHtml(text, headers?.get("content-type") ?? null)) {
+    const title = oneLine(decode(/<title\b[^>]*>(.*?)<\/title>/is.exec(text)?.[1] ?? ""));
+    return title ? `HTML page "${title.slice(0, 120)}"` : "an HTML page";
+  }
+  return oneLine(text).slice(0, 300);
 }

@@ -75,6 +75,12 @@ function timeoutFromEnv(v: string | undefined): number {
   return v && Number.isFinite(n) && n > 0 ? n : DEFAULT_TIMEOUT_MS;
 }
 
+/**
+ * How Loge's containers log, written out: the daemon's default may be a driver nothing can be read back from (none,
+ * syslog), and Loge reads the log of a service and the output of a helper.
+ */
+export const LOG_CONFIG = { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } };
+
 export class DockerError extends Error {
   readonly status: number;
   constructor(status: number, message: string) {
@@ -94,6 +100,8 @@ export interface ContainerSummary {
   Created?: number;
   /** published ports; PublicPort only when bound on the host */
   Ports?: { PrivatePort: number; PublicPort?: number; Type: string; IP?: string }[];
+  /** the networks it is on, by name */
+  NetworkSettings?: { Networks?: Record<string, unknown> | null };
 }
 
 export interface ContainerSpec {
@@ -389,7 +397,7 @@ export class Docker {
         ...(spec.capDrop?.length ? { CapDrop: spec.capDrop } : {}),
         ...(spec.noNewPrivileges ? { SecurityOpt: ["no-new-privileges"] } : {}),
         ...(spec.tmpfs && Object.keys(spec.tmpfs).length ? { Tmpfs: spec.tmpfs } : {}),
-        LogConfig: { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } },
+        LogConfig: LOG_CONFIG,
       },
       // the host's own network has no names in it
       ...(spec.network === "host"
@@ -479,14 +487,13 @@ export class Docker {
       Cmd: cmd,
       ...(user ? { User: user } : {}),
       Labels: helperLabels(timeoutMs),
-      HostConfig: { Binds: mounts, ...(network ? { NetworkMode: network } : {}) },
+      HostConfig: { Binds: mounts, LogConfig: LOG_CONFIG, ...(network ? { NetworkMode: network } : {}) },
     });
     try {
       await this.start(res.Id);
       const timer = setTimeout(() => void this.raw("POST", `/containers/${res.Id}/kill`).catch(() => {}), timeoutMs);
       const wait = await this.wait(res.Id, timeoutMs).finally(() => clearTimeout(timer));
-      const logs = await this.raw("GET", `/containers/${res.Id}/logs?stdout=1&stderr=1`);
-      return { code: wait.StatusCode, output: demux(logs.body) };
+      return { code: wait.StatusCode, output: await this.helperOutput(res.Id) };
     } finally {
       await this.remove(res.Id);
     }
@@ -495,6 +502,20 @@ export class Docker {
   /** Block until a container exits; allowed to stay silent for the helper's own timeout plus a margin. */
   wait(id: string, helperTimeoutMs: number): Promise<{ StatusCode: number }> {
     return this.call("POST", `/containers/${id}/wait`, undefined, [200], helperTimeoutMs + WAIT_MARGIN_MS);
+  }
+
+  /** What a finished helper wrote. Throws when Docker cannot hand it out, so no error text passes for its output. */
+  async helperOutput(id: string, streams: ("stdout" | "stderr")[] = ["stdout", "stderr"]): Promise<string> {
+    const res = await this.raw("GET", `/containers/${id}/logs?${streams.map((s) => `${s}=1`).join("&")}`);
+    if (res.status === 200) return demux(res.body);
+    let why = res.body.toString("utf8");
+    try {
+      why = (JSON.parse(why) as { message?: string }).message ?? why;
+    } catch {}
+    throw new DockerError(
+      res.status,
+      `cannot read the output of a helper container (log driver ${LOG_CONFIG.Type}): ${res.status} ${why.trim()}`,
+    );
   }
 
   async logs(id: string, tail = 50, timestamps = false): Promise<string> {

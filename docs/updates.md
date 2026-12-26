@@ -35,6 +35,10 @@ newer image; the services follow because their pinned image is part of the spec 
 - **After the swap** the new controller sees the plan and runs Apply by itself (visible on the Updates and Apply pages).
   Before a container is recreated because its *image* changed, its named volumes are copied into
   `/data/update/<from>-<time>/volumes/` (the container is stopped first, so databases are consistent; media is never copied).
+  Networks a user connected to a service's container (`docker network connect`) are kept, with aliases and a fixed
+  address: they are noted in `state.json` before the old container goes, until the new one runs, so an Apply that breaks
+  off in between loses nothing. If such a network is gone or the address is taken, the service starts without it and the
+  step says so. What was set on the `loge` network itself is not kept.
   If a copy fails, the service runs on with its old image and the step fails. Any later Apply, also `loge apply`, copies
   what is still missing while the rollback is offered, and never copies a volume twice.
   A service whose container is missing (an earlier Apply removed it and could not create the next one) is copied too,

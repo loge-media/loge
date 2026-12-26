@@ -1,7 +1,7 @@
 // Prowlarr, Sonarr, Radarr: login, FlareSolverr proxy, apps, indexers, download client, root folders, naming.
 
 import { createHash } from "node:crypto";
-import { peer } from "../adopt.ts";
+import { jellyfinPath, peer } from "../adopt.ts";
 import { downloadClient, storageLayout } from "../config.ts";
 import { type Ctx, done, type Outcome, ok } from "../ctx.ts";
 import { sessionGated } from "../front.ts";
@@ -231,7 +231,8 @@ export async function naming(ctx: Ctx, app: "sonarr" | "radarr"): Promise<Outcom
 
 /**
  * Sonarr/Radarr tell Jellyfin about every import, rename and delete. Needed on SMB/NFS, where Jellyfin's file watcher sees
- * nothing; harmless on local disks.
+ * nothing; harmless on local disks. An adopted Jellyfin may mount the library elsewhere and would not find a new title by
+ * the path these two know: they send it the one it uses.
  */
 export async function jellyfinNotify(ctx: Ctx, app: "sonarr" | "radarr", jellyfinKey: string): Promise<Outcome> {
   const c = client(ctx, app);
@@ -240,13 +241,21 @@ export async function jellyfinNotify(ctx: Ctx, app: "sonarr" | "radarr", jellyfi
   const cur = have.find((n) => n.name === name);
   const keyHash = createHash("sha256").update(jellyfinKey).digest("hex");
   const jf = peer(ctx, "jellyfin", 8096);
+  const st = storageLayout(ctx.config);
+  const ours = app === "radarr" ? st.movies : st.tv;
+  // undefined: it does not see the folder at all, which the step "libraries" says
+  const theirs = jellyfinPath(ctx, ours) ?? ours;
+  const [mapFrom, mapTo] = theirs === ours ? ["", ""] : [ours, theirs];
+  const what = `library updates${mapFrom ? ` (${mapFrom} is ${mapTo} in your Jellyfin)` : ""}`;
   if (
     cur &&
     field(cur, "host") === jf.host &&
     field(cur, "port") === jf.port &&
+    (field(cur, "mapFrom") ?? "") === mapFrom &&
+    (field(cur, "mapTo") ?? "") === mapTo &&
     ctx.store.get(`${app}.jfnotify`) === keyHash
   )
-    return ok("library updates");
+    return ok(what);
   const schema = await c.get<Resource[]>("/notification/schema");
   const r = fromSchema(schema, "MediaBrowser", name, {
     host: jf.host,
@@ -255,6 +264,8 @@ export async function jellyfinNotify(ctx: Ctx, app: "sonarr" | "radarr", jellyfi
     apiKey: jellyfinKey,
     notify: false,
     updateLibrary: true,
+    mapFrom,
+    mapTo,
   });
   for (const k of Object.keys(r)) {
     const supported = r[`supports${k[0]?.toUpperCase()}${k.slice(1)}`];
@@ -264,7 +275,7 @@ export async function jellyfinNotify(ctx: Ctx, app: "sonarr" | "radarr", jellyfi
   if (cur) await c.put(`/notification/${cur.id}`, { ...r, id: cur.id });
   else await c.post("/notification", r);
   ctx.store.set(`${app}.jfnotify`, keyHash);
-  return done("library updates");
+  return done(what);
 }
 
 /** Quality profile ids by name, for Seerr. */

@@ -1,10 +1,10 @@
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stringify } from "yaml";
 import type { Ctx } from "../src/ctx.ts";
-import { jobStates, runJob } from "../src/jobs.ts";
+import { jobStates, runJob, startJobs } from "../src/jobs.ts";
 import type { Job } from "../src/plugins/types.ts";
 import { Store } from "../src/secrets.ts";
 
@@ -41,6 +41,57 @@ describe("job setup failures", () => {
     expect(s.status).toBe("failed");
     expect(s.detail).toBeTruthy();
     expect(jobStates(store).probe?.status).toBe("failed");
+  });
+});
+
+describe("the schedule after the clock was moved back (#62)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ["an hour ahead: due at the next tick", 60 * 60_000, true],
+    ["half a minute ahead: waits its interval", 30_000, false],
+    ["just run: waits its interval", -60_000, false],
+  ])("%s", async (_what, ahead, runs) => {
+    const dir = mkdtempSync(join(tmpdir(), "loge-jobs-"));
+    writeFileSync(
+      join(dir, "loge.yaml"),
+      stringify({
+        version: 1,
+        mode: "hybrid",
+        storage: { media: "/m", downloads: "/m/dl" },
+        admin: { passwordFile: "/x" },
+        plugins: ["core", "downloads", "streaming", "favourites"],
+        sources: {
+          debrid: { provider: "example", keyFile: join(dir, "debrid.key") },
+          indexers: ["example-indexer"],
+          streamAddons: ["example-addon"],
+        },
+      }),
+    );
+    const id = "favourites";
+    const store = new Store(dir);
+    const start = Date.now();
+    const before = { at: new Date(start + ahead).toISOString(), status: "ok" };
+    store.set("panel.setupDone", true);
+    store.set("jobs", { [id]: before });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    // the job's own work is not the point: no service to talk to, so a run ends as failed or skipped
+    const ctx = vi.fn(async () => {
+      throw new Error("no services here");
+    });
+    const stop = startJobs(dir, store, () => false, ctx);
+    vi.advanceTimersByTime(60_000);
+    vi.useRealTimers();
+    if (runs) {
+      await vi.waitFor(() => expect(jobStates(store)[id]?.status).toBe("failed"));
+      expect(Math.abs(Date.parse(jobStates(store)[id]?.at ?? "") - start)).toBeLessThan(30_000);
+    } else {
+      await new Promise((r) => setTimeout(r, 50));
+      expect(jobStates(store)[id]).toEqual(before);
+    }
+    stop();
   });
 });
 
@@ -104,5 +155,20 @@ describe("a job that hangs (#84)", () => {
     expect(s.status).toBe("failed");
     fail(new Error("late")); // vitest fails on an unhandled rejection
     await new Promise((r) => setTimeout(r, 0));
+  });
+});
+
+describe("a job skipped for a missing service", () => {
+  it("is stored, and not taken for one the run lock kept out (#23)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "loge-jobs-"));
+    writeFileSync(
+      join(dir, "loge.yaml"),
+      stringify({ version: 1, storage: { media: "/m", downloads: "/m/dl" }, admin: { passwordFile: "/x" } }),
+    );
+    const store = new Store(dir);
+    const ctx = async () => ({ container: () => undefined }) as unknown as Ctx;
+    const s = await runJob(dir, store, { ...job, needs: ["jellyfin"] }, () => {}, ctx);
+    expect(s).toEqual({ at: expect.any(String), status: "skipped", detail: "missing: jellyfin" });
+    expect(jobStates(store).probe).toEqual(s);
   });
 });

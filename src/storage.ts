@@ -295,25 +295,34 @@ export async function checkStorage(docker: Docker, c: Config, log?: (m: string) 
     if (wr.code !== 0) return await cannotWrite(wr.output, foreign);
     lines.push({ ok: true, text: `uid ${own} can write, read and delete` });
 
-    // hardlinks from downloads into the library: instant imports without a second copy
-    let hardlinks = false;
-    if (st.mounts.length === 1) {
-      const hl = await run(
-        `a=${q(`${st.downloads}/.loge-hl`)}; b=${q(`${st.movies}/.loge-hl`)}; echo x > "$a" && ln "$a" "$b" 2>&1; r=$?; rm -f "$a" "$b"; exit $r`,
-        own,
-      );
-      hardlinks = hl.code === 0;
-      lines.push({
-        ok: hardlinks,
-        text: hardlinks ? "hardlinks work (imports are instant)" : "no hardlinks here: imports will copy files",
-      });
-    } else {
-      lines.push({ ok: false, text: "downloads and media are separate mounts: imports will copy files" });
+    // hardlinks from downloads into the library: instant imports without a second copy. Tried in a library folder made
+    // above, and only when something is imported at all.
+    const library = apps.includes("radarr") ? st.movies : apps.includes("sonarr") ? st.tv : undefined;
+    let hardlinks: boolean | undefined;
+    if (c.plugins.includes("downloads") && library) {
+      if (st.mounts.length === 1) {
+        const hl = await run(
+          `a=${q(`${st.downloads}/.loge-hl`)}; b=${q(`${library}/.loge-hl`)}; echo x > "$a" && ln "$a" "$b" 2>&1; r=$?; rm -f "$a" "$b"; exit $r`,
+          own,
+        );
+        hardlinks = hl.code === 0;
+        // "ln: /media/TV/.loge-hl: Cross-device link": a share without hardlinks and another disk below are told apart
+        const why = /^ln: .*: ([^:\n]{1,80})$/m.exec(hl.output.trim())?.[1];
+        lines.push({
+          ok: hardlinks,
+          text: hardlinks
+            ? "hardlinks work (imports are instant)"
+            : `no hardlinks here${why ? ` (${why})` : ""}: imports will copy files`,
+        });
+      } else {
+        hardlinks = false;
+        lines.push({ ok: false, text: "downloads and media are separate mounts: imports will copy files" });
+      }
     }
     return {
       ok: true,
       lines,
-      hardlinks,
+      ...(hardlinks === undefined ? {} : { hardlinks }),
       ...(existing?.length ? { existing } : {}),
       ...(foreign.length ? { foreign } : {}),
     };
@@ -331,9 +340,10 @@ const isMissingMountPath = (error: string) =>
 
 /**
  * Create the media and downloads folders on the NAS itself, as uid:gid, through a throwaway volume on the share's (or
- * export's) root. Returns the folders it was asked to create (none when both are the root).
+ * export's) root. Returns the folders it was asked to create (none when both are the root). Not in the folder picker's
+ * queue (`oneProbeAtATime`): an Apply does not wait for somebody's listing.
  */
-export async function createNasFolders(docker: Docker, c: Config): Promise<string[]> {
+export async function createNasFolders(docker: Docker, c: Config, timeoutMs = 60_000): Promise<string[]> {
   if (!c.storage.nas) return [];
   const subs = [
     ...new Set(
@@ -343,36 +353,34 @@ export async function createNasFolders(docker: Docker, c: Config): Promise<strin
     ),
   ];
   if (!subs.length) return [];
-  return oneProbeAtATime(() => makeNasFolders(docker, c, subs));
-}
-
-async function makeNasFolders(docker: Docker, c: Config, subs: string[]): Promise<string[]> {
   const root = nasVolume(c, "/", "media");
   const name = probeVolumeName(root.name);
-  await docker.ensureVolume(name, PROBE_LABELS, root.driverOpts);
-  try {
-    const r = await docker.runOnce(
-      helper(),
-      ["sh", "-c", 'for d; do mkdir -p "/nas$d" || exit 3; done', "sh", ...subs],
-      [`${name}:/nas`],
-      "none",
-      `${c.storage.uid}:${c.storage.gid}`,
-      60_000,
+  const r = await inProbeVolume(
+    docker,
+    name,
+    root.driverOpts,
+    () =>
+      docker.runOnce(
+        helper(),
+        ["sh", "-c", 'for d; do mkdir -p "/nas$d" || exit 3; done', "sh", ...subs],
+        [`${name}:/nas`],
+        "none",
+        `${c.storage.uid}:${c.storage.gid}`,
+        timeoutMs,
+      ),
+    timeoutMs,
+  );
+  if (r.code !== 0)
+    throw new Error(
+      `uid ${c.storage.uid}:${c.storage.gid} cannot create ${subs.join(", ")} on the share: ${r.output.trim()}`,
     );
-    if (r.code !== 0)
-      throw new Error(
-        `uid ${c.storage.uid}:${c.storage.gid} cannot create ${subs.join(", ")} on the share: ${r.output.trim()}`,
-      );
-  } finally {
-    await docker.removeVolume(name);
-  }
   return subs;
 }
 
 // ------------------------------------------------------------------ throwaway volumes that mount the NAS
 
 export const PROBE_LABELS = { "loge.managed": "true", "loge.probe": "true" };
-/** Longer than any probe runs (listNas: four versions of 30 s; the folders on the share: 60 s), with a margin. */
+/** Longer than any probe volume is in use, also one whose mount hangs until Docker's own limits, with a margin. */
 export const PROBE_MAX_MS = 5 * 60_000;
 
 /**
@@ -382,8 +390,40 @@ export const PROBE_MAX_MS = 5 * 60_000;
 export const probeVolumeName = (nasVolumeName: string): string =>
   `${nasVolumeName.replace(/^loge-nas-media-/, "loge-probe-")}-${randomBytes(3).toString("hex")}`;
 
+/** `work`, or an error with `why` after `ms`; `work` then goes on unobserved. */
+export async function within<T>(work: Promise<T>, ms: number, why: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(why)), ms);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Do `work` with a probe volume, which is removed afterwards. All of it gets `ms`: Docker mounts a share when it starts
+ * the container, and with a NAS that does not answer, that start, the container's removal and the volume's each wait for
+ * Docker's own limit. They then end in the background; what they leave goes with `dropLeftoverProbes`.
+ */
+export function inProbeVolume<T>(
+  docker: Docker,
+  name: string,
+  driverOpts: Record<string, string> | undefined,
+  work: () => Promise<T>,
+  ms: number,
+): Promise<T> {
+  const all = async () => {
+    await docker.ensureVolume(name, PROBE_LABELS, driverOpts);
+    try {
+      return await work();
+    } finally {
+      await docker.removeVolume(name);
+    }
+  };
+  return within(all(), ms, `The NAS did not answer within ${ms / 1000} s.`);
+}
+
 let probes: Promise<unknown> = Promise.resolve();
-/** The panel's NAS probes one after the other: a double click in the folder picker must not mount the share twice. */
+/** The folder picker's NAS listings one after the other, so that a few quick clicks do not mount the share all at once. */
 export function oneProbeAtATime<T>(f: () => Promise<T>): Promise<T> {
   const r = probes.then(f);
   probes = r.catch(() => {});
