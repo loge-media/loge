@@ -12,13 +12,13 @@ import type { Config } from "../config.ts";
 import { Secrets } from "../ctx.ts";
 import { type Diagnosis, diagnose } from "../doctor.ts";
 import { fronted, opens } from "../front.ts";
-import { jobStates, runJob } from "../jobs.ts";
+import { type JobState, jobStates, nextRun, runJob } from "../jobs.ts";
 import { LockedError } from "../lock.ts";
 import type { NativeService } from "../native.ts";
 import { ownImageName } from "../own-image.ts";
 import { activePlugins, jobs, links, pluginHosts, services } from "../plugins/index.ts";
 import { tailnetUrls } from "../plugins/tailnet.ts";
-import type { Link } from "../plugins/types.ts";
+import type { Job, Link } from "../plugins/types.ts";
 import { quickHealth } from "../probe.ts";
 import * as ts from "../tailscale.ts";
 import {
@@ -95,6 +95,10 @@ export function operationRoutes({
         const cfg = desired.current();
         const last = jobStates(store);
         // the jobs that run with this configuration (`jobs`): the same list "Run now" and the schedule use
+        const next = (j: Job) => {
+          const t = last[j.id] ? nextRun(j, last[j.id] as JobState) : Number.NaN;
+          return Number.isNaN(t) ? null : new Date(t).toISOString();
+        };
         const runs = new Set(cfg ? jobs(cfg).map((j) => j.id) : []);
         return c.json(
           (cfg ? activePlugins(cfg) : []).flatMap((p) =>
@@ -106,6 +110,7 @@ export function operationRoutes({
                 plugin: p.id,
                 everyMinutes: j.everyMinutes,
                 last: last[j.id] ?? null,
+                next: next(j),
               })),
           ),
         );

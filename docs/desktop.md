@@ -137,6 +137,7 @@ The cache is in `~/.cache/loge-desktop`. Removing the package keeps both. `LOGE_
 an install of its own.
 The folder can be moved: the next start sets the stream libraries up again at the new place; Jellyfin then treats films opened
 before as new ones, so their watch state may be lost. Backup: quit Loge and copy the folder (the panel's backup needs the server's password sign-in).
+`backup/` holds the daily copies of the settings, as on a server (README, "Backup and moving").
 
 On macOS: `~/Library/Application Support/Loge` and `~/Library/Caches/Loge`; the window keeps its cookies in
 `~/Library/WebKit/io.github.loge-media.desktop`. On Windows: `%LOCALAPPDATA%\Loge` (not the roaming profile), with

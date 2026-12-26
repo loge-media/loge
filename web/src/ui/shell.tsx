@@ -1,7 +1,7 @@
 // Page frame: a bar with the name and version, the main navigation (once set up) and the signed-in user.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 // the player has it: the apps take its folder as it is, and not this one
 import { SOURCE_URL } from "../../../player/src/lib/source.ts";
 import { apiToken, stateQuery } from "../lib/api.ts";
@@ -39,6 +39,39 @@ function Mode({ at }: { at: "watch" | "settings" }) {
         Settings
       </Link>
     </nav>
+  );
+}
+
+const HIDDEN = "loge.hideUnnamedVolume";
+
+/** /data is in a volume that a new container would not find (src/data-volume.ts). Hidden until the browser is closed. */
+function UnnamedVolume() {
+  const [hidden, setHidden] = useState(() => sessionStorage.getItem(HIDDEN) === "1");
+  if (hidden) return null;
+  return (
+    <div id="unnamed-volume">
+      <Notice kind="warn">
+        Loge was started without <code>-v loge-data:/data</code>. Everything works, but a new Loge container would start
+        empty: your settings, accounts and keys are in a volume without a name.{" "}
+        <a
+          href="https://github.com/loge-media/loge#settings-in-a-volume-without-a-name"
+          target="_blank"
+          rel="noreferrer"
+        >
+          How to move them
+        </a>{" "}
+        <button
+          type="button"
+          className="ghost"
+          onClick={() => {
+            sessionStorage.setItem(HIDDEN, "1");
+            setHidden(true);
+          }}
+        >
+          Hide for now
+        </button>
+      </Notice>
+    </div>
   );
 }
 
@@ -98,6 +131,7 @@ export function Shell(p: { children: ReactNode; top?: ReactNode; nav?: ReactNode
             </Notice>
           </div>
         ) : null}
+        {s?.unnamedVolume ? <UnnamedVolume /> : null}
         {p.nav}
         {p.children}
       </main>

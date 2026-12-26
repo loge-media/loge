@@ -1,12 +1,12 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Service } from "../src/catalog.ts";
+import { type Service, specHash } from "../src/catalog.ts";
 import type { Ctx } from "../src/ctx.ts";
 import type { ContainerSummary, Docker } from "../src/docker.ts";
 import { StopWaiting, until } from "../src/http.ts";
 import { LockLostError } from "../src/lock.ts";
-import { crashLine, reconcile, waitHealthy } from "../src/reconcile.ts";
+import { crashLine, planContainer, planOff, reconcile, waitHealthy } from "../src/reconcile.ts";
 
 const svc: Service = { id: "app", plugin: "core", spec: { image: "example/app:1" } };
 
@@ -316,6 +316,68 @@ describe("a plugin that was switched off", () => {
       { service: "subs", step: "container", status: "done", detail: "stopped (plugin off)" },
     ]);
     expect(calls).toEqual([]); // nothing removed
+  });
+});
+
+describe("the decision that Apply and its preview share (#6)", () => {
+  const box = (over: Partial<ContainerSummary> = {}) =>
+    ({
+      Id: "old",
+      Names: ["/loge-app"],
+      Image: "example/app:1",
+      Labels: { "loge.service": "app", "loge.spec-hash": specHash(svc) },
+      State: "running",
+      ...over,
+    }) as ContainerSummary;
+  const image: Service = { ...svc, spec: { image: "example/app:2" } };
+  const settings: Service = { ...svc, spec: { ...svc.spec, env: { A: "1" } } };
+  const endpoint = [{ network: "proxy", config: {} }];
+
+  // what is planned, and what Apply then does with the same containers
+  it.each([
+    ["no container", svc, [], undefined, "create", "created", ["create id1", "start id1"]],
+    ["another image", image, [box()], undefined, "recreate", "recreated", ["remove old", "create id1", "start id1"]],
+    [
+      "other settings",
+      settings,
+      [box()],
+      undefined,
+      "recreate",
+      "recreated",
+      ["remove old", "create id1", "start id1"],
+    ],
+    ["stopped", svc, [box({ State: "exited" })], undefined, "start", "started", ["start old"]],
+    ["never started", svc, [box({ State: "created" })], undefined, "start", "started", ["start old"]],
+    ["stopped, old settings", settings, [box({ State: "exited" })], undefined, "recreate", "recreated", undefined],
+    ["a network missing", svc, [box()], endpoint, "connect", "networks connected", ["connect", "start old"]],
+    ["as it should be", svc, [box()], undefined, "unchanged", "unchanged", []],
+  ] as const)("%s", async (_what, want, there, networks, change, detail, does) => {
+    const { docker, calls, containers } = fakeDocker();
+    Object.assign(docker, { call: async () => void calls.push("connect") });
+    containers.push(...there);
+    const state = new Map<string, unknown>(networks ? [["networks.app", networks]] : []);
+    expect(
+      planContainer(want, there as unknown as ContainerSummary[], (id) => state.has(`networks.${id}`)).change,
+    ).toBe(change);
+    const r = await reconcile(ctxOf(docker, state), [want], async () => {});
+    expect(r.results.map((x) => x.detail)).toEqual([detail]);
+    if (does) expect(calls).toEqual(does);
+  });
+
+  it("stops what is switched off, and removes only the search at home", async () => {
+    const { docker, calls, containers } = fakeDocker();
+    Object.assign(docker, { stop: async (id: string) => void calls.push(`stop ${id}`) });
+    const off = (Id: string, State: string) =>
+      box({ Id, Names: [`/loge-${Id}`], Labels: { "loge.service": Id }, State });
+    containers.push(box(), off("books", "running"), off("old", "exited"), off("discovery", "exited"));
+    containers.push(box({ Id: "helper", Names: ["/loge-helper-1"], Labels: {} }));
+    const plan = planOff([svc], [...containers]);
+    expect(plan.map((p) => [p.service, p.stop, p.remove])).toEqual([
+      ["books", true, false],
+      ["discovery", false, true],
+    ]);
+    await reconcile(ctxOf(docker), [svc], async () => {});
+    expect(calls).toEqual(["stop books", "remove discovery"]);
   });
 });
 

@@ -13,6 +13,7 @@ import { JELLYFIN_KEY_FOR } from "../adopt/report.ts";
 import { NETWORK, versions } from "../catalog.ts";
 import type { Config } from "../config.ts";
 import { SERVICE_PASSWORD, Secrets } from "../ctx.ts";
+import { inUnnamedVolume } from "../data-volume.ts";
 import { DESKTOP_SECTIONS } from "../desktop/config.ts";
 import type { Docker } from "../docker.ts";
 import { makeCtx, run } from "../engine.ts";
@@ -29,6 +30,7 @@ import { type Check, Runner } from "./runner.ts";
 import { setupRoutes } from "./setupRoutes.ts";
 import { sourceRoutes } from "./sourceRoutes.ts";
 import { hostnameOf } from "./sso.ts";
+import { stackHealth } from "./stack.ts";
 
 export type { Deps } from "./routes.ts";
 
@@ -103,6 +105,16 @@ export function buildApi(d: Deps) {
   const { store, auth, dataDir, clientIp, native } = d;
   const desired = new Desired(dataDir, store);
   const runner = d.runner ?? new Runner(store);
+
+  // Asked once: the mounts of a container never change. Not awaited, so a slow Docker does not hold up the page.
+  let unnamedVolume = false;
+  if (!native)
+    (d.unnamedVolume ?? (() => inUnnamedVolume(d.docker, dataDir)))().then(
+      (v) => {
+        unnamedVolume = v;
+      },
+      () => undefined,
+    );
 
   const need = (): Config => {
     const c = desired.current();
@@ -208,6 +220,15 @@ export function buildApi(d: Deps) {
     }
   };
 
+  const stack = stackHealth({
+    dataDir,
+    store,
+    docker: d.docker,
+    desired,
+    busy: () => runner.running || swapping(),
+    pending: () => (runner.lastApply()?.rev ?? configRev()) !== configRev(),
+  });
+
   const routes = { ...d, desired, runner, requireUser, need, ctxFor, notLocked };
 
   return (
@@ -221,14 +242,21 @@ export function buildApi(d: Deps) {
       // ---------------------------------------------------------------- health (the image's HEALTHCHECK)
       // No session, no Docker, no state.json: a slow Docker daemon or a broken file must not make the panel "unhealthy".
       .get("/health", (c) => c.json({ ok: true, version: versions.loge }))
+      // for an uptime monitor: is everything Loge runs up? No session, so it says yes or no and nothing else
+      .get("/health/stack", async (c) => {
+        const ok = await stack();
+        c.header("Cache-Control", "no-store");
+        return c.json({ ok }, ok ? 200 : 503);
+      })
       // ---------------------------------------------------------------- setup + session
       .get("/state", async (c) => {
         const existing = !auth.hasAdmin() && desired.exists() ? desired.current() : undefined;
+        // signed in means: this page can use the API (cookie and token), not just that a cookie came along
+        const user = (await auth.apiUser(c.req.raw.headers)) ?? null;
         return c.json({
           version: versions.loge,
           admin: auth.hasAdmin(),
-          // signed in means: this page can use the API (cookie and token), not just that a cookie came along
-          user: (await auth.apiUser(c.req.raw.headers)) ?? null,
+          user,
           setupDone: !!store.get("panel.setupDone"),
           // a B0 install (loge.yaml, no panel account yet): the admin step takes over its login
           existingAdmin: existing?.admin.user ?? null,
@@ -239,6 +267,8 @@ export function buildApi(d: Deps) {
             (onPublicAddress(store) ||
               isPublicIpv4(hostnameOf(c.req.header("host")) ?? "") ||
               isPublicIpv4(await clientIp(c))),
+          // the settings are in a volume that a new container would not find (src/data-volume.ts)
+          unnamedVolume: !!user && unnamedVolume,
         });
       })
       .post("/setup/token", setupLimit, v("json", z.object({ token: z.string().max(64) })), async (c) => {

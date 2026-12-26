@@ -149,6 +149,13 @@ pass "Loge's licence, and those of every Debian and npm package and of both web 
 
 # ------------------------------------------------------------------ first apply, and the run lock
 
+say "a preview before the first apply"
+expect 0 "apply --dry-run on an empty host" loge apply --dry-run
+grep -qE '^jellyfin +create ' "$OUT" || fail "the preview does not say that Jellyfin would be created"
+[ -z "$(managed)" ] || fail "the preview made a container"
+indata 'test ! -e /data/run.lock && test ! -e /data/state.json && test ! -e /data/secrets/services.pass' || fail "the preview wrote to /data"
+pass "the preview made no container and wrote nothing"
+
 say "first apply (pulls images), and a second one while it runs"
 loge apply >"$WORK/first-apply" 2>&1 &
 first=$!
@@ -181,6 +188,8 @@ pass "Jellyfin accepts the admin login"
 say "apply again: nothing may change"
 expect 0 "second apply" loge apply
 said "all green, 0 changed" "the second apply changes nothing"
+expect 0 "apply --dry-run after it" loge apply --dry-run
+said "no container to change" "the preview agrees that nothing is left to do"
 
 for key in EnableThrottling EnableSegmentDeletion; do
   docker exec loge-jellyfin grep -qF "<$key>true</$key>" /config/config/encoding.xml || fail "Jellyfin has $key off: a film it converts fills the disk"
@@ -257,6 +266,21 @@ EXTRA=(-v "$WORK/out:/in:ro")
 expect 2 "import over an existing config is refused" loge import "/in/$bundle"
 EXTRA=()
 before="$(indata 'sha256sum < /data/secrets/services.pass')"
+
+say "the same through stdout and stdin, encrypted, into another empty volume (an anonymous one, gone with its container)"
+echo "a passphrase for the smoke test" >"$WORK/pass"
+echo "not that passphrase" >"$WORK/wrong"
+piped_export() {
+  docker run --rm -v "$DATA:/data" -v "$WORK/pass:/pass:ro" "$IMAGE" export --out - --passphrase-file /pass >"$WORK/piped.enc"
+}
+piped_import() { docker run --rm -i -v "$WORK/$1:/pass:ro" "$IMAGE" import - --passphrase-file /pass <"$WORK/piped.enc"; }
+expect 0 "export to stdout" piped_export
+[ "$(head -n 1 "$WORK/piped.enc")" = LOGE-ENC1 ] || fail "stdout does not start with the encrypted bundle"
+pass "stdout holds the encrypted bundle"
+expect 2 "import from stdin with the wrong passphrase" piped_import wrong
+said "wrong passphrase" "it says what is wrong"
+expect 0 "import from stdin" piped_import pass
+said "Restored the settings" "the settings are back"
 
 say "the host is lost: the panel, every container, every service volume and the data volume go"
 docker rm -f loge-smoke-panel >/dev/null
