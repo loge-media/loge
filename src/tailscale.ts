@@ -145,9 +145,13 @@ export async function selfContainer(docker: Docker): Promise<{ image: string; pa
   return { image: c.Image, panel: panelTarget(c.NetworkSettings?.Ports?.[`${PANEL_PORT}/tcp`]) };
 }
 
+/** The binding of a published port that names a host port; Docker lists one per address family. */
+export const publishedAt = <B extends { HostPort?: string }>(bindings: B[] | null | undefined): B | undefined =>
+  bindings?.find((x) => x.HostPort);
+
 /** Where tailscaled (on the host) reaches the panel: its host port on loopback, or the one address it is bound to. */
 export function panelTarget(bindings: { HostIp: string; HostPort: string }[] | null | undefined): string | undefined {
-  const b = bindings?.find((x) => x.HostPort) ?? undefined;
+  const b = publishedAt(bindings);
   if (!b) return undefined;
   const ip = ["", "0.0.0.0", "::"].includes(b.HostIp) ? "127.0.0.1" : b.HostIp;
   return `http://${ip.includes(":") ? `[${ip}]` : ip}:${b.HostPort}`;

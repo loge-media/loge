@@ -71,6 +71,12 @@ export const adoptQuery = queryOptions({
 });
 
 /** Who holds ports 80/443, a reverse proxy on this host, and the host's LAN address (asked once per visit). */
+/** The sites Loge publishes, with their host ports. They follow the plugins and what was adopted. */
+export const targetsQuery = queryOptions({
+  queryKey: ["access", "targets"],
+  queryFn: () => call(api.access.targets.$get()),
+  retry: false,
+});
 export const frontQuery = queryOptions({
   queryKey: ["access", "front"],
   queryFn: () => call(api.access.front.$get()),

@@ -90,6 +90,10 @@ const answers = (): Record<string, unknown> => ({
     hidden: false,
   },
   "GET /api/access/front": { taken: [], proxy: null, lan: null },
+  "GET /api/access/targets": [
+    { key: "jellyfin", title: "Jellyfin", port: 8096, host: "watch" },
+    { key: "panel", title: "Loge panel", port: 8080, host: "loge" },
+  ],
   "GET /api/access/discovery": null,
   "GET /api/access/app": null,
   "GET /api/adopt": { found: [], configured: {}, suggested: {}, add: [], changes: [], problems: [] },
@@ -1018,6 +1022,46 @@ it("points to a reverse proxy that already runs here, and says when ports 80 and
   expect(await page.locator('input[name="mode"][value="proxy"]').isChecked()).toBe(true);
   expect(await page.locator("#proxy-found").count()).toBe(0);
   expect(await page.locator("pre.cmd").textContent()).toMatch(/reverse_proxy 192\.168\.1\.20:8096/);
+  await page.close();
+});
+
+it("lists every published site with its real port, and saves the host names", async () => {
+  const { page, api } = await open(390);
+  const cfg = api["GET /api/config"] as { config: object };
+  const hosts = { jellyfin: "watch", seerr: "wishes", panel: "loge", audiobooks: "books", player: "play" };
+  cfg.config = { ...cfg.config, access: { mode: "proxy", hosts } };
+  api["GET /api/access/front"] = { taken: [], proxy: null, lan: "192.168.1.20" };
+  api["GET /api/access/targets"] = [
+    { key: "jellyfin", title: "Jellyfin", port: null, host: "watch" },
+    { key: "audiobooks", title: "Audiobookshelf", port: 13378, host: "books" },
+    { key: "panel", title: "Loge panel", port: 9000, host: "loge" },
+  ];
+  await page.goto(`${url}/access`);
+  const table = page.locator(".pairs").first();
+  await table.getByText("http://192.168.1.20:13378").waitFor();
+  expect(await table.textContent()).toContain("http://192.168.1.20:9000");
+  expect(await table.textContent()).toMatch(/Jellyfin\s*port not known/);
+  expect(await page.locator("#port-unknown").count()).toBe(1);
+  const example = await page.locator("pre.cmd").textContent();
+  expect(example).toContain("books.example.com {\n  reverse_proxy 192.168.1.20:13378");
+  expect(example).toContain("reverse_proxy 192.168.1.20:<port>");
+  expect(await overflow(page)).toBe(0);
+  await page.locator('input[name="mode"][value="domain"]').check();
+  await page.getByLabel("Host name for Audiobookshelf").fill("listen");
+  expect(await overflow(page)).toBe(0);
+  await page.locator('input[name="mode"][value="lan"]').check();
+  const saved = page.waitForRequest((r) => r.method() === "PUT" && r.url().endsWith("/api/config"));
+  await page.locator("#save").click();
+  // the name of a site that is not on the page (Requests is off) stays as it was
+  expect((await saved).postDataJSON().access.hosts).toEqual({ ...hosts, audiobooks: "listen" });
+  await page.close();
+});
+
+it("says why there is no list of addresses", async () => {
+  const { page, api } = await open(390);
+  delete api["GET /api/access/targets"];
+  await page.goto(`${url}/access`);
+  await page.getByText("The list of addresses: no fixture").waitFor();
   await page.close();
 });
 
