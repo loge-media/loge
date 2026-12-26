@@ -149,6 +149,13 @@ pass "Loge's licence, and those of every Debian and npm package and of both web 
 
 # ------------------------------------------------------------------ first apply, and the run lock
 
+say "a preview before the first apply"
+expect 0 "apply --dry-run on an empty host" loge apply --dry-run
+grep -qE '^jellyfin +create ' "$OUT" || fail "the preview does not say that Jellyfin would be created"
+[ -z "$(managed)" ] || fail "the preview made a container"
+indata 'test ! -e /data/run.lock && test ! -e /data/state.json && test ! -e /data/secrets/services.pass' || fail "the preview wrote to /data"
+pass "the preview made no container and wrote nothing"
+
 say "first apply (pulls images), and a second one while it runs"
 loge apply >"$WORK/first-apply" 2>&1 &
 first=$!
@@ -181,6 +188,8 @@ pass "Jellyfin accepts the admin login"
 say "apply again: nothing may change"
 expect 0 "second apply" loge apply
 said "all green, 0 changed" "the second apply changes nothing"
+expect 0 "apply --dry-run after it" loge apply --dry-run
+said "no container to change" "the preview agrees that nothing is left to do"
 
 for key in EnableThrottling EnableSegmentDeletion; do
   docker exec loge-jellyfin grep -qF "<$key>true</$key>" /config/config/encoding.xml || fail "Jellyfin has $key off: a film it converts fills the disk"

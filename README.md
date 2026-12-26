@@ -91,7 +91,9 @@ without it:
 docker run --rm --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" apply
 ```
 
-reconciles `loge.yaml` once, prints a table and exits (non-zero if a step failed). Running it again is safe. The command
+reconciles `loge.yaml` once, prints a table and exits (non-zero if a step failed). Running it again is safe. With
+`--dry-run` after `apply` it only says what it would do to each container (create, recreate and why, start, stop) and which
+images it would pull, and changes nothing; `--json` prints that as JSON. The command
 takes the image and the folders of your Loge container (named `loge` here), running or stopped. Do not use an image
 without a version there: it can be another release, and `apply` is not a way to update. It copies nothing first, so it
 stops without changing anything when the installed release is another one. Images from before this check do not stop.
