@@ -133,8 +133,7 @@ panel's sign-in); their own login stays on behind it, and the panel signs your b
 page at `/.loge/signin` on each service's port, which the panel's "Open" button uses (Jellyfin and Seerr: Jellyfin Quick
 Connect, authorised by Loge; the *arr apps and Bazarr: the panel logs in and hands over the app's own cookie). The
 apps on TVs and phones keep using the same address. With access mode "existing proxy" none of this happens: every
-service keeps its own port and login, and your proxy is in front. The Access page has the configuration for nginx, Traefik
-and Caddy ready to copy.
+service keeps its own port and login, and your proxy is in front.
 
 Forgot your Loge password? Nothing can show it any more, but whoever has Docker on the host can set a new one:
 `docker run --rm --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" password` prints it once and signs every browser out.
