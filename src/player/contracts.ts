@@ -484,6 +484,27 @@ export const SearchSchema = z.object({
 });
 export type SearchResult = z.infer<typeof SearchSchema>;
 
+/** `GET /api/search/suggest?q=&from=library|catalog`: titles that fit what is typed so far, the best first. */
+export const TitleSuggestionsSchema = z.object({
+  items: z.array(SuggestionSchema),
+  /** not everybody has answered yet: ask again in a moment */
+  pending: z.boolean(),
+});
+export type TitleSuggestions = z.infer<typeof TitleSuggestionsSchema>;
+
+/** `POST /api/search/history`: this search was used. */
+export const SearchedSchema = z.object({
+  q: z
+    .string()
+    .max(1024)
+    .transform((q) => q.replace(/[\s\p{Cc}]+/gu, " ").trim())
+    .pipe(z.string().min(2).max(200)),
+});
+/** `GET /api/search/history`: the account's own last searches, last first; `DELETE …/history/<id>` takes
+ * one out, `DELETE …/history` all. */
+export const SearchHistorySchema = z.object({ searches: z.array(z.object({ id: z.string(), q: z.string() })) });
+export type SearchHistory = z.infer<typeof SearchHistorySchema>;
+
 export const FavoriteRequestSchema = z.object({ on: z.boolean() });
 
 // ------------------------------------------------------------------ play
@@ -661,7 +682,7 @@ export const DownloadSchema = z.object({
 export type Download = z.infer<typeof DownloadSchema>;
 export const DownloadsSchema = z.object({ downloads: z.array(DownloadSchema) });
 
-// ------------------------------------------------------------------ watch history (docs/player.md §2.7g)
+// ------------------------------------------------------------------ watch history (docs/player.md §2.7h)
 
 export const HISTORY_PAGE_SIZE = 40;
 const UserIdSchema = z.string().regex(/^[0-9a-f]{32}$/);

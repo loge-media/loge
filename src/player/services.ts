@@ -14,6 +14,7 @@ import type { Logger } from "./log.ts";
 import type { Cidr, Net, TrustedProxies } from "./net.ts";
 import type { Playing } from "./playing.ts";
 import type { LoginLimiter, WindowLimiter } from "./ratelimit.ts";
+import type { SearchHistoryStore } from "./search-history.ts";
 import type { SeerrClient } from "./seerr.ts";
 import type { Session, SessionSealers, TokenChecker } from "./session.ts";
 import type { SettingsStore } from "./settings.ts";
@@ -37,6 +38,8 @@ export interface Services {
   lastPlayed: LastPlayed;
   /** who watched what, and when */
   history: WatchHistory;
+  /** what each user searched for */
+  searches: SearchHistoryStore;
   /** null before the first settings */
   sealer: () => SessionSealers | null;
   proxies: TrustedProxies;

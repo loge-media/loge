@@ -17,7 +17,7 @@ import { PageHeader } from "../../ui/page-header.tsx";
 import { ClearHistory } from "./clear-history.tsx";
 import { byDay } from "./days.ts";
 
-/** Who watched what. The server decides whose there is to see (docs/player.md §2.7g). */
+/** Who watched what. The server decides whose there is to see (docs/player.md §2.7h). */
 export function HistoryPage({
   me,
   person,

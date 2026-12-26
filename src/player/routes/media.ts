@@ -132,9 +132,6 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
     return ITEM_ID.test(id) ? id : null;
   };
 
-  const list = (c: Context<AppEnv>, path: string, query: Query, timeoutMs?: number): Promise<Dto[]> =>
-    jf(c).list(path, query, timeoutMs);
-
   const none = Promise.resolve([] as Dto[]);
 
   /** `user:item:version` → a stream being opened ahead of "Play", or opened a while ago */
@@ -260,17 +257,18 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
     const types = kinds(c, ["Movie", "Series"]);
     if (q.length < 2 || !types) return c.json({ library: [], catalog: [] } satisfies SearchResult);
     const common = { IncludeItemTypes: types, Recursive: true, Limit: 24, Fields: CARD_FIELDS };
+    // Another search has begun, or the page is gone: neither Jellyfin nor the add-ons go on with this one.
+    const { signal } = c.req.raw;
+    const find = (SearchTerm: string, timeoutMs?: number) =>
+      jf(c).list("/Items", { ...common, SearchTerm }, timeoutMs, signal);
     try {
       if (!has(c, "streaming")) {
-        const library = await list(c, "/Items", { ...common, SearchTerm: q });
+        const library = await find(q);
         return c.json({ library: dedupeByProvider(library).map((d) => toCard(d)), catalog: [] } satisfies SearchResult);
       }
       // With Gelato, `local:` keeps its catalogue out (the library only); the plain term adds the catalogue, which
       // asks the add-ons first and takes several seconds.
-      const [library, all] = await Promise.all([
-        list(c, "/Items", { ...common, SearchTerm: `local:${q}` }),
-        list(c, "/Items", { ...common, SearchTerm: q }, 20_000).catch(() => [] as Dto[]),
-      ]);
+      const [library, all] = await Promise.all([find(`local:${q}`), find(q, 20_000).catch(() => [] as Dto[])]);
       const known = new Set(library.map((d) => d.Id));
       const body: SearchResult = {
         library: dedupeByProvider(library).map((d) => toCard(d)),
@@ -278,6 +276,7 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
       };
       return c.json(body);
     } catch (err) {
+      if (signal.aborted) return c.json({ library: [], catalog: [] } satisfies SearchResult);
       return upstream(c, err, "search");
     }
   });

@@ -118,6 +118,8 @@ export function fakeJellyfin() {
     policy: {} as Record<string, unknown>,
     /** titles outside the library, found by their name or their director as with the streaming plugin */
     catalogue: [] as Record<string, unknown>[],
+    /** more titles in the library */
+    library: [] as Record<string, unknown>[],
     empty: false,
     /** the account may do nothing right now (its hours, or no access from outside): 403 to a good token */
     closed: false,
@@ -291,7 +293,9 @@ export function fakeJellyfin() {
       const hits = state.catalogue.filter((x) => types.includes(String(x.Type)) && x.Name === term);
       if (hits.length > 0) return c.json(list(hits));
     }
-    let all = Object.values(items).filter((x) => types.includes(String(x.Type)));
+    let all = [...Object.values(items), ...state.library].filter(
+      (x) => types.includes(String(x.Type)) && !state.hidden.has(`${user(c)?.name}:${x.Id}`),
+    );
     if (types.includes("Episode")) all = [...all, episode];
     if (term?.startsWith("local:")) all = all.filter((x) => x.LocationType !== "Remote");
     return c.json(list(all));
@@ -301,6 +305,7 @@ export function fakeJellyfin() {
     if (state.hidden.has(`${user(c)?.name}:${c.req.param("id")}`)) return c.body(null, 404);
     const item =
       items[c.req.param("id")] ??
+      state.library.find((x) => x.Id === c.req.param("id")) ??
       state.catalogue.find((x) => x.Id === c.req.param("id")) ??
       (c.req.param("id") === IDS.episode ? episode : undefined);
     if (!item) return c.body(null, 404);
