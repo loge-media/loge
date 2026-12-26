@@ -9,7 +9,7 @@ import { bodyLimit } from "hono/body-limit";
 import { AppDevices } from "./app-devices.ts";
 import { Catalogue } from "./catalogue.ts";
 import { ClipsToForget } from "./clips.ts";
-import { lookAgain } from "./download-look.ts";
+import { lookAgain, versionNow } from "./download-look.ts";
 import { Downloads } from "./downloads.ts";
 import { HandoffStore } from "./handoff.ts";
 import { WatchHistory } from "./history.ts";
@@ -156,6 +156,7 @@ export function createPlayer(opts: PlayerOptions): Player {
       maxBytes: () => settings.current()?.downloads.maxBytes ?? 0,
       secret: () => settings.current()?.session.secret ?? null,
       look: (session, e) => lookAgain(services, session, e),
+      find: (session, ip, e) => versionNow(services, { session, ip }, e),
       ...(opts.freeBytes ? { free: opts.freeBytes } : {}),
     }),
     apps: new AppDevices({

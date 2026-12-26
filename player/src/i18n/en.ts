@@ -344,6 +344,7 @@ export const en = {
   "download.waiting.service": "Waiting for the debrid service, starts by itself once it is ready",
   "download.failed.given-up":
     "The debrid service still didn't have this version after two days. Choose another version.",
+  "download.failed.version-gone": "This version isn't there any more. Choose another version.",
   "download.failed.source": "The film couldn't be converted. Another version may work.",
   "download.failed.storage": "The server ran out of room.",
   "download.failed.gone": "The film isn't there any more.",
