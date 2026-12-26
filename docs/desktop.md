@@ -118,6 +118,9 @@ start|stop|restart|status` do the same in a terminal; on the Mac `Loge.app/Conte
 - A service counts as running only when its own process holds the port; another program there gets no password.
 - Jellyfin's account is created as soon as Jellyfin is up. Until then its setup would be open to every page in the browser. The
   language chosen later in the wizard follows with Apply.
+- Apply names the services it still waits for, and gives up on one that does not answer after two minutes (ten for
+  AIOStreams with its anime data), with the path of its log. It waits for the attempts to create Jellyfin's account only
+  once Jellyfin answers, so a Jellyfin that hangs no longer holds up the first Apply for some 12 minutes.
 - AIOStreams answers only when its anime data sets are loaded: 100 MB at the first start. They are on only when anime is picked in
   the wizard; Apply restarts it when that changes, and then waits up to ten minutes.
 - Jellyfin ends at once with less than 2 GB of free disk space. Loge checks that first and says so.

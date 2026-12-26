@@ -20,13 +20,10 @@
 // :8080, services on their ports, one host name) the session reaches Caddy's ports without any exchange. With an own
 // domain (watch.example.com) it does not; there the one-time code carries the sign-in over.
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
 import { type Context, Hono } from "hono";
-import { PANEL_PORT } from "../access.ts";
 import { versions } from "../catalog.ts";
-import type { Config } from "../config.ts";
+import { type Config, publicHost } from "../config.ts";
 import { type Ctx, Secrets } from "../ctx.ts";
-import type { Docker } from "../docker.ts";
 import { makeCtx } from "../engine.ts";
 import { fronted, opens, SIGNIN_PREFIX } from "../front.ts";
 import { http, json } from "../http.ts";
@@ -36,7 +33,6 @@ import { tokenMatches } from "../player/routes/internal.ts";
 import { pluginHosts, services, siteHosts } from "../plugins/index.ts";
 import { PLAYER_PORT } from "../plugins/player.ts";
 import { tailnetUrls } from "../plugins/tailnet.ts";
-import { selfId } from "../reconcile.ts";
 import type { Store } from "../secrets.ts";
 import { OWNED_KEY, type Owned } from "../tailscale.ts";
 import { apiKey as jellyfinKey, jfHeaders } from "../wire/jellyfin.ts";
@@ -149,8 +145,8 @@ export function buildSso(d: SsoDeps) {
   /** The panel's address as seen from this host name: its domain host with an own domain, else the same host name. */
   const panelBase = async (cfg: Config | undefined, hostname: string): Promise<string> => {
     const domain = cfg?.access.mode === "domain" ? cfg.access.domain : undefined;
-    if (cfg && domain && (hostname === domain || hostname.endsWith(`.${domain}`)))
-      return `https://${cfg.access.hosts.panel}.${domain}`;
+    const panel = cfg && publicHost(cfg, "panel");
+    if (domain && panel && (hostname === domain || hostname.endsWith(`.${domain}`))) return `https://${panel}`;
     return `http://${hostname}:${await d.panelPort()}`;
   };
   const loginUrl = async (cfg: Config | undefined, hostname: string, service: string, path = "/") =>
@@ -536,18 +532,4 @@ function cookiesOf(headers: Headers, title: string): string[] {
   const cookies = headers.getSetCookie();
   if (!cookies.length) throw new Error(`${title} answered without a login cookie`);
   return cookies;
-}
-
-/** The host port the panel container is published on (its own container's port binding), else the container port. */
-export function panelPortOf(docker: Docker): () => Promise<number> {
-  let cached: Promise<number> | undefined;
-  return () => {
-    cached ??= (async () => {
-      if (!existsSync("/.dockerenv")) return PANEL_PORT;
-      const me = await docker.inspect(selfId()).catch(() => undefined);
-      const port = Number(me?.HostConfig?.PortBindings?.[`${PANEL_PORT}/tcp`]?.[0]?.HostPort);
-      return port > 0 ? port : PANEL_PORT;
-    })();
-    return cached;
-  };
 }

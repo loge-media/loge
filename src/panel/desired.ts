@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
-import { type Config, parseConfig, saveConfig, timeZoneProblem } from "../config.ts";
+import { type Config, newHostProblems, parseConfig, saveConfig, timeZoneProblem } from "../config.ts";
 import { writeDurable } from "../fsutil.ts";
 import type { Store } from "../secrets.ts";
 
@@ -72,6 +72,10 @@ export class Desired {
       this.store.set("panel.draft", raw);
       return { valid: false, error: (e as Error).message };
     }
+    // The same for host names: the Access page saves none that cannot be used, and no other page adds one (audiobooks
+    // switched on, whose name another service has).
+    const names = newHostProblems(config, "access" in sections ? undefined : this.current());
+    if (names.length) throw new Error(names.join("; "));
     // Save the prior bytes of each changed file only for the duration of this synchronous save.
     // If any write fails, undo the earlier writes in reverse order. This cannot recover a power cut.
     const undo: (() => void)[] = [];

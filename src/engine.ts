@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { addressesResult } from "./addresses.ts";
 import { adoptedHealth, type Endpoint, endpoints, endpointUrl, releaseAdopted, resolveAdopted } from "./adopt.ts";
 import { NETWORK, type Service, versions } from "./catalog.ts";
-import { type Config, isAdopted, RUNS_IN_UTC, timeZoneProblem } from "./config.ts";
+import { type Config, hostProblems, isAdopted, LEFT_OUT, RUNS_IN_UTC, timeZoneProblem } from "./config.ts";
 import { type Ctx, finishServicePassword, SERVICE_PASSWORD, Secrets, type StepResult, WARNING } from "./ctx.ts";
 import { discoveryResult, lookAtHost } from "./discovery.ts";
 import { Docker, oldDockerNote } from "./docker.ts";
@@ -152,6 +152,12 @@ async function runLocked(
     const detail = `${WARNING}timezone in loge.yaml: ${zone}. ${RUNS_IN_UTC}`;
     log(detail);
     results.push({ service: "loge", step: "timezone", status: "ok", detail });
+  }
+  const names = hostProblems(config);
+  if (names.length) {
+    const detail = `${WARNING}${names.join("; ")}. ${LEFT_OUT}`;
+    log(detail);
+    results.push({ service: "loge", step: "host names", status: "ok", detail });
   }
   const removed = await cleanupHelpers(docker, log);
   if (removed)

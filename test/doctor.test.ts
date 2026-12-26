@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { stringify } from "yaml";
+import { parse, stringify } from "yaml";
 import { containerSpec, type Service, specHash, versions } from "../src/catalog.ts";
 import { loadConfig } from "../src/config.ts";
 import { Secrets } from "../src/ctx.ts";
@@ -227,6 +227,19 @@ describe("loge doctor", () => {
     const checks = await run(s.dir, services(c, new Secrets(store, c)).map(box));
     expect(failed(checks)).toEqual(["Time zone"]);
     expect(find(checks, "Time zone")?.detail).toMatch(/^"Europe\/Zurch" is not a time zone; .*run in UTC\.$/);
+  });
+
+  it("names host names that cannot be used and still checks everything else", async () => {
+    const s = setup();
+    const path = join(s.dir, "loge.yaml");
+    const raw = parse(readFileSync(path, "utf8"));
+    raw.access = { mode: "domain", domain: "example.org", hosts: { jellyfin: "watch tv" } };
+    writeFileSync(path, stringify(raw));
+    const store = new Store(s.dir);
+    const c = loadConfig(path);
+    const checks = await run(s.dir, services(c, new Secrets(store, c)).map(box));
+    expect(failed(checks)).toEqual(["Host names"]);
+    expect(find(checks, "Host names")?.detail).toMatch(/"watch tv" is not a host name; .*LAN keep working\.$/);
   });
 
   it("reports a missing container", async () => {

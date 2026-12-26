@@ -3,9 +3,9 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { dnsCheck, frontDoor, lanAddress, portCheck } from "../access.ts";
 import { known } from "../addresses.ts";
-import { adoptReport } from "../adopt.ts";
+import { adoptReport, endpoints } from "../adopt.ts";
 import { versions } from "../catalog.ts";
-import { type Config, parseConfig, tailscaleSchema } from "../config.ts";
+import { type Config, DEFAULT_HOSTS, hostProblems, isAdopted, parseConfig, tailscaleSchema } from "../config.ts";
 import { Secrets } from "../ctx.ts";
 import { discovery } from "../discovery.ts";
 import { onSynology } from "../docker.ts";
@@ -14,7 +14,7 @@ import { http } from "../http.ts";
 import { listNas, NFS_VERSIONS, nfsExports, SERVER_RE, SMB_VERSIONS, smbShares } from "../nas.ts";
 import { serverId } from "../player/server-id.ts";
 import { pluginHosts, services, siteHosts } from "../plugins/index.ts";
-import { servePanelTarget, entries as tailnetEntries } from "../plugins/tailnet.ts";
+import { TITLES as SITE_TITLES, servePanelTarget, entries as tailnetEntries } from "../plugins/tailnet.ts";
 import { Store } from "../secrets.ts";
 import {
   browse,
@@ -27,6 +27,7 @@ import {
 } from "../storage.ts";
 import * as ts from "../tailscale.ts";
 import { SESSION } from "../wire/player.ts";
+import { panelPortOf } from "./port.ts";
 import { type Env, type Routes, S, secretsIn, v } from "./routes.ts";
 
 const server = z.string().trim().max(253).regex(SERVER_RE, "a host name or IP address");
@@ -51,7 +52,15 @@ async function caddyCheck(hosts: string[]): Promise<{ host: string; ok: boolean;
   );
 }
 
-export function setupRoutes({ desired, store, docker, dataDir, requireUser }: Routes) {
+export function setupRoutes({
+  desired,
+  store,
+  docker,
+  dataDir,
+  requireUser,
+  need,
+  panelPort = panelPortOf(docker),
+}: Routes) {
   /** The saved SMB password, but only for the login it was saved for: never sent to another server or user. */
   const savedNasPassword = (server: string, user: string): string | undefined => {
     const nas = (desired.raw().storage as { nas?: { type?: string; server?: string; user?: string } } | undefined)?.nas;
@@ -172,6 +181,8 @@ export function setupRoutes({ desired, store, docker, dataDir, requireUser }: Ro
         let cfg: Config;
         try {
           cfg = parseConfig(desired.trial({ access: b.access }, b.secrets), "access");
+          const names = hostProblems(cfg);
+          if (names.length) throw new Error(names.join("; "));
         } catch (e) {
           throw new HTTPException(400, { message: (e as Error).message });
         }
@@ -189,6 +200,31 @@ export function setupRoutes({ desired, store, docker, dataDir, requireUser }: Ro
       // who holds ports 80/443 on this host, and whether a reverse proxy runs here (read-only)
       // and this host's address on the LAN, for the addresses the pages show when the panel is open on the host itself
       .get("/access/front", requireUser, async (c) => c.json({ ...(await frontDoor(docker)), lan: await lan() }))
+      // every site Loge publishes and the host port it is on; the download apps stay at home and are not listed
+      .get("/access/targets", requireUser, async (c) => {
+        const cfg = need();
+        const svcs = services(cfg, new Secrets(store, cfg));
+        const portOf = (id: string): number | null => {
+          if (isAdopted(cfg, id)) {
+            // as the last Apply found it, and only if it is still the container the config names
+            const e = endpoints(store)[id as keyof Config["adopt"]];
+            return e && e.name === cfg.adopt[id as keyof Config["adopt"]]?.container ? (e.lanPort ?? null) : null;
+          }
+          const s = svcs.find((x) => x.id === id);
+          return s?.hostPort ?? s?.lanPort ?? null;
+        };
+        const site = (key: keyof typeof DEFAULT_HOSTS, port: number | null) => ({
+          key,
+          title: SITE_TITLES[key],
+          port,
+          /** its name below the user's domain unless they pick another */
+          host: DEFAULT_HOSTS[key],
+        });
+        return c.json([
+          ...pluginHosts(cfg).map((h) => site(h.key, portOf(h.service))),
+          site("panel", await panelPort()),
+        ]);
+      })
       // whether Loge's apps find this server by themselves in the home network
       .get("/access/discovery", requireUser, async (c) => {
         const cfg = desired.current();
