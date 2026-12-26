@@ -93,7 +93,9 @@ without it:
 docker run --rm --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" apply
 ```
 
-reconciles `loge.yaml` once, prints a table and exits (non-zero if a step failed). Running it again is safe. The command
+reconciles `loge.yaml` once, prints a table and exits (non-zero if a step failed). Running it again is safe. With
+`--dry-run` after `apply` it only says what it would do to each container (create, recreate and why, start, stop) and which
+images it would pull, and changes nothing; `--json` prints that as JSON. The command
 takes the image and the folders of your Loge container (named `loge` here), running or stopped. Do not use an image
 without a version there: it can be another release, and `apply` is not a way to update. It copies nothing first, so it
 stops without changing anything when the installed release is another one. Images from before this check do not stop.
@@ -188,6 +190,10 @@ Keep the address to yourself: whoever knows it can often read along.
 
 The image has a Docker health check (`GET /api/health` of the panel every 30 s), so `docker ps`, Portainer or an Uptime
 Kuma Docker monitor show the Loge container as `healthy` or `unhealthy`; one-shot runs such as `doctor` or `export` pass it.
+That check is about the panel only. To hear when any part of Loge is down, add an HTTP monitor (Uptime Kuma, Gatus) for
+`http://<host>:8080/api/health/stack`: it answers `200` while every container Loge runs or uses is up and no regular job has
+failed, else `503`. It needs no sign-in and tells nothing but `{"ok":true}` or `{"ok":false}`; the panel says what is wrong. The
+answer can be 30 seconds old, and while an Apply or an update is at work it stays as it was.
 
 ## On one laptop, without Docker
 

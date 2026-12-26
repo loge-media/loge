@@ -280,7 +280,7 @@ export function fakeJellyfin() {
     const filter = q.get("Filters");
     const every = [...Object.values(items), ...state.library, ...state.catalogue];
     const ids = q.get("Ids")?.split(",");
-    if (ids) return c.json(list(every.filter((x) => ids.includes(String(x.Id)))));
+    if (ids) return c.json(list([...every, episode].filter((x) => ids.includes(String(x.Id)))));
     const person = q.get("PersonIds");
     if (person) {
       const names = (x: Record<string, unknown>) =>
