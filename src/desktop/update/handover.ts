@@ -78,13 +78,16 @@ const PARENT = process.ppid;
 const waitFor = (mode: Mode) => [process.pid, ...(mode === "window" ? [PARENT] : [])];
 
 /** A tool that was started a moment ago may not have its lock yet: Loge was opened twice. Waits for it, or for its end. */
-function toolComes(f: ReturnType<typeof files>): boolean {
+export function toolComes(f: ReturnType<typeof files>): boolean {
   for (;;) {
     if (instanceHeld(f.dir)) return true;
     // it can be through already
     const j = read<Journal>(f.journal);
     if (!j || ended(j)) return true;
-    const age = Date.now() - Date.parse(j.launched ?? j.since);
+    const launched = Date.parse(j.launched ?? j.since);
+    // the one that was started last has ended already, without a result (#70)
+    if (j.left && Date.parse(j.left) >= launched) return false;
+    const age = Date.now() - launched;
     if (!(age >= 0 && age < TOOL_STARTS_MS)) return false;
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
   }

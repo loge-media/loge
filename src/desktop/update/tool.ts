@@ -109,11 +109,14 @@ function atLogin(j: Journal, on: boolean): void {
   program.run(reg, ["add", ...key, "/t", "REG_SZ", "/d", command, "/f"]);
 }
 
+/** How long the tool's dialog stays; a start within this time with the same refusal shows no second one (#70). */
+export const SAY_MS = 300_000;
+
 /** macOS only: on Linux it is the user who closes the password dialog, and Windows has no such refusal. */
 function say(message: string): void {
   if (process.platform !== "darwin") return;
   // the message as an argument, never as part of the script
-  const script = 'on run argv\ndisplay dialog (item 1 of argv) with title "Loge" buttons {"OK"}\nend run';
+  const script = `on run argv\ndisplay dialog (item 1 of argv) with title "Loge" buttons {"OK"} giving up after ${SAY_MS / 1000}\nend run`;
   // not waited for: the next start must find this process gone
   spawn("/usr/bin/osascript", ["-e", script, message], { detached: true, stdio: "ignore" }).unref();
 }
@@ -146,6 +149,16 @@ export async function perform(
     j = advance(dataDir, j as Journal, phase, reason);
     log(`${j.kind} ${j.from} -> ${j.to}: ${phase}${reason ? ` (${reason})` : ""}`);
     return j;
+  };
+  /** A refusal of macOS, told once: not again while the dialog for it may still be open. */
+  const refused = (e: unknown, what: string) => {
+    if (!(e instanceof program.NotAllowed) || !j || j.kind !== "update" || j.mode === "background") return;
+    const message = `${what} ${e.message} Then open Loge again.`;
+    const last = read<{ message: string; at: number }>(f.said);
+    const now = Date.now();
+    if (last?.message === message && now - last.at >= 0 && now - last.at < SAY_MS) return log("told already");
+    write(f.said, { message, at: now });
+    does.say(message);
   };
   /** Nobody else in the data folder and the program from here on. */
   const alone = async (pids: number[]) => {
@@ -187,8 +200,7 @@ export async function perform(
     } catch (e) {
       // The new version does not work and the old one may not come back: nothing opens until the user allows it. Not for a way
       // back they chose: there the version that works stays, and says so itself.
-      if (e instanceof program.NotAllowed && j.kind === "update" && j.mode !== "background")
-        does.say(`Loge ${j.to} does not work here. ${e.message} Then open Loge again.`);
+      refused(e, `Loge ${j.to} does not work here.`);
       throw e;
     }
     // no copy: the swap was cut short before the new version ran, and the data is as it was
@@ -275,7 +287,13 @@ export async function perform(
         const { message } = e as Error;
         if ((j as Journal).phase === "swapping") {
           log(message);
-          does.swapBack(j);
+          try {
+            does.swapBack(j);
+          } catch (refusal) {
+            // half replaced: the journal stays at "swapping", and the next allowed start puts the old one back (#71)
+            refused(refusal, `Loge ${j.to} could not be installed, and Loge ${j.from} could not be put back yet.`);
+            throw refusal;
+          }
         }
         // the data is as it was
         clear(j.snapshot, j.staged);
@@ -296,6 +314,9 @@ export async function perform(
     }
     return j;
   } finally {
+    // Not at one of the ends: a start right after this one goes on at once, instead of waiting for this tool (#70).
+    const now = read<Journal>(f.journal);
+    if (now && !ended(now)) write(f.journal, { ...now, left: new Date().toISOString() });
     lock?.release();
     only.release();
   }

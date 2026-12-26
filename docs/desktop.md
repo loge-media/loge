@@ -289,8 +289,10 @@ the files are listed in `journal.ts`).
   the program was replaced in part does the next start go on with it.
 - **A version that did not work** and whose way back needs a password on Linux: Loge asks at each start until it is given, for the
   data may be the new version's already.
-- **macOS that does not let the old version come back** (App Management): a dialog says so and where to allow it. Nothing opens
-  until then; the next start after that brings the old program and its data back.
+- **macOS that does not let the old version come back** (App Management): a dialog says so and where to allow it, also
+  when a swap that failed half way cannot be undone. Nothing opens until then; the next start after that brings the old
+  program and its data back, at once and without waiting for the tool that ended. The dialog closes by itself after five
+  minutes; opening Loge again meanwhile shows no second one on top of it.
 - **Linux, other packages:** Loge repairs its own package only. While other packages are unfinished an update does not start
   (apt would finish them, too) and says which; a way back then goes through `dpkg` for Loge's package alone.
 - **Programs Loge cannot replace** (a folder that was not installed, an app the account may not change, a package without
