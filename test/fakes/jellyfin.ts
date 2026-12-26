@@ -340,7 +340,8 @@ export function fakeJellyfin() {
         PlaySessionId: playSessionId,
       });
     }
-    return c.json({ MediaSources: [], PlaySessionId: playSessionId });
+    const { MediaSources = [] } = state.catalogue.find((x) => x.Id === id) ?? {};
+    return c.json({ MediaSources, PlaySessionId: playSessionId });
   });
 
   for (const p of ["/Sessions/Playing", "/Sessions/Playing/Progress", "/Sessions/Playing/Stopped"]) {

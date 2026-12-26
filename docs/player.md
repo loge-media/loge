@@ -1054,9 +1054,12 @@ finish a segment that is too short. With room on the disk none of this happens.
 ### 2.8 Language and text
 
 - **Audio and subtitles** follow `presets.language.prefer`, sent with the settings: the first listed language a version
-  has wins; "original" means the title's own language as Jellyfin reports it. Subtitles: none when the chosen audio is
-  one of the listed languages, otherwise the first listed language that has a text track. The "German-made film" guess
-  goes.
+  has wins. Subtitles: none when the chosen audio is one of the listed languages, otherwise the first listed language
+  that has a text track. The "German-made film" guess goes.
+- **"original"** means the title's own language as Jellyfin names it (`OriginalLanguage`, from version 12 on). It names
+  it for films and series, so for an episode the server asks for the series. Where Jellyfin is older or knows none, or the
+  library's files are only dubbed, it is the language of the file's default track, or of the first one when none is
+  flagged. `DefaultAudioStreamIndex` never decides: that is the track this user picked last.
 - **Before the start** a title's page shows beside "Play" the audio and the subtitles it starts with, and lets both be
   picked. "Play" asks for them right away, so nothing is switched afterwards; so do "Resume", the start page and the next
   episode. Switching the audio of a running film takes seconds, because the server has to begin a new stream.

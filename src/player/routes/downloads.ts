@@ -4,7 +4,7 @@
 import { existsSync } from "node:fs";
 import { type FileHandle, open, readFile } from "node:fs/promises";
 import { type Context, Hono } from "hono";
-import { asUser, jellyfinFail } from "../as-user.ts";
+import { asUser, jellyfinFail, withSeriesLanguage } from "../as-user.ts";
 import {
   type Download,
   type DownloadChoice,
@@ -124,6 +124,7 @@ export function downloadRoutes(s: Services): Hono<AppEnv> {
       return fail(c, "version-unavailable");
     const language = /^(original|[a-z]{2})$/.exec(c.req.query("audio") ?? "")?.[0] ?? null;
     const prefer = withDeviceChoice(c.get("settings").language.audio, language);
+    const original = originalLanguage({ ...(await withSeriesLanguage(api, item)), MediaSources: [src] });
     const remote = version.origin === "stream";
     return {
       item,
@@ -141,7 +142,7 @@ export function downloadRoutes(s: Services): Hono<AppEnv> {
         }),
         audio: version.audio,
         subtitles: version.subtitles,
-        audioIndex: pickAudio(version.audio, resolvePrefer(prefer, originalLanguage({ ...item, MediaSources: [src] }))),
+        audioIndex: pickAudio(version.audio, resolvePrefer(prefer, original)),
         remote,
         suggestedSubtitle: suggestSubtitle(version.subtitles, prefer),
       },

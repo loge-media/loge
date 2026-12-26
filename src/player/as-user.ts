@@ -4,7 +4,8 @@ import { z } from "zod";
 import type { Feature } from "./contracts.ts";
 import { addressFor } from "./household.ts";
 import { fail, type Query, UpstreamError, upstreamFail } from "./http.ts";
-import { type Dto, parseItems } from "./jellyfin-map.ts";
+import { plainId } from "./jellyfin.ts";
+import { type Dto, DtoSchema, parseItems } from "./jellyfin-map.ts";
 import { endSession } from "./security.ts";
 import type { AppEnv, Services } from "./services.ts";
 import { authOf } from "./session.ts";
@@ -37,6 +38,20 @@ export function asUser(s: Services, c: Context<AppEnv>) {
     list: async (path: string, query: Query, timeoutMs?: number): Promise<Dto[]> =>
       parseItems(await get(path, { EnableImageTypes: IMAGES, ImageTypeLimit: 1, ...query }, timeoutMs)),
   };
+}
+
+/**
+ * An episode with the original language of its series: Jellyfin names it for films and series only. Without an answer the
+ * episode stays as it is, and its file decides (`originalLanguage`).
+ */
+export async function withSeriesLanguage(api: AsUser, item: Dto): Promise<Dto> {
+  if (item.Type !== "Episode" || item.OriginalLanguage || !item.SeriesId) return item;
+  try {
+    const series = DtoSchema.parse(await api.get(`/Items/${plainId(item.SeriesId)}`, {}, 3_000));
+    return { ...item, OriginalLanguage: series.OriginalLanguage };
+  } catch {
+    return item;
+  }
 }
 
 /**

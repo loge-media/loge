@@ -154,6 +154,10 @@ const NAMES: Record<string, string> = {
   indonesian: "id",
 };
 
+/** A language by its English name ("Japanese"), as two letters. */
+export const isoFromName = (name: string): string | null =>
+  (Object.hasOwn(NAMES, name.toLowerCase()) && NAMES[name.toLowerCase()]) || null;
+
 /** Upper-case two-letter codes that count as languages; others ("DV", "TS", "UK" for the country) do not. */
 const CODES2 = new Set(
   "EN DE FR IT ES PT NL SV NO DA FI PL CS HU RO EL TR RU JA KO ZH AR HE HI TH VI".split(" ").map((c) => c),
