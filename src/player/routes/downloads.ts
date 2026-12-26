@@ -17,6 +17,10 @@ import { authOf } from "../session.ts";
 import { ITEM_ID } from "./media.ts";
 
 const DOWNLOAD_ID = /^[A-Za-z0-9_-]{16}$/;
+
+/** Who wants a download: an app's device, or a browser's sign-in. Both end with signing out (security.ts). */
+const deviceOf = (c: Context<AppEnv>): string => c.get("app")?.id ?? c.get("session").deviceId;
+
 export function downloadRoutes(s: Services): Hono<AppEnv> {
   const routes = new Hono<AppEnv>();
   const off = (c: Context<AppEnv>) => fail(c, "unavailable", { detail: "downloads" });
@@ -60,7 +64,7 @@ export function downloadRoutes(s: Services): Hono<AppEnv> {
       const want = await wanted(s, who, found, { ...r, audioIndex: r.audioIndex ?? null });
       if ("code" in want) return refused(c, want);
       s.downloads.seen(session);
-      const e = await s.downloads.add(session.userId, want);
+      const e = await s.downloads.add(session.userId, want, deviceOf(c));
       if ("code" in e) return fail(c, e.code, "detail" in e ? { detail: e.detail } : {});
       s.logger.info("download.asked", {
         user: session.name,
@@ -75,12 +79,14 @@ export function downloadRoutes(s: Services): Hono<AppEnv> {
   routes.get("/downloads", (c) => {
     const session = c.get("session");
     s.downloads.seen(session);
-    const downloads: Download[] = s.downloads.list(session.userId).map((e) => s.downloads.shown(e, app(c)));
+    const downloads: Download[] = s.downloads
+      .list(session.userId, deviceOf(c))
+      .map((e) => s.downloads.shown(e, app(c)));
     return c.json({ downloads });
   });
 
   const own = (c: Context<AppEnv>, id: string): Entry | null =>
-    DOWNLOAD_ID.test(id) ? s.downloads.get(c.get("session").userId, id) : null;
+    DOWNLOAD_ID.test(id) ? s.downloads.get(c.get("session").userId, id, deviceOf(c)) : null;
 
   routes.get("/downloads/:id", (c) => {
     s.downloads.seen(c.get("session"));
@@ -91,7 +97,7 @@ export function downloadRoutes(s: Services): Hono<AppEnv> {
   routes.delete("/downloads/:id", (c) => {
     const e = own(c, c.req.param("id"));
     if (!e) return fail(c, "not-found");
-    s.downloads.remove(e.userId, e.id);
+    s.downloads.remove(e.userId, e.id, deviceOf(c));
     return c.json({ ok: true } satisfies Ok);
   });
 
@@ -135,7 +141,7 @@ export function parseRange(header: string | undefined, size: number): { start: n
 
 async function send(s: Services, c: Context<AppEnv>, id: string, what: string): Promise<Response> {
   const session = c.get("session");
-  const e = DOWNLOAD_ID.test(id) ? s.downloads.get(session.userId, id) : null;
+  const e = DOWNLOAD_ID.test(id) ? s.downloads.get(session.userId, id, deviceOf(c)) : null;
   if (!e) return fail(c, "not-found");
   const ip = addressFor(c, session.userId);
   try {
@@ -186,7 +192,8 @@ async function sendFile(s: Services, c: Context<AppEnv>, e: Entry, ip: string): 
   const ifRange = c.req.header("if-range")?.trim();
   const ended = c.get("app")?.ended;
   const signals = [c.req.raw.signal, ...(ended ? [ended] : [])];
-  const reading = (body: ReadableStream<Uint8Array>, start: number) => counted(body, () => downloads.reading(e, start));
+  const reading = (body: ReadableStream<Uint8Array>, start: number) =>
+    counted(body, () => downloads.reading(e, start, deviceOf(c)));
   /** Only for an answer that is sure: Hono would keep these headers for an error too. */
   const answer = (etag: string | null, range: ReturnType<typeof parseRange>, body: ReadableStream | null) => {
     for (const [k, v] of Object.entries(MEDIA_HEADERS)) c.header(k, v);
