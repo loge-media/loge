@@ -107,6 +107,7 @@ interface ArrServer {
   hostname: string;
   port: number;
   apiKey: string;
+  baseUrl?: string;
   activeProfileId: number;
   activeDirectory: string;
   is4k: boolean;
@@ -179,6 +180,29 @@ const sameServer = (cur: ArrServer, body: Record<string, unknown>) =>
   cur.activeProfileId === body.activeProfileId &&
   cur.activeDirectory === body.activeDirectory;
 
+/**
+ * Loge's entry among the servers of its own Seerr: the one for the Radarr/Sonarr Loge uses, by host and key, wherever it
+ * stands in the list. Every other entry is the user's. A 4K entry for the same Radarr is theirs too, unless it has Loge's
+ * name. Without a match an entry of Loge's name whose key or host has changed since is brought up to date, so that no
+ * dead one stays behind: `app` as a host is Loge's own container, `before` the host Loge wrote last.
+ */
+function ownEntry(
+  have: ArrServer[],
+  app: "radarr" | "sonarr",
+  host: string,
+  key: string,
+  before?: string,
+): ArrServer | undefined {
+  const exact = have.filter((x) => x.hostname === host && x.apiKey === key);
+  const named = (x: ArrServer) => x.name === TITLE[app];
+  return (
+    exact.find((x) => named(x) && !x.is4k) ??
+    exact.find((x) => !x.is4k) ??
+    exact.find(named) ??
+    have.find((x) => named(x) && !x.is4k && (x.apiKey === key || x.hostname === app || x.hostname === before))
+  );
+}
+
 async function arrServers(ctx: Ctx, c: ReturnType<typeof client>): Promise<string[]> {
   const out: string[] = [];
   const apps = arrApps(ctx.config.content);
@@ -193,11 +217,21 @@ async function arrServers(ctx: Ctx, c: ReturnType<typeof client>): Promise<strin
       continue;
     }
     const to = await target(ctx, app);
-    const body = serverBody(ctx, app, TITLE[app], at, to, true);
-    const cur = (await c.get<ArrServer[]>(`/settings/${app}`))[0];
-    if (cur && sameServer(cur, body)) continue;
-    if (cur) await c.put(`/settings/${app}/${cur.id}`, body);
-    else await c.post(`/settings/${app}`, body);
+    const have = await c.get<ArrServer[]>(`/settings/${app}`);
+    const hostKey = `seerr.${app}Host`;
+    const cur = ownEntry(have, app, at.host, ctx.secrets.apiKey(app), ctx.store.get<string>(hostKey));
+    // Without a default Seerr accepts requests and sends them nowhere. A default the user chose stays: saving Loge's
+    // entry as one would take the flag from it.
+    const isDefault = !have.some((x) => x !== cur && x.isDefault && !x.is4k);
+    const body = serverBody(ctx, app, TITLE[app], at, to, isDefault);
+    const same =
+      cur && sameServer(cur, body) && (cur.baseUrl ?? "") === at.urlBase && cur.isDefault === isDefault && !cur.is4k;
+    if (!same) {
+      if (cur) await c.put(`/settings/${app}/${cur.id}`, body);
+      else await c.post(`/settings/${app}`, body);
+    }
+    if (ctx.store.get<string>(hostKey) !== at.host) ctx.store.set(hostKey, at.host);
+    if (same) continue;
     out.push(`${body.name} (${to.prof.name})`);
   }
   return out;
