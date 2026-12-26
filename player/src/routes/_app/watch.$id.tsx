@@ -25,6 +25,7 @@ import {
 } from "../../features/player/choose-version.ts";
 import { PlayerControls } from "../../features/player/controls.tsx";
 import type { Diagnosis } from "../../features/player/diagnose.ts";
+import { Headway } from "../../features/player/headway.ts";
 import { pieceFirst } from "../../features/player/hls-loader.ts";
 import { audioLanguage, spokenLanguages } from "../../features/player/language.ts";
 import { useLine } from "../../features/player/line.ts";
@@ -73,6 +74,9 @@ export const Route = createFileRoute("/_app/watch/$id")({
   component: WatchPage,
   staticData: { startsAsPicked: true },
 });
+
+/** Nobody waits longer for the next piece of a film, however busy the server is. */
+const FIRST_PIECE_MS = 10 * 60_000;
 
 /** One opened stream: everything that, when it changes, means a new play session on the server. */
 interface Session {
@@ -417,18 +421,32 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
         });
         hls.current = h;
         let networkRetries = 0;
+        let lastPiece = Date.now();
+        const headway = new Headway();
+        // A dropped connection: try again where it stopped before giving up. A server that converts slowly is not one:
+        // as long as its encoder gets on, there is something to wait for.
+        const again = async () => {
+          const wait = networkRetries < 3 ? 2000 * (networkRetries + 1) : 0;
+          const [health] = await Promise.all([
+            api.playHealth(item.id, play.playSessionId, play.fps ?? null).catch(() => null),
+            new Promise((done) => window.setTimeout(done, wait)),
+          ]);
+          if (cancelled) return;
+          const moved = headway.note(health?.transcode?.reached, Date.now());
+          networkRetries = moved && Date.now() - lastPiece < FIRST_PIECE_MS ? 0 : networkRetries + 1;
+          if (networkRetries <= 3) h.startLoad();
+          else setError(trRef.current.t("player.interrupted"));
+        };
         h.on(HlsCtor.Events.ERROR, (_e, data) => {
           if (!data.fatal) return;
           logClientError("warn", "player hls fatal", `${data.type} ${data.details}`);
           if (data.type === HlsCtor.ErrorTypes.MEDIA_ERROR) h.recoverMediaError();
-          else if (data.type === HlsCtor.ErrorTypes.NETWORK_ERROR && networkRetries < 3) {
-            // A dropped connection: try again where it stopped before giving up.
-            networkRetries += 1;
-            window.setTimeout(() => h.startLoad(), 2000 * networkRetries);
-          } else setError(trRef.current.t("player.interrupted"));
+          else if (data.type === HlsCtor.ErrorTypes.NETWORK_ERROR) void again();
+          else setError(trRef.current.t("player.interrupted"));
         });
         h.on(HlsCtor.Events.FRAG_LOADED, () => {
           networkRetries = 0;
+          lastPiece = Date.now();
         });
         h.loadSource(play.url);
         h.attachMedia(el);

@@ -620,7 +620,9 @@ describe("play", () => {
     const h = harness();
     const cookie = await h.login();
     const res = await h.get(`/api/items/${IDS.film}/play-health?ps=${"c".repeat(32)}&fps=24`, cookie);
-    expect(await res.json()).toEqual({ transcode: { speed: 2, videoDirect: false, hardware: true } });
+    expect(await res.json()).toEqual({
+      transcode: { speed: 2, reached: null, videoDirect: false, hardware: true },
+    });
     const call = h.jf.calls.filter((c) => c.path === "/Sessions").at(-1);
     expect(call?.query.get("deviceId")).toMatch(/^[A-Za-z0-9_-]{24}$/);
     // Another item on this device, or this item on another device: not ours.

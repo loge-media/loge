@@ -699,6 +699,30 @@ for (const engine of [chromium, webkit]) {
       await expect.poll(() => plays.at(-1)?.id).toBe(HD.id);
     });
 
+    it("says that the server prepares the film as long as its encoder gets on, and that it is slow when it stands", async () => {
+      const page = await watch(DESK);
+      await page.evaluate("localStorage.setItem('loge-player-quality', '8000000')");
+      const health = { speed: 0.4, videoDirect: false, hardware: false, reached: 0 };
+      const plays = await slowly(page, [FHD], { mbit: 60, health });
+      let moving = true;
+      await page.route("**/play-health?*", (route) => {
+        if (moving) health.reached += 0.1;
+        return route.fulfill({ json: { transcode: health } });
+      });
+      await page.goto(`${base}/watch/${IDS.film}?v=${FHD.id}`);
+      await expect.poll(() => plays.length, { timeout: 8_000 }).toBe(1);
+      await expect.poll(async () => (await film(page)).paused).toBe(false);
+      // nothing of the film is there yet
+      await page.evaluate(`Object.defineProperty(document.querySelector("video"), "buffered", {
+        configurable: true, value: { length: 0, start: () => 0, end: () => 0 },
+      })`);
+      await stall(page);
+      await page.getByText("The server is preparing the film …").waitFor({ timeout: 12_000 });
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/preparing.png` });
+      moving = false;
+      await page.getByText("The server can't keep up").waitFor({ timeout: 40_000 });
+    });
+
     it("keys work as before: Space pauses, a held arrow on the time line jumps once, on release", async () => {
       const page = await watch(DESK);
       await page.keyboard.press("Space");

@@ -68,7 +68,12 @@ export function browserFamily(userAgent: string | undefined): string {
   return BROWSERS.find(([re]) => re.test(ua))?.[1] ?? "Browser";
 }
 
-type MediaInit = Omit<RequestInit, "signal"> & { headerTimeoutMs: number; signals: AbortSignal[] };
+type MediaInit = Omit<RequestInit, "signal"> & {
+  headerTimeoutMs: number;
+  signals: AbortSignal[];
+  /** Asked when that time is over: how many ms to wait longer, 0 to give up. */
+  more?: () => Promise<number>;
+};
 
 export interface JellyfinOptions {
   /** the current base URL; null while the player has no settings */
@@ -234,7 +239,7 @@ export class JellyfinClient {
   async media(pathAndQuery: string, init: MediaInit): Promise<Response> {
     const base = this.base;
     if (!base) throw new UpstreamError("jellyfin", "unreachable");
-    const { headerTimeoutMs, signals, ...rest } = init;
+    const { headerTimeoutMs, signals, more, ...rest } = init;
     const ctl = new AbortController();
     const release = () => {
       for (const s of signals) s.removeEventListener("abort", abort);
@@ -246,10 +251,18 @@ export class JellyfinClient {
     for (const s of signals) s.addEventListener("abort", abort);
     if (signals.some((s) => s.aborted)) abort();
     let timedOut = false;
-    const timer = setTimeout(() => {
+    let over = false;
+    const late = async () => {
+      const ms = more ? await more().catch(() => 0) : 0;
+      if (over || ctl.signal.aborted) return;
+      if (ms > 0) {
+        timer = setTimeout(late, ms);
+        return;
+      }
       timedOut = true;
       ctl.abort();
-    }, headerTimeoutMs);
+    };
+    let timer = setTimeout(late, headerTimeoutMs);
     try {
       const res = await this.#o.fetch(`${base}${pathAndQuery}`, { ...rest, signal: ctl.signal, redirect: "manual" });
       if (res.body) return new Response(whenDone(res.body, release), res);
@@ -259,6 +272,7 @@ export class JellyfinClient {
       release();
       throw new UpstreamError("jellyfin", timedOut ? "timeout" : "unreachable");
     } finally {
+      over = true;
       clearTimeout(timer);
     }
   }

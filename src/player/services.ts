@@ -64,6 +64,8 @@ export interface Services {
   handoffs: HandoffStore;
   /** wait after a wrong password, so guessing is slow even below the limits */
   failureDelayMs: number;
+  /** how long a request below `/jf/` waits without a sign that anything happens */
+  mediaPatienceMs: number;
 }
 
 export interface AppEnv {
