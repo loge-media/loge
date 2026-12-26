@@ -35,7 +35,8 @@ export function asUser(s: Services, c: Context<AppEnv>) {
     get,
     post: (path: string, body?: unknown, query: Query = {}) =>
       s.jellyfin.call("POST", path, auth, { query: { userId: session.userId, ...query }, body, timeoutMs: 30_000 }),
-    del: (path: string, query: Query = {}) => s.jellyfin.call("DELETE", path, auth, { query }),
+    del: (path: string, query: Query = {}, timeoutMs?: number) =>
+      s.jellyfin.call("DELETE", path, auth, { query, ...(timeoutMs !== undefined ? { timeoutMs } : {}) }),
     list: async (path: string, query: Query, timeoutMs?: number, signal?: AbortSignal): Promise<Dto[]> =>
       parseItems(await get(path, { EnableImageTypes: IMAGES, ImageTypeLimit: 1, ...query }, timeoutMs, signal)),
   };

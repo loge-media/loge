@@ -978,6 +978,17 @@ then the length is unknown, unless the add-on puts it in the stream's text.
 
 A file of another film that is not too short still marks the title as watched when it is played to its end.
 
+**Marking by hand:** `POST /api/items/<id>/played` with `{ "on": true }` or `false`, for a film, an episode, a season or a
+series; anything else is a 404. It changes only the account that asks, in Jellyfin itself, so its other apps see it too.
+- A season or series marks each of its episodes, and `seasons[].played` in `GET /api/items/<id>` says whether that is so.
+  The page asks first, because nobody can undo it: which episodes were watched before is forgotten.
+- Both ways the resume point is gone, and the title leaves "Continue watching".
+- It is no playback: nothing is reported to Jellyfin, whose log does not have it. But Jellyfin gives a title that was never
+  played the date of the marking (seen on 12.2), so it shows in "Recently watched" and leads to suggestions. That row looks
+  further back when one series fills it.
+- **Apps:** a server that can do this says `"watched": true` in `GET /api/config`. An older one does not, answers 404, and its
+  seasons have no `played`: there the page is as before, without the buttons.
+
 ### 2.7e Slow lines, and the quality
 
 The player used to ask for 120 Mbit/s and find out by hanging. Now it knows the line before it starts.

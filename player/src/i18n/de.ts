@@ -271,6 +271,22 @@ export const de: Catalog = {
   "item.favourite": "Favorit",
   "item.favouriteTitle": "Als Favorit markieren",
   "item.favouriteOnTitle": "Ein Favorit. Nochmals drücken, um ihn zu entfernen.",
+  "watched.mark": "Als gesehen markieren",
+  "watched.on": "Gesehen",
+  "watched.onTitle": "Gesehen. Nochmals drücken, um als ungesehen zu markieren.",
+  "watched.markSeason": "Staffel als gesehen markieren",
+  "watched.seasonOn": "Staffel gesehen",
+  "watched.markOne": "„{title}“ als gesehen markieren",
+  "watched.unmarkOne": "„{title}“ als ungesehen markieren",
+  "watched.season": "{series}, {season}",
+  "watched.askOn": "Alle Folgen als gesehen markieren?",
+  "watched.askOff": "Alle Folgen als ungesehen markieren?",
+  "watched.askOnLead":
+    "{title}: Jede Folge gilt als gesehen, und wo du darin aufgehört hast, wird vergessen. Das ändert nur dein eigenes Konto.",
+  "watched.askOffLead":
+    "{title}: Jede Folge gilt als ungesehen, und welche du schon gesehen hattest, wird vergessen. Das ändert nur dein eigenes Konto.",
+  "watched.confirmOn": "Als gesehen markieren",
+  "watched.confirmOff": "Als ungesehen markieren",
   "item.saveFailed": "Das konnte nicht gespeichert werden. Bitte nochmals versuchen.",
   "item.unsureOnly":
     "Loge startet hier nichts von selbst: Die Namen der gefundenen Dateien belegen nicht, dass es dieser Film ist. Unter «Version» kannst du eine auswählen.",
