@@ -31,6 +31,8 @@ const dataDir = mkdtempSync(join(tmpdir(), "loge-library-e2e-"));
 let films: Film[] = [];
 /** What the next lists wait for before Jellyfin answers. */
 let hold: Promise<void> | null = null;
+/** When set, Jellyfin gives no list. */
+let refuses = false;
 /** Each list asked of Jellyfin and each cover: `films DateCreated 0`, `cover <id>` */
 let asked: string[] = [];
 
@@ -40,6 +42,7 @@ async function libraryList(req: Request, url: URL): Promise<Response> {
   const start = Number(q.get("StartIndex"));
   const kind = q.get("IncludeItemTypes") === "Movie" ? "films" : "series";
   asked.push(`${kind} ${by} ${start}`);
+  if (refuses) return new Response("down", { status: 503 });
   const who = (await (await jf.app.fetch(new Request("http://jellyfin.test/Users/Me", req))).json()) as {
     Name: string;
   };
@@ -120,6 +123,7 @@ afterAll(async () => {
 beforeEach(async () => {
   films = Array.from({ length: 150 }, (_, i) => film(150 - i));
   hold = null;
+  refuses = false;
   asked = [];
   context = await browser.newContext({ locale: "en-US", viewport: { width: 390, height: 844 }, hasTouch: true });
 });
@@ -300,6 +304,25 @@ describe("the library", () => {
     expect(await cards(page).count()).toBe(0);
     release();
     await soon(() => names(page, 1)).toEqual(["Invented 149"]);
+  });
+
+  it("nor when the server does not answer", async () => {
+    await context.clock.install();
+    const page = await signedIn();
+    await tab(page, "Films").click();
+    await soon(() => names(page)).toEqual(NEWEST);
+    await tab(page, "Search").click();
+    await page.waitForURL(`${base}/search`);
+    await context.clock.fastForward(20 * 60_000);
+    refuses = true;
+    asked = [];
+    await tab(page, "Films").click();
+    await soon(async () => {
+      await context.clock.runFor(1_000);
+      return page.getByText("The library can't be reached").count();
+    }).toBeGreaterThan(0);
+    expect(await cards(page).count()).toBe(0);
+    expect(lists()).not.toContain("films DateCreated 60");
   });
 
   it("shows the next account nothing of the last one's, after signing out", async () => {

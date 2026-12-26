@@ -58,10 +58,11 @@ export function LibraryPage({
     setPicked(sort);
   }
   const waiting = changing || picked !== sort;
-  const unconfirmed = query.isSuccess && !changing && tooOld(query.dataUpdatedAt, opened.at);
+  const old = !changing && tooOld(query.dataUpdatedAt, opened.at);
+  const unconfirmed = old && query.isSuccess;
   const known = useMemo(() => uniqueItems(query.data?.pages ?? []), [query.data]);
-  const items = unconfirmed || (query.isError && tooOld(query.dataUpdatedAt, opened.at)) ? NOTHING : known;
-  const total = unconfirmed ? undefined : query.data?.pages[0]?.total;
+  const items = old ? NOTHING : known;
+  const total = old ? undefined : query.data?.pages[0]?.total;
   // What one sees at first is drawn at once and the others right after, so a tap is answered without them.
   const [screen] = useState(() => firstScreen(window.innerWidth, window.innerHeight) + 3);
   const later = useDeferredValue(items, NOTHING);
@@ -76,7 +77,7 @@ export function LibraryPage({
 
   const sentinel = useRef<HTMLDivElement>(null);
   const { isFetching, isFetchingNextPage, fetchNextPage } = query;
-  const hasNextPage = query.hasNextPage && !changing && !unconfirmed;
+  const hasNextPage = query.hasNextPage && !changing && !old;
   useEffect(() => {
     const el = sentinel.current;
     if (!el || !hasNextPage) return;
