@@ -261,13 +261,23 @@ describe("config patches", () => {
     const desired = new Desired(d, new Store(d));
     desired.save({ content: ["movies"] });
     expect(desired.raw().content).toEqual(["movies"]);
-    // every top-level field of loge.yaml except the fixed ones can be saved from the panel
-    const fixed = ["version", "admin"];
+    // every top-level field of loge.yaml except the fixed ones can be saved from the panel; `backup` is for hand edits
+    const fixed = ["version", "admin", "backup"];
     expect([...SECTIONS].sort()).toEqual(
       Object.keys(configSchema.shape)
         .filter((k) => !fixed.includes(k))
         .sort(),
     );
+  });
+
+  it("keeps the number of daily backups, which only loge.yaml sets, when a page saves", async () => {
+    const { Desired } = await import("../src/panel/desired.ts");
+    const { Store } = await import("../src/secrets.ts");
+    const d = mkdtempSync(join(tmpdir(), "loge-desired-"));
+    writeFileSync(join(d, "loge.yaml"), "version: 1\nstorage: { media: /m, downloads: /m/dl }\nbackup: { keep: 14 }\n");
+    const desired = new Desired(d, new Store(d));
+    expect(desired.save({ content: ["movies"] })).toEqual({ valid: true });
+    expect(desired.current()).toMatchObject({ content: ["movies"], backup: { keep: 14 } });
   });
 });
 
