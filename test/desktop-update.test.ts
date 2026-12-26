@@ -44,11 +44,12 @@ import {
   write,
 } from "../src/desktop/update/journal.ts";
 import { publicKey, verifySignature } from "../src/desktop/update/minisign.ts";
+import { ACTION, cannotAsk } from "../src/desktop/update/polkit.ts";
 import { type Install, NotAllowed, swapBack, swapIn, unchanged } from "../src/desktop/update/program.ts";
 import { channelOf, compare, type Package, readRelease } from "../src/desktop/update/release.ts";
 import { restoreSnapshot, takeSnapshot } from "../src/desktop/update/snapshot.ts";
 import { type Parts, perform } from "../src/desktop/update/tool.ts";
-import { createUpdater, type Updater } from "../src/desktop/update/updater.ts";
+import { createUpdater, NotNow, type Updater } from "../src/desktop/update/updater.ts";
 import { minisign, releaseServer, testKey, testRelease } from "./fakes/release.ts";
 
 // takeSnapshot ends with the system's sync: on a busy CI runner one test of this file took over 5 s for it (2026-12-24)
@@ -559,6 +560,36 @@ describe("an update", () => {
     await agreed(NEW, "1.2.0");
     const wrong = await go({ stage: (_i, _p, _v, to) => void makeProgram(to, "9.9.9") });
     expect(wrong).toMatchObject({ phase: "aborted", reason: expect.stringMatching(/does not hold/) });
+    expect(versionOf(program)).toBe(NEW);
+  });
+
+  it("Linux without anybody to ask for the password: given up before anything is copied, and the old version opens", async () => {
+    const before = contents();
+    await agreed();
+    let staged = false;
+    const j = await go({
+      asks: () => "Nothing on this computer can ask for your password now",
+      stage: () => {
+        staged = true;
+      },
+    });
+    expect(j).toMatchObject({ phase: "aborted", reason: "Nothing on this computer can ask for your password now" });
+    expect(staged).toBe(false);
+    expect(existsSync((j as Journal).snapshot)).toBe(false);
+    expect(versionOf(program)).toBe(OLD);
+    expect(started).toEqual([OLD]);
+    expect(contents()).toEqual(before);
+    // not again by itself at the next start
+    expect(existsSync(files(data).approved)).toBe(false);
+    // the way back, too: the version that works stays
+    await agreed();
+    expect(await go()).toMatchObject({ phase: "confirmed" });
+    await wantsBack(NEW);
+    expect(await go({ asks: () => "Nothing on this computer can ask for your password now" })).toMatchObject({
+      kind: "back",
+      phase: "aborted",
+      reason: "Nothing on this computer can ask for your password now",
+    });
     expect(versionOf(program)).toBe(NEW);
   });
 
@@ -1341,6 +1372,43 @@ describe("in the running Loge", () => {
     await u.close();
   });
 
+  it("Linux: says before Loge ends when nobody could ask for the password", async () => {
+    release("1.1.0", { target: "linux-x64" });
+    let no: string | undefined = "Nothing on this computer can ask for your password now";
+    let asked = 0;
+    const deb: Install = { kind: "deb", path: "/opt/loge-desktop", target: "linux-x64" };
+    const u = make({
+      install: deb,
+      asks: () => {
+        asked++;
+        return no;
+      },
+    });
+    await u.check();
+    await u.download();
+    expect(u.info()).toMatchObject({ phase: "ready" });
+    expect(() => u.approve(true)).toThrow(NotNow);
+    expect(() => u.approve(false)).toThrow(/can ask for your password/);
+    expect(existsSync(files(dir).approved)).toBe(false);
+    no = undefined;
+    u.approve(false);
+    expect(u.info()).toMatchObject({ phase: "agreed" });
+    expect(asked).toBe(3);
+    await u.close();
+    // elsewhere it is not asked at all
+    release("1.1.0");
+    rmSync(files(dir).offer, { recursive: true, force: true });
+    const other = make({
+      asks: () => {
+        throw new Error("asked");
+      },
+    });
+    await other.check();
+    await other.download();
+    other.approve(false);
+    await other.close();
+  });
+
   it("shows what this computer cannot install, and does not download it", async () => {
     release("1.1.0");
     const u = make({ install: { ...install, cannot: "Not here." } });
@@ -1402,5 +1470,75 @@ describe("the tool", () => {
       .map((f) => f.slice(resolve(".").length + 1))
       .filter((f) => !f.startsWith("src/desktop/update/"));
     expect(outside.sort()).toEqual(["src/desktop/control.ts", "src/fsutil.ts"]);
+  });
+});
+
+describe("Linux: whether pkexec can ask for the password (polkit.ts)", () => {
+  type Answer = { status: number; out?: string; err?: string };
+  /** busctl's answers by method or property, and pkcheck's exit code */
+  const system = (answers: Record<string, Answer>) => {
+    const calls: string[][] = [];
+    const run = (cmd: string, args: string[]) => {
+      calls.push([cmd, ...args]);
+      const what = cmd === "pkcheck" ? "pkcheck" : (args.find((a) => a in answers) ?? "");
+      const a = answers[what] ?? { status: 1, err: `no answer for ${cmd} ${what}` };
+      return { ok: a.status === 0, status: a.status, out: a.out ?? "", err: a.err ?? "" };
+    };
+    return { run, calls };
+  };
+  const session = {
+    GetSessionByPID: { status: 0, out: '{"type":"o","data":["/org/freedesktop/login1/session/_32"]}' },
+    Id: { status: 0, out: '{"type":"s","data":"2"}' },
+  };
+  // pkcheck without -u: 2 "Authorization requires authentication"
+  const password = { pkcheck: { status: 2, err: "Authorization requires authentication and -u wasn't passed." } };
+
+  it("no password dialog in the session: said, and why", () => {
+    // as busctl prints a method without an answer: nothing
+    const b = system({ ...session, ...password, RegisterAuthenticationAgent: { status: 0, out: "" } });
+    expect(cannotAsk({ run: b.run, pid: 4242 })).toMatch(/no polkit agent runs in your session/);
+    // the session of this process, and the action of the package's policy
+    expect(b.calls[0]).toContain("4242");
+    expect(b.calls.find((c) => c[0] === "pkcheck")).toEqual(["pkcheck", "--action-id", ACTION, "--process", "4242"]);
+    const register = b.calls.at(-1) as string[];
+    expect(register).toEqual(expect.arrayContaining(["busctl", "--system", "unix-session", "session-id", "2"]));
+  });
+
+  it("the session has its agent: nothing to say", () => {
+    const b = system({
+      ...session,
+      ...password,
+      RegisterAuthenticationAgent: {
+        status: 1,
+        err: "Call failed: An authentication agent already exists for the given subject",
+      },
+    });
+    expect(cannotAsk({ run: b.run })).toBeUndefined();
+  });
+
+  it("allowed without a password: no agent is needed, and none is looked for", () => {
+    const b = system({ ...session, pkcheck: { status: 0 } });
+    expect(cannotAsk({ run: b.run })).toBeUndefined();
+    expect(b.calls.some((c) => c.includes("RegisterAuthenticationAgent"))).toBe(false);
+  });
+
+  it("not allowed at all: said so", () => {
+    const b = system({ ...session, pkcheck: { status: 1, err: "Not authorized." } });
+    expect(cannotAsk({ run: b.run })).toMatch(/may not install Loge's updates/);
+  });
+
+  it("whatever cannot be told stops nothing: no busctl, no login session, no pkcheck, an answer of another kind", () => {
+    expect(cannotAsk({ run: system({}).run })).toBeUndefined();
+    const outside = system({ GetSessionByPID: { status: 1, err: "PID 7 does not belong to any known session" } });
+    expect(cannotAsk({ run: outside.run })).toBeUndefined();
+    expect(cannotAsk({ run: system({ ...session, Id: { status: 0, out: "nonsense" } }).run })).toBeUndefined();
+    // pkcheck missing (spawn error) or ended otherwise
+    expect(cannotAsk({ run: system({ ...session, pkcheck: { status: 4 } }).run })).toBeUndefined();
+    const noBus = system({
+      ...session,
+      ...password,
+      RegisterAuthenticationAgent: { status: 1, err: "Connection refused" },
+    });
+    expect(cannotAsk({ run: noBus.run })).toBeUndefined();
   });
 });
