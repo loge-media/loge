@@ -295,25 +295,34 @@ export async function checkStorage(docker: Docker, c: Config, log?: (m: string) 
     if (wr.code !== 0) return await cannotWrite(wr.output, foreign);
     lines.push({ ok: true, text: `uid ${own} can write, read and delete` });
 
-    // hardlinks from downloads into the library: instant imports without a second copy
-    let hardlinks = false;
-    if (st.mounts.length === 1) {
-      const hl = await run(
-        `a=${q(`${st.downloads}/.loge-hl`)}; b=${q(`${st.movies}/.loge-hl`)}; echo x > "$a" && ln "$a" "$b" 2>&1; r=$?; rm -f "$a" "$b"; exit $r`,
-        own,
-      );
-      hardlinks = hl.code === 0;
-      lines.push({
-        ok: hardlinks,
-        text: hardlinks ? "hardlinks work (imports are instant)" : "no hardlinks here: imports will copy files",
-      });
-    } else {
-      lines.push({ ok: false, text: "downloads and media are separate mounts: imports will copy files" });
+    // hardlinks from downloads into the library: instant imports without a second copy. Tried in a library folder made
+    // above, and only when something is imported at all.
+    const library = apps.includes("radarr") ? st.movies : apps.includes("sonarr") ? st.tv : undefined;
+    let hardlinks: boolean | undefined;
+    if (c.plugins.includes("downloads") && library) {
+      if (st.mounts.length === 1) {
+        const hl = await run(
+          `a=${q(`${st.downloads}/.loge-hl`)}; b=${q(`${library}/.loge-hl`)}; echo x > "$a" && ln "$a" "$b" 2>&1; r=$?; rm -f "$a" "$b"; exit $r`,
+          own,
+        );
+        hardlinks = hl.code === 0;
+        // "ln: /media/TV/.loge-hl: Cross-device link": a share without hardlinks and another disk below are told apart
+        const why = /^ln: .*: ([^:\n]{1,80})$/m.exec(hl.output.trim())?.[1];
+        lines.push({
+          ok: hardlinks,
+          text: hardlinks
+            ? "hardlinks work (imports are instant)"
+            : `no hardlinks here${why ? ` (${why})` : ""}: imports will copy files`,
+        });
+      } else {
+        hardlinks = false;
+        lines.push({ ok: false, text: "downloads and media are separate mounts: imports will copy files" });
+      }
     }
     return {
       ok: true,
       lines,
-      hardlinks,
+      ...(hardlinks === undefined ? {} : { hardlinks }),
       ...(existing?.length ? { existing } : {}),
       ...(foreign.length ? { foreign } : {}),
     };

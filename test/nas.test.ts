@@ -463,3 +463,70 @@ describe("storage test on a folder that is not on the share yet", () => {
     expect(r.error).toMatch(/^The share or export does not exist\./);
   });
 });
+
+describe("the hardlink part of the storage test (#34)", () => {
+  const local = (over: object) =>
+    parseConfig({
+      version: 1,
+      storage: { media: "/srv/media", downloads: "/srv/media/downloads" },
+      plugins: ["core", "downloads"],
+      mode: "download",
+      ...over,
+    });
+  /** Runs the test with a helper whose `ln` answers `link`; returns the result and the scripts. */
+  async function test(c: ReturnType<typeof local>, link = { code: 0, output: "" }) {
+    const { checkStorage } = await import("../src/storage.ts");
+    const scripts: string[] = [];
+    const docker = {
+      hasImage: async () => true,
+      runOnce: async (_img: string, cmd: string[]) => {
+        scripts.push(cmd[2] ?? "");
+        return cmd[2]?.includes("ln ") ? link : { code: 0, output: "" };
+      },
+    };
+    const r = await checkStorage(docker as unknown as Docker, c);
+    const about = r.lines.filter((l) => /hardlink|separate mounts/.test(l.text));
+    return { r, about, ln: scripts.filter((s) => s.includes("ln ")), all: scripts.join("\n") };
+  }
+
+  it("links into a folder of the content there is", async () => {
+    for (const content of [["series"], ["anime"]]) {
+      const tv = await test(local({ content }));
+      expect(tv.ln).toHaveLength(1);
+      expect(tv.ln[0]).toContain("b='/media/TV/.loge-hl'");
+      expect(tv.all).not.toContain("Movies");
+      expect(tv.r).toMatchObject({ ok: true, hardlinks: true });
+    }
+    expect((await test(local({ content: ["movies", "series"] }))).ln[0]).toContain("b='/media/Movies/.loge-hl'");
+  });
+
+  it("says nothing about imports where there are none", async () => {
+    const apart = { storage: { media: "/srv/media", downloads: "/srv/downloads" } };
+    for (const c of [
+      local({ plugins: ["core", "streaming"], mode: "streaming" }),
+      local({ plugins: ["core", "streaming", "audiobooks"], mode: "streaming" }),
+      local({ plugins: ["core", "streaming"], mode: "streaming", ...apart }),
+    ]) {
+      const t = await test(c);
+      expect(t.r.ok).toBe(true);
+      expect(t.r).not.toHaveProperty("hardlinks");
+      expect(t.about).toEqual([]);
+      expect(t.ln).toEqual([]);
+    }
+    const copies = await test(local(apart));
+    expect(copies.r.hardlinks).toBe(false);
+    expect(copies.about).toMatchObject([{ ok: false, text: expect.stringContaining("separate mounts") }]);
+  });
+
+  it("gives the reason when a link fails, and still passes", async () => {
+    for (const [output, text] of [
+      ["ln: /media/Movies/.loge-hl: Cross-device link\n", "no hardlinks here (Cross-device link): imports"],
+      ["ln: /media/Movies/.loge-hl: Operation not permitted", "no hardlinks here (Operation not permitted): imports"],
+      ["", "no hardlinks here: imports"],
+    ] as const) {
+      const t = await test(local({}), { code: 1, output });
+      expect(t.r).toMatchObject({ ok: true, hardlinks: false });
+      expect(t.about).toEqual([{ ok: false, text: `${text} will copy files` }]);
+    }
+  });
+});
