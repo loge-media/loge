@@ -685,7 +685,7 @@ household's. An older server ignores it.
   "audio": { "index": 2, "…": "" }, "subtitle": null, "burnedIn": false,
   "progress": 0.42, "secondsLeft": 540, "bytes": 900000000, "exact": false,
   "fileName": "The Paper Harbor (2021) 480p.mp4", "contentType": "video/mp4",
-  "url": null, "subtitleUrl": null, "createdAt": 1766650000000, "expiresAt": null
+  "url": null, "subtitleUrl": null, "createdAt": 1766650000000, "expiresAt": null, "devices": 1
 }
 ```
 
@@ -712,8 +712,15 @@ Like every ticket it belongs to the server and not to an address: when the app c
 path and `Range` at the new one. For it the same gate holds as for the token (2.4.5): over plain HTTP a download stops when
 the network changes, and goes on after the proof.
 
-**5. Done.** `DELETE /api/downloads/<id>` (`{}` as the body) once the file is safe on the device. That makes room on the server.
-It also calls off one that is not ready. The file on the device is the app's, and plays without asking anybody: a
+**5. Done.** `DELETE /api/downloads/<id>` (`{}` as the body) means "this device does not need it any more": once the file is safe
+on it, or to call off one that is not ready. A download belongs to the devices that want it: those that asked for it, and
+those that began to load it from the list. `devices` says how many they are. For the one that deletes it is gone at once (404,
+and not in its list); for the others nothing changes. With the last one the file goes and the room is free, and a
+conversion or the wait for the debrid service ends. Asking for it again brings it back, without a second conversion while
+another device has it. A device that is signed out, in whatever way, wants nothing any more.
+**Without `devices` in the answer** (an older server, or a download from before its update) `DELETE` takes it from all of the
+user's devices. So after loading, send it only when `devices` is there; else leave the file to the server, which deletes it
+after a day. To call one off, always send it. The file on the device is the app's, and plays without asking anybody: a
 sign-out or a title that is taken away does not reach it. What was watched on the way can be reported afterwards with
 `POST /api/items/<id>/progress`, `"event": "stop"`, any `playSessionId` and `"at"`, the time it was watched (ms). When the
 title was played somewhere else after that, the report is dropped, and the answer is the same.
@@ -745,10 +752,11 @@ every break, has no length and no `Range`, and lies on the disk twice.
 - **Room.** Downloads have a volume of their own, `loge-player-cache`, which no update and no backup copies. They take at most
   `player.downloadsGb` in `loge.yaml` (20; 0 switches downloads off), reckoned with the full size before anything
   starts, and 5 GB of the disk stay free, also while it runs. Jellyfin's own pieces are thrown away after every
-  gigabyte. When room is needed, files that were loaded completely go first.
-- **Cleaning up.** A ready file goes 24 hours after it was loaded to its end, otherwise 3 days after its last use; loading
-  it slowly is use. One that failed goes after a day, one whose user never came back after 7 days, one that was called off at
-  once, and with the next start whatever else of Loge's lies in the folder.
+  gigabyte. When room is needed, before a download or in the middle of one, files go that every device which wants them
+  has loaded to the end, the oldest first.
+- **Cleaning up.** A ready file goes with the last device that deletes it, or 24 hours after all of them have loaded it to
+  its end, otherwise 3 days after its last use; loading it slowly is use. One that failed goes after a day, one whose user
+  never came back after 7 days, one that every device has called off at once, and with the next start whatever else of Loge's lies in the folder.
 - **Online sources** take the same way as when they play, and need the source the whole time.
 
 ### 2.5 How the player gets URLs and keys
@@ -1194,8 +1202,8 @@ Jellyfin is not told that anything was played. In a stream the server converts i
 an hour, so there is one at a time and two minutes between any two, however many downloads wait. When the film is there,
 the download gets its tracks, its size and maybe a new id, and takes its place in the queue; an original is `ready` right
 away. It takes no room until then; when there is none left on arrival, it fails with `storage`. After two days it fails with
-`given-up`. It can be called off at any time. After a restart it goes on with the next request of its user, like every
-download, because the look is made as them. One that turns out to be a clip only while it is converted, or when the file is
+`given-up`. It can be called off at any time, and the wait ends with the last device that wants it.
+After a restart it goes on with the next request of its user, like every download, because the look is made as them. One that turns out to be a clip only while it is converted, or when the file is
 finished, goes back to waiting too, and the two days count from the first time.
 
 ### 2.8 Language and text
