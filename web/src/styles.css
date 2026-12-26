@@ -269,7 +269,19 @@
   main {
     max-width: 960px;
     margin: 0 auto;
-    padding: 24px 16px 72px;
+    padding: 24px 16px 48px;
+  }
+  footer {
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 0 16px 24px;
+    font-size: 12px;
+  }
+  footer a {
+    color: var(--muted);
+  }
+  footer a:hover {
+    color: var(--text-2);
   }
   .logo {
     display: flex;

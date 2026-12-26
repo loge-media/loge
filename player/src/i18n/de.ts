@@ -168,8 +168,7 @@ export const de: Catalog = {
   "about.version": "Version",
   "about.release": "Loge {release}",
   "about.releaseUnknown": "Loge, Version unbekannt",
-  "about.source": "Quellcode (AGPL-3.0)",
-  "about.tmdb": "Dieses Produkt nutzt die TMDB-API, ist aber nicht von TMDB unterstützt oder zertifiziert.",
+  "about.source": "Quellcode dieser Version (AGPL-3.0)",
 
   "greet.morning": "Guten Morgen",
   "greet.day": "Guten Tag",

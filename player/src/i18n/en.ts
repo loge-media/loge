@@ -164,8 +164,7 @@ export const en = {
   "about.version": "Version",
   "about.release": "Loge {release}",
   "about.releaseUnknown": "Loge, version unknown",
-  "about.source": "Source code (AGPL-3.0)",
-  "about.tmdb": "This product uses the TMDB API but is not endorsed or certified by TMDB.",
+  "about.source": "Source code of this version (AGPL-3.0)",
 
   "greet.morning": "Good morning",
   "greet.day": "Good afternoon",

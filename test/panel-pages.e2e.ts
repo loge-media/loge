@@ -164,6 +164,11 @@ it.concurrent.each([320, 390, 1280])(
       await page.waitForLoadState("networkidle");
       expect(await page.locator("h1").count(), path).toBe(1);
       expect(await overflow(page), path).toBe(0);
+      // AGPL-3.0 §13: every page names the source of the version that runs
+      const source = page.locator("footer").getByRole("link", { name: "Source code of this version (AGPL-3.0)" });
+      expect(await source.getAttribute("href"), path).toMatch(
+        /^https:\/\/github\.com\/loge-media\/loge(\/tree\/[0-9a-f]{40})?$/,
+      );
       if (path !== "services" && path !== "updates" && path !== "sources") {
         // the settings tab of this page is on screen, also when the tabs are wider than the phone
         const tab = await page.locator(".tabs a.on").boundingBox();
