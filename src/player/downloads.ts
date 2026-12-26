@@ -8,6 +8,7 @@ import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { writeDurable } from "../fsutil.ts";
+import type { NoFilm } from "./clips.ts";
 import { type Download, DownloadErrorSchema, DownloadSchema, MEDIA_PREFIX, TrackSchema } from "./contracts.ts";
 import { heightFor } from "./device-profile.ts";
 import { queryString, UpstreamError } from "./http.ts";
@@ -17,6 +18,7 @@ import type { Logger } from "./log.ts";
 import { stripToken } from "./media-paths.ts";
 import { checkPiece, finish, HEAD_BYTES, head, Mp4Error, sameEncoding, writeAll } from "./mp4.ts";
 import type { Playing } from "./playing.ts";
+import { isPlaceholder } from "./runtime.ts";
 import { authOf, type Session } from "./session.ts";
 
 const MINUTE = 60_000;
@@ -74,6 +76,8 @@ const EntrySchema = z.object({
   bytes: z.number().nullable(),
   state: z.enum(["queued", "ready", "failed"]),
   error: DownloadErrorSchema.nullable(),
+  /** more about it (contracts.ts); absent in a list from before 2026-12-26 */
+  detail: z.string().nullable().default(null),
   /** pieces that are safe in the file, where they end there, and how many there will be */
   pieces: z.number(),
   end: z.number(),
@@ -128,9 +132,12 @@ interface Trouble {
 /** The conversion cannot go on, and trying again does not help. */
 class Failed extends Error {
   readonly reason: Exclude<Entry["error"], null>;
-  constructor(reason: Exclude<Entry["error"], null>, detail: string) {
+  /** for the user, a code */
+  readonly why: NoFilm | null;
+  constructor(reason: Exclude<Entry["error"], null>, detail: string, why: NoFilm | null = null) {
     super(detail);
     this.reason = reason;
+    this.why = why;
   }
 }
 /** The encoder makes something else than before the break. */
@@ -281,6 +288,7 @@ export class Downloads {
       userId,
       state: original ? "ready" : "queued",
       error: null,
+      detail: null,
       pieces: 0,
       end: HEAD_BYTES,
       total: null,
@@ -442,6 +450,7 @@ export class Downloads {
       state: run ? "converting" : e.state,
       waiting: e.state === "queued" && !run ? this.#waiting(e) : null,
       error: e.error,
+      detail: e.detail,
       item: e.item,
       mediaSourceId: e.sourceId,
       maxBitrate: e.maxBitrate,
@@ -571,7 +580,7 @@ export class Downloads {
         const end = await finish(file, e.end, Buffer.from(e.init ?? "", "base64"));
         // The encoder gave up early without saying so.
         if (e.item.runtimeTicks && end.seconds * 10_000_000 < e.item.runtimeTicks * 0.9)
-          throw new Failed("source", `${Math.round(end.seconds)} s`);
+          throw new Failed("source", `${Math.round(end.seconds)} s`, noFilm(e, end.seconds * 10_000_000));
         bytes = end.bytes;
       } finally {
         await file.close();
@@ -624,6 +633,7 @@ export class Downloads {
     startOver(e);
     e.state = "failed";
     e.error = reason;
+    e.detail = err instanceof Failed ? err.why : null;
     e.usedAt = this.#o.now();
   }
 
@@ -752,6 +762,9 @@ export class Downloads {
     signal.throwIfAborted();
     const info = PlaybackInfoSchema.parse(raw);
     const src = info.MediaSources.find((m) => plainId(m.Id) === plainId(e.sourceId));
+    // It was the film when it was asked for; the service has thrown it away since.
+    const why = noFilm(e, src?.RunTimeTicks);
+    if (why) throw new Failed("source", "a clip", why);
     const master = /^(\/videos\/[0-9a-f-]{32,36}\/)master\.m3u8\?(.*)$/i.exec(src?.TranscodingUrl ?? "");
     if (!master || !info.PlaySessionId) throw new Mp4Error("nothing to convert");
     const [, base = "", rest = ""] = master;
@@ -816,8 +829,8 @@ export class Downloads {
   }
 
   /** How long an original is; Jellyfin's own number is wrong for a stream it only knows by its address. */
-  async originalSize(session: Session, ip: string, itemId: string, sourceId: string, ext: string) {
-    const res = await this.original(session, ip, { itemId, sourceId, ext }, "bytes=0-0", []);
+  async originalSize(session: Session, ip: string, itemId: string, sourceId: string, ext: string, ms = MINUTE) {
+    const res = await this.original(session, ip, { itemId, sourceId, ext }, "bytes=0-0", [], ms);
     await res.body?.cancel();
     const n = Number(/\/(\d+)$/.exec(res.headers.get("content-range") ?? "")?.[1] ?? res.headers.get("content-length"));
     return res.ok && Number.isSafeInteger(n) && n > 0 ? n : null;
@@ -829,6 +842,7 @@ export class Downloads {
     o: { itemId: string; sourceId: string; ext: string },
     range: string | undefined,
     signals: AbortSignal[],
+    headerTimeoutMs = MINUTE,
   ): Promise<Response> {
     const query = queryString({ static: true, mediaSourceId: o.sourceId });
     return this.#o.jellyfin.media(`/Videos/${o.itemId}/stream.${o.ext}${query}`, {
@@ -839,11 +853,15 @@ export class Downloads {
         ...(ip === "unknown" ? {} : { "X-Forwarded-For": ip }),
         ...(range ? { Range: range } : {}),
       },
-      headerTimeoutMs: MINUTE,
+      headerTimeoutMs,
       signals,
     });
   }
 }
+
+/** Whether `ticks` is only a service's clip in place of the film. */
+const noFilm = (e: Entry, ticks: number | null | undefined): NoFilm | null =>
+  e.remote && isPlaceholder(ticks, e.item.runtimeTicks, e.item.kind) ? "not-ready" : null;
 
 /** Jellyfin is there and does not give the piece. */
 const isRefusal = (err: unknown): boolean =>

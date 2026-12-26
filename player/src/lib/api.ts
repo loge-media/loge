@@ -47,6 +47,8 @@ import {
 export type ClientErrorCode = ErrorCode | "network" | "bad-response";
 
 const TIMEOUT_MS = 15_000;
+/** "Play" for a stream nobody has looked into yet, or whose film has just arrived. */
+const PLAY_MS = 60_000;
 /** The server looks into the file first, and one on the internet takes a while to answer. */
 const LOOK_MS = 90_000;
 
@@ -234,7 +236,10 @@ export const api = {
   forgetSearches: () => request("DELETE", "/api/search/history", SearchHistorySchema, {}),
   favorite: (id: string, on: boolean) => request("POST", `/api/items/${enc(id)}/favorite`, OkSchema, { on }),
 
-  play: (id: string, body: PlayRequest) => request("POST", `/api/items/${enc(id)}/play`, PlayResponseSchema, body),
+  play: (id: string, body: PlayRequest) =>
+    request("POST", `/api/items/${enc(id)}/play`, PlayResponseSchema, body, {
+      timeoutMs: PLAY_MS,
+    }),
   warm: (id: string, mediaSourceId: string) =>
     request("POST", `/api/items/${enc(id)}/warm`, OkSchema, { mediaSourceId, wait: true }),
   playHealth: (id: string, playSessionId: string, fps: number | null) =>

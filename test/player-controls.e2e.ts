@@ -545,6 +545,8 @@ for (const engine of [chromium, webkit]) {
         await route.fulfill({
           json: {
             ...play,
+            // the player goes on with the version the answer names
+            mediaSourceId,
             ...{ remote: true, bitrate: Math.min(bitrate, maxBitrate), videoTranscode: converts },
             method: converts ? "Transcode" : "DirectPlay",
           },
