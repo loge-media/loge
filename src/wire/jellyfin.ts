@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { endpoints, jellyfinPath } from "../adopt.ts";
 import { NETWORK, versions } from "../catalog.ts";
 import { downloadsAdopted, storageLayout } from "../config.ts";
-import { type Ctx, done, type Outcome, ok } from "../ctx.ts";
+import { type Ctx, done, type Outcome, ok, WARNING } from "../ctx.ts";
+import { cardFor, type Decoders, decodersFrom, type Gpu, renderNode, scanDrm } from "../hardware.ts";
 import { http, json, sleep, until } from "../http.ts";
 import { arrApps } from "../plugins/meta.ts";
 import { cmpVersion } from "../version.ts";
@@ -461,33 +462,81 @@ export async function gelato(ctx: Ctx, manifest: string | undefined): Promise<Ou
 const ROOM = { EnableThrottling: true, EnableSegmentDeletion: true };
 const ROOM_KEY = "jellyfin.room";
 
+/** The choice, card and Jellyfin the codecs were last set for: from then on they are the user's to change. */
+const CODECS_KEY = "jellyfin.transcoding";
+const VAINFO = "/usr/lib/jellyfin-ffmpeg/vainfo";
+
+const codecFields = (d: Decoders) => ({
+  HardwareDecodingCodecs: d.codecs,
+  EnableDecodingColorDepth10Hevc: d.hevc10,
+  EnableDecodingColorDepth10Vp9: d.vp9_10,
+});
+/** What Loge switches on when it cannot find out what the card decodes. */
+const ALL: Decoders = {
+  codecs: ["h264", "hevc", "mpeg2video", "vc1", "vp8", "vp9", "av1"],
+  hevc10: true,
+  vp9_10: true,
+};
+
+/** Asks the card through Jellyfin's own driver, in its container; a string says why there is no answer. */
+async function decoders(ctx: Ctx, node: string): Promise<Decoders | string> {
+  const id = ctx.container("jellyfin");
+  if (!id) return "jellyfin container unknown";
+  try {
+    const { code, output } = await ctx.docker.exec(id, [VAINFO, "--display", "drm", "--device", node]);
+    const found = decodersFrom(output);
+    if (code === 0 && found.codecs.length) return found;
+    return code === 0 ? "it names no decoder" : output.trim().split("\n").at(-1)?.trim() || `exit code ${code}`;
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
 /**
  * Hardware transcoding as chosen in setup (the device itself is passed in by the container spec), and room on the disk.
  * ROOM is set once for each Jellyfin: switched off there afterwards, it stays off. The two times are never touched.
+ * The same goes for the codecs of a VAAPI or QSV card (CODECS_KEY). Type and device are checked every time.
  */
-export async function transcoding(ctx: Ctx): Promise<Outcome> {
+export async function transcoding(ctx: Ctx, gpus: Gpu[] = scanDrm()): Promise<Outcome> {
   const hw = ctx.config.hardware.transcode;
   const J = ctx.url("jellyfin");
   const h = jfHeaders(await apiKey(ctx));
   const cur = await json<Record<string, unknown>>(`${J}/System/Configuration/encoding`, { headers: h });
-  const want: Record<string, unknown> =
-    hw === "none"
-      ? { HardwareAccelerationType: "none" }
-      : {
-          HardwareAccelerationType: hw,
-          ...(hw === "nvenc" ? {} : { VaapiDevice: "/dev/dri/renderD128" }),
-          EnableHardwareEncoding: true,
-          HardwareDecodingCodecs: ["h264", "hevc", "mpeg2video", "vc1", "vp8", "vp9", "av1"],
-          EnableDecodingColorDepth10Hevc: true,
-          EnableDecodingColorDepth10Vp9: true,
-        };
   const { Id: server } = await json<{ Id: string }>(`${J}/System/Info/Public`);
+  const want: Record<string, unknown> = { HardwareAccelerationType: hw };
+  let detail = hw === "none" ? "software (CPU)" : hw;
+  let mark = ctx.store.get<string>(CODECS_KEY);
+  if (hw !== "none") want.EnableHardwareEncoding = true;
+  if (hw === "nvenc") {
+    Object.assign(want, codecFields(ALL));
+    mark = undefined;
+  } else if (hw !== "none") {
+    const node = renderNode(gpus, hw);
+    const card = cardFor(gpus, hw);
+    want.VaapiDevice = node;
+    // only for a card Loge sees: a guess must not replace what Jellyfin finds by itself
+    if (hw === "qsv" && card && "QsvDevice" in cur) want.QsvDevice = node;
+    detail = `${hw} on ${node}`;
+    const now = [server, hw, node, card?.id ?? ""].join(" ");
+    if (mark !== now) {
+      const found = await decoders(ctx, node);
+      const unknown = typeof found === "string";
+      Object.assign(want, codecFields(unknown ? ALL : found));
+      // without an answer the next Apply asks again
+      mark = unknown ? undefined : now;
+      if (unknown)
+        detail = `${WARNING}${detail}: Loge could not find out what this GPU decodes, so every codec is switched on (${found})`;
+    }
+    if (mark)
+      detail += `: ${((want.HardwareDecodingCodecs ?? cur.HardwareDecodingCodecs ?? []) as string[]).join(", ")}`;
+  }
   const first = ctx.store.get<string>(ROOM_KEY) !== server;
   if (first) Object.assign(want, ROOM);
   const same = Object.entries(want).every(([k, v]) => JSON.stringify(cur[k]) === JSON.stringify(v));
   if (!same) await json(`${J}/System/Configuration/encoding`, { headers: h, body: { ...cur, ...want } });
   if (first) ctx.store.set(ROOM_KEY, server);
-  return (same ? ok : done)(hw === "none" ? "software (CPU)" : hw);
+  if (ctx.store.get<string>(CODECS_KEY) !== mark) ctx.store.set(CODECS_KEY, mark);
+  return (same ? ok : done)(detail);
 }
 
 /** What Jellyfin plays as a film or an episode; other files alone (notes, pictures) are no reason to scan. */
