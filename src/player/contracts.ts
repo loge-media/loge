@@ -156,6 +156,19 @@ export const InternalHealthSchema = z.object({
 /** `GET /internal/config`: only a hash, so the wiring step can tell "nothing changed". */
 export const SettingsHashSchema = z.object({ hash: z.string().nullable() });
 
+/**
+ * `GET /internal/clips?wait=<seconds>`: streams Jellyfin took for a clip and has to forget (src/player/clips.ts), as soon as
+ * there are any. `POST /internal/clips` says how each went.
+ */
+export const ClipSchema = z.object({
+  itemId: z.string().regex(/^[0-9a-f]{32}$/),
+  /** the stream's own row in Jellyfin */
+  rowId: z.string().regex(/^[0-9a-f]{32}$/),
+});
+export type Clip = z.infer<typeof ClipSchema>;
+export const ClipsSchema = z.object({ clips: z.array(ClipSchema) });
+export const ClipAnswerSchema = z.object({ rowId: ClipSchema.shape.rowId, ok: z.boolean() });
+
 /** `POST /internal/handoff`: a Jellyfin session the panel made by Quick Connect (D4). Answer: a one-time code. */
 export const HandoffRequestSchema = z.object({
   token: z.string().min(16).max(256),
@@ -432,6 +445,11 @@ export const VersionSchema = z.object({
   runtimeTicks: z.number().int().nullable(),
   /** what the file needs on average, bits per second with sound; null when unknown */
   bitrate: z.number().int().nullable(),
+  /**
+   * What the stream's name says, up to an hour old: whether the debrid service has the file, or would have to fetch it
+   * first. Null or absent when it says nothing.
+   */
+  ready: z.boolean().nullish(),
 });
 export type Version = z.infer<typeof VersionSchema>;
 
@@ -624,6 +642,11 @@ export const DownloadSchema = z.object({
   waiting: DownloadWaitingSchema.nullable(),
   /** why it failed */
   error: DownloadErrorSchema.nullable(),
+  /**
+   * More about `error`, for a better sentence: `not-ready` (the debrid service does not have this version yet) or `clip`
+   * (the file is only a clip). A reader takes one it does not know for null; there may be more.
+   */
+  detail: z.string().nullish(),
   item: z.object({
     id: z.string(),
     kind: ItemKindSchema,

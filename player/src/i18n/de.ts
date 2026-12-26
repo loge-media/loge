@@ -216,6 +216,11 @@ export const de: Catalog = {
   "version.audio": "Ton: {list}",
   "version.subs": "Untertitel: {list}",
   "version.size": "{size} GB",
+  "version.notReady": "noch nicht bereit",
+  "version.other": "Andere Version wählen",
+  "version.fetching":
+    "Der Debrid-Dienst hat diese Version noch nicht bereit. Meist holt er sie gerade erst, das kann Minuten, aber auch Stunden dauern. Versuche es später nochmals oder wähle eine andere Version.",
+  "version.clip": "Diese Version ist nur ein kurzer Ausschnitt, nicht der ganze Film. Wähle eine andere Version.",
   "version.atStart": "Details beim Start",
   "version.groupPreferred": "In deinen Sprachen",
   "version.groupOther": "Andere Sprachen",
@@ -286,7 +291,7 @@ export const de: Catalog = {
   "download.waiting.playback": "Pausiert, solange jemand schaut",
   "download.waiting.sign-in": "Geht gleich weiter",
   "download.waiting.retry": "Unterbrochen; geht bald von selbst weiter",
-  "download.failed.source": "Der Film ließ sich nicht umwandeln.",
+  "download.failed.source": "Der Film ließ sich nicht umwandeln. Vielleicht klappt es mit einer anderen Version.",
   "download.failed.storage": "Auf dem Server ging der Platz aus.",
   "download.failed.gone": "Den Film gibt es nicht mehr.",
 

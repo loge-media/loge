@@ -1,5 +1,6 @@
 import type { Download, DownloadChoice, DownloadOptions } from "../../../../src/player/contracts.ts";
 import type { Translator } from "../../i18n/translate.ts";
+import { noFilmText } from "../../lib/errors.ts";
 import { formatBytes, formatDate, formatMbit, formatNumber, formatWait } from "../../lib/format.ts";
 import { resolutionLabel } from "../item/labels.ts";
 
@@ -36,7 +37,7 @@ export function sizeLabel(d: Pick<DownloadChoice, "bytes" | "exact">, tr: Transl
 /** The line below a download: what it does, or what it waits for. */
 export function stateLabel(d: Download, tr: Translator): string {
   const { t } = tr;
-  if (d.state === "failed") return t(`download.failed.${d.error ?? "source"}`);
+  if (d.state === "failed") return noFilmText(d.detail, tr) ?? t(`download.failed.${d.error ?? "source"}`);
   if (d.state === "ready") return d.expiresAt ? t("download.readyUntil", { date: formatDate(d.expiresAt) }) : "";
   const percent = formatNumber(Math.floor(d.progress * 100));
   if (d.state === "converting")

@@ -8,6 +8,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { AppDevices } from "./app-devices.ts";
 import { Catalogue } from "./catalogue.ts";
+import { ClipsToForget } from "./clips.ts";
 import { Downloads } from "./downloads.ts";
 import { HandoffStore } from "./handoff.ts";
 import { ownNetworks } from "./household.ts";
@@ -40,6 +41,8 @@ export interface PlayerOptions {
   /** where films to take along are kept (default: `downloads` in `dataDir`), and what is free there */
   downloadsDir?: string;
   freeBytes?: () => Promise<number>;
+  /** how long to wait for Jellyfin to forget a clip (tests) */
+  clipPatienceMs?: number;
   /** the controller's secret for the internal listener */
   token: string;
   /** the built SPA; default `player/dist` next to this source tree */
@@ -134,6 +137,7 @@ export function createPlayer(opts: PlayerOptions): Player {
   const playing = new Playing(now);
   const services: Services = {
     playing,
+    clips: new ClipsToForget(now, opts.clipPatienceMs),
     downloads: new Downloads({
       dir: opts.downloadsDir ?? join(opts.dataDir, "downloads"),
       now,

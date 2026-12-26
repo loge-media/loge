@@ -132,7 +132,7 @@ export function internalUrl(ctx: Pick<Ctx, "url"> & Partial<Pick<Ctx, "native">>
   return u.origin;
 }
 
-const auth = (ctx: Pick<Ctx, "secrets">) => ({ Authorization: `Bearer ${ctx.secrets.get(TOKEN)}` });
+export const auth = (ctx: Pick<Ctx, "secrets">) => ({ Authorization: `Bearer ${ctx.secrets.get(TOKEN)}` });
 
 export async function connect(ctx: Ctx): Promise<Outcome> {
   const homeOnly = ctx.config.access.mode === "lan";

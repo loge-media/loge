@@ -25,6 +25,8 @@ export interface StreamName {
   bitrate: number | null;
   /** two-letter codes in the order they appear, plus "multi" for multi-language releases */
   languages: string[];
+  /** whether the debrid service has the file; null when the name does not say */
+  ready: boolean | null;
 }
 
 const B = "(?<![A-Za-z0-9])";
@@ -223,5 +225,8 @@ export function parseStreamName(raw: string | null | undefined): StreamName {
   const rate = BITRATE.exec(text);
   const bitrate = rate ? Math.round(Number(rate[1]) * (BIT_FACTOR[rate[2] ?? "M"] ?? 1e6)) : null;
 
-  return { name, height, hdr, sizeGb, bitrate, languages: streamLanguages(text) };
+  // as Loge has AIOStreams write it (src/wire/own-files.ts)
+  const ready = text.includes("❌ Not Ready") ? false : text.includes("⚡Ready") ? true : null;
+
+  return { name, height, hdr, sizeGb, bitrate, languages: streamLanguages(text), ready };
 }

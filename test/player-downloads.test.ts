@@ -185,6 +185,138 @@ describe("what can be had", () => {
   });
 });
 
+/** A minute in Jellyfin's ticks. The titles are 90 of them long. */
+const TICKS = 600_000_000;
+const STREAM: DownloadRequest = { itemId: IDS.streamFilm, mediaSourceId: IDS.streamSource, maxBitrate: 1_000_000 };
+/** Half a minute, as a debrid service sends it while it does not have the film. */
+const CLIP = { RunTimeTicks: 0.5 * TICKS, Bitrate: 2_000_000, ETag: hex(0xe7a) };
+const CLIP_BYTES = "c".repeat(100);
+
+describe("a source that gives a clip instead of the film", () => {
+  it("is refused before anything starts, whatever is wanted of it", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    h.jf.state.source = CLIP;
+    h.jf.state.original.data = CLIP_BYTES;
+    for (const res of [
+      await h.get(`/api/items/${IDS.streamFilm}/downloads`, cookie),
+      await ask(h, cookie, STREAM),
+      await ask(h, cookie, { ...STREAM, maxBitrate: null }),
+    ])
+      expect(await refusal(res)).toMatchObject({ status: 422, error: "version-unavailable", detail: "not-ready" });
+    // a file on the server does not become longer by waiting
+    expect(await refusal(await ask(h, cookie))).toMatchObject({ status: 422, detail: "clip" });
+    expect(await listed(h, cookie)).toEqual([]);
+    expect(files(h)).toEqual([]);
+  });
+
+  it("is refused as an original that has far too few bytes for the film Jellyfin saw there", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const original = { ...STREAM, maxBitrate: null };
+    // 90 minutes at 8 Mbit/s, says Jellyfin; behind the address are 100 bytes
+    h.jf.state.source = { RunTimeTicks: 90 * TICKS, Bitrate: 8_000_000 };
+    expect(await refusal(await ask(h, cookie, original))).toMatchObject({ status: 422, detail: "not-ready" });
+    expect(await listed(h, cookie)).toEqual([]);
+    // no bitrate, nothing to reckon with
+    h.jf.state.source.Bitrate = null;
+    expect(await asked(h, cookie, original)).toMatchObject({ state: "ready" });
+  });
+
+  it("fails when it turns into one while the download waits, and gets a new chance when asked for again", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const { there, go } = holdAt(h, 0);
+    await asked(h, cookie);
+    await there;
+    const d = await asked(h, cookie, STREAM);
+    h.jf.state.source = CLIP;
+    go();
+    await downloads(h).idle();
+    expect(await shown(h, cookie, d.id)).toMatchObject({ state: "failed", error: "source", detail: "not-ready" });
+    expect(files(h).filter((f) => f.startsWith(d.id))).toEqual([]);
+    h.jf.state.source = {};
+    const e = await asked(h, cookie, STREAM);
+    await downloads(h).idle();
+    expect(await shown(h, cookie, e.id)).toMatchObject({ state: "ready", error: null, detail: null });
+  });
+
+  it("fails when only the finished file shows it, and leaves nothing on the disk", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    // Jellyfin still has the old length, but its encoder comes to the end after half a minute
+    h.jf.state.seconds = 30;
+    const d = await asked(h, cookie, STREAM);
+    await downloads(h).idle();
+    const failed = { state: "failed", error: "source", detail: "not-ready", url: null };
+    expect(await shown(h, cookie, d.id)).toMatchObject(failed);
+    expect(files(h)).toEqual([]);
+    expect(h.jf.state.encoders.size).toBe(0);
+    expect((await load(h, cookie, d.id)).status).toBe(404);
+  });
+
+  it("another cut, or a length nobody knows, is no reason to refuse", async () => {
+    for (const minutes of [70, 44, null]) {
+      const h = harness();
+      const cookie = await h.login();
+      h.jf.state.source.RunTimeTicks = minutes && minutes * TICKS;
+      h.jf.state.seconds = (minutes ?? 90) * 60;
+      const d = await asked(h, cookie, STREAM);
+      await downloads(h).idle();
+      expect(await shown(h, cookie, d.id), `${minutes}`).toMatchObject({ state: "ready", error: null });
+    }
+  });
+
+  it("a title without a length refuses nothing, and an episode nothing that may be a short cartoon", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const source = (n: number, minutes: number) => ({
+      ...{ Id: hex(n), Protocol: "Http", Container: "mkv", RunTimeTicks: minutes * TICKS },
+      MediaStreams: [{ Type: "Video", Index: 0, Codec: "h264", Width: 1920, Height: 1080 }],
+    });
+    const remote = { LocationType: "Remote" };
+    h.jf.state.catalogue = [
+      { Id: hex(0x9b1), Type: "Movie", Name: "Short", ...remote, MediaSources: [source(0x9b2, 0.5)] },
+      { Id: hex(0x9b3), Type: "Episode", RunTimeTicks: 22 * TICKS, ...remote, MediaSources: [source(0x9b4, 7)] },
+      { Id: hex(0x9b5), Type: "Episode", RunTimeTicks: 22 * TICKS, ...remote, MediaSources: [source(0x9b6, 0.5)] },
+    ];
+    const status = async (n: number) => (await h.get(`/api/items/${hex(n)}/downloads`, cookie)).status;
+    expect([await status(0x9b1), await status(0x9b3), await status(0x9b5)]).toEqual([200, 200, 422]);
+  });
+
+  it("without a version named takes one that is no clip", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const id = hex(0x9c1);
+    const file = (n: number, minutes: number) => ({
+      ...{ Id: hex(n), Name: `Tide ${n}`, Protocol: "File", Container: "mkv", RunTimeTicks: minutes * TICKS },
+      MediaStreams: [{ Type: "Video", Index: 0, Codec: "h264", Width: 1920, Height: 1080 }],
+    });
+    h.jf.state.catalogue = [
+      {
+        ...{ Id: id, Type: "Movie", Name: "Tide", LocationType: "FileSystem", RunTimeTicks: 90 * TICKS },
+        MediaSources: [file(0x9c2, 0.5), file(0x9c3, 88)],
+      },
+    ];
+    const res = await h.get(`/api/items/${id}/downloads`, cookie);
+    expect(DownloadOptionsSchema.parse(await res.json()).mediaSourceId).toBe(hex(0x9c3));
+  });
+
+  it("reads a list from before failures had a detail", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    h.jf.state.seconds = 30;
+    const d = await asked(h, cookie, STREAM);
+    await downloads(h).idle();
+    const path = join(h.dir, "downloads", "downloads.json");
+    const list = JSON.parse(readFileSync(path, "utf8"));
+    for (const e of list.downloads) delete e.detail;
+    writeFileSync(path, JSON.stringify(list));
+    await h.restart();
+    expect(await shown(h, cookie, d.id)).toMatchObject({ state: "failed", detail: null });
+  });
+});
+
 describe("converting", () => {
   it("makes one MP4 of all pieces, and stops the encoder", async () => {
     const h = harness();

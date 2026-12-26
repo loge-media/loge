@@ -33,7 +33,9 @@ describe("stream names", () => {
     ["  \n  ", null, null, null, null, []],
     ["DVD 576i", "DVD 576i", 576, null, null, []],
   ] as const)("%s", (raw, name, height, hdr, sizeGb, languages) => {
-    expect(parseStreamName(raw)).toEqual({ bitrate: null, name, height, hdr, sizeGb, languages: [...languages] });
+    expect(parseStreamName(raw)).toEqual({
+      ...{ bitrate: null, name, height, hdr, sizeGb, languages: [...languages], ready: null },
+    });
   });
 
   it("reads the data rate, and the small pictures of Loge's own format", () => {
@@ -69,5 +71,12 @@ describe("stream names", () => {
     expect(toIso1("und")).toBeNull();
     expect(toIso1("")).toBeNull();
     expect(toIso1("xyz")).toBeNull();
+  });
+
+  it("knows whether the debrid service has the file, when the name says so", () => {
+    const line = (mark: string) => `🚀 FHD\n🎬 Quiet Harbor (2003)\n📦 5 GB\n${mark} (RG) 🔍Some add-on`;
+    expect(parseStreamName(line("⚡Ready")).ready).toBe(true);
+    expect(parseStreamName(line("❌ Not Ready")).ready).toBe(false);
+    expect(parseStreamName("Ready or Not Ready 1080p").ready).toBeNull();
   });
 });

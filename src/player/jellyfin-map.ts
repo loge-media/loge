@@ -324,6 +324,7 @@ export function toVersions(item: Dto): Version[] {
       unsure: isUnsure(item, s),
       runtimeTicks: fileRuntime(item, s),
       bitrate: fileBitrate(item, s),
+      ready: origin === "stream" ? parsed.ready : null,
     };
   });
 }
