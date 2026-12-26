@@ -4,7 +4,8 @@ import { randomBytes } from "node:crypto";
 import { posix } from "node:path";
 import { versions } from "./catalog.ts";
 import { type Config, downloadsAdopted, nasVolume, redactMountError, storageLayout } from "./config.ts";
-import { type Docker, onSynology } from "./docker.ts";
+import { type Docker, DockerError, onSynology } from "./docker.ts";
+import { sleep } from "./http.ts";
 import { arrApps, DOWNLOAD_CATEGORY, META } from "./plugins/meta.ts";
 
 export interface StorageCheck {
@@ -119,10 +120,45 @@ function shownPath(c: Config, mounts: string[]): (p: string) => string {
 
 const helper = () => versions.images.helper as string;
 
-export async function ensureImage(docker: Docker, ref: string, log?: (m: string) => void): Promise<void> {
+/** What a failed pull means: worth another try, Docker Hub's limit for pulls without a login, or nothing a retry changes. */
+export function pullErrorKind(message: string): "transient" | "rate-limit" | "final" {
+  if (/pull rate limit|increase-rate-limit/i.test(message)) return "rate-limit";
+  return /manifest unknown|not found|no matching manifest|invalid reference|unauthorized|denied|forbidden|no space left/i.test(
+    message,
+  )
+    ? "final"
+    : "transient";
+}
+
+const PULL_WAITS_MS = [5_000, 20_000];
+
+/** Pulls an image that is not there yet, up to three times: a first install pulls a dozen, and a registry has hiccups. */
+export async function ensureImage(
+  docker: Docker,
+  ref: string,
+  log?: (m: string) => void,
+  waits = PULL_WAITS_MS,
+): Promise<void> {
   if (await docker.hasImage(ref)) return;
   log?.(`pull ${ref}`);
-  await docker.pull(ref);
+  for (let i = 0; ; i++) {
+    try {
+      return await docker.pull(ref);
+    } catch (e) {
+      // anything else did not come from the registry: Docker itself cannot be reached
+      if (!(e instanceof DockerError)) throw e;
+      const kind = pullErrorKind(e.message);
+      if (kind === "rate-limit")
+        throw new DockerError(
+          e.status,
+          `Docker Hub allows only so many downloads without a login per internet address, and this one has used them up. Wait a few hours and run Apply again, or run "docker login" and "docker pull ${ref}" on the host: Loge then uses that image (the login alone does not help, Loge cannot use it). Docker Hub said: ${e.message}`,
+        );
+      const wait = waits[i];
+      if (kind === "final" || wait === undefined) throw e;
+      log?.(`${e.message.trim()}; trying again in ${wait / 1000} s`);
+      await sleep(wait);
+    }
+  }
 }
 
 /** The Docker volumes a NAS storage needs: the media folder, and downloads when they are not inside it. */
