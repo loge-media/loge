@@ -170,7 +170,8 @@ of the host because its port was taken for a moment is started again by the pane
 
 **Something wrong?** `docker run --rm --network loge --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" doctor`
 checks Docker, `/data`, every container, the last run (panel or `loge apply`; a run cut off by a restart shows as
-failed) and the jobs, and changes nothing. For an issue, take the "Support report" on the panel's Doctor page: names and addresses
+failed), the jobs, the last release check and update, and the clock, and changes nothing. A key in `loge.yaml` that Loge
+does not know, for example a typo, is named there and by `apply`; it is ignored and stops nothing. For an issue, take the "Support report" on the panel's Doctor page: names and addresses
 are replaced in it. The command's output leaves out keys and passwords only, not the names of folders, hosts and containers. Without `--network loge` it still runs, but cannot ask the services whether they answer;
 `--json` prints the same list as JSON, and the exit code is 1 when a check failed.
 `docker run --rm ghcr.io/loge-media/loge-server --help` lists every command, `version` prints Loge's version.
