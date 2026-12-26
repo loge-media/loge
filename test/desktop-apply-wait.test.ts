@@ -148,7 +148,9 @@ it("does not wait for the account without end when Jellyfin's API does not follo
     expect(d.done()).toBe(false);
     await vi.advanceTimersByTimeAsync(2 * 60_000);
     const r = await run;
-    expect(health(r)[0]).toMatch(/^jellyfin failed: jellyfin answers, but its account could not be created; its log: /);
+    expect(health(r)[0]).toMatch(
+      /^jellyfin failed: jellyfin answers, but its account is still not created; .* Its log: /,
+    );
     // nothing else touches Jellyfin while that attempt is still under way
     expect(r.results.filter((x) => x.service === "jellyfin" && x.step !== "health").map((x) => x.status)).not.toContain(
       "failed",
