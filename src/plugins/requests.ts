@@ -43,7 +43,8 @@ export const requests: Plugin = {
             needs: ["seerr", "jellyfin"],
             run: seerr.setup,
           },
-          ...(c.profiles?.length
+          // also for an empty list: whoever was removed last loses their rights
+          ...(c.profiles
             ? [
                 {
                   service: "seerr",
