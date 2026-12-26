@@ -509,9 +509,9 @@ function OnPhone(p: { serverId: string; addresses: { kind: keyof typeof KINDS; u
           <QrCode text={link} label="Code with this server's addresses" />
           <div>
             <p>
-              Scan this code in the Loge app, and it knows this server
-              {list.length > 1 ? ", at home and on the way" : ""}. The phone's camera opens the player in the browser
-              instead. There is no password in it: everybody still signs in.
+              Scan this code in the Loge app and confirm the {list.length > 1 ? "addresses" : "address"} it shows, the
+              same as below. Then it knows this server{list.length > 1 ? ", at home and on the way" : ""}. The phone's
+              camera opens the player in the browser instead. There is no password in it: everybody still signs in.
             </p>
             <Pairs rows={list.map((a) => ({ key: a.url, name: KINDS[a.kind] ?? "", value: <code>{a.url}</code> }))} />
             {tailnet && machine !== "loge" ? (
