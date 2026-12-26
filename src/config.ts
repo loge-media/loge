@@ -272,8 +272,63 @@ export const configSchema = z.object({
 
 export type Config = z.infer<typeof configSchema>;
 
-export function loadConfig(path: string): Config {
-  return parseConfig(parse(readFileSync(path, "utf8")), path);
+export function loadConfig(path: string, onUnknownKeys?: (keys: string[]) => void): Config {
+  const raw: unknown = parse(readFileSync(path, "utf8"));
+  const config = parseConfig(raw, path);
+  const unknown = onUnknownKeys ? unknownKeyTexts(raw) : [];
+  if (unknown.length) onUnknownKeys?.(unknown);
+  return config;
+}
+
+/**
+ * Keys in a loge.yaml that Loge does not know, by their path, with the known key a typo was probably meant for. They are
+ * ignored (so an older Loge still reads the file of a newer one), which nobody would notice. `raw` has passed parseConfig.
+ */
+export function unknownKeys(raw: unknown): { path: string; meant?: string }[] {
+  const out: { path: string; meant?: string }[] = [];
+  // the schema leaves out what it does not know, and keeps the free fields of indexers and add-ons as they are
+  const walk = (given: unknown, kept: unknown, path: (string | number)[]) => {
+    if (typeof given !== "object" || !given || typeof kept !== "object" || !kept) return;
+    for (const [k, v] of Object.entries(given)) {
+      const at = [...path, Array.isArray(given) ? Number(k) : k];
+      if (k in kept) walk(v, (kept as Record<string, unknown>)[k], at);
+      else {
+        const free = knownKeys(path).filter((x) => !(x in given));
+        const meant = free.map((x) => ({ x, d: edits(k, x) })).sort((a, b) => a.d - b.d)[0];
+        out.push({ path: at.join("."), ...(meant && meant.d <= 2 && meant.d < k.length ? { meant: meant.x } : {}) });
+      }
+    }
+  };
+  walk(raw, configSchema.safeParse(raw).data, []);
+  return out;
+}
+
+/** The same as text: `acess (did you mean "access"?)`. */
+export const unknownKeyTexts = (raw: unknown): string[] =>
+  unknownKeys(raw).map((u) => `${u.path}${u.meant ? ` (did you mean "${u.meant}"?)` : ""}`);
+
+/** The keys the schema has at a place in loge.yaml. */
+function knownKeys(path: (string | number)[]): string[] {
+  type Node = { properties?: Record<string, Node>; items?: Node; anyOf?: Node[]; oneOf?: Node[] };
+  const flat = (n: Node): Node[] => [n, ...[...(n.anyOf ?? []), ...(n.oneOf ?? [])].flatMap(flat)];
+  let at = flat(z.toJSONSchema(configSchema, { io: "input", unrepresentable: "any" }) as Node);
+  for (const k of path)
+    at = at.flatMap((n) => (typeof k === "number" ? n.items : n.properties?.[k]) ?? []).flatMap(flat);
+  return at.flatMap((n) => Object.keys(n.properties ?? {}));
+}
+
+/** How many letters to add, drop or change to get from `a` to `b`. */
+function edits(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++)
+      next.push(
+        Math.min((row[j] ?? 0) + 1, (next[j - 1] ?? 0) + 1, (row[j - 1] ?? 0) + (a[i - 1] === b[j - 1] ? 0 : 1)),
+      );
+    row = next;
+  }
+  return row[b.length] ?? 0;
 }
 
 /** Validate a config object (from the panel or a file) and apply the same rules as loadConfig. */

@@ -51,7 +51,10 @@ async function apply(): Promise<number> {
   };
   let r: Awaited<ReturnType<typeof run>>;
   try {
-    r = await run(dataDir, loadConfig(configPath), log, values["skip-wire"], { owner: "cli apply", cli: true, record });
+    const config = loadConfig(configPath, (keys) => {
+      for (const k of keys) console.error(`warning: loge.yaml: unknown key ${k}; it is ignored`);
+    });
+    r = await run(dataDir, config, log, values["skip-wire"], { owner: "cli apply", cli: true, record });
   } catch (e) {
     if (!(e instanceof LockedError)) throw e;
     console.error(e.message);
