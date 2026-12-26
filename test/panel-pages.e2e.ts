@@ -124,7 +124,8 @@ beforeAll(async () => {
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("missing test server port");
   url = `http://127.0.0.1:${address.port}`;
-  browser = await chromium.launch();
+  // a name of its own for this server: on localhost a page says nothing about plain http
+  browser = await chromium.launch({ args: ["--host-resolver-rules=MAP box.example.org 127.0.0.1"] });
 });
 afterAll(async () => {
   await browser?.close();
@@ -1366,4 +1367,31 @@ it("offers a host name for every service that has one, and shows why one was ref
   await page.locator("#check").click();
   await page.getByText(why).waitFor();
   await page.close();
+});
+
+it("says on a server on the internet that the page is not encrypted, before the password is typed", async () => {
+  const state = { admin: true, version: "1.0.0", setupDone: true, internet: true };
+  const box = url.replace("127.0.0.1", "box.example.org");
+  for (const width of [320, 1280]) {
+    const { page, api } = await open(width);
+    const notice = page.locator("#plain-http");
+    api["GET /api/state"] = { ...state, user: null };
+    await page.goto(`${box}/login`);
+    await notice.getByText("This page is not encrypted").waitFor();
+    expect(await overflow(page)).toBe(0);
+    await page.locator("#password").waitFor();
+    api["GET /api/state"] = { ...state, user: "admin" };
+    await page.goto(`${box}/services`);
+    await notice.waitFor();
+    expect(await overflow(page)).toBe(0);
+    // through SSH, as it says itself, and at home
+    await page.goto(`${url}/services`);
+    await page.locator("h1").waitFor();
+    expect(await notice.count()).toBe(0);
+    api["GET /api/state"] = { ...state, user: "admin", internet: false };
+    await page.goto(`${box}/services`);
+    await page.locator("h1").waitFor();
+    expect(await notice.count()).toBe(0);
+    await page.close();
+  }
 });

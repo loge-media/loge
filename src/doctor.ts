@@ -6,6 +6,7 @@ import { accessSync, constants, existsSync, readdirSync, readFileSync, statfsSyn
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
+import { PANEL_PORT } from "./access.ts";
 import { adoptedHealth, endpoints, kindOf, TITLES } from "./adopt.ts";
 import { NETWORK, type Service, specHash, versions } from "./catalog.ts";
 import {
@@ -27,6 +28,7 @@ import { redact } from "./http.ts";
 import { fromTheFuture, type JobState, jobStates } from "./jobs.ts";
 import { LockedError, lockHolder, lockProblem } from "./lock.ts";
 import { ownImageName, resolveOwnImage } from "./own-image.ts";
+import { onPublicAddress } from "./panel/exposure.ts";
 import type { Check, RunSummary } from "./panel/runner.ts";
 import { jobs, services } from "./plugins/index.ts";
 import type { Job } from "./plugins/types.ts";
@@ -164,6 +166,22 @@ async function collect(
       true,
       `${new LockedError(holder).message} on ${holder.host}; the checks below may catch it halfway`,
       "runs",
+    );
+  // read from the state file only: a file that cannot be read is reported below
+  let open = false;
+  try {
+    open = onPublicAddress(new Store(dataDir, { readOnly: true }));
+  } catch {}
+  if (open)
+    add(
+      "Panel over http",
+      true,
+      "this host has a public address, and the panel answers there without encryption. Whether a firewall keeps the " +
+        "internet out cannot be seen from here. Without one, others on the way can read the password and take over the " +
+        "session, which controls Docker. Open the panel by its https address (Access: own domain or Tailscale), and " +
+        `publish its port on this machine only: -p 127.0.0.1:${PANEL_PORT}:${PANEL_PORT}`,
+      "system",
+      { unknown: true, fix: { kind: "page", to: "/access" } },
     );
   const unreadable = lockProblem(dataDir);
   if (unreadable) add("Run lock", false, `${unreadable}. Until then no Apply, job or update can start`, "permissions");
