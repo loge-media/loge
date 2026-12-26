@@ -25,6 +25,7 @@ import {
 } from "../../features/player/choose-version.ts";
 import { PlayerControls } from "../../features/player/controls.tsx";
 import type { Diagnosis } from "../../features/player/diagnose.ts";
+import { pieceFirst } from "../../features/player/hls-loader.ts";
 import { audioLanguage, pickAudio, pickSubtitle, resolvePrefer } from "../../features/player/language.ts";
 import { useLine } from "../../features/player/line.ts";
 import { lineSpeed } from "../../features/player/measure.ts";
@@ -386,7 +387,12 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       // Loaded on first use, so the first page load stays small.
       void import("hls.js").then(({ default: HlsCtor }) => {
         if (cancelled) return;
-        const h = new HlsCtor({ startPosition: startSeconds, maxBufferLength: 60, backBufferLength: 60 });
+        const h = new HlsCtor({
+          startPosition: startSeconds,
+          maxBufferLength: 60,
+          backBufferLength: 60,
+          fLoader: pieceFirst(HlsCtor),
+        });
         hls.current = h;
         let networkRetries = 0;
         h.on(HlsCtor.Events.ERROR, (_e, data) => {
