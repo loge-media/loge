@@ -157,4 +157,27 @@ describe("keep favourites", () => {
     expect(s.films.map((f) => [f.Id, f.favourite])).toEqual([["3".repeat(32), true]]);
     expect(s.added).toEqual([]);
   });
+
+  it.each(["film.strm", "film.STRM"])("adds a favourite that is only a %s to Radarr (#67)", async (file) => {
+    const s = await stack([film("5", `/media/movies/The Lighthouse Keeper (2019)/${file}`, true)]);
+    expect(await sync(s.ctx)).toEqual({ status: "done", detail: "added The Lighthouse Keeper (2019)" });
+    expect(s.added).toHaveLength(1);
+    expect(s.deleted).toEqual([]);
+  });
+
+  it("does not merge a stream entry into a .strm file, but into the real file next to it (#67)", async () => {
+    const strm = film("6", "/media/movies/x/film.strm");
+    const s = await stack([strm, film("7", "gelato://movie/4242", true)]);
+    expect((await sync(s.ctx)).detail).toBe("added The Lighthouse Keeper (2019)");
+    expect(s.deleted).toEqual([]);
+    expect(strm.favourite).toBe(false);
+
+    const t = await stack([strm, film("8", "/media/movies/y/film.mkv"), film("9", "gelato://movie/4242", true)]);
+    expect((await sync(t.ctx)).detail).toBe("merged The Lighthouse Keeper (2019) (1 already on disk)");
+    expect(t.films.map((f) => [f.Id[0], f.favourite])).toEqual([
+      ["6", false],
+      ["8", true],
+    ]);
+    expect(t.added).toEqual([]);
+  });
 });

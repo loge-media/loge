@@ -24,9 +24,13 @@ const tmdbOf = (i: Item) => {
   const t = i.ProviderIds?.Tmdb;
   return t && /^\d+$/.test(t) ? Number(t) : undefined;
 };
-/** Gelato's stream entries have a gelato:// path (or one in its folders); anything else with a path is a file. */
+/**
+ * Gelato's stream entries have a gelato:// path (or one in its folders). A `.strm` file only holds the address Jellyfin
+ * plays from, so the film is not on disk either. Anything else with a path is a file.
+ */
 const isStream = (i: Item) => (i.Path ?? "").startsWith("gelato://");
-const isLocal = (i: Item) => !!i.Path && !isStream(i) && !i.Path.startsWith("/config/gelato/");
+const isLocal = (i: Item) =>
+  !!i.Path && !isStream(i) && !i.Path.startsWith("/config/gelato/") && !/\.strm$/i.test(i.Path);
 
 export async function sync(ctx: Ctx): Promise<Outcome> {
   const J = ctx.url("jellyfin");
