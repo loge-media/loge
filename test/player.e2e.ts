@@ -1118,7 +1118,8 @@ describe("the Loge player in a browser", () => {
 
       await row("Popular films").getByRole("link", { name: "Popular Film 1", exact: false }).first().click();
       await page.getByRole("heading", { name: "Popular Film 1", level: 1 }).waitFor();
-      expect(page.url()).toBe(`${base}/item/${hex(0x701)}`);
+      // the title's own page shows the same heading until Jellyfin has named the item
+      await page.waitForURL(`${base}/item/${hex(0x701)}`);
       // More like it from the whole catalogue, not only from the library.
       await row("More like this").getByRole("link", { name: "By The Same Director" }).waitFor();
       await page.getByRole("button", { name: "Back" }).click();
