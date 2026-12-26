@@ -246,6 +246,36 @@ describe("supervisor", () => {
     expect(s.status("svc").note).toBeUndefined();
   });
 
+  it("leaves a service that gave up alone when its process ends (#84)", async () => {
+    const { s, dir } = await setup(saying, startup, undefined, 500);
+    writeFileSync(join(dir, "says"), "Unhealthy");
+    await s.start("svc");
+    await expect(s.ready("svc", 30_000)).rejects.toThrow(/its start failed/);
+    process.kill(s.pid("svc") as number, "SIGKILL");
+    await until(() => !s.pid("svc"));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(s.pid("svc")).toBeUndefined();
+    expect(s.status("svc")).toMatchObject({ state: "failed", note: "its start failed" });
+    writeFileSync(join(dir, "says"), "Healthy");
+    await s.start("svc");
+    await s.ready("svc");
+    expect(s.status("svc").state).toBe("running");
+  });
+
+  it("does not count the time in which nobody asked (#84)", async () => {
+    const { s, dir } = await setup(saying, startup, undefined, 700);
+    // the wait of the start itself asks on: until the first answer there is none for it to see
+    await s.start("svc");
+    const entry = (s as unknown as { services: Map<string, { broken?: { since: number; seen: number } }> }).services;
+    writeFileSync(join(dir, "says"), "Unhealthy");
+    await until(() => !!entry.get("svc")?.broken);
+    const e = entry.get("svc") as { broken?: { since: number; seen: number } };
+    e.broken = { since: Date.now() - 60_000, seen: Date.now() - 50_000 };
+    await new Promise((r) => setTimeout(r, 300));
+    expect(s.status("svc").state).toBe("starting");
+    await until(() => s.status("svc").state === "failed");
+  });
+
   it("does not take a slow conversion, a silent service or a passing failure for one that gave up (#84)", async () => {
     const { s, dir } = await setup(saying, startup, undefined, 800);
     await s.start("svc");

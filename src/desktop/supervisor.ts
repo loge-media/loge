@@ -52,8 +52,8 @@ interface Entry {
   since: number;
   /** why it is not running */
   note?: string;
-  /** since when it has said without a break that its start failed (ServiceSpec.broken) */
-  broken?: number;
+  /** since when it has said without a break that its start failed (ServiceSpec.broken), and when it did last */
+  broken?: { since: number; seen: number };
   /** when it ended by itself lately */
   crashes: number[];
   retry?: NodeJS.Timeout;
@@ -68,6 +68,8 @@ const STOP_MS = 20_000;
 const UP_MS = 15_000;
 /** A service that says for this long that its start failed has given up, although its process still runs. */
 const BROKEN_MS = 30_000;
+/** Longer between two answers, and nobody knows what it said in the meantime. */
+const BREAK_MS = 10_000;
 const LOG_MAX = 10 * 1024 * 1024;
 /** This many crashes within CRASH_WINDOW_MS and the service stays down until somebody restarts it. */
 const CRASH_MAX = 5;
@@ -215,6 +217,8 @@ export class Supervisor {
       e.state = "stopped";
       return;
     }
+    // it had given up (judge), and ends now that its log could be read: a new start would only fail again
+    if (e.state === "failed") return;
     e.crashes = [...e.crashes.filter((t) => now - t < CRASH_WINDOW_MS), now];
     e.note = why;
     if (e.crashes.length >= CRASH_MAX) {
@@ -314,8 +318,10 @@ export class Supervisor {
       e.broken = undefined;
       return;
     }
-    e.broken ??= Date.now();
-    if (Date.now() - e.broken < this.brokenMs || !listensOn(pid, Number(new URL(e.spec.health).port))) return;
+    const now = Date.now();
+    const gap = Math.min(BREAK_MS, this.brokenMs);
+    e.broken = { since: e.broken && now - e.broken.seen < gap ? e.broken.since : now, seen: now };
+    if (now - e.broken.since < this.brokenMs || !listensOn(pid, Number(new URL(e.spec.health).port))) return;
     e.state = "failed";
     e.note = "its start failed";
     this.log(`${e.spec.id}: says that its start failed; not waited for any longer`);
