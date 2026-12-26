@@ -83,8 +83,9 @@ What the window does:
   Loge again (the Dock, the start menu) shows it with what it waits for, and once the start is over the window ends Loge,
   unless it was opened again. It stops its own Loge only (`stop --pid N --version V`): a window of a version that did not
   work leaves the old one running that has come back meanwhile, and so does a window whose Loge was restarted elsewhere
-  (`loge-desktop restart` in a terminal). Quitting the app on the Mac (⌘Q) during a start still waits for its end, without
-  the window. Windows
+  (`loge-desktop restart` in a terminal). Quitting the app on the Mac (⌘Q) during a start calls the start off: the window
+  writes a line to the launcher, which ends the Loge it has started (`src/desktop/calloff.ts`). Only the first start after
+  an update still goes on to its end, without the window: cut short, it would count as a version that does not work. Windows
   shutting down is never held up: Loge gets four seconds, then the job ends the rest. The panel leaves out its "Quit Loge" there: it tells
   the window by ` LogeDesktop/<version>` at the end of the user agent (`web/src/lib/edition.ts`). In the browser (Linux, or
   an address typed elsewhere) nothing changes.
