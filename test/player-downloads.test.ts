@@ -204,10 +204,10 @@ describe("a source that gives a clip instead of the film", () => {
       await ask(h, cookie, { ...STREAM, maxBitrate: null }),
     ])
       expect(await refusal(res)).toMatchObject({ status: 422, error: "version-unavailable", detail: "not-ready" });
-    // a file on the server does not become longer by waiting
-    expect(await refusal(await ask(h, cookie))).toMatchObject({ status: 422, detail: "clip" });
     expect(await listed(h, cookie)).toEqual([]);
     expect(files(h)).toEqual([]);
+    // a short file of the user's own is what they made it
+    expect(await asked(h, cookie)).toMatchObject({ state: "converting", error: null });
   });
 
   it("is refused as an original that has far too few bytes for the film Jellyfin saw there", async () => {

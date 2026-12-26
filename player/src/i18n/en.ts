@@ -215,7 +215,6 @@ export const en = {
   "version.other": "Choose another version",
   "version.fetching":
     "The debrid service doesn't have this version ready yet. Usually it has only just started to fetch it, which can take minutes, but also hours. Try again later or choose another version.",
-  "version.clip": "This version is only a short clip, not the whole film. Choose another version.",
   "version.atStart": "Details when it starts",
   "version.groupPreferred": "In your languages",
   "version.groupOther": "Other languages",

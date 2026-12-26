@@ -829,8 +829,8 @@ export class Downloads {
   }
 
   /** How long an original is; Jellyfin's own number is wrong for a stream it only knows by its address. */
-  async originalSize(session: Session, ip: string, itemId: string, sourceId: string, ext: string) {
-    const res = await this.original(session, ip, { itemId, sourceId, ext }, "bytes=0-0", []);
+  async originalSize(session: Session, ip: string, itemId: string, sourceId: string, ext: string, ms = MINUTE) {
+    const res = await this.original(session, ip, { itemId, sourceId, ext }, "bytes=0-0", [], ms);
     await res.body?.cancel();
     const n = Number(/\/(\d+)$/.exec(res.headers.get("content-range") ?? "")?.[1] ?? res.headers.get("content-length"));
     return res.ok && Number.isSafeInteger(n) && n > 0 ? n : null;
@@ -842,6 +842,7 @@ export class Downloads {
     o: { itemId: string; sourceId: string; ext: string },
     range: string | undefined,
     signals: AbortSignal[],
+    headerTimeoutMs = MINUTE,
   ): Promise<Response> {
     const query = queryString({ static: true, mediaSourceId: o.sourceId });
     return this.#o.jellyfin.media(`/Videos/${o.itemId}/stream.${o.ext}${query}`, {
@@ -852,15 +853,15 @@ export class Downloads {
         ...(ip === "unknown" ? {} : { "X-Forwarded-For": ip }),
         ...(range ? { Range: range } : {}),
       },
-      headerTimeoutMs: MINUTE,
+      headerTimeoutMs,
       signals,
     });
   }
 }
 
-/** Whether `ticks` is only a clip in place of the film, and what kind of one. */
+/** Whether `ticks` is only a service's clip in place of the film. */
 const noFilm = (e: Entry, ticks: number | null | undefined): NoFilm | null =>
-  isPlaceholder(ticks, e.item.runtimeTicks, e.item.kind) ? (e.remote ? "not-ready" : "clip") : null;
+  e.remote && isPlaceholder(ticks, e.item.runtimeTicks, e.item.kind) ? "not-ready" : null;
 
 /** Jellyfin is there and does not give the piece. */
 const isRefusal = (err: unknown): boolean =>

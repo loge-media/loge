@@ -3,8 +3,7 @@ import { ApiError } from "./api.ts";
 
 /** Why there is no film behind a version, by the server's code (docs/player.md §2.7j); null for any other. */
 export function noFilmText(detail: string | null | undefined, { t }: Translator): string | null {
-  if (detail === "not-ready") return t("version.fetching");
-  return detail === "clip" ? t("version.clip") : null;
+  return detail === "not-ready" ? t("version.fetching") : null;
 }
 
 /** The debrid service does not have the version that was asked for yet. */

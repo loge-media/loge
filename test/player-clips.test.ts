@@ -85,6 +85,26 @@ describe("playing", () => {
     expect(await res.json()).toMatchObject({ runtimeTicks: 0.5 * TICKS });
   });
 
+  it("knows a stream next to such a file by its path, and keeps every other path to itself", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    h.jf.state.source = { ...CLIP, Path: "/stub" };
+    expect((await play(h, cookie, IDS.film, IDS.source)).status).toBe(422);
+    h.jf.state.source = { ...CLIP, Path: "/media/a film.mkv" };
+    const res = await play(h, cookie, IDS.film, IDS.source);
+    expect(res.status).toBe(200);
+    expect(await res.text()).not.toContain("a film");
+  });
+
+  it("does not wait long for a source that says nothing", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const media = vi.spyOn(h.player.services.downloads, "originalSize");
+    h.jf.state.source = CLIP;
+    await play(h, cookie);
+    expect(media.mock.calls[0]?.[5]).toBeLessThanOrEqual(10_000);
+  });
+
   it("has Jellyfin forget the clip once the film is there, and plays it", async () => {
     const h = harness();
     const cookie = await h.login();

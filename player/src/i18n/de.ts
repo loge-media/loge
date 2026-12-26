@@ -220,7 +220,6 @@ export const de: Catalog = {
   "version.other": "Andere Version wählen",
   "version.fetching":
     "Der Debrid-Dienst hat diese Version noch nicht bereit. Meist holt er sie gerade erst, das kann Minuten, aber auch Stunden dauern. Versuche es später nochmals oder wähle eine andere Version.",
-  "version.clip": "Diese Version ist nur ein kurzer Ausschnitt, nicht der ganze Film. Wähle eine andere Version.",
   "version.atStart": "Details beim Start",
   "version.groupPreferred": "In deinen Sprachen",
   "version.groupOther": "Andere Sprachen",

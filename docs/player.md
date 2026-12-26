@@ -682,7 +682,7 @@ With `maxBitrate: null` nothing is burnt in, and `audioIndex` changes nothing.
 | `queued` | not started or interrupted; `waiting` says for what: `queue` (others are first), `playback` (somebody is watching, see below), `sign-in` (the server was restarted: it goes on with the next request of this user), `retry` (Jellyfin or the source does not answer; tried again by itself) |
 | `converting` | `progress` 0 to 1, `secondsLeft` once it can be told |
 | `ready` | `url` is there, and `subtitleUrl` if there is one; `bytes` is exact |
-| `failed` | `error`: `source` (this version cannot be converted), `storage` (the server's disk is full), `gone` (the title is no longer there for this user). With `source` there may be a `detail`, `not-ready` or `clip` as in the table below; one the app does not know counts as none |
+| `failed` | `error`: `source` (this version cannot be converted), `storage` (the server's disk is full), `gone` (the title is no longer there for this user). With `source` there may be a `detail`, `not-ready` as in the table below; one the app does not know counts as none |
 
 An original has nothing to wait for and is `ready` at once.
 
@@ -1123,7 +1123,8 @@ or hours, and nobody says how far it is. Loge neither plays nor keeps such a cli
 
 **What counts as one:** a stream under 10 minutes and less than half as long as the title; an episode has to be under 2
 minutes, because Jellyfin often has a wrong length for those and a short cartoon must still play. Without a length of the
-title nothing is refused. A longer cut, a shorter one and a file of the user's own always play.
+title nothing is refused. A longer cut, a shorter one and a file of the user's own always play and load. Next to such a
+file a stream is known by its path: Gelato writes `/stub` in place of the address.
 
 **Jellyfin keeps what it saw first.** Gelato looks into a stream once and stores the length, so Jellyfin says "8 seconds"
 when the film has long been there, and the other way round when the service has thrown it away (tried with 12.2 and Gelato

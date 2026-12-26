@@ -73,8 +73,11 @@ export class ClipsToForget {
   }
 }
 
-/** Why a version is not played or loaded: the service does not have it yet, or it is a file that is only a clip. */
-export type NoFilm = "not-ready" | "clip";
+/** Why a version is not played or loaded: the service does not have it yet. */
+export type NoFilm = "not-ready";
+
+/** The source has this long to say how big its file is. Somebody waits for the film. */
+const LOOK_MS = 10_000;
 
 /** Bits/s no clip has. For one whose own rate is not known. */
 const ODD_RATE = 100_000_000;
@@ -103,14 +106,12 @@ export async function filmOf(
   again: () => Promise<MediaSource | undefined>,
 ): Promise<MediaSource | NoFilm> {
   const clip = (x: MediaSource) => isPlaceholder(x.RunTimeTicks, item.RunTimeTicks, item.Type);
-  // A stream listed next to a file of the user's own looks like one, too, except for its name.
-  const local = sourceOrigin(item, src) === "local" && parseStreamName(src.Name).ready === null;
-  if (!clip(src) && (local || !isMarked(src))) return src;
-  if (local) return "clip";
+  // a file of the user's own is what they made it
+  if (sourceOrigin(item, src) === "local" || (!clip(src) && !isMarked(src))) return src;
   const session = c.get("session");
   const itemId = plainId(item.Id);
   const bytes = await s.downloads
-    .originalSize(session, addressFor(c, session.userId), itemId, plainId(src.Id), "mp4")
+    .originalSize(session, addressFor(c, session.userId), itemId, plainId(src.Id), "mp4", LOOK_MS)
     .catch(() => null);
   if (!clip(src)) return bytes !== null && isLessThan(bytes, src) ? "not-ready" : src;
   if (bytes === null || !isMoreThan(bytes, src)) return "not-ready";

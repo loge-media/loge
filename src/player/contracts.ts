@@ -704,8 +704,8 @@ export const DownloadSchema = z.object({
   /** why it failed */
   error: DownloadErrorSchema.nullable(),
   /**
-   * More about `error`, for a better sentence: `not-ready` (the debrid service does not have this version yet) or `clip`
-   * (the file is only a clip). A reader takes one it does not know for null; there may be more.
+   * More about `error`, for a better sentence: `not-ready` (the debrid service does not have this version yet). A reader
+   * takes one it does not know for null; there may be more.
    */
   detail: z.string().nullish(),
   item: z.object({

@@ -139,7 +139,13 @@ export function fakeJellyfin() {
     /** the pieces' header cannot be had right now */
     noInit: false,
     /** what Jellyfin knows of a file other than usual: its length, its bitrate, a stream's row and name */
-    source: {} as { RunTimeTicks?: number | null; Bitrate?: number | null; ETag?: string; Name?: string },
+    source: {} as {
+      RunTimeTicks?: number | null;
+      Bitrate?: number | null;
+      ETag?: string;
+      Name?: string;
+      Path?: string;
+    },
     /** how long the converted film is */
     seconds: 5400,
     /** what lies behind an original's address: its content, its date, a refusal, or a range nobody asked for */
