@@ -99,6 +99,11 @@ export const PlayerSettingsSchema = z.object({
   /** `host[:port]` values the player answers for; empty = any. Loge Desktop sets its own at the start instead. */
   allowedHosts: z.array(z.string().min(1).max(260)).max(32),
   cookies: z.object({ secure: z.enum(["auto", "always"]) }),
+  /**
+   * Whether answers over HTTPS tell browsers to use nothing else on this host name (HSTS). Not behind the user's own proxy:
+   * the rule counts for every port of the name and for a year, and the panel may be on it over plain http.
+   */
+  hsts: z.boolean().default(true),
   features: z.array(FeatureSchema),
   /** B2.4: tabs a plugin adds; ids of pages compiled into the SPA */
   nav: z.array(z.object({ id: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/), order: z.number().int() })).max(16),

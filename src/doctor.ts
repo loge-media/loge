@@ -9,7 +9,15 @@ import { parse } from "yaml";
 import { PANEL_PORT } from "./access.ts";
 import { adoptedHealth, endpoints, kindOf, TITLES } from "./adopt.ts";
 import { NETWORK, type Service, specHash, versions } from "./catalog.ts";
-import { type Config, hostProblems, LEFT_OUT, loadConfig, RUNS_IN_UTC, timeZoneProblem } from "./config.ts";
+import {
+  type Config,
+  hostProblems,
+  LEFT_OUT,
+  loadConfig,
+  proxyProblem,
+  RUNS_IN_UTC,
+  timeZoneProblem,
+} from "./config.ts";
 import { Secrets } from "./ctx.ts";
 import { inUnnamedVolume, unnamedVolumeNote } from "./data-volume.ts";
 import { AREAS, type Area, type DoctorCheck, type Fix, fixLabel } from "./diagnosis.ts";
@@ -235,6 +243,12 @@ async function collect(
         add("Host names", false, `${names.join("; ")}. ${LEFT_OUT}`, "system", {
           fix: { kind: "page", to: "/access" },
         });
+      const proxies =
+        config.access.mode === "proxy" && config.plugins.includes("player")
+          ? (config.player?.trustedProxies ?? []).flatMap((p) => proxyProblem(p) ?? [])
+          : [];
+      if (proxies.length)
+        add("Trusted proxies", false, `${proxies.join("; ")}.`, "system", { fix: { kind: "page", to: "/access" } });
     } catch (e) {
       // a YAML syntax error quotes the offending lines after a blank line; those may hold credentials
       add("loge.yaml", false, (e as Error).message.split("\n\n")[0] ?? "", "system", {
