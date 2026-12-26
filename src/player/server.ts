@@ -161,6 +161,7 @@ export function createPlayer(opts: PlayerOptions): Player {
       now,
       secret: () => settings.current()?.session.secret ?? null,
       logger,
+      gone: (id) => services.downloads.signedOut(id),
     }),
     tickets: new Tickets(now),
     ...(opts.desktop ? { hosts: opts.desktop.hosts, cookieTag: cookieTag(opts.token) } : {}),

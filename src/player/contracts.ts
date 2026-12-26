@@ -757,6 +757,11 @@ export const DownloadSchema = z.object({
   /** ms */
   createdAt: z.number().int(),
   expiresAt: z.number().int().nullable(),
+  /**
+   * How many of the user's devices want it: `DELETE` then takes off only the one that asks. Absent on an older server, and
+   * for a download from before this: there it is gone for all of them.
+   */
+  devices: z.number().int().optional(),
 });
 export type Download = z.infer<typeof DownloadSchema>;
 export const DownloadsSchema = z.object({ downloads: z.array(DownloadSchema) });

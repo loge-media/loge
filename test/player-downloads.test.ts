@@ -322,7 +322,7 @@ describe("a source that gives a clip instead of the film", () => {
     h.jf.state.source = {};
     h.advance(MINUTE);
     downloads(h).tick();
-    downloads(h).remove(USERS.ada.id, d.id);
+    expect((await remove(h, cookie, d.id)).status).toBe(200);
     await downloads(h).idle();
     expect(await listed(h, cookie)).toEqual([]);
     expect(files(h)).toEqual([]);
@@ -618,7 +618,11 @@ describe("converting", () => {
     const one = downloads(h).get(USERS.ada.id, id);
     if (!one) throw new Error("gone");
     for (let i = 1; i < MAX_WAITING; i++)
-      await downloads(h).add(USERS.ada.id, { ...one, item: { ...d.item, id: hex(0x900 + i) }, missing: null });
+      await downloads(h).add(
+        USERS.ada.id,
+        { ...one, item: { ...d.item, id: hex(0x900 + i) }, missing: null },
+        "a phone",
+      );
     const more = await ask(h, cookie, { ...SMALL, audioIndex: 2 });
     expect(await refusal(more)).toMatchObject({ status: 429, error: "queue-full" });
     expect(await listed(h, cookie)).toHaveLength(MAX_WAITING);
@@ -1156,24 +1160,276 @@ describe("loading the file", () => {
   });
 });
 
-describe("for an app", () => {
-  const sign = async (h: Harness, device = "Dora's phone") => {
-    const res = await h.request("/api/auth/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ client: "app", device, username: "ada", password: USERS.ada.password }),
-    });
-    return ((await res.json()) as { token: string }).token;
-  };
-  const call = (h: Harness, token: string, path: string, method = "GET", body?: unknown) =>
-    h.request(path, {
-      method,
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      ...(method === "GET" ? {} : { body: JSON.stringify(body ?? {}) }),
-    });
-  const get = async (h: Harness, token: string, id: string) =>
-    (await (await call(h, token, `/api/downloads/${id}`)).json()) as Download;
+const sign = async (h: Harness, device = "Dora's phone") => {
+  const res = await h.request("/api/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ client: "app", device, username: "ada", password: USERS.ada.password }),
+  });
+  return ((await res.json()) as { token: string }).token;
+};
+const call = (h: Harness, token: string, path: string, method = "GET", body?: unknown) =>
+  h.request(path, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    ...(method === "GET" ? {} : { body: JSON.stringify(body ?? {}) }),
+  });
+const get = async (h: Harness, token: string, id: string) =>
+  (await (await call(h, token, `/api/downloads/${id}`)).json()) as Download;
 
+/** The same person on two devices, with Loge's app on both. */
+async function twoDevices(h: Harness) {
+  const [phone, tablet] = [await sign(h), await sign(h, "Tablet")];
+  const want = async (token: string, body: DownloadRequest = SMALL) => {
+    const res = await call(h, token, "/api/downloads", "POST", body);
+    if (res.status !== 200) throw new Error(`refused: ${res.status} ${await res.text()}`);
+    return DownloadSchema.parse(await res.json());
+  };
+  const off = async (token: string, id: string) => (await call(h, token, `/api/downloads/${id}`, "DELETE")).status;
+  const status = async (token: string, id: string) => (await call(h, token, `/api/downloads/${id}`)).status;
+  const ids = async (token: string) =>
+    DownloadsSchema.parse(await (await call(h, token, "/api/downloads")).json()).downloads.map((d) => d.id);
+  const loads = async (token: string, id: string, range?: string) => {
+    const { url } = await get(h, token, id);
+    const res = await h.request(url ?? "", range ? { headers: { Range: range } } : {});
+    return (await res.arrayBuffer()).byteLength;
+  };
+  return { phone, tablet, want, off, status, ids, loads };
+}
+
+describe("for several devices of one person", () => {
+  it("called off on one while it is converted, it goes on for the other without starting over", async () => {
+    const h = harness();
+    const { phone, tablet, want, off, status, ids } = await twoDevices(h);
+    const hold = holdAt(h, 2);
+    const d = await want(phone);
+    expect(d.devices).toBe(1);
+    await hold.there;
+    expect(await want(tablet)).toMatchObject({ id: d.id, state: "converting", devices: 2 });
+    expect(await off(phone, d.id)).toBe(200);
+    // for the phone it is gone, also when it says so twice
+    expect([await status(phone, d.id), await off(phone, d.id), await ids(phone)]).toEqual([404, 404, []]);
+    expect(await get(h, tablet, d.id)).toMatchObject({ state: "converting", devices: 1 });
+    hold.go();
+    await downloads(h).idle();
+    expect((await get(h, tablet, d.id)).state).toBe("ready");
+    expect(conversions(h)).toHaveLength(1);
+    // it can change its mind
+    expect(await want(phone)).toMatchObject({ id: d.id, state: "ready", devices: 2 });
+    expect(await ids(phone)).toEqual([d.id]);
+  });
+
+  it("ends the conversion once the last one has called it off", async () => {
+    const h = harness();
+    const { phone, tablet, want, off, ids } = await twoDevices(h);
+    const hold = holdAt(h, 2);
+    const d = await want(phone);
+    await hold.there;
+    await want(tablet);
+    await off(phone, d.id);
+    await off(tablet, d.id);
+    hold.go();
+    await downloads(h).idle();
+    expect(await ids(tablet)).toEqual([]);
+    expect(files(h)).toEqual([]);
+    expect(h.jf.state.encoders.size).toBe(0);
+  });
+
+  it("done and deleted on one, the other still loads to the end; the last one frees the room", async () => {
+    const h = harness();
+    const { phone, tablet, want, off, loads } = await twoDevices(h);
+    const d = await want(phone);
+    await want(tablet);
+    await downloads(h).idle();
+    const bytes = (await get(h, phone, d.id)).bytes as number;
+    expect(await loads(tablet, d.id, "bytes=0-99")).toBe(100);
+    expect(await loads(phone, d.id)).toBe(bytes);
+    expect(await off(phone, d.id)).toBe(200);
+    expect(files(h)).toEqual([`${d.id}.mp4`]);
+    // also over a restart
+    await h.restart();
+    expect(await loads(tablet, d.id, "bytes=100-")).toBe(bytes - 100);
+    expect(files(h)).toEqual([`${d.id}.mp4`]);
+    expect(await off(tablet, d.id)).toBe(200);
+    expect(files(h)).toEqual([]);
+  });
+
+  it("a file is spare only when each of them has loaded it, however much one has", async () => {
+    const h = harness({ downloads: { maxBytes: 688_600_000 } });
+    const { phone, tablet, want, off, loads } = await twoDevices(h);
+    const d = await want(phone);
+    await want(tablet);
+    await downloads(h).idle();
+    h.player.settings.save(testSettings({ downloads: { maxBytes: 688_500_100 } }));
+    const next = () => call(h, phone, "/api/downloads", "POST", { ...SMALL, audioIndex: 2 });
+    await loads(phone, d.id);
+    expect((await get(h, phone, d.id)).expiresAt).toBe(h.now() + KEEP_MS);
+    expect((await next()).status).toBe(507);
+    // half of it, and then called off: nobody is left who needs it
+    await loads(tablet, d.id, "bytes=0-99");
+    await off(tablet, d.id);
+    expect(files(h)).toEqual([`${d.id}.mp4`]);
+    expect((await get(h, phone, d.id)).expiresAt).toBe(h.now() + KEEP_LOADED_MS);
+    expect((await next()).status).toBe(200);
+    await downloads(h).idle();
+    expect(files(h)).not.toContain(`${d.id}.mp4`);
+  });
+
+  it("makes room when the disk gets short meanwhile, with a file nobody needs, and only with that", async () => {
+    for (const needed of [false, true]) {
+      let short: string | null = null;
+      const h = harness({}, { free: () => (short && files(h).includes(short) ? DISK_FREE - 1 : 1e12) });
+      const { phone, tablet, want, loads } = await twoDevices(h);
+      const a = await want(phone);
+      if (needed) await want(tablet);
+      await downloads(h).idle();
+      await loads(phone, a.id);
+      h.jf.state.onPiece = (n) => {
+        if (n === 2) short = `${a.id}.mp4`;
+        return undefined;
+      };
+      const b = await want(tablet, { ...SMALL, audioIndex: 2 });
+      await downloads(h).idle();
+      expect(await get(h, tablet, b.id)).toMatchObject(
+        needed ? { state: "failed", error: "storage" } : { state: "ready" },
+      );
+      expect(files(h)).toEqual([`${needed ? a.id : b.id}.mp4`]);
+    }
+  });
+
+  it("one that is signed out wants nothing any more, whoever signed it out", async () => {
+    const h = harness();
+    const { phone, tablet, want } = await twoDevices(h);
+    const browser = await h.login();
+    const both = await want(phone);
+    await want(tablet);
+    await asked(h, browser);
+    const own = await want(phone, { ...SMALL, audioIndex: 2 });
+    const web = await asked(h, browser, ORIGINAL);
+    await downloads(h).idle();
+    expect((await get(h, tablet, both.id)).devices).toBe(3);
+
+    // from the list of devices
+    const { devices } = (await (await call(h, tablet, "/api/auth/devices")).json()) as {
+      devices: { id: string; current: boolean }[];
+    };
+    const id = devices.find((d) => !d.current)?.id;
+    expect((await call(h, tablet, `/api/auth/devices/${id}`, "DELETE")).status).toBe(200);
+    expect(files(h)).toEqual([`${both.id}.mp4`]);
+    expect(downloads(h).get(USERS.ada.id, own.id)).toBeNull();
+
+    // a browser, by itself
+    expect((await h.post("/api/auth/logout", {}, browser)).status).toBe(200);
+    expect(downloads(h).get(USERS.ada.id, web.id)).toBeNull();
+    expect((await get(h, tablet, both.id)).devices).toBe(1);
+
+    // Jellyfin no longer knows it
+    h.jf.tokens.clear();
+    h.advance(6 * MINUTE);
+    expect((await call(h, tablet, "/api/downloads")).status).toBe(401);
+    expect(files(h)).toEqual([]);
+  });
+
+  it("goes on with the other one's sign-in, at the same piece, when the first is signed out in the middle", async () => {
+    for (const by of ["itself", "the list"]) {
+      const h = harness();
+      const { phone, tablet, want } = await twoDevices(h);
+      const hold = holdAt(h, 3);
+      const d = await want(phone);
+      await hold.there;
+      await want(tablet);
+      const [id] = Object.keys(downloads(h).get(USERS.ada.id, d.id)?.devices ?? {});
+      const out =
+        by === "itself"
+          ? call(h, phone, "/api/auth/logout", "POST")
+          : call(h, tablet, `/api/auth/devices/${id}`, "DELETE");
+      expect((await out).status).toBe(200);
+      hold.go();
+      await downloads(h).idle();
+      // the encoder is stopped with the sign-in that ends, and no piece is made twice
+      expect(h.jf.state.encoders.size).toBe(0);
+      expect(h.log.lines.join("\n")).not.toContain("encoder-left");
+      expect(conversions(h), by).toHaveLength(2);
+      expect(h.jf.calls.filter((c) => /\/hls1\/.*\/[0-2]\.mp4/.test(c.path)).map((c) => c.path.at(-5))).toEqual([
+        "0",
+        "1",
+        "2",
+      ]);
+      expect((await call(h, phone, "/api/downloads")).status).toBe(401);
+      expect((await get(h, tablet, d.id)).devices).toBe(1);
+      expect((await get(h, tablet, d.id)).state).toBe("ready");
+      const film = await (await call(h, tablet, `/api/downloads/${d.id}/file`)).arrayBuffer();
+      expect(readMp4(Buffer.from(film)).picture).toBe(WHOLE);
+    }
+  });
+
+  it("the wait for the debrid service ends with the last one, too", async () => {
+    const h = harness();
+    const { phone, tablet, want, off, ids } = await twoDevices(h);
+    h.jf.state.source = CLIP;
+    h.jf.state.original.data = CLIP_BYTES;
+    const d = await want(phone, STREAM);
+    expect(await want(tablet, STREAM)).toMatchObject({ id: d.id, detail: "not-ready", devices: 2 });
+    const looks = () => h.jf.calls.filter((c) => /\/stream\./.test(c.path)).length;
+    const later = async () => {
+      h.advance(5 * MINUTE);
+      downloads(h).tick();
+      await downloads(h).idle();
+    };
+    await off(phone, d.id);
+    let before = looks();
+    await later();
+    expect(looks()).toBeGreaterThan(before);
+    expect(await get(h, tablet, d.id)).toMatchObject({ state: "queued", detail: "not-ready", devices: 1 });
+    await off(tablet, d.id);
+    before = looks();
+    await later();
+    expect(looks()).toBe(before);
+    expect(await ids(tablet)).toEqual([]);
+  });
+
+  it("a browser that takes one from the list wants it from then on, and one that does not only hides it", async () => {
+    const h = harness();
+    const { phone, want, off } = await twoDevices(h);
+    const browser = await h.login();
+    const [a, b] = [await want(phone), await want(phone, { ...SMALL, audioIndex: 2 })];
+    await downloads(h).idle();
+    expect((await listed(h, browser)).map((d) => d.id).sort()).toEqual([a.id, b.id].sort());
+    await (await load(h, browser, a.id, { Range: "bytes=0-9" })).arrayBuffer();
+    expect((await remove(h, browser, b.id)).status).toBe(200);
+    expect((await listed(h, browser)).map((d) => d.id)).toEqual([a.id]);
+    expect((await load(h, browser, b.id)).status).toBe(404);
+    await off(phone, a.id);
+    expect(files(h).sort()).toEqual([`${a.id}.mp4`, `${b.id}.mp4`].sort());
+    expect((await load(h, browser, a.id)).status).toBe(200);
+  });
+
+  it("reads a list from before it knew the devices: the first to call one off speaks for all, as it was", async () => {
+    const h = harness();
+    const { phone, tablet, want, off, status } = await twoDevices(h);
+    const [a, b] = [await want(phone), await want(phone, { ...SMALL, audioIndex: 2 })];
+    await downloads(h).idle();
+    const path = join(h.dir, "downloads", "downloads.json");
+    const list = JSON.parse(readFileSync(path, "utf8"));
+    // an older version still reads what is written now
+    for (const e of list.downloads) expect(e).toMatchObject({ loaded: 0, loadedAt: null });
+    for (const e of list.downloads) for (const k of ["devices", "off"]) delete e[k];
+    writeFileSync(path, JSON.stringify(list));
+    await h.restart();
+    const old = await get(h, tablet, a.id);
+    expect(old).toMatchObject({ state: "ready" });
+    expect(old).not.toHaveProperty("devices");
+    await off(phone, a.id);
+    expect(await status(tablet, a.id)).toBe(404);
+    // but not over one that has said since that it wants it
+    await want(tablet, { ...SMALL, audioIndex: 2 });
+    await off(phone, b.id);
+    expect(await status(tablet, b.id)).toBe(200);
+    expect(files(h)).toEqual([`${b.id}.mp4`]);
+  });
+});
+
+describe("for an app", () => {
   it("gives an address that needs nothing else, for this file and this device", async () => {
     const h = harness();
     const [phone, tablet] = [await sign(h), await sign(h, "Tablet")];
@@ -1199,6 +1455,8 @@ describe("for an app", () => {
     // the same person's other device has an address of its own
     const other = (await get(h, tablet, a.id)).url;
     expect(other).not.toBe(url);
+    // which wants it, too, once it loads it
+    await (await h.request(other ?? "", { headers: { Range: "bytes=0-9" } })).arrayBuffer();
     await call(h, phone, "/api/auth/logout", "POST");
     expect((await h.request(url ?? "")).status).toBe(401);
     expect((await h.request(other ?? "")).status).toBe(200);
