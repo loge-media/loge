@@ -46,7 +46,7 @@ interface Candidate extends Suggestion {
 type Kept = { at: number; found: Candidate[] };
 
 /** What one user may be shown. */
-interface Rights {
+export interface Rights {
   /** titles outside the library, played from the catalogue */
   stream: boolean;
   /** titles outside the library, to be asked for */
@@ -71,7 +71,7 @@ const PolicySchema = z.object({
 const kindOf = (d: Dto): Kind => (d.Type === "Series" ? "Series" : "Movie");
 const lastPlayed = (d: Dto): number => Date.parse(d.UserData?.LastPlayedDate ?? "") || 0;
 
-const imageOf = (file: string) => `/api/suggestions/image/w342/${file}`;
+export const imageOf = (file: string) => `/api/suggestions/image/w342/${file}`;
 
 export class SuggestionEngine {
   readonly #s: Services;
@@ -137,7 +137,7 @@ export class SuggestionEngine {
     };
     const free = (x: Suggestion) =>
       !(x.id && taken.has(x.id)) &&
-      !(x.tmdbId && (taken.has(titleKey(x.kind, x.tmdbId)) || (!x.id && this.#gone(api, x.kind, x.tmdbId))));
+      !(x.tmdbId && (taken.has(titleKey(x.kind, x.tmdbId)) || (!x.id && this.gone(api, x.kind, x.tmdbId))));
     for (const d of [...Object.values(home).flat(), ...watched]) {
       if (d.Type === "Movie" || d.Type === "Series") {
         take({ id: plainId(d.Id), kind: kindOf(d), tmdbId: tmdbIdOf(d) });
@@ -212,14 +212,14 @@ export class SuggestionEngine {
     const [self, tmdb] = [plainId(seed.Id), tmdbIdOf(seed)];
     const items = (found ?? [])
       .filter((x) => x.id !== self && !(tmdb && x.kind === kindOf(seed) && x.tmdbId === tmdb))
-      .filter((x) => x.id || (x.tmdbId && !this.#gone(api, x.kind, x.tmdbId)))
+      .filter((x) => x.id || (x.tmdbId && !this.gone(api, x.kind, x.tmdbId)))
       .slice(0, BECAUSE_ITEMS)
       .map((x) => this.#shown(x));
     return { items, pending: found === null };
   }
 
   /** Not to be offered: just asked for, for adults, or without anything to play. */
-  #gone(api: AsUser, kind: Kind, tmdb: number): boolean {
+  gone(api: AsUser, kind: Kind, tmdb: number): boolean {
     const missing = this.#missing.get(`${api.userId}:${titleKey(kind, tmdb)}`) ?? Number.NEGATIVE_INFINITY;
     return this.#s.catalogue.isHidden(kind, tmdb) || this.#s.now() - missing < MISSING_MS;
   }
@@ -350,7 +350,7 @@ export class SuggestionEngine {
                 .sort((a, b) => b.near - a.near)
                 .slice(0, PER_PERSON)
                 .map(({ d, near }, i) => ({
-                  ...this.#remember(d),
+                  ...this.remember(d),
                   score: (n < directors.length ? 1.1 : 0.9) + near * 0.2 - i * 0.05,
                 })),
             ),
@@ -386,7 +386,7 @@ export class SuggestionEngine {
   }
 
   /** A title Jellyfin listed without having it in the library: opened by its TMDB id, its present id is a short cut. */
-  #remember(d: Dto): Suggestion {
+  remember(d: Dto): Suggestion {
     const item = fromItem(d);
     if (!isStreamOnly(d) || item.tmdbId === null || item.id === null) return item;
     this.#learnId(titleKey(item.kind, item.tmdbId), item.id);

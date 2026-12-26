@@ -25,6 +25,7 @@ import { internalApp } from "./routes/internal.ts";
 import { mediaRoutes } from "./routes/media.ts";
 import { addressesRoute, clientLogRoutes, configRoute, healthRoutes, speedRoute } from "./routes/misc.ts";
 import { passthrough } from "./routes/passthrough.ts";
+import { peopleRoutes } from "./routes/people.ts";
 import { requestRoutes } from "./routes/requests.ts";
 import { suggestionRoutes } from "./routes/suggestions.ts";
 import { csrf, hostGuard, netMiddleware, requireSession, requireSettings, securityHeaders } from "./security.ts";
@@ -33,6 +34,7 @@ import type { AppEnv, Services } from "./services.ts";
 import { cookieTag, type SessionSealers, sessionSealers, TokenChecker } from "./session.ts";
 import { SettingsStore } from "./settings.ts";
 import { staticSite } from "./static.ts";
+import { SuggestionEngine } from "./suggestions.ts";
 import { Tickets } from "./tickets.ts";
 
 export interface PlayerOptions {
@@ -215,7 +217,9 @@ export function createPlayer(opts: PlayerOptions): Player {
   api.route("/", downloadRoutes(services));
   api.get("/addresses", addressesRoute());
   api.route("/", mediaRoutes(services));
-  api.route("/suggestions", suggestionRoutes(services));
+  const suggestions = new SuggestionEngine(services);
+  api.route("/suggestions", suggestionRoutes(services, suggestions));
+  api.route("/people", peopleRoutes(services, suggestions));
   api.route("/requests", requestRoutes(services));
   api.notFound((c) => fail(c, "not-found"));
 

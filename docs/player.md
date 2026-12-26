@@ -1051,6 +1051,24 @@ finish a segment that is too short. With room on the disk none of this happens.
   free it does not start at all, though: then the leftovers stay until there is room again.
 - `loge doctor` says when there is little room. Loge Desktop has the two switches and not the watch.
 
+### 2.7g A person's page
+
+A card under "Cast & crew" leads to `/person/<id>` (`src/player/people.ts`), also for a title outside the library, whose
+page has its cast from Jellyfin as well. Two questions, so that the library does not wait for the rest:
+
+- **`GET /api/people/<id>`:** photo, dates, birthplace and biography, as far as Jellyfin has them, and the titles of the
+  library, the newest first. All of it is asked as the user, so age limits, tags and libraries that are not shared hold.
+  Guests are only named by the episode; their series is in the list too.
+- **`GET /api/people/<id>/more`:** other titles, only for who may play or ask for them (2.7a, "Who sees what"). With
+  `streaming` from Gelato, by popularity; it names no roles. Without it from Seerr (`combined_credits`), by the number
+  of votes, with "Request". What Seerr calls available but the library does not credit to the person is read title by
+  title as the user: Jellyfin's `Ids` filter ignores which libraries are shared.
+- **Appearances** as themselves, talk shows, news and reality come last in the library and are left out of the rest.
+- **Older servers** lack `people` in `GET /api/config`; an app then shows the cards without a link.
+- **Back** returns to the same place, with the focus on the card that led there, for a television's remote.
+
+Jellyfin tells people apart by name only: two with the same name share one page.
+
 ### 2.8 Language and text
 
 - **Audio and subtitles** follow `presets.language.prefer`, sent with the settings: the first listed language a version

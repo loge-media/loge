@@ -118,6 +118,11 @@ export function fakeJellyfin() {
     policy: {} as Record<string, unknown>,
     /** titles outside the library, found by their name or their director as with the streaming plugin */
     catalogue: [] as Record<string, unknown>[],
+    /** more titles of the library, episodes too; found by who is in them */
+    library: [] as Record<string, unknown>[],
+    /** what is known of people, by id */
+    persons: {} as Record<string, Record<string, unknown>>,
+    personDown: false,
     empty: false,
     /** the account may do nothing right now (its hours, or no access from outside): 403 to a good token */
     closed: false,
@@ -260,10 +265,20 @@ export function fakeJellyfin() {
     const types = (q.get("IncludeItemTypes") ?? "").split(",");
     const term = q.get("SearchTerm");
     const filter = q.get("Filters");
-    const every = [...Object.values(items), ...state.catalogue];
+    const every = [...Object.values(items), ...state.library, ...state.catalogue];
     const ids = q.get("Ids")?.split(",");
     if (ids) return c.json(list(every.filter((x) => ids.includes(String(x.Id)))));
-    if (q.has("PersonIds")) return c.json(list(state.catalogue.filter((x) => types.includes(String(x.Type)))));
+    const person = q.get("PersonIds");
+    if (person) {
+      const names = (x: Record<string, unknown>) =>
+        (x.People as { Id: string }[] | undefined)?.some((p) => p.Id === person);
+      const held = [...Object.values(items), ...state.library].filter(
+        (x) => names(x) && !state.hidden.has(`${user(c)?.name}:${x.Id}`),
+      );
+      // the streaming plugin answers only a question without anything but the person, the kinds and the page
+      const theirs = q.has("ExcludeLocationTypes") ? held : [...held, ...state.catalogue];
+      return c.json(list(theirs.filter((x) => types.includes(String(x.Type)))));
+    }
     if (filter === "IsPlayed" || filter === "IsResumable") {
       const seen = (state.watched.get(user(c)?.name ?? "") ?? []).filter(
         (id) => state.begun.has(id) === (filter === "IsResumable"),
@@ -296,8 +311,12 @@ export function fakeJellyfin() {
   authed.get("/Items/:id", (c) => {
     // a title this user may not see: in a library not shared with them, or above their age limit
     if (state.hidden.has(`${user(c)?.name}:${c.req.param("id")}`)) return c.body(null, 404);
+    const person = state.persons[c.req.param("id")];
+    if (person && state.personDown) return c.text("down", 503);
+    if (person) return c.json({ Id: c.req.param("id"), Type: "Person", ...person });
     const item =
       items[c.req.param("id")] ??
+      state.library.find((x) => x.Id === c.req.param("id")) ??
       state.catalogue.find((x) => x.Id === c.req.param("id")) ??
       (c.req.param("id") === IDS.episode ? episode : undefined);
     if (!item) return c.body(null, 404);
