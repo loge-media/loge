@@ -150,7 +150,9 @@ describe("whose history", () => {
       id: IDS.film,
       poster: `/jf/Items/${IDS.film}/Images/Primary?tag=tagprimary1`,
     });
+    // its library is not shared with them any more: Jellyfin's `Ids` gives it out all the same
     h.jf.state.hidden.add(`ada:${IDS.film}`);
+    h.advance(6 * MIN); // a yes holds for five minutes, as for playing
     expect((await read(h, ada)).entries[0]?.item).toMatchObject({ id: null, poster: null, name: "Invented Film" });
     h.jf.setDown(true);
     expect((await h.get("/api/history", ada)).status).toBe(502);

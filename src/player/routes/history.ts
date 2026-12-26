@@ -20,10 +20,16 @@ export function historyRoutes(s: Services): Hono<AppEnv> {
     const whose = isAdmin ? (asked ?? null) : userId;
     const { views, next } = s.history.page(whose, c.req.query("before") ?? null, HISTORY_PAGE_SIZE);
     try {
-      // Covers and links as whoever asks may see them; what Jellyfin leaves out keeps its name.
+      // Covers and links as whoever asks may see them; anything else keeps only its name. Jellyfin's `Ids` ignores which
+      // libraries are shared with them, so each title is asked for by itself, too.
       const ids = [...new Set(views.map((v) => v.itemId))];
       const found = ids.length ? await asUser(s, c).list("/Items", { Ids: ids.join(",") }) : [];
-      const cards = new Map(found.map((d) => toCard(d)).map((card) => [card.id, card]));
+      const ip = c.get("net").ip;
+      const checked = found.map(async (d) => {
+        const card = toCard(d);
+        return (await s.access.allowed(c.get("session"), ip, card.id)) ? [card] : [];
+      });
+      const cards = new Map((await Promise.all(checked)).flat().map((card) => [card.id, card]));
       const body: History = {
         entries: views.map((v) => {
           const card = cards.get(v.itemId);
