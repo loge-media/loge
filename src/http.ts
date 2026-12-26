@@ -146,7 +146,13 @@ const decode = (html: string) =>
     return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : all;
   });
 
-const oneLine = (text: string) => redact(text.replace(/\s+/g, " ").trim());
+/** An error's own words without the secrets of an address in them: sign-in, key, and a key inside an encoded address. */
+const clean = (text: string) =>
+  redact(text)
+    .replace(/\/\/[^\s/@]+@/g, "//")
+    .replace(/((?:%3F|%26)[\w-]*(?:key|token|password|secret)%3D)[^&%\s]+/gi, "$1***");
+
+const oneLine = (text: string) => clean(text.replace(/\s+/g, " ").trim());
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -189,7 +195,7 @@ export function errorText(text: string, headers?: Headers): string {
       return pick(o.errorMessage) ?? pick(o.message) ?? pick(o.error) ?? pick(o.title) ?? pick(o.detail);
     };
     const m = pick(j);
-    if (m) return redact(m).slice(0, 400);
+    if (m) return clean(m).slice(0, 400);
   } catch {}
   const location = headers?.get("location");
   if (location) return `redirected to ${target(location)}`;

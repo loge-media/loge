@@ -110,6 +110,10 @@ describe("errorText() (#27)", () => {
   it("puts plain text on one line, without keys", () => {
     expect(errorText("first line\r\n\tsecond  line\n")).toBe("first line second line");
     expect(errorText("bad address /x?access_token=fixture\nbye")).toBe("bad address /x?access_token=*** bye");
+    expect(errorText("no answer from http://dora:fixture@example.org/x")).toBe("no answer from http://example.org/x");
+    expect(errorText("see /login?returnUrl=%2Fapi%3Fapikey%3Dfixture%26a%3D1")).toBe(
+      "see /login?returnUrl=%2Fapi%3Fapikey%3D***%26a%3D1",
+    );
     expect(errorText("x".repeat(500))).toHaveLength(300);
     expect(errorText("")).toBe("");
   });
