@@ -1,4 +1,4 @@
-// Streams a debrid service does not have yet (docs/player.md §2.7i): the clip is not played as the film, and once the film is
+// Streams a debrid service does not have yet (docs/player.md §2.7j): the clip is not played as the film, and once the film is
 // there Jellyfin is made to forget the clip it remembers.
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
