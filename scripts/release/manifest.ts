@@ -24,6 +24,8 @@ export const MANIFEST = "loge-release.json";
  * of its keys made it (scripts/desktop/update.json). A person makes it for the finished draft (docs/release.md).
  */
 export const SIGNATURE = `${MANIFEST}.minisig`;
+/** A draft's title until its manifest is signed for updates (release.yml); sign-draft.ts gives it its own name then. */
+export const unsignedTitle = (version: string) => `Loge ${version} (not signed for updates: do not publish yet)`;
 export const SUMS = "SHA256SUMS";
 export const NOTES = "RELEASE_NOTES.md";
 export const REPO = "loge-media/loge";

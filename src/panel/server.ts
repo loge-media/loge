@@ -31,6 +31,7 @@ import { internalUrl, playerBehind, sync } from "../wire/player.ts";
 import { buildApi, caddyAddresses, clientIpOf } from "./api.ts";
 import { API_TOKEN_HEADER, CLIENT_IP_HEADER, createAuth, type PanelAuth } from "./auth.ts";
 import { Desired } from "./desired.ts";
+import { watchExposure } from "./exposure.ts";
 import { panelPortOf } from "./port.ts";
 import { Runner, recoverInterruptedRun } from "./runner.ts";
 import { buildSso, hostnameOf, type SsoDeps, tailnetOrigins } from "./sso.ts";
@@ -226,7 +227,7 @@ export async function createApp(
         return Response.json({ message: "login required" }, { status: 401 });
       const headers = new Headers(c.req.raw.headers);
       headers.set(CLIENT_IP_HEADER, await clientIp(c));
-      const res = await auth.auth.handler(new Request(c.req.raw, { headers }));
+      const res = await auth.handle(new Request(c.req.raw, { headers }));
       let told: boolean | undefined;
       if (c.req.path === CHANGE_PASSWORD && res.ok) {
         auth.passwordChanged();
@@ -265,6 +266,8 @@ export async function createApp(
     serveStatic({ root: DIST, onFound: (_p, c) => c.header("Cache-Control", "public, max-age=31536000, immutable") }),
   );
   app.get("/favicon.svg", serveStatic({ root: DIST }));
+  // the licences of what is in the built UI (scripts/licences/vite.ts)
+  app.get("/licenses.txt", serveStatic({ root: DIST }));
   return { app, auth, runner, store, native };
 }
 
@@ -300,6 +303,7 @@ export async function serve(dataDir: string): Promise<() => Promise<void>> {
   const desired = new Desired(dataDir, store);
   const config = () => (desired.exists() ? desired.current() : undefined);
   keepPlayerTold(dataDir, store, config);
+  watchExposure(docker, store);
   const space = new StreamSpace(docker, config, () => diskOf(dataDir));
   keepStreamSpace(space);
   void finishUpdate(dataDir, docker, runner).catch((e: Error) => console.error(`update: ${e.message}`));

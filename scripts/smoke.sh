@@ -138,6 +138,15 @@ say "loge.yaml: Jellyfin only, local storage in $ROOT"
 config ""
 pass "config written to the data volume"
 
+# ------------------------------------------------------------------ licences
+
+# looked at in the finished image, by the check that its build also runs (scripts/licences/image.ts)
+say "the licences of everything in the image"
+docker run --rm -v "$HERE:/build/scripts:ro" --entrypoint node "$IMAGE" /build/scripts/licences/image.ts check >"$OUT" 2>&1 ||
+  { cat "$OUT"; fail "the image lacks a licence or notice"; }
+cat "$OUT"
+pass "Loge's licence, and those of every Debian and npm package and of both web apps, are in the image"
+
 # ------------------------------------------------------------------ first apply, and the run lock
 
 say "first apply (pulls images), and a second one while it runs"
@@ -317,6 +326,12 @@ expect 0 "apply in mode tailscale again" loge apply
 said "all green, 0 changed" "the second apply changes nothing in Tailscale"
 # (looked for here: the first apply's line also lists what it added, and the table cuts a long line off)
 said "certificate valid until 2036-11-11" "the step read the certificate"
+
+say "the LAN ports are published on IPv4 only"
+# over IPv6 Docker passes everyone on with an address of its own, which looks like home
+bound="$(docker port loge-caddy 8096/tcp)"
+[ "$bound" = "0.0.0.0:8096" ] || fail "Jellyfin's LAN port is published as: $bound"
+pass "Jellyfin's LAN port: $bound"
 
 say "tailnet visitors count as away from home for Jellyfin, LAN clients do not"
 for port in 48096 48080; do

@@ -21,12 +21,14 @@ import { streamProbe } from "../probe.ts";
 import { swapping } from "../update.ts";
 import { Desired, SECTIONS } from "./desired.ts";
 import { desktopRoutes, SERVER_ONLY } from "./desktopRoutes.ts";
+import { isPublicIpv4, onPublicAddress } from "./exposure.ts";
 import { operationRoutes } from "./operationRoutes.ts";
 import { profileRoutes } from "./profileRoutes.ts";
 import { type Deps, type Env, S, secretsIn, v } from "./routes.ts";
 import { type Check, Runner } from "./runner.ts";
 import { setupRoutes } from "./setupRoutes.ts";
 import { sourceRoutes } from "./sourceRoutes.ts";
+import { hostnameOf } from "./sso.ts";
 
 export type { Deps } from "./routes.ts";
 
@@ -231,6 +233,12 @@ export function buildApi(d: Deps) {
           // a B0 install (loge.yaml, no panel account yet): the admin step takes over its login
           existingAdmin: existing?.admin.user ?? null,
           running: runner.kind ?? null,
+          // this server, or this visitor, is on the internet: the page then says what plain http means there
+          internet:
+            !native &&
+            (onPublicAddress(store) ||
+              isPublicIpv4(hostnameOf(c.req.header("host")) ?? "") ||
+              isPublicIpv4(await clientIp(c))),
         });
       })
       .post("/setup/token", setupLimit, v("json", z.object({ token: z.string().max(64) })), async (c) => {

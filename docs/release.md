@@ -245,7 +245,15 @@ pnpm release:sign-draft vX.Y.Z --key /path/outside/the/checkout/loge-ed25519.key
 5. Asks `yes` again, checks that the release is still a draft and its files have not changed meanwhile, and uploads
    `loge-release.json.minisig` (replacing an older one). The temporary folder is deleted.
 
-It never publishes. By hand it is `gh release download`, `pnpm release:verify`, `minisign -S -s loge-ed25519.key -m
+It never publishes. Until it has uploaded the signature, the draft's title says "(not signed for updates: do not
+publish yet)"; after that, sign-draft gives it its own name, `Loge X.Y.Z`. GitHub has no check before "Publish", so
+`publish.yml` makes the check right after it: a published release without a valid `.minisig` for its own tag is
+turned back into a draft at once (job `signed`, with an error in its summary), and no image tag moves. When GitHub does
+not answer that job, it fails without changing the release, and `image` does not run: run `publish.yml` by hand then. Installed Loge Desktops never take
+such a release: they keep offering the newest signed one, or stay where they are and say why (see
+[docs/desktop.md](desktop.md#what-is-trusted)).
+
+By hand it is `gh release download`, `pnpm release:verify`, `minisign -S -s loge-ed25519.key -m
 loge-release.json -t "loge X.Y.Z"`, `node scripts/release/release.ts signature DIR`, `gh release upload`. `-s` names
 the key and with it the kind of signature; minisign does not take `-E` as well. An Ed25519 key writes
 `loge-release.json.minisig`. A `.minisig2` file comes from an SLH-DSA key: delete it and sign with the right key.
@@ -341,6 +349,36 @@ Exactness, as far as it can be checked:
   MinGW's runtime, macOS's SDK): GPL-3.0 §1 leaves out System Libraries, and those are under licences with a runtime
   exception or permissive ones.
 
+### Notices
+
+Sources are for the copyleft parts; the licence and copyright texts belong with everything that is passed on. The builds
+write them from what is really inside, and stop when a part has no text or a licence nobody read. "Known" is one list for
+all of it: `COPYLEFT` and `PERMISSIVE` in `scripts/release/sources.ts`.
+
+| Where | What | Written by |
+|---|---|---|
+| `web/dist/licenses.txt`, `player/dist/licenses.txt`, also at `/licenses.txt` of the panel and the player | the libraries, style sheets and fonts in each web app | `scripts/licences/vite.ts`, a plugin of both web builds |
+| image: `/app/LICENSE`, `/app/licenses/` | Loge's licence; every npm package with its text; every Debian package with its version and the address of exactly that source at snapshot.debian.org; where the licences of Node are | `scripts/licences/image.ts`, the last step of the `Dockerfile` |
+| desktop packages: `licenses/` | the same for the web apps and npm packages, one text per component, `jellyfin-nuget.md`, `ffmpeg-libraries.md` | `scripts/desktop/build.ts` |
+
+- An npm package without a licence file gets its repository's text from `scripts/licences/texts` (`TEXT_BY_HAND` in
+  `scripts/licences/notices.ts`). What a package has compiled into its published file is listed there too (`INSIDE`: hls.js
+  contains eventemitter3 and url-toolkit). Read that list again for a new hls.js.
+- `test/licences.test.ts` removes each file in turn and expects the check to fail. `scripts/smoke.sh` runs the check of
+  the image again on the finished image, `desktop:smoke` that of the desktop package on the installed one.
+- Not covered: AIOStreams' own web pages. Loge builds them from its source; the licence comments its bundler keeps are in
+  the `*.LICENSE.txt` files next to them, its complete source is in the release, but there is no list of the libraries in them.
+
+### Notices of the libraries inside ffmpeg
+
+`licenses/ffmpeg.txt` is the GPL-3.0, the licence of the whole program. The libraries linked into it ask for their own
+notices as well. `node scripts/desktop/ffmpeg-notices.ts` fetches every source that `components.json` pins for ffmpeg, takes
+the licence files out of it and writes `scripts/desktop/notices/ffmpeg-<v>.json`: per library its licence, the texts'
+SHA-256 and where each can be had. Run it after `ffmpeg-sources.ts`; a library it does not know stops it. The build fetches
+the texts, checks them and writes `licenses/ffmpeg-libraries.md`. `test/licences.test.ts` goes red when the pinned sources and the notices differ.
+
+The runtime libraries of the compilers are not in that list, for the reason given under "Exactness" above.
+
 ### Notices of Jellyfin's NuGet packages
 
 `node scripts/desktop/nuget-notices.ts` reads `jellyfin.deps.json` of each target's pinned Jellyfin archive (95
@@ -396,7 +434,9 @@ image that is newer than its own (`src/releases.ts`), so that tag must not exist
 | "Publish" on the draft | `:X.Y.Z`, and `:latest` if it is the newest stable release | `publish.yml` |
 | A pull request, a dry run | nothing | |
 
-`publish.yml` runs on `release: published` (and by hand for a published tag, to repeat a failed run). It builds
+`publish.yml` runs on `release: published` (and by hand for a published tag, to repeat a failed run). Its first job,
+`signed`, makes a release that was published without its update signature a draft again and stops there; by hand it
+is skipped, because the job `image` checks the signature as well. It builds
 nothing: it takes the image's digest from the release's `loge-release.json`, refuses a manifest without a valid update
 signature (`.minisig`, keys in `scripts/desktop/update.json` of the tag's commit), one that lacks a platform, a dry
 run's manifest, one that still lists [blockers](#before-a-release-is-published) or has Loge Desktop packages
@@ -408,9 +448,10 @@ published after a newer release gets its own tag, and `:latest` stays on the new
 On master, `image` builds and pushes `:<sha>`; then the small job `latest` moves `:edge`, and `:latest` as long as it
 is still master's. Both go to the newest commit on master that has an image, not to the run's own: after several merges
 in a row an older run may end last, and would put its older image back. The job shares the concurrency group `ghcr-tags`
-with `publish.yml`, so the two never move `:latest` at the same time. GitHub keeps one waiting run per group: another
-master run may replace a waiting `latest` (harmless, whichever is left sets the newest image) or a waiting "Publish"
-(then run `publish.yml` by hand for the tag; the checklist below has it). A tag's release run never moves either.
+with the job `image` of `publish.yml`, so the two never move `:latest` at the same time. GitHub keeps one waiting job per
+group: another master run may replace a waiting `latest` (harmless, whichever is left sets the newest image) or a
+waiting `image` of "Publish" (then run `publish.yml` by hand for the tag; the checklist below has it). The job `signed`
+is in no group: it always runs. A tag's release run never moves either.
 
 The tag's run and master may both push `:<sha>` for the same commit; the second one wins that tag. "Publish" goes by
 the digest in the manifest, which stays in the registry untagged if it loses it: GitHub does not delete untagged
@@ -476,8 +517,11 @@ platform is missing; `draft` attests every file and makes the draft release; `cl
 - [ ] `pnpm release:sign-draft vX.Y.Z --key …` on the computer with the key (it checks, signs, uploads the `.minisig`).
 - [ ] The `.dmg` downloaded from the draft on a Mac: it opens without "Open Anyway". The installer on a Windows
       (SmartScreen is expected), the `.deb` on a Linux.
+- [ ] The draft's title is `Loge X.Y.Z` now, without "(not signed for updates: do not publish yet)". If not, the
+      signature is not there: sign first.
 - [ ] Then "Publish" on the draft, by hand. The website reads the manifest from then on, and `publish.yml` gives the
-      image `:X.Y.Z` and `:latest`: check that its run is green.
+      image `:X.Y.Z` and `:latest`: check that its run is green. Red in its job `signed` means the release is a draft
+      again: sign it, then publish once more.
 
 ### When something fails
 

@@ -124,7 +124,8 @@ beforeAll(async () => {
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("missing test server port");
   url = `http://127.0.0.1:${address.port}`;
-  browser = await chromium.launch();
+  // a name of its own for this server: on localhost a page says nothing about plain http
+  browser = await chromium.launch({ args: ["--host-resolver-rules=MAP box.example.org 127.0.0.1"] });
 });
 afterAll(async () => {
   await browser?.close();
@@ -312,6 +313,39 @@ it("an update with failed steps says so and offers to apply again", async () => 
   await page.goto(`${url}/updates`);
   await page.locator("#progress").waitFor();
   expect(await page.locator("#again").count()).toBe(0);
+  await page.close();
+});
+
+it("says how to update a Loge that runs under Compose, and offers no button for it", async () => {
+  const { page, api } = await open(390);
+  const compose = { project: "media", service: "loge", files: "/srv/stacks/media/compose.yml", swapped: false };
+  const latest = { version: "1.1.0", image: "registry.example/fixture/loge:1.1.0", changes: [] };
+  const update = { ...(api["GET /api/update"] as object), check: { at, latest } };
+  api["GET /api/update"] = { ...update, compose };
+  await page.goto(`${url}/updates`);
+  const steps = page.locator("#by-compose");
+  await steps.getByText("registry.example/fixture/loge:1.1.0").waitFor();
+  await steps.getByText("/srv/stacks/media/compose.yml").waitFor();
+  expect(await page.locator("#update").count()).toBe(0);
+  expect(await page.locator("#compose-swapped").count()).toBe(0);
+  expect(await overflow(page)).toBe(0);
+  // one that an earlier release swapped from the panel: its Compose file still names the older image
+  api["GET /api/update"] = { ...update, compose: { ...compose, swapped: true } };
+  await page.goto(`${url}/updates`);
+  await steps.locator("#compose-swapped").waitFor();
+  await page.locator("#rollback-compose").waitFor();
+  expect(await page.getByText("registry.example/fixture/loge:1.0.0").count()).toBe(1);
+  // and with nothing newer to move to, the file should name the present one
+  api["GET /api/update"] = { ...update, check: { at }, compose: { ...compose, swapped: true } };
+  await page.goto(`${url}/updates`);
+  await page.locator("#compose-swapped").getByText("registry.example/fixture/loge:1.0.0").waitFor();
+  await page.locator("#rollback-compose").waitFor();
+  expect(await overflow(page)).toBe(0);
+  // without Compose everything is as before
+  api["GET /api/update"] = { ...update, compose: null };
+  await page.goto(`${url}/updates`);
+  await page.locator("#update").waitFor();
+  expect(await page.locator("#by-compose, #compose-swapped, #rollback-compose").count()).toBe(0);
   await page.close();
 });
 
@@ -1371,4 +1405,31 @@ it("offers a host name for every service that has one, and shows why one was ref
   await page.locator("#check").click();
   await page.getByText(why).waitFor();
   await page.close();
+});
+
+it("says on a server on the internet that the page is not encrypted, before the password is typed", async () => {
+  const state = { admin: true, version: "1.0.0", setupDone: true, internet: true };
+  const box = url.replace("127.0.0.1", "box.example.org");
+  for (const width of [320, 1280]) {
+    const { page, api } = await open(width);
+    const notice = page.locator("#plain-http");
+    api["GET /api/state"] = { ...state, user: null };
+    await page.goto(`${box}/login`);
+    await notice.getByText("This page is not encrypted").waitFor();
+    expect(await overflow(page)).toBe(0);
+    await page.locator("#password").waitFor();
+    api["GET /api/state"] = { ...state, user: "admin" };
+    await page.goto(`${box}/services`);
+    await notice.waitFor();
+    expect(await overflow(page)).toBe(0);
+    // through SSH, as it says itself, and at home
+    await page.goto(`${url}/services`);
+    await page.locator("h1").waitFor();
+    expect(await notice.count()).toBe(0);
+    api["GET /api/state"] = { ...state, user: "admin", internet: false };
+    await page.goto(`${box}/services`);
+    await page.locator("h1").waitFor();
+    expect(await notice.count()).toBe(0);
+    await page.close();
+  }
 });

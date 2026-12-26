@@ -21,7 +21,7 @@ import { parse } from "yaml";
 import { versions } from "./catalog.ts";
 import { syncDir, writeNew } from "./fsutil.ts";
 import { acquireRunLock, LockedError } from "./lock.ts";
-import { cmpVersion } from "./version.ts";
+import { cmpVersion, VERSION_TEXT } from "./version.ts";
 
 export const FORMAT = 1;
 
@@ -204,7 +204,7 @@ export function readBundle(file: string, running = versions.loge): { bundle: Bun
     throw new BackupError(
       `${file} has bundle format ${JSON.stringify(b.format) ?? "none"}; this Loge (${running}) reads format ${FORMAT}`,
     );
-  if (typeof b.loge !== "string" || !/^\d+(\.\d+)*$/.test(b.loge))
+  if (typeof b.loge !== "string" || !VERSION_TEXT.test(b.loge))
     throw new BackupError(`${file} does not say which Loge version wrote it`);
   if (cmpVersion(b.loge, running) > 0)
     throw new BackupError(

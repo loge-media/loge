@@ -18,14 +18,16 @@
 //
 // The panel's session cookie is host-only, and browsers send cookies to every port of a host, so on the LAN (panel on
 // :8080, services on their ports, one host name) the session reaches Caddy's ports without any exchange. With an own
-// domain (watch.example.com) it does not; there the one-time code carries the sign-in over.
+// domain (watch.example.com) it does not; there the one-time code carries the sign-in over. From a panel on HTTPS the
+// session does not reach a plain http port either; the *arr apps, which have no other, take the pass that goes along
+// with it (APPS_COOKIE in auth.ts).
 import { randomBytes } from "node:crypto";
 import { type Context, Hono } from "hono";
 import { versions } from "../catalog.ts";
 import { type Config, publicHost } from "../config.ts";
 import { type Ctx, Secrets } from "../ctx.ts";
 import { makeCtx } from "../engine.ts";
-import { fronted, opens, SIGNIN_PREFIX } from "../front.ts";
+import { FRONT, fronted, opens, SIGNIN_PREFIX } from "../front.ts";
 import { http, json } from "../http.ts";
 import { HandoffCodeSchema, PanelSignInSchema } from "../player/contracts.ts";
 import { WindowLimiter } from "../player/ratelimit.ts";
@@ -173,7 +175,7 @@ export function buildSso(d: SsoDeps) {
     new Hono()
       .get("/api/sso/verify", async (c) => {
         c.header("Cache-Control", "no-store");
-        if (await auth.session(c.req.raw.headers)) return c.text("ok");
+        if (await auth.appsSession(c.req.raw.headers)) return c.text("ok");
         const service = c.req.query("service") ?? "";
         const host = hostnameOf(c.req.header("x-forwarded-host") ?? c.req.header("host"));
         const page =
@@ -294,7 +296,7 @@ export function buildSso(d: SsoDeps) {
         }
         const user =
           (typeof body.code === "string" && body.code ? codes.take(body.code, svc, origin) : undefined) ??
-          userOf(await auth.session(c.req.raw.headers));
+          userOf(await (FRONT[svc] === "session" ? auth.appsSession : auth.session)(c.req.raw.headers));
         if (!user) {
           const name = hostnameOf(host);
           return c.json(

@@ -7,7 +7,8 @@ import { MEDIA_PREFIX } from "./contracts.ts";
 import { unsureFilm } from "./film-match.ts";
 import { plainId } from "./jellyfin.ts";
 import { toIso1 } from "./languages.ts";
-import { parseStreamName } from "./stream-names.ts";
+import { isoFromName, parseStreamName } from "./stream-names.ts";
+import { spokenLanguages } from "./track-choice.ts";
 
 const Str = z.string().nullish();
 const Num = z.number().nullish();
@@ -58,6 +59,7 @@ export const DtoSchema = z.object({
   Id: z.string(),
   Name: Str,
   OriginalTitle: Str,
+  OriginalLanguage: Str,
   Type: Str,
   ProductionYear: Num,
   Overview: Str,
@@ -327,20 +329,32 @@ export function toVersions(item: Dto): Version[] {
 }
 
 /**
- * The language of the first local version's default track: what "original" means in the preferences. The track the
- * file flags as default comes first: Jellyfin sets `DefaultAudioStreamIndex` from the audio this user picked last, so
- * it would make "original" follow their last choice.
+ * Jellyfin's `OriginalLanguage` as two letters: from TMDB a code (`cn` for Cantonese, `xx` for no language), from OMDb
+ * an English name, typed in by hand also three letters or a list.
+ */
+function namedLanguage(value: string | null | undefined): string | null {
+  const first = value?.split(",")[0]?.trim().toLowerCase();
+  if (!first || first === "xx") return null;
+  return first === "cn" ? "zh" : (toIso1(first) ?? isoFromName(first));
+}
+
+/**
+ * What "original" means in the preferences: the title's own language as Jellyfin names it (from version 12 on; for an
+ * episode see `withSeriesLanguage`). Where it names none, or none of the library's files speaks it, the language of the
+ * first file's default track, or of its first track when none is flagged. Never `DefaultAudioStreamIndex`: Jellyfin
+ * sets that from the audio this user picked last, so "original" would follow their last choice.
  */
 export function originalLanguage(item: Dto): string | null {
-  for (const s of item.MediaSources ?? []) {
-    if (sourceOrigin(item, s) !== "local") continue;
-    const audio = (s.MediaStreams ?? []).filter((m) => m.Type === "Audio");
-    const chosen =
-      audio.find((m) => m.IsDefault) ?? audio.find((m) => m.Index === s.DefaultAudioStreamIndex) ?? audio[0];
-    const lang = toIso1(chosen?.Language);
+  const named = namedLanguage(item.OriginalLanguage);
+  const files = (item.MediaSources ?? []).filter((s) => sourceOrigin(item, s) === "local");
+  const spoken = files.flatMap((s) => spokenLanguages(tracks(s.MediaStreams, "Audio")));
+  if (named && (spoken.length === 0 || spoken.includes(named))) return named;
+  for (const s of files) {
+    const audio = tracks(s.MediaStreams, "Audio");
+    const lang = (audio.find((t) => t.isDefault) ?? audio[0])?.language;
     if (lang) return lang;
   }
-  return null;
+  return named;
 }
 
 export function tmdbIdOf(d: Dto): number | null {

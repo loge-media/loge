@@ -46,6 +46,23 @@ jobs:
       # which files of a debrid account the real AIOStreams lists for a film
       - run: node scripts/smoke-streams.ts
 
+  # Known vulnerabilities in the packages Loge ships. A job of its own, which no other needs: an advisory that comes out
+  # today shows on a pull request, but does not keep its tests from running.
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 # zizmor: ignore[cache-poisoning] v4 caches only with cache:
+        with:
+          node-version: 24
+      - run: node scripts/audit.ts
+
   # The built image against the runner's real Docker daemon: apply, run lock, helper cleanup, doctor, export/import.
   smoke:
     needs: check

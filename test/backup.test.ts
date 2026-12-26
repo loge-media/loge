@@ -363,6 +363,17 @@ describe("loge import", () => {
     expect(readdirSync(to)).toEqual([]);
     // an older or equal version is fine
     expect(readBundle(craft({ loge: "0.1.0" })).bundle.loge).toBe("0.1.0");
+    // one written by a pre-release, in it and in the release after it; not in the pre-release before it
+    expect(readBundle(craft({ loge: "0.3.0-rc.1" }), "0.3.0-rc.1").bundle.loge).toBe("0.3.0-rc.1");
+    expect(readBundle(craft({ loge: "0.3.0-rc.1" }), "0.3.0").bundle.loge).toBe("0.3.0-rc.1");
+    expect(refusal(() => readBundle(craft({ loge: "0.3.0-rc.2" }), "0.3.0-rc.1"))).toMatch(
+      /written by Loge 0\.3\.0-rc\.2/,
+    );
+    expect(refusal(() => readBundle(craft({ loge: "0.3.0-" }), "0.3.0"))).toMatch(/which Loge version/);
+    // a later pre-release written with a leading zero is still later
+    expect(refusal(() => readBundle(craft({ loge: "0.3.0-rc.01.9" }), "0.3.0-rc.1.2"))).toMatch(
+      /written by Loge 0\.3\.0-rc\.01\.9/,
+    );
     importBundle(to, craft());
     expect(readdirSync(to).sort()).toEqual(["loge.yaml", "secrets"]);
   });

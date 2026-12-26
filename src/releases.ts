@@ -130,7 +130,34 @@ export interface Me {
   imageId: string;
   /** host side of the /data mount (volume name or path), for helpers that write into it */
   dataSource?: string;
+  /** set when Compose (also inside Portainer or a NAS's container app) made this container */
+  compose?: Compose;
   raw: Inspect;
+}
+
+export interface Compose {
+  project: string;
+  service: string;
+  /** the Compose file(s), as the program that ran Compose saw them: for Portainer that is a path in its own container */
+  files?: string;
+  /**
+   * The container has another image than the one Compose made it with: an earlier release of Loge swapped it from the
+   * panel, or another tool did. Compose does not know, and goes back to the image in its file as soon as it creates the
+   * container anew.
+   */
+  swapped: boolean;
+}
+
+export function composeOf(c: Pick<Inspect, "Image" | "Config">): Compose | undefined {
+  const label = (name: string) => c.Config.Labels?.[`com.docker.compose.${name}`];
+  const project = label("project");
+  const service = label("service");
+  if (!project || !service) return undefined;
+  const files = label("project.config_files");
+  const image = label("image");
+  // a container that follows a moving tag (`:latest`, renewed by another tool) finds the same image in the file
+  const moved = !!image && image !== c.Image && /:\d+\.\d+\.\d+[^:/]*$/.test(c.Config.Image);
+  return { project, service, ...(files ? { files: files.split(",").join(", ") } : {}), swapped: moved };
 }
 
 /** The controller's own container, or undefined when it runs directly on a host (development). */
@@ -143,6 +170,7 @@ export async function self(docker: Docker, dataDir: string): Promise<Me | undefi
     image: c.Config.Image,
     imageId: c.Image,
     dataSource: data ? (data.Type === "volume" ? data.Name : data.Source) : undefined,
+    compose: composeOf(c),
     raw: c,
   };
 }

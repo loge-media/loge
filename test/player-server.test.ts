@@ -89,7 +89,7 @@ describe("runPlayer", () => {
       expect(asset.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
       expect((await fetch(`${base}/assets/missing.js`)).status).toBe(404);
 
-      // The raw request line reaches the allowlist undecoded.
+      // An encoded dot segment is never resolved into another path: node-server refuses it, before the allowlist would.
       const raw = await new Promise<number>((resolve, reject) => {
         import("node:http").then(({ request }) => {
           const req = request(
@@ -103,7 +103,7 @@ describe("runPlayer", () => {
           req.end();
         });
       });
-      expect(raw).toBe(404);
+      expect(raw).toBe(400);
     } finally {
       await player.close();
     }

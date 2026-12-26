@@ -85,14 +85,14 @@ describe("the player's container", () => {
       const p = byId(c, "player");
       // outside a container (these tests) the controller reaches it on the host's loopback; never 0.0.0.0
       for (const k of Object.keys(p?.ports ?? {})) expect(k).toBe("127.0.0.1:8091");
-      expect(Object.keys(byId(c, "caddy")?.ports ?? {})).not.toContain("8091");
+      expect(Object.keys(byId(c, "caddy")?.ports ?? {}).join()).not.toContain("8091");
     }
   });
 
   it("is behind Caddy on 8090, except with the user's own proxy", () => {
     expect(byId(lan, "player")?.hostPort).toBeUndefined();
     expect(byId(lan, "player")?.lanPort).toBe(8090);
-    expect(byId(lan, "caddy")?.ports?.["8090"]).toBe("8090/tcp");
+    expect(byId(lan, "caddy")?.ports?.["0.0.0.0:8090"]).toBe("8090/tcp");
     expect(byId(proxy, "player")?.hostPort).toBe(8090);
     expect(byId(proxy, "caddy")).toBeUndefined();
   });

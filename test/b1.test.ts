@@ -127,7 +127,7 @@ describe("access", () => {
     expect(f).toContain("reverse_proxy loge-panel:8080");
     const caddy = services(dom, new Secrets(new Store(dir), dom)).find((s) => s.id === "caddy");
     // since UX4 also the services' LAN ports (test/ux4.test.ts)
-    expect(caddy?.ports).toMatchObject({ 80: "80/tcp", 443: "443/tcp", 8096: "8096/tcp" });
+    expect(caddy?.ports).toMatchObject({ 80: "80/tcp", 443: "443/tcp", "0.0.0.0:8096": "8096/tcp" });
     expect(caddy?.spec.env?.CADDYFILE).toContain("acme_ca https://pebble:14000/dir");
   });
 
