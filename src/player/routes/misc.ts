@@ -39,6 +39,7 @@ export function configRoute(s: Services) {
           downloads: s.downloads.enabled,
           people: true,
           watched: true,
+          history: true,
         }
       : {
           apiVersion: API_VERSION,

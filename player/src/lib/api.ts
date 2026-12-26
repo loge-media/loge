@@ -15,6 +15,7 @@ import {
   EpisodesSchema,
   type ErrorCode,
   HealthSchema,
+  HistorySchema,
   HomeSchema,
   ItemDetailSchema,
   type LibraryKind,
@@ -206,6 +207,11 @@ export const api = {
   signOutDevice: (id: string) => request("DELETE", `/api/auth/devices/${enc(id)}`, OkSchema, {}),
 
   home: (o?: CallOptions) => request("GET", "/api/home", HomeSchema, undefined, o),
+  history: (user: string | null, before: string | null, o?: CallOptions) => {
+    const q = new URLSearchParams({ ...(user ? { user } : {}), ...(before ? { before } : {}) });
+    return request("GET", `/api/history?${q}`, HistorySchema, undefined, o);
+  },
+  clearHistory: () => request("DELETE", "/api/history", OkSchema, {}),
   suggestions: (o?: CallOptions) => request("GET", "/api/suggestions", SuggestionsSchema, undefined, o),
   openTitle: (kind: string, tmdb: string, o?: CallOptions) =>
     request("GET", `/api/suggestions/open/${enc(kind)}/${enc(tmdb)}`, OpenedSchema, undefined, o),

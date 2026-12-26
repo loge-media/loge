@@ -3,13 +3,14 @@
 import { parseArgs } from "node:util";
 
 export const USAGE =
-  "usage: loge [serve|player|announce|apply|doctor|adopt|password|job <id>|swap|export [--out FILE|-]|import FILE|- [--force]|help|version] [--data DIR] [--config FILE] [--skip-wire] [--json] [--passphrase-file FILE]";
+  "usage: loge [serve|player|announce|apply [--dry-run]|doctor|adopt|password|job <id>|swap|export [--out FILE|-]|import FILE|- [--force]|help|version] [--data DIR] [--config FILE] [--skip-wire] [--json] [--passphrase-file FILE]";
 
 const COMMANDS: [string, string][] = [
   ["serve", "setup panel and controller (the default)"],
   ["player", "Loge's player app"],
   ["announce", "tells the home network where the player is (its own container)"],
   ["apply", "one run of loge.yaml; exit code 1 if a step failed, 3 if another run holds the lock"],
+  ["apply --dry-run", "what apply would do to the containers; changes nothing (--json for a list)"],
   ["doctor", "read-only checks to paste into an issue (--json for a list)"],
   ["adopt", "which containers on this host Loge could adopt (changes nothing)"],
   ["password", "a new password for the panel's admin (printed once, every session ends)"],
@@ -27,13 +28,14 @@ const COMMANDS: [string, string][] = [
   ["version", "print Loge's version"],
 ];
 
-export const HELP = `${USAGE}\n\n${COMMANDS.map(([c, d]) => `  ${c.padEnd(12)} ${d}`).join("\n")}\n`;
+export const HELP = `${USAGE}\n\n${COMMANDS.map(([c, d]) => `  ${c.padEnd(15)} ${d}`).join("\n")}\n`;
 
 export type CliValues = {
   data: string;
   config?: string;
   json: boolean;
   "skip-wire": boolean;
+  "dry-run": boolean;
   out?: string;
   force: boolean;
   "passphrase-file"?: string;
@@ -59,6 +61,9 @@ export function parseCli(argv: string[], env: NodeJS.ProcessEnv = process.env): 
   const cmd = positionals[0] ?? "serve";
   if (cmd === "help") return { kind: "help" };
   if (cmd === "version") return { kind: "version" };
+  // on any other command it would be ignored, and that command would do its work for real
+  if (values["dry-run"] && cmd !== "apply")
+    return { kind: "usage", error: `--dry-run belongs to apply, not to ${cmd}; nothing was done` };
   const { help: _h, version: _v, ...rest } = values;
   return { kind: "run", cmd, values: rest as CliValues, positionals };
 }
@@ -72,6 +77,7 @@ function parse(argv: string[], env: NodeJS.ProcessEnv) {
       config: { type: "string" },
       json: { type: "boolean", default: false },
       "skip-wire": { type: "boolean", default: false },
+      "dry-run": { type: "boolean", default: false },
       out: { type: "string" },
       force: { type: "boolean", default: false },
       "passphrase-file": { type: "string" },

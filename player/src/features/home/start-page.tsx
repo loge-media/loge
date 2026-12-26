@@ -13,6 +13,7 @@ import { episodeLine, metaLine, PosterCard, Row, RowSkeleton, WideCard } from ".
 import { PosterWall } from "../../ui/poster-wall.tsx";
 import { greetingKey } from "../auth/session.ts";
 import { cardTarget, useCanMark, WatchedButton } from "../item/watched-button.tsx";
+import { useConfig } from "../shell/config.ts";
 import { SuggestionRow, useSuggestions } from "./suggestions.tsx";
 
 export function StartPage({ me }: { me: Me }) {
@@ -21,6 +22,7 @@ export function StartPage({ me }: { me: Me }) {
   const canMark = useCanMark();
   const [now] = useState(() => new Date());
   const home = useQuery({ queryKey: ["home"], queryFn: ({ signal }) => api.home({ signal }), staleTime: 60_000 });
+  const { history } = useConfig();
   const suggestions = useSuggestions();
   const more = suggestions.data;
   const data = home.data;
@@ -148,7 +150,16 @@ export function StartPage({ me }: { me: Me }) {
           </>
         )}
         {data && data.recent.length > 0 && (
-          <Row title={t("start.recent")}>
+          <Row
+            title={t("start.recent")}
+            aside={
+              history && (
+                <Link to="/history" className="text-sm text-ink-3 hover:text-ink">
+                  {t("common.all")}
+                </Link>
+              )
+            }
+          >
             {data.recent.map((item) => (
               <WideCard key={item.id} item={item} />
             ))}

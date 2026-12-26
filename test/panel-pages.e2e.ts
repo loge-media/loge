@@ -1103,7 +1103,8 @@ it("points to a reverse proxy that already runs here, and says when ports 80 and
   await page.locator("#use-proxy").click();
   expect(await page.locator('input[name="mode"][value="proxy"]').isChecked()).toBe(true);
   expect(await page.locator("#proxy-found").count()).toBe(0);
-  expect(await page.locator("pre.cmd").textContent()).toMatch(/reverse_proxy 192\.168\.1\.20:8096/);
+  // the example for the proxy that was found
+  expect(await page.locator("pre.cmd").textContent()).toContain(`url: "http://192.168.1.20:8096"`);
   await page.close();
 });
 
@@ -1124,7 +1125,17 @@ it("lists every published site with its real port, and saves the host names", as
   expect(await table.textContent()).toContain("http://192.168.1.20:9000");
   expect(await table.textContent()).toMatch(/Jellyfin\s*port not known/);
   expect(await page.locator("#port-unknown").count()).toBe(1);
-  const example = await page.locator("pre.cmd").textContent();
+  const text = page.locator("pre.cmd");
+  expect(await text.textContent()).toContain("proxy_pass http://192.168.1.20:13378;");
+  await page.locator("#proxy-kind").selectOption("traefik");
+  expect(await text.textContent()).toContain('url: "http://192.168.1.20:9000"');
+  expect(await overflow(page)).toBe(0);
+  // no clipboard on plain http: the text is selected instead
+  await page.evaluate("Object.defineProperty(navigator, 'clipboard', { value: undefined })");
+  await page.locator("#proxy-example-copy").click();
+  expect(await page.evaluate("getSelection().toString()")).toContain("loge-audiobooks:");
+  await page.locator("#proxy-kind").selectOption("caddy");
+  const example = await text.textContent();
   expect(example).toContain("books.example.com {\n  reverse_proxy 192.168.1.20:13378");
   expect(example).toContain("reverse_proxy 192.168.1.20:<port>");
   expect(await overflow(page)).toBe(0);
