@@ -730,9 +730,40 @@ describe("an update", () => {
       `Loge ${NEW} could not be installed, and Loge ${OLD} could not be put back yet. macOS said no. Then open Loge again.`,
     ]);
     expect(read<Journal>(files(data).journal)).toMatchObject({ phase: "swapping" });
+    // opened again, still not allowed: the same refusal, in other words now ("does not work here"), is not said twice
+    await expect(
+      go({
+        swapBack: () => {
+          throw new NotAllowed("macOS said no.");
+        },
+        say: (m) => said.push(m),
+      }),
+    ).rejects.toThrow("macOS said no.");
+    expect(said).toHaveLength(1);
     expect(await go({ say: (m) => said.push(m) })).toMatchObject({ phase: "reverted" });
     expect(versionOf(program)).toBe(OLD);
     expect(contents()).toEqual(before);
+    expect(said).toHaveLength(1);
+  });
+
+  it("a dialog that could not be shown is shown at the next start (#70)", async () => {
+    await agreed();
+    const j = read<Journal>(files(data).journal) as Journal;
+    write(files(data).journal, { ...j, mode: "window" });
+    onStart = (v) => v === NEW && trial("failed", "jellyfin does not run with it");
+    const no = () => {
+      throw new NotAllowed("macOS said no.");
+    };
+    await expect(
+      go({
+        swapBack: no,
+        say: () => {
+          throw new Error("osascript is not there");
+        },
+      }),
+    ).rejects.toThrow("osascript is not there");
+    const said: string[] = [];
+    await expect(go({ swapBack: no, say: (m) => said.push(m) })).rejects.toThrow("macOS said no.");
     expect(said).toHaveLength(1);
   });
 
@@ -1203,6 +1234,26 @@ describe("an update", () => {
       expect(takeTurn(here())).toBeUndefined();
       expect(read<Journal>(files(data).journal)).toMatchObject({ phase: "aborted" });
       expect(existsSync(files(data).approved)).toBe(false);
+    });
+
+    it("an end of an earlier tool that lies ahead, after the clock went back, is no end of the one starting now", async () => {
+      await agreed();
+      const f = files(data);
+      const now = Date.now();
+      write(f.journal, {
+        ...(read<Journal>(f.journal) as Journal),
+        launched: new Date(now).toISOString(),
+        left: new Date(now + 3_600_000).toISOString(),
+      });
+      const control = resolve("src/desktop/control.ts");
+      const tool = spawn(process.execPath, [
+        "--input-type=module",
+        "-e",
+        `const { acquireInstance } = await import(${JSON.stringify(control)});
+         setTimeout(() => { acquireInstance(${JSON.stringify(f.dir)}); setInterval(() => {}, 1000); }, 700);`,
+      ]);
+      expect(toolComes(f)).toBe(true);
+      tool.kill();
     });
 
     it("opened twice, it waits for the tool that is just starting instead of giving the update up", async () => {

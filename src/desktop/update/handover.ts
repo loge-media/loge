@@ -56,7 +56,9 @@ function layTool(dataDir: string, node: string): string[] {
 
 function begin(dataDir: string, j: Journal, node: string, window: boolean): Turn {
   const [command = "", ...args] = layTool(dataDir, node);
-  write(files(dataDir).journal, { ...j, launched: new Date().toISOString() } satisfies Journal);
+  // what an earlier tool left says nothing about this one, also when the clock went back since
+  const { left: _, ...earlier } = j;
+  write(files(dataDir).journal, { ...earlier, launched: new Date().toISOString() } satisfies Journal);
   const version = j.kind === "back" || j.phase === "reverting" || j.phase === "swapping" ? j.from : j.to;
   if (window && process.platform === "win32") return { version, command, args };
   spawn(command, args, { cwd: dataDir, detached: true, windowsHide: true, stdio: "ignore" }).unref();
@@ -85,8 +87,9 @@ export function toolComes(f: ReturnType<typeof files>): boolean {
     const j = read<Journal>(f.journal);
     if (!j || ended(j)) return true;
     const launched = Date.parse(j.launched ?? j.since);
-    // the one that was started last has ended already, without a result (#70)
-    if (j.left && Date.parse(j.left) >= launched) return false;
+    // the one that was started last has ended already, without a result (#70); a time to come is of a clock that went back
+    const left = j.left ? Date.parse(j.left) : Number.NaN;
+    if (left >= launched && left <= Date.now()) return false;
     const age = Date.now() - launched;
     if (!(age >= 0 && age < TOOL_STARTS_MS)) return false;
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);

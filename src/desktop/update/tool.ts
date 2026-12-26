@@ -150,15 +150,18 @@ export async function perform(
     log(`${j.kind} ${j.from} -> ${j.to}: ${phase}${reason ? ` (${reason})` : ""}`);
     return j;
   };
-  /** A refusal of macOS, told once: not again while the dialog for it may still be open. */
+  /**
+   * A refusal of macOS, told once: not again while the dialog for it may still be open. By the refusal, not the words
+   * around it: after a swap that was cut short, the next start says "does not work here" for the same refusal.
+   */
   const refused = (e: unknown, what: string) => {
     if (!(e instanceof program.NotAllowed) || !j || j.kind !== "update" || j.mode === "background") return;
-    const message = `${what} ${e.message} Then open Loge again.`;
-    const last = read<{ message: string; at: number }>(f.said);
+    const last = read<{ refusal: string; at: number }>(f.said);
     const now = Date.now();
-    if (last?.message === message && now - last.at >= 0 && now - last.at < SAY_MS) return log("told already");
-    write(f.said, { message, at: now });
-    does.say(message);
+    if (last?.refusal === e.message && now - last.at >= 0 && now - last.at < SAY_MS) return log("told already");
+    does.say(`${what} ${e.message} Then open Loge again.`);
+    // only once it was said: a tool that ended before would leave it untold for minutes
+    write(f.said, { refusal: e.message, at: now });
   };
   /** Nobody else in the data folder and the program from here on. */
   const alone = async (pids: number[]) => {
