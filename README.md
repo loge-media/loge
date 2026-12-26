@@ -256,6 +256,19 @@ Then start Loge as under "Run", sign in with your Loge login and press Apply: th
 with the same logins and API keys. Without `--out` the file goes to `/data/backup/` (an update or "Roll back" leaves that
 folder alone), which only helps while the volume still exists.
 
+**Loge also keeps copies by itself**, as the same kind of file in `/data/backup/`: one a day, the last 7 of them (the job
+"Back up the settings" on the Services page; `backup: { keep: 14 }` in `loge.yaml` changes the number, `keep: 0` switches
+it off), and one of the settings an `import --force` replaces. The daily ones help after a change gone wrong, not after a
+lost disk: copy the folder to another machine for that. Loge deletes only its own daily files (`loge-auto-…`).
+
+```sh
+# which copies there are, and one of them back
+docker exec loge ls /data/backup
+docker stop loge
+docker run --rm --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" import /data/backup/loge-auto-<version>-<date>-<time>.json.gz --force
+docker start loge   # then press Apply
+```
+
 - The file holds `loge.yaml`, everything in `/data/secrets/`, `state.json` and the panel accounts (`panel.db`), so **every
   secret of the install** is in it: the services' password, API keys, debrid key (your Loge password only as a hash). It is written with mode 0600 and belongs to
   root; keep it as safe as a password.
@@ -264,7 +277,8 @@ folder alone), which only helps while the volume still exists.
   `/data/secrets/` are not in it either; `export` lists them.
 - `import` only writes files, it starts and changes no container. From `state.json` it takes the panel's own entries
   only; what earlier runs noted about the services is left out, so the first Apply checks and sets up every service again. It refuses when the volume already holds a `loge.yaml`;
-  `--force` then replaces the settings, all secrets and the panel accounts with those from the file. It also refuses a
+  `--force` then replaces the settings, all secrets and the panel accounts with those from the file. It saves the replaced
+  ones to `/data/backup/…-before-import.json.gz` first (and changes nothing when that fails) and prints how to get them back. It also refuses a
   file written by a newer Loge than the one importing it.
 - Like `apply`, both exit with code 3 while an Apply or a plugin job is running; run them again afterwards.
 - After a crash or power cut, a file in `/data/secrets/` can be left empty or `state.json` cut short. Loge then stops
