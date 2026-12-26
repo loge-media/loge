@@ -107,6 +107,35 @@ describe("the loader of pieces and headers", () => {
     expect(sns()).toEqual([16, 36, "initSegment"]);
   });
 
+  it("a stop of both at once, the piece first, says nothing of the header", async () => {
+    const { load, told, sns } = setup();
+    const header = load("initSegment");
+    const piece = load(16);
+    await settled();
+    piece.abort();
+    header.abort();
+    await settled();
+    expect(told).toEqual(["16 dropped"]);
+    expect(sns()).toEqual([16]);
+  });
+
+  it("a header that fails after its piece came is reported, and the next try works", async () => {
+    const { load, told, asked, sns } = setup();
+    load("initSegment");
+    load(16);
+    await settled();
+    asked[0]?.cb.onSuccess();
+    await settled();
+    asked[1]?.cb.onError();
+    load("initSegment");
+    load(16);
+    await settled();
+    asked[2]?.cb.onSuccess();
+    await settled();
+    expect(told).toEqual(["16 came", "initSegment failed", "16 came"]);
+    expect(sns()).toEqual([16, "initSegment", 16, "initSegment"]);
+  });
+
   it("asks for nothing more once the player is gone", async () => {
     const { load, told, sns } = setup();
     const header = load("initSegment");

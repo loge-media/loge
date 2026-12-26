@@ -15,6 +15,8 @@ export function pieceFirst(HlsCtor: typeof Hls): FragmentLoader {
   const Base = HlsCtor.DefaultConfig.loader as unknown as FragmentLoader;
   /** The piece on its way: whether it came, or failed or was given up. */
   let piece: Promise<boolean> | null = null;
+  /** Lets go of the header that waits for it. */
+  let dropHeader: (() => void) | null = null;
 
   return class extends Base {
     private settled: ((came: boolean) => void) | null = null;
@@ -61,16 +63,16 @@ export function pieceFirst(HlsCtor: typeof Hls): FragmentLoader {
         callbacks.onAbort?.(this.stats, context, null);
       };
       this.waiting = waiting;
+      dropHeader = () => {
+        if (this.waiting === waiting) this.waiting = null;
+      };
       // The piece is asked for right after the header, in the same breath.
       void Promise.resolve()
         .then(() => piece ?? true)
         .then((came) => {
           if (this.waiting !== waiting) return;
           this.waiting = null;
-          // A header goes down with its piece, without a word: hls.js asks for both again, and hearing of the old header
-          // then, it would drop the new piece, over and over.
-          if (!came) return;
-          super.load(context, config, callbacks);
+          if (came) super.load(context, config, callbacks);
         });
     }
 
@@ -89,7 +91,11 @@ export function pieceFirst(HlsCtor: typeof Hls): FragmentLoader {
     }
 
     private settle(came: boolean): void {
-      this.settled?.(came);
+      if (!this.settled) return;
+      // A header goes down with its piece, without a word: hls.js asks for both again, and hearing of the old header
+      // then, it would drop the new piece, over and over.
+      if (!came) dropHeader?.();
+      this.settled(came);
       this.settled = null;
     }
   };
