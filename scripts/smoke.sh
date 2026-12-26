@@ -197,6 +197,13 @@ done
 docker exec loge-jellyfin sh -c 'command -v find awk tr sed df' >/dev/null || fail "Jellyfin's image has lost a tool that src/stream-space.ts needs"
 pass "Jellyfin keeps its conversions small, and Loge can watch them"
 
+# ------------------------------------------------------------------ compose
+
+say "the containers as a Compose file"
+loge compose >"$WORK/compose.yaml" || fail "loge compose"
+docker compose -f "$WORK/compose.yaml" config --services >"$OUT" || fail "docker compose does not accept the file"
+said "jellyfin" "docker compose reads the file and finds Jellyfin in it"
+
 # ------------------------------------------------------------------ doctor
 
 say "doctor"
