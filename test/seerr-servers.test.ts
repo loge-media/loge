@@ -67,7 +67,7 @@ function world(radarr: Entry[] = [], adopted?: Partial<Endpoint>) {
     writes.length = 0;
     return seerr.setup(ctx);
   };
-  return { radarr, writes, run };
+  return { radarr, writes, run, store };
 }
 
 const theirs = (over: Record<string, unknown> = {}): Entry => ({
@@ -121,6 +121,41 @@ describe("Loge's server entry in its own Seerr", () => {
       expect(await w.run()).toMatchObject({ status: "ok" });
       expect(w.writes).toEqual([]);
     }
+  });
+
+  it("leaves the default with a normal server the user chose, also when it is written for another reason", async () => {
+    const w = await added();
+    const mine = theirs({ is4k: false });
+    (w.radarr[0] as Entry).isDefault = false;
+    w.radarr.push(structuredClone(mine));
+    expect(await w.run()).toMatchObject({ status: "ok" });
+    expect(w.writes).toEqual([]);
+    Object.assign(w.radarr[0] as Entry, { activeDirectory: "/old" });
+    expect(await w.run()).toMatchObject({ status: "done" });
+    expect(w.writes).toEqual(["PUT radarr/1"]);
+    expect(w.radarr[0]).toMatchObject({ activeDirectory: "/media/Movies", isDefault: false });
+    expect(w.radarr[1]).toEqual(mine);
+    // theirs is gone: requests need somewhere to go
+    w.radarr.pop();
+    await w.run();
+    expect(w.radarr).toMatchObject([{ id: 1, isDefault: true }]);
+
+    // Loge's entry is new, and theirs is the default already
+    const n = world([structuredClone(mine)]);
+    await n.run();
+    expect(n.writes).toEqual(["POST radarr"]);
+    expect(n.radarr).toMatchObject([mine, { name: "Radarr", isDefault: false }]);
+    expect(await n.run()).toMatchObject({ status: "ok" });
+  });
+
+  it("follows from a Radarr of the user's own back to Loge's, and does not take the old one for their choice", async () => {
+    const a = world([], {});
+    await a.run();
+    const back = world(structuredClone(a.radarr).map((x) => ({ ...x, apiKey: "their-key" })));
+    back.store.set("seerr.radarrHost", a.store.get("seerr.radarrHost"));
+    await back.run();
+    expect(back.writes).toEqual(["PUT radarr/1"]);
+    expect(back.radarr).toMatchObject([{ hostname: "radarr", apiKey: "radarrkey", isDefault: true }]);
   });
 
   it("is found under a name the user gave it", async () => {
