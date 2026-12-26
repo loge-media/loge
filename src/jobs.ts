@@ -20,6 +20,11 @@ export interface JobState {
   detail?: string;
 }
 
+/** What `runJob` answers. `locked`: another run holds the run lock, so nothing ran and nothing was stored. */
+export interface JobResult extends JobState {
+  locked?: true;
+}
+
 const KEY = "jobs";
 
 /** Every request a job makes has a timeout of its own, so a job that is still going after this long hangs. */
@@ -37,7 +42,7 @@ export async function runJob(
   job: Job,
   log: (m: string) => void,
   ctxOf: MakeCtx = makeCtx,
-): Promise<JobState> {
+): Promise<JobResult> {
   if (busy.has(job.id)) return { at: new Date().toISOString(), status: "skipped", detail: "already running" };
   busy.add(job.id);
   let hung: Promise<unknown> | undefined;
@@ -59,13 +64,14 @@ async function runOnce(
   log: (m: string) => void,
   ctxOf: MakeCtx,
   onHang: (work: Promise<unknown>) => void,
-): Promise<JobState> {
+): Promise<JobResult> {
   let lock: RunLock;
   try {
     lock = acquireRunLock(dataDir, `job ${job.id}`, log);
   } catch (e) {
     // not stored: the next tick tries again
-    if (e instanceof LockedError) return { at: new Date().toISOString(), status: "skipped", detail: e.message };
+    if (e instanceof LockedError)
+      return { at: new Date().toISOString(), status: "skipped", detail: e.message, locked: true };
     throw e;
   }
   try {
