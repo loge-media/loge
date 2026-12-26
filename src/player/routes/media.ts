@@ -19,6 +19,7 @@ import {
   type SearchResult,
   WarmRequestSchema,
 } from "../contracts.ts";
+import { titleOf } from "../history.ts";
 import { homeLists } from "../home.ts";
 import { fail, type Query, readJson } from "../http.ts";
 import { plainId } from "../jellyfin.ts";
@@ -412,6 +413,7 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
       };
       s.playing.opened(info.PlaySessionId, { encoded: videoTranscode, remote: body.remote });
       s.lastPlayed.opened(info.PlaySessionId, src);
+      s.history.opened(info.PlaySessionId, src.RunTimeTicks ?? null);
       s.logger.info("play.start", { user: session.name, playMethod: method, transcodeReasons: transcodeReasons(src) });
       return c.json(body);
     } catch (err) {
@@ -460,11 +462,14 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
     const app = c.get("app");
     if (app) s.tickets[p.event === "stop" ? "stop" : "keep"](app.id, p.playSessionId);
     const api = jf(c);
+    const watcher = { id: api.userId, name: c.get("session").name };
     if (p.at === undefined) s.playing.reported(p.playSessionId, p);
     else {
       try {
-        const { UserData } = DtoSchema.parse(await api.get(`/Items/${id}`));
-        if (Date.parse(UserData?.LastPlayedDate ?? "") > p.at) return c.json({ ok: true } satisfies Ok);
+        const item = DtoSchema.parse(await api.get(`/Items/${id}`));
+        // watched it was, also when the position is out of date by now
+        if (p.event === "stop" && !p.silent) s.history.watchedOffline(watcher, item, p.positionTicks, p.at);
+        if (Date.parse(item.UserData?.LastPlayedDate ?? "") > p.at) return c.json({ ok: true } satisfies Ok);
       } catch (err) {
         return upstream(c, err, "progress");
       }
@@ -496,6 +501,15 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
         await api
           .del("/Videos/ActiveEncodings", { deviceId: c.get("session").deviceId, playSessionId: p.playSessionId })
           .catch(() => null);
+      }
+      const play = p.silent || p.at !== undefined ? null : s.history.reported(watcher, id, p);
+      if (play) {
+        // Its name, for the history. Without an answer the controller brings the playback in a few minutes.
+        const title = await api.get(`/Items/${id}`, {}, 5_000).then(
+          (d) => titleOf(DtoSchema.parse(d)),
+          () => null,
+        );
+        if (title) s.history.watched(watcher, { ...play, title });
       }
       return c.json({ ok: true } satisfies Ok);
     } catch (err) {

@@ -197,6 +197,8 @@ export const PublicConfigSchema = z.object({
   downloads: z.boolean().optional(),
   /** `/api/people` is there; absent on an older server */
   people: z.boolean().optional(),
+  /** there is a watch history (`/api/history`); absent on an older server */
+  history: z.boolean().optional(),
 });
 export type PublicConfig = z.infer<typeof PublicConfigSchema>;
 
@@ -724,6 +726,81 @@ export const DownloadSchema = z.object({
 });
 export type Download = z.infer<typeof DownloadSchema>;
 export const DownloadsSchema = z.object({ downloads: z.array(DownloadSchema) });
+
+// ------------------------------------------------------------------ watch history (docs/player.md §2.7i)
+
+export const HISTORY_PAGE_SIZE = 40;
+const UserIdSchema = z.string().regex(/^[0-9a-f]{32}$/);
+
+/** What was watched, as it was called then: a title that has left the library keeps its name here. */
+export const HistoryTitleSchema = z.object({
+  kind: z.enum(["Movie", "Episode"]),
+  name: z.string().max(300),
+  year: z.number().int().nullable(),
+  seriesName: z.string().max(300).nullable(),
+  season: z.number().int().nullable(),
+  episode: z.number().int().nullable(),
+});
+export type HistoryTitle = z.infer<typeof HistoryTitleSchema>;
+
+export const HistoryEntrySchema = z.object({
+  id: z.string(),
+  person: z.object({ id: z.string(), name: z.string() }),
+  /** when it began, ms; null when nobody knows */
+  at: z.number().int().nullable(),
+  /** false: from before Loge kept a history. Then only the day of `at` counts, and it may be the day it was marked. */
+  timeKnown: z.boolean(),
+  /** watched to the end; null when nobody knows */
+  finished: z.boolean().nullable(),
+  /** 0 to 1: how far, when it was not finished */
+  progress: z.number().min(0).max(1).nullable(),
+  item: HistoryTitleSchema.extend({
+    /** null when whoever asks cannot open it (any more) */
+    id: z.string().nullable(),
+    poster: z.string().nullable(),
+  }),
+});
+export type HistoryEntry = z.infer<typeof HistoryEntrySchema>;
+
+/**
+ * `GET /api/history?user=<id>&before=<next>`: newest first. Administrators get the household, or one person with `user`.
+ * Everybody else gets their own; somebody else's is 403. `DELETE /api/history` deletes one's own.
+ */
+export const HistorySchema = z.object({
+  entries: z.array(HistoryEntrySchema),
+  /** for the next page; null on the last */
+  next: z.string().nullable(),
+  /** for administrators: who has something in it */
+  people: z.array(z.object({ id: z.string(), name: z.string() })),
+});
+export type History = z.infer<typeof HistorySchema>;
+
+/** `GET /internal/history`: up to when (ms) the player has what Jellyfin logged; null before the first time. */
+export const HistoryStateSchema = z.object({ until: z.number().int().nullable() });
+
+export const HISTORY_CHUNK = 50;
+/** One playback as Jellyfin tells it (src/wire/history.ts). */
+export const HistoryPlaySchema = z.object({
+  userId: UserIdSchema,
+  itemId: UserIdSchema,
+  title: HistoryTitleSchema,
+  start: z.number().int().nullable(),
+  end: z.number().int().nullable(),
+  /** false: only that it was watched, from the title's own data; `start` is Jellyfin's date for that, if it has one */
+  exact: z.boolean(),
+  finished: z.boolean().nullable(),
+  progress: z.number().min(0).max(1).nullable(),
+});
+export type HistoryPlay = z.infer<typeof HistoryPlaySchema>;
+/** `POST /internal/history`, from the controller. */
+export const HistoryPushSchema = z.object({
+  /** every account Jellyfin has; the history of others goes */
+  users: z.array(z.object({ id: UserIdSchema, name: z.string().max(256) })).max(500),
+  plays: z.array(HistoryPlaySchema).max(HISTORY_CHUNK),
+  /** with the last part of a run */
+  until: z.number().int().nullable(),
+});
+export type HistoryPush = z.infer<typeof HistoryPushSchema>;
 
 // ------------------------------------------------------------------ requests (feature `requests`, Seerr)
 

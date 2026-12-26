@@ -38,6 +38,7 @@ export function configRoute(s: Services) {
           language: settings.language,
           downloads: s.downloads.enabled,
           people: true,
+          history: true,
         }
       : {
           apiVersion: API_VERSION,

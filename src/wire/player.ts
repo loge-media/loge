@@ -133,7 +133,7 @@ export function internalUrl(ctx: Pick<Ctx, "url"> & Partial<Pick<Ctx, "native">>
   return u.origin;
 }
 
-const auth = (ctx: Pick<Ctx, "secrets">) => ({ Authorization: `Bearer ${ctx.secrets.get(TOKEN)}` });
+export const playerAuth = (ctx: Pick<Ctx, "secrets">) => ({ Authorization: `Bearer ${ctx.secrets.get(TOKEN)}` });
 
 export async function connect(ctx: Ctx): Promise<Outcome> {
   const homeOnly = ctx.config.access.mode === "lan";
@@ -147,7 +147,7 @@ export async function sync(
   base: string,
 ): Promise<Outcome> {
   const want = settingsFor(ctx);
-  const cur = await http(`${base}/internal/config`, { headers: auth(ctx), timeoutMs: 10_000 });
+  const cur = await http(`${base}/internal/config`, { headers: playerAuth(ctx), timeoutMs: 10_000 });
   if (cur.status !== 200) throw new Error(`player: GET /internal/config → ${cur.status}`);
   const has = (JSON.parse(cur.text) as { hash?: string | null }).hash ?? null;
   const hash = settingsHash(want);
@@ -162,7 +162,7 @@ export async function sync(
   const put = await http(`${base}/internal/config`, {
     method: "PUT",
     body: want,
-    headers: auth(ctx),
+    headers: playerAuth(ctx),
     timeoutMs: 10_000,
   });
   if (put.status !== 200 && put.status !== 204) throw new Error(`player: PUT /internal/config → ${put.status}`);
@@ -176,7 +176,7 @@ export async function addressesHidden(
 ): Promise<boolean> {
   if (ctx.native) return false;
   try {
-    const r = await http(`${internalUrl(ctx)}/internal/health`, { headers: auth(ctx), timeoutMs: 3_000 });
+    const r = await http(`${internalUrl(ctx)}/internal/health`, { headers: playerAuth(ctx), timeoutMs: 3_000 });
     return r.status === 200 && InternalHealthSchema.parse(JSON.parse(r.text)).hidden;
   } catch {
     return false;

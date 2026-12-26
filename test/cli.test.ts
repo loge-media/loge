@@ -59,7 +59,7 @@ describe("command line", () => {
   });
 
   it("lists every command of the usage line in the help", () => {
-    for (const c of ["serve", "apply", "doctor", "adopt", "password", "job", "export", "import", "version"])
+    for (const c of ["serve", "apply", "doctor", "compose", "adopt", "password", "job", "export", "import", "version"])
       expect(HELP).toContain(`  ${c}`);
     expect(HELP.startsWith(USAGE)).toBe(true);
   });
