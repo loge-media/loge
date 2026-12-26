@@ -2,14 +2,12 @@
 // film, and starts to fetch that. Gelato measures the clip and keeps what it found for good: Jellyfin still says "8 seconds"
 // when the film has long been there (tried with 12.2 and Gelato 0.26.27). So the player looks at how big the file is now,
 // and when it is the film, has the controller make Jellyfin forget the clip, which takes an administrator's rights.
-import type { Context } from "hono";
-import { asUser } from "./as-user.ts";
+import { as, type Who } from "./as-user.ts";
 import type { Clip } from "./contracts.ts";
-import { addressFor } from "./household.ts";
 import { plainId } from "./jellyfin.ts";
 import { type Dto, DtoSchema, type MediaSource, sourceOrigin } from "./jellyfin-map.ts";
 import { isPlaceholder } from "./runtime.ts";
-import type { AppEnv, Services } from "./services.ts";
+import type { Services } from "./services.ts";
 import { parseStreamName, sameFile } from "./stream-names.ts";
 
 /** The controller asks again right after each answer; after this long without a question there is none that would help. */
@@ -96,22 +94,23 @@ export const isMarked = (src: MediaSource): boolean => parseStreamName(src.Name)
 /**
  * The version `src` if it is the film, else why not. For one Jellyfin remembers as a clip that asks its source, once; if
  * the film is there by now, `again` gets it anew from a Jellyfin that has forgotten the clip. The other way round, Jellyfin
- * may remember a film the service has thrown away since: then the stream's name says that it is not ready.
+ * may remember a film the service has thrown away since: then the stream's name says that it is not ready, or somebody has
+ * seen it already (`doubt`).
  */
 export async function filmOf(
   s: Services,
-  c: Context<AppEnv>,
+  who: Who,
   item: Dto,
   src: MediaSource,
   again: (sourceId: string) => Promise<MediaSource | undefined>,
+  doubt = isMarked(src),
 ): Promise<MediaSource | NoFilm> {
   const clip = (x: MediaSource) => isPlaceholder(x.RunTimeTicks, item.RunTimeTicks, item.Type);
   // a file of the user's own is what they made it
-  if (sourceOrigin(item, src) === "local" || (!clip(src) && !isMarked(src))) return src;
-  const session = c.get("session");
+  if (sourceOrigin(item, src) === "local" || (!clip(src) && !doubt)) return src;
   const itemId = plainId(item.Id);
   const bytes = await s.downloads
-    .originalSize(session, addressFor(c, session.userId), itemId, plainId(src.Id), "mp4", LOOK_MS)
+    .originalSize(who.session, who.ip, itemId, plainId(src.Id), "mp4", LOOK_MS)
     .catch(() => null);
   if (!clip(src)) return bytes !== null && isLessThan(bytes, src) ? "not-ready" : src;
   if (bytes === null || !isMoreThan(bytes, src)) return "not-ready";
@@ -119,7 +118,7 @@ export async function filmOf(
   // the title itself is never what is to be forgotten
   if (!HEX.test(rowId) || rowId === itemId || !(await s.clips.forget({ itemId, rowId }))) return "not-ready";
   // looked at, the title gets its list of versions back
-  const fresh = DtoSchema.parse(await asUser(s, c).get(`/Items/${itemId}`, { Fields: "MediaSources" }, 30_000));
+  const fresh = DtoSchema.parse(await as(s, who).get(`/Items/${itemId}`, { Fields: "MediaSources" }, 30_000));
   const list = fresh.MediaSources ?? [];
   const next = list.find((x) => plainId(x.Id) === plainId(src.Id)) ?? sameFile(src.Name, list);
   const now = next && (await again(next.Id));
