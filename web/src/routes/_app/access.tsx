@@ -24,6 +24,25 @@ const PLAYER_TS_PORT = 7443;
 const TS_PORTS: TsPorts = { jellyfin: 443, seerr: 8443, panel: 9443, audiobooks: 10443 };
 const STAGING = "https://acme-staging-v02.api.letsencrypt.org/directory";
 
+/** What goes with each example. */
+const HINTS: Record<ProxyKind, ReactNode> = {
+  nginx: (
+    <>
+      A file for <code>/etc/nginx/conf.d/</code>. Keep the <code>Host</code> line: without it nginx passes visitors from
+      the internet off as visitors at home. In Nginx Proxy Manager you need no file: add a proxy host for each address
+      above, with scheme http, "Websockets Support" on and a certificate.
+    </>
+  ),
+  traefik: (
+    <>
+      A file for Traefik's file provider. Labels do not work here, because Loge creates the containers itself. Traefik
+      breaks off an upload that takes longer than a minute; for audiobooks set{" "}
+      <code>entryPoints.websecure.transport.respondingTimeouts.readTimeout: 0</code> in its main configuration.
+    </>
+  ),
+  caddy: <>Add this to your Caddyfile. Caddy gets the certificates by itself.</>,
+};
+
 function AccessPage() {
   const page = usePage("/access");
   const init = page.cfg.config.access;
@@ -486,24 +505,6 @@ function AccessPage() {
     </>
   );
 }
-
-const HINTS: Record<ProxyKind, ReactNode> = {
-  nginx: (
-    <>
-      A file for <code>/etc/nginx/conf.d/</code>. Keep the <code>Host</code> line: without it nginx passes visitors from
-      the internet off as visitors at home. In Nginx Proxy Manager you need no file: add a proxy host for each address
-      above, with scheme http, "Websockets Support" on and a certificate.
-    </>
-  ),
-  traefik: (
-    <>
-      A file for Traefik's file provider. Labels do not work here, because Loge creates the containers itself. Traefik
-      breaks off an upload that takes longer than a minute; for audiobooks set{" "}
-      <code>entryPoints.websecure.transport.respondingTimeouts.readTimeout: 0</code> in its main configuration.
-    </>
-  ),
-  caddy: <>Add this to your Caddyfile. Caddy gets the certificates by itself.</>,
-};
 
 type Search = { state: string; text: string; addresses: string[] } | null | undefined;
 
