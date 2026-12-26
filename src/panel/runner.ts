@@ -1,7 +1,9 @@
 // One engine run at a time. Log lines and the final summary go to every subscriber (SSE) and stay for late ones.
 import { randomUUID } from "node:crypto";
 import type { StepResult } from "../ctx.ts";
+import { logCleaner } from "../scrub.ts";
 import type { Store } from "../secrets.ts";
+import { type RunLogWriter, startRunLog } from "./runLogs.ts";
 
 export interface Check {
   name: string;
@@ -25,6 +27,8 @@ export interface RunSummary {
   source?: "panel" | "cli";
   /** the panel's configuration revision the run started from (see `configRev`); missing for command-line runs */
   rev?: number;
+  /** the run's log in <dataDir>/logs, see runLogs.ts; missing for command-line runs and older ones */
+  log?: string;
 }
 
 /** Set while a panel run goes; still there after a restart means that run was cut off. */
@@ -60,7 +64,7 @@ function setLast(store: Store, s: RunSummary, seen?: ReturnType<typeof seenAtSta
 
 /** At panel start: a run that a restart cut off becomes a failed last run, so no older green result stays on show. */
 export function recoverInterruptedRun(store: Store): boolean {
-  const cur = store.get<{ id?: string; kind: string; at: string; rev?: number }>(CURRENT);
+  const cur = store.get<{ id?: string; kind: string; at: string; rev?: number; log?: string }>(CURRENT);
   if (!cur) return false;
   // the run ended and its result is saved; only the marker was left behind
   const last = store.get<RunSummary>(LAST);
@@ -76,6 +80,7 @@ export function recoverInterruptedRun(store: Store): boolean {
     kind: cur.kind,
     at: cur.at,
     ...(cur.rev !== undefined ? { rev: cur.rev } : {}),
+    ...(cur.log ? { log: cur.log } : {}),
     seconds: 0,
     failed: 1,
     changed: 0,
@@ -114,10 +119,12 @@ export class Runner {
   /** the run in progress */
   id: string | undefined;
   private readonly store: Store;
+  private readonly clean: (text: string) => string;
   /** results state.json did not take (a full disk): shown from here until a newer one is saved */
   private readonly unsaved = new Map<string, RunSummary>();
   constructor(store: Store) {
     this.store = store;
+    this.clean = logCleaner(store.dataDir);
   }
 
   get running(): boolean {
@@ -171,14 +178,18 @@ export class Runner {
     try {
       seen = seenAtStart(this.store);
     } catch {} // an unreadable state.json: the result is saved as before
+    const at = new Date(t0).toISOString();
+    const file: RunLogWriter | undefined = startRunLog(this.store.dataDir, kind, at);
+    const kept = file ? { log: file.name } : {};
     const log = (m: string) => {
-      const line = `[${((Date.now() - t0) / 1000).toFixed(0).padStart(4)}s] ${m}`;
+      const line = `[${((Date.now() - t0) / 1000).toFixed(0).padStart(4)}s] ${this.clean(m)}`;
+      file?.write(line);
       this.lines.push(line);
       if (this.lines.length > 2000) this.lines.splice(0, 500);
       for (const s of this.subs) s({ event: "log", data: line });
     };
     this.save("start of the run", () =>
-      this.store.set(CURRENT, { id, kind, at: new Date(t0).toISOString(), ...(rev !== undefined ? { rev } : {}) }),
+      this.store.set(CURRENT, { id, kind, at, ...(rev !== undefined ? { rev } : {}), ...kept }),
     );
     log(`${kind} started`);
     job(log)
@@ -191,6 +202,9 @@ export class Runner {
         }),
       )
       .then((r) => {
+        for (const x of r.results)
+          if (x.status === "failed") log(`FAILED: ${x.service} / ${x.step}${x.detail ? `: ${x.detail}` : ""}`);
+        file?.close();
         const summary: RunSummary = {
           ...r,
           id,
@@ -198,6 +212,7 @@ export class Runner {
           source: "panel",
           at: new Date().toISOString(),
           ...(rev !== undefined ? { rev } : {}),
+          ...kept,
         };
         if (this.save("run summary", () => setLast(this.store, summary, seen))) {
           this.unsaved.delete(LAST);

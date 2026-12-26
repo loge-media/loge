@@ -6,6 +6,7 @@ import { META, type PluginId } from "../../../../src/plugins/meta.ts";
 import { api, apiToken, call, errText, TOKEN_HEADER } from "../../lib/api.ts";
 import { authClient } from "../../lib/auth.ts";
 import { desktop, inWindow } from "../../lib/edition.ts";
+import { fileTime, saveText } from "../../lib/save.ts";
 import { Field, Notice, Spinner, Text } from "../../ui/form.tsx";
 import { PageHead } from "../../ui/page.tsx";
 import { WatchOnTv } from "../../ui/tv.tsx";
@@ -25,6 +26,8 @@ function Logs(p: { id: string; onClose: () => void }) {
   useEffect(() => {
     if (box.current && follow) box.current.scrollTop = box.current.scrollHeight;
   }, [logs.data, follow]);
+  const text = logs.data?.logs ?? "";
+  const [copied, setCopied] = useState(false);
   return (
     <div className="logs">
       <div className="row">
@@ -45,8 +48,30 @@ function Logs(p: { id: string; onClose: () => void }) {
         </button>
       </div>
       <pre ref={box} id="logtext">
-        {logs.error ? errText(logs.error) : (logs.data?.logs ?? "")}
+        {logs.error ? errText(logs.error) : text}
       </pre>
+      <div className="row">
+        <small className="muted grow">Keys, passwords and links to files are replaced by ***.</small>
+        {/* only a page opened over https (or on this computer) may write to the clipboard */}
+        {navigator.clipboard ? (
+          <button
+            type="button"
+            id="log-copy"
+            disabled={!text}
+            onClick={() => navigator.clipboard.writeText(text).then(() => setCopied(true))}
+          >
+            {copied ? "Copied" : "Copy"}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          id="log-download"
+          disabled={!text}
+          onClick={() => saveText(`loge-${p.id}-${fileTime(new Date())}.log`, text)}
+        >
+          Download
+        </button>
+      </div>
     </div>
   );
 }

@@ -20,6 +20,7 @@ import { activePlugins, jobs, links, pluginHosts, services } from "../plugins/in
 import { tailnetUrls } from "../plugins/tailnet.ts";
 import type { Link } from "../plugins/types.ts";
 import { quickHealth } from "../probe.ts";
+import { logCleaner } from "../scrub.ts";
 import * as ts from "../tailscale.ts";
 import {
   checking,
@@ -54,6 +55,8 @@ export function operationRoutes({
     if (!ct) throw new HTTPException(404, { message: `${id} is not a Loge container` });
     return ct;
   };
+
+  const cleanLog = logCleaner(dataDir);
 
   // One diagnosis at a time: a second tab or a quick second click gets the answer of the one already going.
   let diagnosing: Promise<Diagnosis> | undefined;
@@ -282,9 +285,13 @@ export function operationRoutes({
         requireUser,
         v("query", z.object({ tail: z.coerce.number().int().min(10).max(5000).default(300) })),
         async (c) => {
-          if (native) return c.json({ logs: native.logs(nativeId(c.req.param("id")), c.req.valid("query").tail) });
-          const ct = await managed(c.req.param("id"));
-          return c.json({ logs: await docker.logs(ct.Id, c.req.valid("query").tail, true) });
+          const { tail } = c.req.valid("query");
+          const id = c.req.param("id");
+          // a few lines more than asked for: a secret that is wrapped at the first line shown is still recognised
+          const more = tail + 50;
+          const text = native ? native.logs(nativeId(id), more) : await docker.logs((await managed(id)).Id, more, true);
+          const logs = cleanLog(text).trimEnd().split("\n").slice(-tail).join("\n");
+          return c.json({ logs }, 200, { "Cache-Control": "no-store" });
         },
       )
       .post("/services/:id/restart", requireUser, async (c) => {

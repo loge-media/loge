@@ -1016,6 +1016,9 @@
   .logs .row {
     margin-bottom: 8px;
   }
+  .logs pre + .row {
+    margin-top: 10px;
+  }
   .logs select {
     width: auto;
   }

@@ -171,6 +171,8 @@ checks Docker, `/data`, every container, the last run (panel or `loge apply`; a 
 failed) and the jobs, and changes nothing. For an issue, take the "Support report" on the panel's Doctor page: names and addresses
 are replaced in it. The command's output leaves out keys and passwords only, not the names of folders, hosts and containers. Without `--network loge` it still runs, but cannot ask the services whether they answer;
 `--json` prints the same list as JSON, and the exit code is 1 when a check failed.
+The logs of the last 10 runs are in `/data/logs` and under "Download log" below a run's result, a service's own log is on the
+Services page; keys, passwords and links to files are replaced by `***` in both.
 `docker run --rm ghcr.io/loge-media/loge-server --help` lists every command, `version` prints Loge's version.
 
 The image has a Docker health check (`GET /api/health` of the panel every 30 s), so `docker ps`, Portainer or an Uptime
