@@ -69,6 +69,9 @@ afterAll(() => {
 /** Writes down each view transition: which parts it has, and whether it was cut short. */
 const WATCH = `(() => {
   window.turns = [];
+  // This machine may be slower than any phone: the 90 ms after which the page no longer waits only count where asked.
+  const wait = window.setTimeout;
+  window.setTimeout = (fn, ms, ...rest) => (ms === 90 && !window.hurry ? 0 : wait(fn, ms, ...rest));
   addEventListener("popstate", (e) => {
     if (window.swiped) Object.defineProperty(e, "hasUAVisualTransition", { value: true });
   }, true);
@@ -202,6 +205,30 @@ for (const engine of [chromium, webkit]) {
       await page.evaluate("window.swiped = true; history.back()");
       await card(page).waitFor();
       expect((await turns(page)).length).toBe(3);
+    });
+
+    it("does not wait for a browser that is slow to begin, and fades from the second time on", async () => {
+      const page = await start(
+        {},
+        `${WATCH};(() => {
+        window.hurry = true;
+        // Begins only when it is told not to wait.
+        document.startViewTransition = (change) => {
+          window.turns.push({});
+          let skip;
+          const updateCallbackDone = new Promise((resolve) => { skip = resolve; }).then(change);
+          const ready = updateCallbackDone.then(() => Promise.reject(new Error("skipped")));
+          return { updateCallbackDone, ready, finished: updateCallbackDone, skipTransition: () => skip() };
+        };
+      })()`,
+      );
+      for (let i = 0; i < 3; i++) {
+        await openCard(page);
+        await page.getByRole("link", { name: /^Resume/ }).waitFor();
+        await page.getByRole("button", { name: "Back" }).click();
+        await card(page).waitFor();
+      }
+      expect((await turns(page)).length).toBe(2);
     });
 
     it("takes a tap while it moves", async () => {

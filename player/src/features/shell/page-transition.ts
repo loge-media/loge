@@ -9,6 +9,10 @@ const PICTURE = "[data-title-art]";
 /** Longer ago than this, a tap did not start what comes now. */
 const TAP_MS = 1_000;
 const FADE_MS = 200;
+/** The browser takes its picture of the old page first. Where that takes longer, nobody waits for it. */
+const PATIENCE_MS = 90;
+/** So many in a row, and this device gets the fade. */
+const TOO_SLOW = 2;
 const MAX = 50;
 
 interface Tap {
@@ -47,6 +51,7 @@ const titlePicture = () => {
   return el && inView(el) ? el : null;
 };
 
+let late = 0;
 /** `over` settles when the pictures stand still again. */
 let turning: { over: Promise<void>; skip: () => void; clean: () => void } | null = null;
 
@@ -68,6 +73,7 @@ function turn(change: () => Promise<void>, from: Element | null, to: () => Eleme
   root.dataset.turning = "";
   name(from, true);
   const transition = document.startViewTransition(async () => {
+    clearTimeout(waiting);
     name(from, false);
     await change();
     // Overtaken by the next one already.
@@ -75,8 +81,18 @@ function turn(change: () => Promise<void>, from: Element | null, to: () => Eleme
     arrived = to();
     name(arrived, true);
   });
+  // Skipped, it changes the page at once.
+  const waiting = setTimeout(() => {
+    late++;
+    transition.skipTransition();
+  }, PATIENCE_MS);
   // Refused in a hidden tab, or when the next one has begun: the page is there all the same.
-  transition.ready.catch(() => undefined);
+  transition.ready.then(
+    () => {
+      late = 0;
+    },
+    () => undefined,
+  );
   const now = {
     over: transition.finished
       .catch(() => undefined)
@@ -144,7 +160,7 @@ export function installPageTransitions(router: AppRouter): void {
     // page's details are being asked for already.
     if (turning && !tapped && to.state.__TSR_index === from.state.__TSR_index) return turning.over.then(change);
     const run = (old: Element | null, next: () => Element | null) =>
-      typeof document.startViewTransition === "function" ? turn(change, old, next) : fadeIn(change);
+      typeof document.startViewTransition === "function" && late < TOO_SLOW ? turn(change, old, next) : fadeIn(change);
 
     const { __TSR_index: before = 0, __TSR_key: key = "" } = from.state;
     const { __TSR_index: now = 0, __TSR_key: target = "" } = to.state;

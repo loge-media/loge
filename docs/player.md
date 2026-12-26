@@ -909,7 +909,8 @@ the second time. So:
 - **The card's picture becomes the page's, and back** (`features/shell/page-transition.ts`), with the browser's view
   transitions. A picture that can do this carries `data-title-art`, inside the link or beside it in a `data-hero`. The
   details are asked for before anything moves, and what is tapped meanwhile is the new page. Browsers without view
-  transitions (Safari before 18) fade the new page in; with reduced motion there is neither. A swipe back that the browser
+  transitions (Safari before 18) fade the new page in, and so does a device on which the browser needs more than 90 ms
+  for its picture of the old page twice in a row; the page never waits longer than that; with reduced motion there is neither. A swipe back that the browser
   has shown already is not shown twice. An element that has a name in a transition must stay while that runs, or the
   browser cuts it short.
 
