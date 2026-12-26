@@ -1183,6 +1183,66 @@ it("lists every published site with its real port, and saves the host names", as
   await page.close();
 });
 
+it("tells the player about the user's own proxy, and keeps its other settings (#57)", async () => {
+  for (const width of [320, 1280]) {
+    const { page, api } = await open(width);
+    const cfg = api["GET /api/config"] as { config: { plugins: string[] } & Record<string, unknown> };
+    cfg.config = {
+      ...cfg.config,
+      plugins: [...cfg.config.plugins, "player"],
+      access: { mode: "proxy", hosts: {} },
+      player: { newRequesters: "admin", downloadsGb: 7 },
+    };
+    api["GET /api/access/front"] = { taken: [], proxy: null, lan: "192.168.1.20", gateway: null };
+    await page.goto(`${url}/access`);
+    const box = page.locator("#trusted-proxies");
+    await page.locator("#proxy-untrusted").waitFor();
+    expect(await box.inputValue()).toBe("");
+    // before the first Apply Loge does not know the address of its own network
+    await page.getByText("come back here after the first Apply").waitFor();
+    expect(await page.locator("#proxy-here").count()).toBe(0);
+
+    api["GET /api/access/front"] = { taken: [], proxy: null, lan: "192.168.1.20", gateway: "172.18.0.1" };
+    await page.reload();
+    await page.locator("#proxy-here").click();
+    expect(await box.inputValue()).toBe("172.18.0.1, 192.168.1.20");
+    expect(await page.locator("#proxy-untrusted").count()).toBe(0);
+    expect(await page.locator("#proxy-here").count()).toBe(0);
+    expect(await page.locator("#proxy-wide").count()).toBe(0);
+    await box.fill("192.168.20.0/24");
+    await page.locator("#proxy-wide").filter({ hasText: "192.168.20.0/24" }).waitFor();
+    await box.fill("192.168.20.10 172.18.0.1");
+    await page.getByText("My proxy does not say").click();
+    await page.locator("#cookies-always").check();
+    expect(await overflow(page)).toBe(0);
+    const put = () => page.waitForRequest((r) => r.method() === "PUT" && r.url().endsWith("/api/config"));
+    let saved = put();
+    await page.locator("#save").click();
+    expect((await saved).postDataJSON().player).toEqual({
+      newRequesters: "admin",
+      downloadsGb: 7,
+      trustedProxies: ["192.168.20.10", "172.18.0.1"],
+      cookies: "always",
+    });
+    // another way in: the settings stay as they are, and count for nothing there
+    await page.locator('input[name="mode"][value="lan"]').check();
+    expect(await page.locator("#player-proxy").count()).toBe(0);
+    saved = put();
+    await page.locator("#save").click();
+    expect((await saved).postDataJSON().player).toBeUndefined();
+    // what the server refuses is said, and what was typed stays
+    await page.locator('input[name="mode"][value="proxy"]').check();
+    await box.fill("0.0.0.0/0");
+    await page.route("**/api/config", (r) =>
+      r.request().method() === "PUT" ? r.fulfill({ status: 400, json: { error: "too wide" } }) : r.fallback(),
+    );
+    await page.locator("#save").click();
+    await page.locator(".notice.error").filter({ hasText: "too wide" }).waitFor();
+    expect(await box.inputValue()).toBe("0.0.0.0/0");
+    await page.close();
+  }
+});
+
 it("says why there is no list of addresses", async () => {
   const { page, api } = await open(390);
   delete api["GET /api/access/targets"];
