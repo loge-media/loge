@@ -26,6 +26,8 @@ export interface ChoiceInput {
   runtimeTicks?: number | null;
   /** the version the resume point belongs to */
   last?: LastVersion | null;
+  /** the audio language picked for this title, which `prefer` starts with then */
+  picked?: string | undefined;
   /** what the stream may need at most, bits/s; null = no limit */
   maxBitrate?: number | null | undefined;
 }
@@ -99,10 +101,21 @@ export function rankVersions(versions: readonly Version[], input: ChoiceInput): 
  * The version to resume: the one the resume point belongs to. When this device cannot play its picture as it is, or it is
  * too big for the cap, another one that can and is not, but only if it is known to be of the same length and its language
  * is no worse: the right position counts more than sparing the server the work.
+ *
+ * One that lacks the language picked for this title gives way to one that has it, of the same length if there is one.
  */
 function toResume(ranked: readonly Version[], input: ChoiceInput): Version | undefined {
   const last = ranked.find((v) => v.id === input.last?.id);
   const ticks = input.last?.runtimeTicks ?? last?.runtimeTicks;
+  const { picked } = input;
+  if (last && picked && !speaks(last, picked)) {
+    const speaking = ranked.filter(
+      (v) => !v.unsure && !isClip(v.runtimeTicks, input.runtimeTicks) && versionLanguages(v).includes(picked),
+    );
+    const long = speaking.filter((v) => ticks && v.runtimeTicks !== null && sameLength(v.runtimeTicks, ticks));
+    const other = long[0] ?? speaking[0];
+    if (other) return other;
+  }
   const plays = (v: Version) => decodesVideo(input.caps, v) && readiness(v, input.caps, input.maxBitrate ?? null) === 0;
   if (!last?.videoCodec || !ticks || plays(last)) return last;
   const resolved = resolvePrefer(input.prefer, input.originalLanguage);

@@ -66,6 +66,13 @@ export interface TailnetSite {
   gate?: Gate;
 }
 
+/**
+ * A LAN port as Caddy publishes it: on every IPv4 address of the host, never on IPv6. Docker's networks have no IPv6
+ * unless somebody turns it on, and Docker then passes an IPv6 visitor on with an address of its own, which looks like
+ * the home network wherever the visitor is. The apps, the search in the home network and Tailscale Serve use IPv4.
+ */
+export const lanPort = (port: number) => `0.0.0.0:${port}`;
+
 export interface LanSite {
   service: string;
   /** the host port the service had before; Caddy listens on it now (bookmarks keep working) */

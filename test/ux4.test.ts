@@ -50,9 +50,13 @@ describe("Caddy in front (LAN and own domain)", () => {
     const caddy = list.find((s) => s.id === "caddy");
     expect(
       Object.keys(caddy?.ports ?? {})
+        .map((p) => p.replace(/^0\.0\.0\.0:/, ""))
         .map(Number)
         .sort(),
     ).toEqual([13378, 3000, 5055, 6500, 6767, 7878, 8096, 8989, 9696]);
+    // never on IPv6: Docker would pass such a visitor on with an address of its own, which looks like home
+    for (const c of [lan, dom])
+      for (const p of Object.keys(byId(c, "caddy")?.ports ?? {})) expect(p).toMatch(/^(0\.0\.0\.0:\d+|80|443)$/);
     for (const [id, port] of [
       ["jellyfin", 8096],
       ["seerr", 5055],
@@ -73,16 +77,13 @@ describe("Caddy in front (LAN and own domain)", () => {
     const noDebrid = svc(parseConfig({ ...raw, sources: {} }));
     expect(noDebrid.find((s) => s.id === "qbittorrent")).toMatchObject({ lanPort: 8081 });
     expect(noDebrid.find((s) => s.id === "qbittorrent")?.hostPort).toBeUndefined();
-    expect(noDebrid.find((s) => s.id === "caddy")?.ports).toMatchObject({ 8081: "8081/tcp" });
+    expect(noDebrid.find((s) => s.id === "caddy")?.ports).toMatchObject({ "0.0.0.0:8081": "8081/tcp" });
     // no port published twice
-    const published = list.flatMap((s) => [
-      ...(s.hostPort ? [s.hostPort] : []),
-      ...Object.keys(s.ports ?? {}).map(Number),
-    ]);
+    const published = list.flatMap((s) => [...(s.hostPort ? [s.hostPort] : []), ...Object.keys(s.ports ?? {})]);
     expect(new Set(published).size).toBe(published.length);
     // LAN mode: not 80/443
     expect(caddy?.ports?.[80]).toBeUndefined();
-    expect(byId(dom, "caddy")?.ports).toMatchObject({ 80: "80/tcp", 443: "443/tcp", 8096: "8096/tcp" });
+    expect(byId(dom, "caddy")?.ports).toMatchObject({ 80: "80/tcp", 443: "443/tcp", "0.0.0.0:8096": "8096/tcp" });
   });
 
   it("keeps the *arr apps' own login on behind Caddy (#27)", () => {

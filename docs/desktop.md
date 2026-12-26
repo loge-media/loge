@@ -255,6 +255,11 @@ offer, or no installation. Signature and hash are checked after the download and
 installation, and the new program is unpacked only then, from the file that was just checked: an unpacked folder that
 lay there is never used. There is no way around it, and no installation "without check".
 
+A release published without its signature (by mistake: `publish.yml` makes it a draft again) does not stop the updates.
+Loge skips it and offers the newest signed release before it, if that is newer than the installed one. If there is none,
+it stays at its version, shows "Loge X.Y.Z was published without its signature" in the update page, and checks again
+later; a signed version is offered once there is one. An offer that was already there is kept.
+
 What the system checks stays as it is: on a Mac the new app must pass `codesign --verify --strict`, and once the installed app is
 signed with a Developer ID, by the same team; the Windows installer must have the same publisher once `Loge.exe` is signed. Loge
 removes no quarantine and changes no setting of the system.
@@ -289,8 +294,10 @@ the files are listed in `journal.ts`).
   the program was replaced in part does the next start go on with it.
 - **A version that did not work** and whose way back needs a password on Linux: Loge asks at each start until it is given, for the
   data may be the new version's already.
-- **macOS that does not let the old version come back** (App Management): a dialog says so and where to allow it. Nothing opens
-  until then; the next start after that brings the old program and its data back.
+- **macOS that does not let the old version come back** (App Management): a dialog says so and where to allow it, also
+  when a swap that failed half way cannot be undone. Nothing opens until then; the next start after that brings the old
+  program and its data back, at once and without waiting for the tool that ended. The dialog closes by itself after five
+  minutes; opening Loge again meanwhile shows no second one on top of it.
 - **Linux, other packages:** Loge repairs its own package only. While other packages are unfinished an update does not start
   (apt would finish them, too) and says which; a way back then goes through `dpkg` for Loge's package alone.
 - **Linux without a password dialog:** `pkexec` gets the password from the desktop's polkit agent (it runs with

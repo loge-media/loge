@@ -42,7 +42,7 @@ const { player: _player, ...withoutPlayer } = TAILNET_PORTS;
 
 describe("Caddy's listeners for Tailscale Serve", () => {
   it("exist only in mode tailscale, published on the host's loopback only", () => {
-    expect(Object.keys(caddy(lan)?.ports ?? {}).filter((p) => p.includes(":"))).toEqual([]);
+    expect(Object.keys(caddy(lan)?.ports ?? {}).filter((p) => p.startsWith("127."))).toEqual([]);
     expect(file(lan)).not.toContain("trusted_proxies");
     const ports = caddy(ts)?.ports ?? {};
     // the player's listener only with the player on (test/player-plugin.test.ts)
@@ -50,9 +50,14 @@ describe("Caddy's listeners for Tailscale Serve", () => {
       expect(ports[`127.0.0.1:${p}`]).toBe(`${p}/tcp`);
       // never on every address of the host: a LAN client must not reach the listener that believes Serve's headers
       expect(ports[String(p)]).toBeUndefined();
+      expect(ports[`0.0.0.0:${p}`]).toBeUndefined();
     }
-    // the LAN ports stay as they are, for every address
-    expect(ports).toMatchObject({ 8096: "8096/tcp", 7878: "7878/tcp", 13378: "13378/tcp" });
+    // the LAN ports stay as they are
+    expect(ports).toMatchObject({
+      "0.0.0.0:8096": "8096/tcp",
+      "0.0.0.0:7878": "7878/tcp",
+      "0.0.0.0:13378": "13378/tcp",
+    });
   });
 
   it("believe the forwarded headers of the loge network's gateway only, read strictly", () => {
@@ -225,7 +230,7 @@ describe("addresses that count as remote", () => {
         container: () => "jf-id",
         log: () => {},
         docker: {
-          call: async () => ({ IPAM: { Config: [{ Subnet: "172.18.0.0/16" }] } }),
+          call: async () => ({ IPAM: { Config: [{ Subnet: "172.18.0.0/16", Gateway: "172.18.0.1" }] } }),
           restart: async (id: string) => void restarts.push(id),
         },
       }) as unknown as Ctx;
@@ -246,6 +251,16 @@ describe("addresses that count as remote", () => {
       expect(restarts).toHaveLength(2);
       expect((await clientAddresses(ctxFor(router))).status).toBe("ok");
       expect(restarts).toHaveLength(2);
+      expect(net.LocalNetworkSubnets).not.toContain("!172.18.0.1");
+      // own domain: whoever Docker passes on with its own address (IPv6) can be anyone, so not at home
+      const domain = parseConfig({ ...raw, access: { mode: "domain", domain: "example.org", email: "a@example.org" } });
+      expect((await clientAddresses(ctxFor(domain))).detail).not.toContain("listed address");
+      expect(net.LocalNetworkSubnets).toContain("!172.18.0.1");
+      expect((await clientAddresses(ctxFor(domain))).status).toBe("ok");
+      expect(restarts).toHaveLength(3);
+      // and back
+      await clientAddresses(ctxFor(ts));
+      expect(net.LocalNetworkSubnets).not.toContain("!172.18.0.1");
     } finally {
       server.close();
     }
