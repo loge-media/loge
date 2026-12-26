@@ -197,7 +197,7 @@ describe("loge doctor", () => {
     expect(out.join("\n")).toContain("checks ok");
     expect(code).toBe(0);
     expect(out.join("\n")).toMatch(
-      /^ok +Service jellyfin +running; matches loge\.yaml; image \S+; health URL answers$/m,
+      /^ok +Media server \(Jellyfin\) +running; matches loge\.yaml; image \S+; health URL answers$/m,
     );
     expect(out.join("\n")).toMatch(/^ok +Docker +Docker 28\.3\.1, API 1\.47, root dir \/var\/lib\/docker$/m);
     expect(out.join("\n")).toMatch(/^ok +Last run +apply on 2026-11-14 11:30 UTC \(30 min ago\): 0 failed, 3 changed/m);

@@ -1,6 +1,8 @@
 // What the config parser needs to know about plugins: ids, rules and folders. No service or wiring code here, so
 // config.ts and storage.ts can import it without pulling in the whole engine.
 
+import { DEBRID_SERVICES } from "../debridServices.ts";
+
 export const PLUGIN_IDS = [
   "core",
   "requests",
@@ -161,6 +163,41 @@ export function goOnWithout(
 function contentMissing(m: PluginMeta, content: readonly ContentId[]): string | undefined {
   if (!m.content || m.content.some((k) => content.includes(k))) return undefined;
   return `needs ${m.content.map((k) => CONTENT_NAMES[k]).join(" or ")}`;
+}
+
+/**
+ * What each service is for, and its own name: nobody has to know the project names to read a result or an error. The
+ * plain id stays in logs, in JSON and in what the command line prints for other programs.
+ */
+const SERVICE_ROLES: Record<string, readonly [role: string, name?: string]> = {
+  jellyfin: ["Media server", "Jellyfin"],
+  radarr: ["Film downloads", "Radarr"],
+  sonarr: ["Series downloads", "Sonarr"],
+  prowlarr: ["Download search", "Prowlarr"],
+  rdtclient: ["Download client", "rdt-client"],
+  qbittorrent: ["Download client", "qBittorrent"],
+  flaresolverr: ["Access to protected sites", "FlareSolverr"],
+  recyclarr: ["Quality rules", "Recyclarr"],
+  aiostreams: ["Stream search", "AIOStreams"],
+  seerr: ["Requests", "Seerr"],
+  bazarr: ["Subtitles", "Bazarr"],
+  audiobookshelf: ["Audiobooks", "Audiobookshelf"],
+  player: ["Loge player"],
+  discovery: ["Server finder for player apps"],
+  caddy: ["Front door", "Caddy"],
+  tailscale: ["Private network", "Tailscale"],
+  // not services, but a run's rows name them the same way
+  storage: ["Storage"],
+  docker: ["Docker"],
+  loge: ["Loge"],
+  panel: ["Loge panel"],
+  ...Object.fromEntries(DEBRID_SERVICES.map((d) => [d.id, ["Debrid service", d.name] as const])),
+};
+
+/** A service as a person reads it, its role first: "Subtitles (Bazarr)". An id without a role stays as it is. */
+export function serviceName(id: string): string {
+  const [role, name] = SERVICE_ROLES[id] ?? [id];
+  return name ? `${role} (${name})` : role;
 }
 
 /** The category each *arr app gives its downloads; the download client keeps them in a folder of that name. */

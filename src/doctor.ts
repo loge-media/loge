@@ -19,7 +19,7 @@ import {
   timeZoneProblem,
 } from "./config.ts";
 import { Secrets } from "./ctx.ts";
-import { AREAS, type Area, type DoctorCheck, type Fix, fixLabel } from "./diagnosis.ts";
+import { AREAS, type Area, checkTitle, type DoctorCheck, type Fix, fixLabel } from "./diagnosis.ts";
 import { lookAtHost } from "./discovery.ts";
 import { type ContainerSummary, Docker, oldDockerNote } from "./docker.ts";
 import { FRONT } from "./front.ts";
@@ -379,7 +379,7 @@ export async function runDoctor(dataDir: string, opts: DoctorOpts & { json?: boo
 }
 
 export function formatChecks(checks: Check[]): string {
-  const rows = checks.map((c) => [c.ok ? "ok" : "FAILED", c.name, c.detail.replace(/\s+/g, " ").trim()]);
+  const rows = checks.map((c) => [c.ok ? "ok" : "FAILED", checkTitle(c.name), c.detail.replace(/\s+/g, " ").trim()]);
   const head = ["status", "check", "detail"];
   const w = head.map((h, i) => Math.max(h.length, ...rows.map((r) => (r[i] ?? "").length)));
   const line = (r: string[]) => r.map((c, i) => (i === 2 ? c : c.padEnd(w[i] ?? 0))).join("  ");

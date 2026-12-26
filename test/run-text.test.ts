@@ -24,6 +24,12 @@ describe("a run's rows in words", () => {
     );
     expect(detailText({ step: "health", status: "ok", detail: "12 s" })).toBe("12 s");
   });
+
+  it("names the services a step waited for by what they do", () => {
+    expect(detailText({ step: "apps", status: "skipped", detail: "not healthy: radarr, bazarr" })).toBe(
+      "waits for Film downloads (Radarr), Subtitles (Bazarr)",
+    );
+  });
 });
 
 describe("the address the pages show for this server", () => {
