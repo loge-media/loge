@@ -227,3 +227,22 @@ it("copies the support report as the server wrote it", async () => {
   expect(await page.evaluate("navigator.clipboard.readText()")).toBe(diagnosis().report);
   await page.context().close();
 });
+
+it("says on every page that a new container would start empty, until it is hidden (#8)", async () => {
+  const api = answers();
+  api["GET /api/state"] = { ...(api["GET /api/state"] as object), unnamedVolume: true };
+  const { page, errors } = await open(1280, api);
+  await page.goto(`${url}/doctor`);
+  const note = page.locator("#unnamed-volume");
+  await note.waitFor();
+  expect(await note.textContent()).toContain("-v loge-data:/data");
+  await page.setViewportSize({ width: 360, height: 800 });
+  expect(await overflow(page)).toBeLessThanOrEqual(0);
+  await note.getByRole("button", { name: "Hide for now" }).click();
+  await note.waitFor({ state: "detached" });
+  await page.reload();
+  await row(page, "Service radarr").waitFor();
+  expect(await note.count()).toBe(0);
+  expect(errors).toEqual([]);
+  await page.context().close();
+});

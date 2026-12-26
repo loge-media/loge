@@ -1,9 +1,9 @@
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { Docker, DockerError, oldDockerNote, onSynology, pickApiVersion } from "../src/docker.ts";
+import { Docker, DockerError, explainSocketError, oldDockerNote, onSynology, pickApiVersion } from "../src/docker.ts";
 
 describe("Docker older than 28", () => {
   it("is warned about, newer ones and unreadable versions are not", () => {
@@ -97,6 +97,49 @@ describe("Docker client", () => {
   it("fails ping with the clear message on an old daemon", async () => {
     const { socket } = await fakeDaemon("1.39");
     await expect(new Docker(socket).ping()).rejects.toThrow("needs Docker 20.10");
+  });
+});
+
+describe("a Docker socket that cannot be used (#7)", () => {
+  const failed = (code: string, path: string) => Object.assign(new Error(`connect ${code} ${path}`), { code });
+  const dir = mkdtempSync(join(tmpdir(), "loge-socket-"));
+
+  it("says how to pass a missing one in", async () => {
+    const path = join(dir, "missing.sock");
+    const e = await new Docker(path).ping().catch((x) => x);
+    expect(e.message).toContain(`cannot reach Docker: there is no socket at ${path}. Start Loge's container with -v `);
+    expect(e.message).toContain(`/var/run/docker.sock:${path}`);
+    expect(e.message).toContain("(connect ENOENT");
+    expect(e.code).toBe("ENOENT");
+  });
+
+  it("knows the folder Docker makes when the host has no socket there", async () => {
+    const path = join(dir, "folder.sock");
+    mkdirSync(path);
+    await expect(new Docker(path).ping()).rejects.toThrow(`${path} is a folder, not a socket`);
+  });
+
+  it("asks whether Docker runs when nothing answers", async () => {
+    const path = join(dir, "dead.sock");
+    writeFileSync(path, "");
+    await expect(new Docker(path).ping()).rejects.toThrow("Is Docker running on the host?");
+  });
+
+  it("names the user and the socket's group, or SELinux for root", () => {
+    const path = join(dir, "closed.sock");
+    writeFileSync(path, "");
+    const { gid } = statSync(path);
+    const user = explainSocketError(failed("EACCES", path), path, 1000).message;
+    expect(user).toContain(`user 1000 may not use ${path}`);
+    expect(user).toContain(`--group-add ${gid} `);
+    const root = explainSocketError(failed("EACCES", path), path, 0).message;
+    expect(root).toContain("--security-opt label=disable");
+    expect(root).not.toContain("--group-add");
+  });
+
+  it("leaves any other error as it is", () => {
+    const e = failed("ECONNRESET", "x");
+    expect(explainSocketError(e, "x")).toBe(e);
   });
 });
 

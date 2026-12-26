@@ -24,10 +24,11 @@ export type AsUser = ReturnType<typeof asUser>;
 export function asUser(s: Services, c: Context<AppEnv>) {
   const session = c.get("session");
   const auth = authOf(session, addressFor(c, session.userId));
-  const get = (path: string, query: Query = {}, timeoutMs?: number) =>
+  const get = (path: string, query: Query = {}, timeoutMs?: number, signal?: AbortSignal) =>
     s.jellyfin.call("GET", path, auth, {
       query: { userId: session.userId, ...query },
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      ...(signal ? { signal } : {}),
     });
   return {
     userId: session.userId,
@@ -35,8 +36,8 @@ export function asUser(s: Services, c: Context<AppEnv>) {
     post: (path: string, body?: unknown, query: Query = {}) =>
       s.jellyfin.call("POST", path, auth, { query: { userId: session.userId, ...query }, body, timeoutMs: 30_000 }),
     del: (path: string, query: Query = {}) => s.jellyfin.call("DELETE", path, auth, { query }),
-    list: async (path: string, query: Query, timeoutMs?: number): Promise<Dto[]> =>
-      parseItems(await get(path, { EnableImageTypes: IMAGES, ImageTypeLimit: 1, ...query }, timeoutMs)),
+    list: async (path: string, query: Query, timeoutMs?: number, signal?: AbortSignal): Promise<Dto[]> =>
+      parseItems(await get(path, { EnableImageTypes: IMAGES, ImageTypeLimit: 1, ...query }, timeoutMs, signal)),
   };
 }
 

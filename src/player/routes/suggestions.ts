@@ -5,13 +5,12 @@ import { has, jellyfinFail } from "../as-user.ts";
 import { fail, UpstreamError, upstreamFail, upstreamFetch } from "../http.ts";
 import { IMAGE_FILE, IMAGE_SIZES } from "../seerr.ts";
 import type { AppEnv, Services } from "../services.ts";
-import { SuggestionEngine } from "../suggestions.ts";
+import type { SuggestionEngine } from "../suggestions.ts";
 import { sendImage } from "./image.ts";
 import { ITEM_ID } from "./media.ts";
 
-export function suggestionRoutes(s: Services): Hono<AppEnv> {
+export function suggestionRoutes(s: Services, engine: SuggestionEngine): Hono<AppEnv> {
   const routes = new Hono<AppEnv>();
-  const engine = new SuggestionEngine(s);
 
   routes.get("/", async (c) => {
     try {

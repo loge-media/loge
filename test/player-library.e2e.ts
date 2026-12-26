@@ -1,4 +1,4 @@
-// The library's lists in a real browser (docs/player.md §2.7g): loaded ahead, another order without an empty page, and never a
+// The library's lists in a real browser (docs/player.md §2.7i): loaded ahead, another order without an empty page, and never a
 // title that is gone or somebody else's. The real player server on loopback, with a Jellyfin that sorts and pages.
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -237,6 +237,8 @@ describe("the library", () => {
     await soon(scrolled).toBe(at);
     expect(await sortBy(page, "A–Z").getAttribute("aria-pressed")).toBe("true");
     await far.waitFor();
+    // a television's remote goes on from the title it came from
+    await soon(() => far.evaluate("(a) => a === document.activeElement")).toBe(true);
   });
 
   it("brings what was loaded ahead up to date: a new film, one that is gone, one half watched", async () => {

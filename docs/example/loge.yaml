@@ -20,3 +20,5 @@ sources:                            # bring your own; nothing is pre-filled
 # The name of the login Loge gives the services (Jellyfin, the download client, ...). Its password is generated into
 # /data/secrets/services.pass on the first apply and shown in the panel.
 admin: { user: admin }
+# Loge saves these settings, the secrets and the panel's accounts once a day in /data/backup and keeps the last 7.
+# backup: { keep: 14 }              # 0 switches it off
