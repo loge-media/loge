@@ -238,7 +238,7 @@ describe("the library", () => {
     expect(await sortBy(page, "A–Z").getAttribute("aria-pressed")).toBe("true");
     await far.waitFor();
     // a television's remote goes on from the title it came from
-    await soon(() => far.evaluate("(a) => a === document.activeElement")).toBe(true);
+    await soon(() => page.evaluate("document.activeElement?.getAttribute('href')")).toBe(`/item/${film(100).id}`);
   });
 
   it("brings what was loaded ahead up to date: a new film, one that is gone, one half watched", async () => {

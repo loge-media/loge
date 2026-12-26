@@ -101,14 +101,15 @@ function focusMainOnNavigate(router: AppRouter): void {
     if (!fromLocation || !pathChanged) return;
     if (restore) {
       // A long list draws the cards below the screen a moment after the others.
+      const before = document.activeElement;
       const find = (frames: number) => {
-        if (document.activeElement !== document.body) return;
+        if (document.activeElement !== before) return;
         const links = document.querySelectorAll<HTMLAnchorElement>("#main a[href]");
         const link = [...links].find((a) => a.getAttribute("href") === fromLocation.href);
         if (link) link.focus({ preventScroll: true });
         else if (frames > 0) requestAnimationFrame(() => find(frames - 1));
       };
-      find(30);
+      find(60);
       return;
     }
     const main = document.getElementById("main");
