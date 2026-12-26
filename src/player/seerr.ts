@@ -13,6 +13,7 @@
 // - `POST /api/v1/request`, `GET /api/v1/request?requestedBy`, `GET|DELETE /api/v1/request/:id`
 // - `GET /api/v1/discover/trending?page&language&mediaType&timeWindow`, `GET /api/v1/movie|tv/:id/recommendations?page&language`: TMDB's lists,
 //   without titles for adults, with Seerr's own state of each
+// - `GET /api/v1/person/:id/combined_credits?language` → `{ cast: [{ character, … }], crew: [{ job, … }] }`, the same way
 // - images: `/imageproxy/tmdb/t/p/<size>/<file>`
 import { z } from "zod";
 import type { Title } from "./catalogue.ts";
@@ -61,6 +62,16 @@ const SearchItemSchema = z.object({
   mediaInfo: MediaInfoSchema,
 });
 type SearchItem = z.infer<typeof SearchItemSchema>;
+
+/** A title among someone's credits, with what they did for it. */
+const CreditSchema = SearchItemSchema.extend({
+  genreIds: z.array(z.number()).nullish(),
+  voteCount: z.number().nullish(),
+  character: z.string().nullish(),
+  job: z.string().nullish(),
+});
+export type SeerrCredit = z.infer<typeof CreditSchema>;
+const CreditsSchema = z.object({ cast: z.array(z.unknown()), crew: z.array(z.unknown()) });
 
 const SearchPageSchema = z.object({ results: z.array(z.unknown()) });
 
@@ -227,7 +238,7 @@ export class SeerrClient {
     method: "GET" | "POST" | "DELETE",
     path: string,
     as: number | "key",
-    options: { query?: Query; body?: unknown } = {},
+    options: { query?: Query; body?: unknown; signal?: AbortSignal } = {},
   ): Promise<unknown> {
     const headers: Record<string, string> = { "X-Api-Key": this.#key, Accept: "application/json" };
     if (as !== "key") {
@@ -239,6 +250,7 @@ export class SeerrClient {
       method,
       headers,
       ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
       timeoutMs: this.#timeoutMs,
     });
     if (!res.ok) {
@@ -305,6 +317,17 @@ export class SeerrClient {
     return out;
   }
 
+  /** Films and series by name for the suggestions (the key's own rights), without what is there or asked for already. */
+  async find(query: string, language: string, signal: AbortSignal): Promise<Title[]> {
+    const raw = await this.#call("GET", "/api/v1/search", "key", { query: { query, page: 1, language }, signal });
+    return SearchPageSchema.parse(raw).results.flatMap((r) => {
+      const type = (r as { mediaType?: unknown } | null)?.mediaType;
+      if (type !== "movie" && type !== "tv") return [];
+      // What is not out yet can be asked for all the same.
+      return newTitles(type === "tv" ? "Series" : "Movie", { results: [r] }, () => true);
+    });
+  }
+
   async title(as: number, mediaType: "movie" | "tv", tmdbId: number): Promise<CatalogTitle | null> {
     const raw = await this.#call("GET", `/api/v1/${mediaType}/${tmdbId}`, as);
     const item = SearchItemSchema.safeParse({ ...(raw as object), mediaType });
@@ -328,6 +351,16 @@ export class SeerrClient {
   async recommendations(kind: Title["kind"], tmdbId: number, language: string, out: IsOut): Promise<Title[]> {
     const path = `/api/v1/${kind === "Movie" ? "movie" : "tv"}/${tmdbId}/recommendations`;
     return newTitles(kind, await this.#call("GET", path, "key", { query: { page: 1, language } }), out);
+  }
+
+  /** What someone played in and what they did behind the camera, as TMDB has it (the key's own rights). */
+  async credits(personId: number, language: string): Promise<SeerrCredit[]> {
+    const path = `/api/v1/person/${personId}/combined_credits`;
+    const { cast, crew } = CreditsSchema.parse(await this.#call("GET", path, "key", { query: { language } }));
+    return [...cast, ...crew].flatMap((r) => {
+      const credit = CreditSchema.safeParse(r);
+      return credit.success && credit.data.adult !== true ? [credit.data] : [];
+    });
   }
 
   async createRequest(

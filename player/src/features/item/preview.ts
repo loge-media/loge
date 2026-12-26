@@ -13,6 +13,8 @@ const previews = new Map<string, Preview>();
 
 export const titlePreviewKey = (kind: string, tmdb: string | number): string => `${kind}:${tmdb}`;
 
+export const personPreviewKey = (id: string): string => `person:${id}`;
+
 /** `key`: an item's id, or `titlePreviewKey` for a title that has none yet. */
 export function rememberPreview(key: string, from: Pick<MediaCard | Suggestion, "name" | "year" | "poster">): void {
   const backdrop = "backdrop" in from && typeof from.backdrop === "string" ? from.backdrop : null;

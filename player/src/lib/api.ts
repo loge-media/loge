@@ -25,6 +25,8 @@ import {
   MyRequestsSchema,
   OkSchema,
   OpenedSchema,
+  PersonDetailSchema,
+  PersonMoreSchema,
   PlayHealthSchema,
   type PlayRequest,
   PlayResponseSchema,
@@ -32,9 +34,11 @@ import {
   type ProgressRequest,
   PublicConfigSchema,
   RequestSearchSchema,
+  SearchHistorySchema,
   SearchSchema,
   SimilarSchema,
   SuggestionsSchema,
+  TitleSuggestionsSchema,
   TvSeasonsSchema,
 } from "../../../src/player/contracts.ts";
 
@@ -207,12 +211,21 @@ export const api = {
     request("GET", `/api/suggestions/open/${enc(kind)}/${enc(tmdb)}`, OpenedSchema, undefined, o),
   similar: (id: string, o?: CallOptions) =>
     request("GET", `/api/suggestions/similar/${enc(id)}`, SimilarSchema, undefined, o),
+  person: (id: string, o?: CallOptions) => request("GET", `/api/people/${enc(id)}`, PersonDetailSchema, undefined, o),
+  personMore: (id: string, o?: CallOptions) =>
+    request("GET", `/api/people/${enc(id)}/more`, PersonMoreSchema, undefined, o),
   library: (kind: LibraryKind, sort: LibrarySort, start: number, o?: CallOptions) =>
     request("GET", `/api/library/${kind}?sort=${sort}&start=${start}`, LibraryPageSchema, undefined, o),
   item: (id: string, o?: CallOptions) => request("GET", `/api/items/${enc(id)}`, ItemDetailSchema, undefined, o),
   episodes: (seriesId: string, seasonId: string, o?: CallOptions) =>
     request("GET", `/api/series/${enc(seriesId)}/episodes?season=${enc(seasonId)}`, EpisodesSchema, undefined, o),
   search: (q: string, o?: CallOptions) => request("GET", `/api/search?q=${enc(q)}`, SearchSchema, undefined, o),
+  suggestTitles: (q: string, from: "library" | "catalog", o?: CallOptions) =>
+    request("GET", `/api/search/suggest?q=${enc(q)}&from=${from}`, TitleSuggestionsSchema, undefined, o),
+  searches: (o?: CallOptions) => request("GET", "/api/search/history", SearchHistorySchema, undefined, o),
+  rememberSearch: (q: string) => request("POST", "/api/search/history", SearchHistorySchema, { q }),
+  forgetSearch: (id: string) => request("DELETE", `/api/search/history/${enc(id)}`, SearchHistorySchema, {}),
+  forgetSearches: () => request("DELETE", "/api/search/history", SearchHistorySchema, {}),
   favorite: (id: string, on: boolean) => request("POST", `/api/items/${enc(id)}/favorite`, OkSchema, { on }),
 
   play: (id: string, body: PlayRequest) => request("POST", `/api/items/${enc(id)}/play`, PlayResponseSchema, body),

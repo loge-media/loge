@@ -67,9 +67,12 @@ export function ratingText(rating: number): string {
 export function PosterCard({
   item,
   className,
+  sub,
   preload = "intent",
 }: {
   item: MediaCard;
+  /** the line below the name, in place of the year */
+  sub?: string | undefined;
   className?: string;
   preload?: "intent" | false;
 }) {
@@ -101,7 +104,7 @@ export function PosterCard({
         </div>
         <p className="mt-2 truncate text-sm font-semibold">{item.name}</p>
         <p className="truncate text-xs text-ink-3">
-          {item.year ?? (item.kind === "Series" ? tr.t("meta.series") : "")}
+          {sub || (item.year ?? (item.kind === "Series" ? tr.t("meta.series") : ""))}
         </p>
       </Link>
     </li>

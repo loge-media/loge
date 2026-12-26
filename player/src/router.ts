@@ -60,7 +60,8 @@ export function createApp(): { queryClient: QueryClient; router: AppRouter } {
 
 /**
  * After an in-app move to another page, focus goes to `<main>` (tabIndex -1), so a screen reader starts reading the
- * new page and the next Tab doesn't walk the top bar again. Back and forward keep the browser's own restore.
+ * new page and the next Tab doesn't walk the top bar again. Back goes to the link that led to the page left, or a
+ * television's remote would start at the top again.
  */
 function focusMainOnNavigate(router: AppRouter): void {
   let restoring = false;
@@ -70,7 +71,15 @@ function focusMainOnNavigate(router: AppRouter): void {
   router.subscribe("onResolved", ({ fromLocation, pathChanged }) => {
     const restore = restoring;
     restoring = false;
-    if (!fromLocation || !pathChanged || restore) return;
-    document.getElementById("main")?.focus({ preventScroll: true });
+    if (!fromLocation || !pathChanged) return;
+    if (restore) {
+      const links = document.querySelectorAll<HTMLAnchorElement>("#main a[href]");
+      [...links].find((a) => a.getAttribute("href") === fromLocation.href)?.focus({ preventScroll: true });
+      return;
+    }
+    const main = document.getElementById("main");
+    // The search page has put it into its field already.
+    if (document.activeElement !== main && main?.contains(document.activeElement)) return;
+    main?.focus({ preventScroll: true });
   });
 }

@@ -2,10 +2,12 @@
 // Tailscale (offered only when Loge finds one).
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { appLink, HOME_IPV4 } from "../../../../src/player/app-link.ts";
 import { api, type ConfigPatch, call, errText, frontQuery, targetsQuery } from "../../lib/api.ts";
 import { HOST_PLACEHOLDER, isLocal, shownHost } from "../../lib/host.ts";
+import { kindOf, PROXY_KINDS, type ProxyKind, proxyExample } from "../../lib/proxy.ts";
+import { CopyText } from "../../ui/copy.tsx";
 import { Checks, Choice, Field, Notice, Pairs, Spinner, Text } from "../../ui/form.tsx";
 import { PageHead, Saved, usePage } from "../../ui/page.tsx";
 import { QrCode } from "../../ui/qr.tsx";
@@ -21,6 +23,25 @@ type TsPorts = { jellyfin: number; seerr: number; panel: number; audiobooks: num
 const PLAYER_TS_PORT = 7443;
 const TS_PORTS: TsPorts = { jellyfin: 443, seerr: 8443, panel: 9443, audiobooks: 10443 };
 const STAGING = "https://acme-staging-v02.api.letsencrypt.org/directory";
+
+/** What goes with each example. */
+const HINTS: Record<ProxyKind, ReactNode> = {
+  nginx: (
+    <>
+      A file for <code>/etc/nginx/conf.d/</code>. Keep the <code>Host</code> line: without it nginx passes visitors from
+      the internet off as visitors at home. In Nginx Proxy Manager you need no file: add a proxy host for each address
+      above, with scheme http, "Websockets Support" on and a certificate.
+    </>
+  ),
+  traefik: (
+    <>
+      A file for Traefik's file provider. Labels do not work here, because Loge creates the containers itself. Traefik
+      breaks off an upload that takes longer than a minute; for audiobooks set{" "}
+      <code>entryPoints.websecure.transport.respondingTimeouts.readTimeout: 0</code> in its main configuration.
+    </>
+  ),
+  caddy: <>Add this to your Caddyfile. Caddy gets the certificates by itself.</>,
+};
 
 function AccessPage() {
   const page = usePage("/access");
@@ -48,6 +69,8 @@ function AccessPage() {
   const [caUrl, setCaUrl] = useState(initCa && initCa !== STAGING ? initCa : "");
   const [root, setRoot] = useState("");
   const [err, setErr] = useState("");
+  // the example shown: the user's pick, else the proxy Loge found on this host
+  const [kind, setKind] = useState<ProxyKind>();
   // LAN addresses that count as away from home for Jellyfin (a tailnet subnet router, a VPN gateway)
   const [remote, setRemote] = useState((init?.remote ?? []).join(", "));
   // open when there is something in it; after that the user decides (it must not close while they type)
@@ -138,6 +161,9 @@ function AccessPage() {
       <Spinner /> Looking up the ports…
     </p>
   ) : null;
+  const example = kind ?? kindOf(proxy?.title);
+  const sitesFor = names.map((n) => ({ ...n, name: `${hosts[n.key] ?? n.host}.example.com` }));
+  const panelPort = names.find((n) => n.key === "panel")?.port ?? 8080;
   const targets = waiting ?? (
     <>
       <Pairs
@@ -280,18 +306,28 @@ function AccessPage() {
           <>
             <p>Point your proxy at these targets on this host. The download apps stay LAN-only on purpose.</p>
             {targets}
-            <p>Example (Caddy; nginx and Traefik look alike):</p>
-            <pre className="cmd">
-              {names
-                .map((n) => `${hosts[n.key] ?? n.host}.example.com {\n  reverse_proxy ${host}:${n.port ?? "<port>"}\n}`)
-                .join("\n")}
-            </pre>
-            {player ? (
-              <p className="muted" id="proxy-host">
-                nginx needs <code>proxy_set_header Host $host;</code> for the player. Without it nginx passes visitors
-                from the internet off as visitors at home.
-              </p>
-            ) : null}
+            <p>Ready to copy. Put your own domain in place of example.com:</p>
+            <CopyText id="proxy-example" label="Copy" text={proxyExample(example, sitesFor, host)}>
+              <select
+                id="proxy-kind"
+                aria-label="Your reverse proxy"
+                value={example}
+                onChange={(e) => setKind(e.target.value as ProxyKind)}
+              >
+                {PROXY_KINDS.map((k) => (
+                  <option key={k.id} value={k.id}>
+                    {k.label}
+                  </option>
+                ))}
+              </select>
+            </CopyText>
+            <p className="muted" id="proxy-hint">
+              {HINTS[example]}
+            </p>
+            <p className="muted">
+              This panel sees every visitor who comes through your proxy as the same one. After too many wrong passwords
+              it refuses all of them for five minutes; at {`http://${host}:${panelPort}`} it does not.
+            </p>
           </>
         ) : null}
         {mode === "tailscale" && ts.data?.ok ? (

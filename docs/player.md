@@ -1057,6 +1057,66 @@ finish a segment that is too short. With room on the disk none of this happens.
   free it does not start at all, though: then the leftovers stay until there is room again.
 - `loge doctor` says when there is little room. Loge Desktop has the two switches and not the watch.
 
+### 2.7g Searching: suggestions and the last searches
+
+The search itself (`GET /api/search`, and Seerr's) asks every service there is and takes seconds. So it no longer runs at
+every pause in typing, but for a text somebody has settled on: Enter, "Search for …", one of the last searches, or the list
+of suggestions closed. While they type there are two small questions (`src/player/routes/search.ts`):
+
+| `GET /api/search/suggest?q=…` | Asked | Answered from |
+| --- | --- | --- |
+| `&from=library` | 0.1 s after a letter | the names in the player's memory (`library-titles.ts`): Jellyfin hears nothing |
+| `&from=catalog` | 0.4 s after the last letter | the popular titles that are here already, and from three letters on the add-on's TMDB search (with `streaming`) or Seerr's |
+
+Both answer `{ items, pending }` with at most five titles, shaped like those of the start page; `pending` means ask again in
+a moment. A newer question ends the older one, all the way to the service behind it.
+
+- **What fits** (`title-match.ts`): case, accents and punctuation do not count, and "ü" is also "ue" or "u". The beginning of
+  a name comes before a later word, that before the middle of a word. The original title counts, too. The page uses the same
+  rule to keep the rows that still fit until the next answer is there.
+- **Who sees what:** the names are read per user with that user's own token, for a minute, and in no case used for longer
+  than five, which is also how long "may see it" counts for playing. For the catalogue the rules of the start page hold
+  (2.7a): nothing for an account with an age limit or blocked tags, or a profile that may not ask for titles.
+- **Sparing the add-ons:** what a search found is kept for ten minutes for everybody, in memory only. Typing gets twelve of
+  the lists that go out in five seconds (2.7a) and never waits in line; when there is no room the answer says `pending`.
+- **The page:** a combobox with a list. The focus stays in the field; ↑ ↓ go through the rows, Enter takes one, Escape or a
+  remote's Back closes. The catalogue's rows come below the library's and never before them, so nothing moves under a
+  finger. With the list closed the arrows go on to the last searches and the results. A title opens at once; one that can only
+  be asked for puts its name into the field, and the results have "Request".
+
+**The last searches** are shown while the field is empty: `GET /api/search/history` → `{ searches: [{ id, q }] }`, last first;
+`POST` `{ q }` adds one, `DELETE …/history/<id>` takes one out, `DELETE …/history` all. All four answer with the list.
+
+- **Only what was used:** a search somebody confirmed, one whose result they opened or asked for, or the title of a
+  suggestion they took. Not what they typed on the way.
+- **On the server, with the account** (`search-history.ts`, `<data>/search-history.json`, 0600), not on the device. A list in
+  the browser would have to be hidden from the next person there and would be missing on the phone. This one needs a session,
+  so after signing out nobody gets it. The other side: the words are readable for whoever administers the server's
+  disk. Ten for each account, for 180 days; never logged, sent to nobody.
+- **Nor left in the browser:** the text is not in the address any more (a browser lists those), but in the entry's state,
+  with the user it belongs to: Back finds it again, another account does not. An address with `?q=` still works. The
+  field has the browser's own memory switched off.
+- **Apps:** an older server answers 404 to all of this. The page then has no suggestions and no last searches, and searches
+  as before. An older app never asks.
+
+### 2.7h A person's page
+
+A card under "Cast & crew" leads to `/person/<id>` (`src/player/people.ts`), also for a title outside the library, whose
+page has its cast from Jellyfin as well. Two questions, so that the library does not wait for the rest:
+
+- **`GET /api/people/<id>`:** photo, dates, birthplace and biography, as far as Jellyfin has them, and the titles of the
+  library, the newest first. All of it is asked as the user, so age limits, tags and libraries that are not shared hold.
+  Guests are only named by the episode; their series is in the list too.
+- **`GET /api/people/<id>/more`:** other titles, only for who may play or ask for them (2.7a, "Who sees what"). With
+  `streaming` from Gelato, by popularity; it names no roles. Without it from Seerr (`combined_credits`), by the number
+  of votes, with "Request". What Seerr calls available but the library does not credit to the person is read title by
+  title as the user: Jellyfin's `Ids` filter ignores which libraries are shared.
+- **Appearances** as themselves, talk shows, news and reality come last in the library and are left out of the rest.
+- **Older servers** lack `people` in `GET /api/config`; an app then shows the cards without a link.
+- **Back** returns to the same place, with the focus on the card that led there, for a television's remote.
+
+Jellyfin tells people apart by name only: two with the same name share one page.
+
 ### 2.8 Language and text
 
 - **Audio and subtitles** follow `presets.language.prefer`, sent with the settings: the first listed language a version

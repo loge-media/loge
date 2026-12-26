@@ -29,6 +29,8 @@ docker run -d --name loge --restart unless-stopped -p 8080:8080 \
 docker logs loge          # prints the one-time setup token
 ```
 
+If Loge cannot use Docker's socket, the log says why and what to change in the command.
+
 The Docker socket (`/var/run/docker.sock`) lets Loge create and change containers. It also makes Loge as powerful as root on
 this host: whoever controls Loge's panel controls the machine. So give the panel a password of its own, and open it to the
 internet only if you have to. None of the services gets the socket, only Loge and, for the
@@ -91,7 +93,9 @@ without it:
 docker run --rm --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" apply
 ```
 
-reconciles `loge.yaml` once, prints a table and exits (non-zero if a step failed). Running it again is safe. The command
+reconciles `loge.yaml` once, prints a table and exits (non-zero if a step failed). Running it again is safe. With
+`--dry-run` after `apply` it only says what it would do to each container (create, recreate and why, start, stop) and which
+images it would pull, and changes nothing; `--json` prints that as JSON. The command
 takes the image and the folders of your Loge container (named `loge` here), running or stopped. Do not use an image
 without a version there: it can be another release, and `apply` is not a way to update. It copies nothing first, so it
 stops without changing anything when the installed release is another one. Images from before this check do not stop.
@@ -173,8 +177,25 @@ are replaced in it. The command's output leaves out keys and passwords only, not
 `--json` prints the same list as JSON, and the exit code is 1 when a check failed.
 `docker run --rm ghcr.io/loge-media/loge-server --help` lists every command, `version` prints Loge's version.
 
+**Messages when something breaks (off by default).** Loge's jobs look after the debrid account, the download apps and more. With an
+address in `/data/loge.yaml` Loge sends one message there when a job fails twice in a row, when it works again, and when it has a
+warning (premium ends in a week):
+
+```yaml
+notify: { url: https://push.example/loge-alerts }
+```
+
+Any push service or webhook that takes a `POST` with text works (the title comes as the header `Title`; a login goes in front of the
+host, `https://user:password@…`). The message names the job, never a film, a person or a server; the reason is in the panel under
+Services. A job that goes back and forth sends at most one of each kind a day, and `loge doctor` says when a message did not arrive.
+Keep the address to yourself: whoever knows it can often read along.
+
 The image has a Docker health check (`GET /api/health` of the panel every 30 s), so `docker ps`, Portainer or an Uptime
 Kuma Docker monitor show the Loge container as `healthy` or `unhealthy`; one-shot runs such as `doctor` or `export` pass it.
+That check is about the panel only. To hear when any part of Loge is down, add an HTTP monitor (Uptime Kuma, Gatus) for
+`http://<host>:8080/api/health/stack`: it answers `200` while every container Loge runs or uses is up and no regular job has
+failed, else `503`. It needs no sign-in and tells nothing but `{"ok":true}` or `{"ok":false}`; the panel says what is wrong. The
+answer can be 30 seconds old, and while an Apply or an update is at work it stays as it was.
 
 ## On one laptop, without Docker
 
@@ -251,12 +272,54 @@ docker run --rm --volumes-from loge -v "$PWD":/out "$(docker inspect -f '{{.Imag
 docker run --rm -v loge-data:/data -v "$PWD":/in ghcr.io/loge-media/loge-server import /in/loge-<version>-<date>-<time>.json.gz
 ```
 
+In one line, without a file in between: `--out -` writes to stdout, and `import -` reads from stdin (`docker run` needs `-i`
+for that). Everything else `export` says goes to stderr.
+
+```sh
+# from the old host straight to the new one
+docker run --rm --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" export --out - |
+  ssh newhost docker run -i --rm -v loge-data:/data ghcr.io/loge-media/loge-server import -
+
+# into a file only you can read (made with >, it gets your shell's permissions, hence the umask)
+(umask 077; docker run --rm --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" export --out - > loge-backup.json.gz)
+```
+
+**Encrypted**, for a copy that leaves the host: put a passphrase of at least 12 characters into a file (here `./pass`) and
+give that file to both commands. The passphrase itself never goes on the command line, where others on the host could see it.
+
+```sh
+# writes ./loge-<version>-<date>-<time>.json.gz.enc
+docker run --rm --volumes-from loge -v "$PWD":/out -v "$PWD/pass":/pass:ro "$(docker inspect -f '{{.Image}}' loge)" \
+  export --out /out --passphrase-file /pass
+
+docker run --rm -v loge-data:/data -v "$PWD":/in -v "$PWD/pass":/pass:ro ghcr.io/loge-media/loge-server \
+  import /in/loge-<version>-<date>-<time>.json.gz.enc --passphrase-file /pass
+```
+
+Keep the passphrase somewhere other than on this host, for example in a password manager: **without it nobody can open the
+file**, and it cannot be recovered. A wrong passphrase or a damaged file is refused and changes nothing. Unencrypted files,
+also older ones, are imported without it. The copies Loge makes by itself are not encrypted; they lie next to the same
+secrets in `/data`.
+
 Without a shell on the host, "Download backup" on the panel's Updates page gives you the same file (it asks for your
 Loge password again and keeps no copy on the host); restoring it still goes through `import` as above.
 
 Then start Loge as under "Run", sign in with your Loge login and press Apply: the services are created and wired again
 with the same logins and API keys. Without `--out` the file goes to `/data/backup/` (an update or "Roll back" leaves that
 folder alone), which only helps while the volume still exists.
+
+**Loge also keeps copies by itself**, as the same kind of file in `/data/backup/`: one a day, the last 7 of them (the job
+"Back up the settings" on the Services page; `backup: { keep: 14 }` in `loge.yaml` changes the number, `keep: 0` switches
+it off), and one of the settings an `import --force` replaces. The daily ones help after a change gone wrong, not after a
+lost disk: copy the folder to another machine for that. Loge deletes only its own daily files (`loge-auto-…`).
+
+```sh
+# which copies there are, and one of them back
+docker exec loge ls /data/backup
+docker stop loge
+docker run --rm --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" import /data/backup/loge-auto-<version>-<date>-<time>.json.gz --force
+docker start loge   # then press Apply
+```
 
 - The file holds `loge.yaml`, everything in `/data/secrets/`, `state.json` and the panel accounts (`panel.db`), so **every
   secret of the install** is in it: the services' password, API keys, debrid key (your Loge password only as a hash). It is written with mode 0600 and belongs to
@@ -266,7 +329,8 @@ folder alone), which only helps while the volume still exists.
   `/data/secrets/` are not in it either; `export` lists them.
 - `import` only writes files, it starts and changes no container. From `state.json` it takes the panel's own entries
   only; what earlier runs noted about the services is left out, so the first Apply checks and sets up every service again. It refuses when the volume already holds a `loge.yaml`;
-  `--force` then replaces the settings, all secrets and the panel accounts with those from the file. It also refuses a
+  `--force` then replaces the settings, all secrets and the panel accounts with those from the file. It saves the replaced
+  ones to `/data/backup/…-before-import.json.gz` first (and changes nothing when that fails) and prints how to get them back. It also refuses a
   file written by a newer Loge than the one importing it.
 - Like `apply`, both exit with code 3 while an Apply or a plugin job is running; run them again afterwards.
 - After a crash or power cut, a file in `/data/secrets/` can be left empty or `state.json` cut short. Loge then stops
@@ -278,6 +342,23 @@ folder alone), which only helps while the volume still exists.
   never needs to be removed by hand; removing it while a Loge process runs would let a second one write next to it.
   `state.json.lock.next` next to it is the queue: who waits for the lock gets it before a process that just had it.
   Neither holds data or is in an export. If a change has to wait more than 5 s for others, it is not saved and the step that made it fails with a message that says so; run it again.
+
+### Settings in a volume without a name
+
+Started without `-v loge-data:/data`, Loge keeps its settings in a volume that Docker names with 64 random digits. Everything
+works, until the container is removed and made again: the new one gets a new, empty volume. An update from the panel does not
+work with it either. Loge says so in its log, on its pages and in `doctor`. To move everything to the volume `loge-data`:
+
+```sh
+docker stop loge
+# copies everything; stops with a message if loge-data already holds something
+docker run --rm --volumes-from loge -v loge-data:/new --entrypoint sh "$(docker inspect -f '{{.Image}}' loge)" \
+  -c 'if [ -n "$(ls -A /new)" ]; then echo "loge-data is not empty" >&2; exit 1; fi; cp -a /data/. /new/'
+docker rename loge loge-old
+```
+
+Then start Loge as under [Run](#run). When your settings are all there, `docker rm -v loge-old` removes the old container and
+its volume. Loge's services keep running meanwhile; with Compose, add `loge-data:/data` to the file instead of the last step.
 
 ## Removing Loge Server
 
