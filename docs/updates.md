@@ -2,7 +2,8 @@
 
 How Loge moves to another release and back. Cited from `src/update.ts`.
 
-A release is an image tag `X.Y.Z` of Loge's own image (`ghcr.io/loge-media/loge-server:0.3.0`), built by CI from a git tag `vX.Y.Z`.
+A release is an image tag `X.Y.Z` of Loge's own image (`ghcr.io/loge-media/loge-server:X.Y.Z`), built by CI from a git tag `vX.Y.Z`. There is none yet: until the first one
+`:latest` is the newest build of `master`.
 Its `versions.json` is the tested set: Loge's version and the pinned image of every service. Updating Loge means running a
 newer image; the services follow because their pinned image is part of the spec hash.
 
@@ -133,7 +134,18 @@ as before the attempt: to go on, press "Update" or **"Roll back" once more**.
   once it is published. `master` pushes the commit sha and moves `:edge`, and `:latest` until the first release has
   its image (docs/release.md, "Image tags").
 
-## Image name
+## Installs from before the first release
+
+### One password for everything
+
+The first builds had one password for your Loge login and for the login of every service. The first Apply of a newer one (it runs by
+itself after "Update") gives the services their generated login, sets it in Jellyfin, the *arr apps, Bazarr, the download
+client and Audiobookshelf, and deletes the plain-text copy of your password (`secrets/admin.pass`). Your Loge login stays as
+it is; since the services have seen that password, change it under Services → Logins. Apps that are signed in to Jellyfin
+stay signed in; a new sign-in needs the login for apps. A roll-back to such a build brings the old file back, but not the
+old password inside the download client and Audiobookshelf: Apply there fails at their login step until you update again.
+
+### Image name
 
 Since 2026-12-23 the image is `ghcr.io/loge-media/loge-server`. Before that, CI pushed `ghcr.io/loge-media/loge`, a
 private package that stays private and gets no new images. The release check reads the tags of the name Loge runs from,
@@ -150,4 +162,5 @@ so an install on the old name sees no newer release. Nothing changes for it by i
 If the version the install runs is already tagged under the new name, step 2 can use `ghcr.io/loge-media/loge-server:X.Y.Z`
 instead, without the variable. Don't start a *newer* release by hand: that skips the copy that "Update" makes.
 
-Not in B2.2: release notes in the panel (a link to the GitHub release only), automatic updates, signed images (B3).
+Not there yet: release notes in the panel (a link to the GitHub release only), automatic updates of the server, signed server
+images.

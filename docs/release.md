@@ -1,13 +1,13 @@
 # Releases
 
-State: 2026-12-24. A release of Loge is the server image and Loge Desktop for Linux, macOS and Windows, built from one
+State: 2026-12-26. There is no release and no tag yet. A release of Loge is the server image and Loge Desktop for Linux, macOS and Windows, built from one
 commit by `.github/workflows/release.yml`. Every package in it was built in that run and passed its smoke test; what
 is missing is named in the release with its reason. The workflow never publishes: for a tag it makes a **draft**,
 and a person reads it, signs it for updates and presses "Publish".
 
-**Run on GitHub so far: macOS only.** A dry run on 2026-12-22 built the `.dmg` on macos-15 in under nine minutes, and the app from
-it passed `desktop:smoke` there (75 checks). The Linux and Windows jobs have never run on GitHub's runners, nor has a tag,
-nor the job that signs the Mac app.
+**Run on GitHub so far: dry runs, from branches.** Those of 2026-12-24 (51686232809) and 2026-12-25 (51708199527) built the packages for
+Linux, macOS and Windows and passed `desktop:smoke` with each; the later one also collected the source archives. Never
+run: a dry run of all three on `master`, a tag, `macos-sign` (it signs the Mac app), `draft`, and `publish.yml`.
 
 [First release](#first-release) is the checklist: what is set up once, what the workflow does, what a person does
 before "Publish", and what to do when something fails.
@@ -468,7 +468,7 @@ master as before, so the installs and testers that use it keep getting master; a
 or the registry fails the job rather than guessing (the image itself is pushed by then).
 
 What changes for an install on `:latest` then: its next pull is the release. The panel's update check compares
-versions, so the first release should raise `versions.json` above what master had (e.g. `0.3.0`); an install that ran
+versions, so the first release should raise `versions.json` above what master had; an install that ran
 master at the same version is then offered it as an update, with the copy of `/data` and "Roll back". Testers who want
 master afterwards switch to `:edge` (it exists from this change on).
 
@@ -547,7 +547,7 @@ platform is missing; `draft` attests every file and makes the draft release; `cl
 
 ## The download manifest (for the website)
 
-`loge-release.json`, schema 1, in every release:
+`loge-release.json`, schema 1, in every release (the numbers below are an example, that release does not exist):
 
 - Of one release, never changing: `https://github.com/loge-media/loge/releases/download/v<v>/loge-release.json`.
 - Of the newest published, non-pre-release one: `https://github.com/loge-media/loge/releases/latest/download/loge-release.json`.
@@ -614,8 +614,8 @@ forgotten whatever happens, no cache on the release path, `cleanup` after every 
 
 ## Desktop changes before they are integrated
 
-Loge Desktop is developed on its own branch (`desktop-prototype`), often with uncommitted work. The release depends on
-it at a few points; check them when the branches meet, before a tag:
+Larger changes to Loge Desktop come from a branch of their own. The release depends on it at a few points; check them when the
+branches meet, before a tag:
 
 1. **Commit first.** Uncommitted changes are not in a release: `git archive`, the builds and the checksums are of the
    commit. Merge or rebase the desktop branch with this one in a branch of its own, never in the other's worktree.
@@ -637,8 +637,9 @@ it at a few points; check them when the branches meet, before a tag:
 
 ## Open
 
-- The Linux and Windows jobs have not run on GitHub. Most likely to need work: Windows' `Ctrl+Break` handling of the smoke
-  test inside a runner's console, and the duration of the Windows installer (LZMA, some 9 minutes).
+- All three platforms have run on GitHub from branches only, not yet on `master` as it is now. CI does not build Loge Desktop,
+  so a mistake there shows in a release run at the earliest.
+- `draft` and `publish.yml` have never run; the first tag tries them.
 - Windows and Linux are not signed, see above. No apt repository.
 - `macos-sign` has not run on GitHub yet; nor has `notarytool` with an API key.
 - The smoke test and the pushed image of a tag are two builds of the same commit, both without caches, not one image.

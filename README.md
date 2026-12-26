@@ -11,7 +11,8 @@ Loge ships **no content sources**. Indexers, add-ons and debrid accounts are you
 tools (Prowlarr, AIOStreams) offer and you pick. A debrid key is checked with the service at every Apply and once a day;
 the Services page turns red when the key is rejected or premium has ended, and warns a week before it ends.
 
-Status: early. License: AGPL-3.0. Design notes: [docs/player.md](docs/player.md) (the player),
+Status: early. There is no release yet: the server image follows the `master` branch, and Loge Desktop has no download to
+offer. License: AGPL-3.0. Design notes: [docs/player.md](docs/player.md) (the player),
 [docs/updates.md](docs/updates.md), [docs/desktop.md](docs/desktop.md), [docs/profiles.md](docs/profiles.md) and
 [docs/release.md](docs/release.md).
 
@@ -27,6 +28,11 @@ docker run -d --name loge --restart unless-stopped -p 8080:8080 \
   ghcr.io/loge-media/loge-server:latest
 docker logs loge          # prints the one-time setup token
 ```
+
+The Docker socket (`/var/run/docker.sock`) lets Loge create and change containers. It also makes Loge as powerful as root on
+this host: whoever controls Loge's panel controls the machine. So give the panel a password of its own, and open it to the
+internet only if you have to. None of the services gets the socket, only Loge and, for the
+minutes of an update, its helper.
 
 On a rented server, or any other host with a public address, publish the panel on the server itself only
 (`-p 127.0.0.1:8080:8080`) and open it through SSH: `ssh -L 8080:localhost:8080 <server>`, then `http://localhost:8080`.
@@ -60,7 +66,8 @@ kept, unless Jellyfin has it as a file already). Switching one off stops its con
 somebody watches something it has to convert. Finished files are deleted after a day or three and take 20 GB at most;
 `player.downloadsGb` in `loge.yaml` changes that, and 0 switches it off.
 
-**Updates:** each Loge release (image tag `X.Y.Z`) pins a tested version of every service. The "Updates" tab checks once a
+**Updates:** until the first release, `:latest` is the newest build of `master`; to update, pull it and create the `loge` container
+again with the same options (with Compose: `docker compose pull`, then `docker compose up -d`), then press Apply. Nothing is copied before that, so [make a backup](#backup-and-moving) first. From the first release on, each one (image tag `X.Y.Z`) pins a tested version of every service. The "Updates" tab checks once a
 day for a newer release and lists what it changes; "Update" restarts Loge on the new image through a short-lived helper
 container (if the new one does not come up, the old one is started again), then the services with a new pin restart once.
 Before that, `/data` and those services' volumes are copied to `/data/update/`, and "Roll back" returns to the previous
@@ -70,8 +77,7 @@ not copied (Jellyfin rebuilds it), and "Update" refuses to start when the copies
 Compose (also through Portainer or a NAS's container app), the panel does not swap it: the "Updates" tab says which image
 to set in your Compose file. After `docker compose up -d`, press Apply so the services follow. On this way nothing is
 copied first and there is no "Roll back": download the settings backup and copy the services' volumes yourself before. `LOGE_IMAGE` points the release check at another repository (a mirror).
-An install from before 2026-12-23 runs the old, private name `ghcr.io/loge-media/loge`; see
-[docs/updates.md](docs/updates.md#image-name) for the switch.
+Moving an install from before the first release: [docs/updates.md](docs/updates.md#installs-from-before-the-first-release).
 A Docker call that gets no answer for 60 s fails with "Docker did not answer …" instead of holding the run lock (pulls may
 stay silent for 10 minutes, helper containers for their own time limit); `DOCKER_TIMEOUT_MS` raises the 60 s on a slow host.
 A run whose lock looked stale for over a minute (a paused container, a clock step) and was taken over by another run
@@ -137,14 +143,6 @@ cookie alone opens nothing in the panel: its API also wants a token that only th
 passes Caddy's check in front of the *arr apps, so sign out of the panel when you are done if you do not trust
 everything that runs on this host.
 
-**Updating from 0.2.1 or older.** There one password was both your Loge login and the login of every service. The first
-Apply after the update (it runs by itself after "Update") gives the services their generated login, sets it in Jellyfin,
-the *arr apps, Bazarr, the download client and Audiobookshelf, and deletes the plain-text copy of your password
-(`secrets/admin.pass`). Your Loge login stays as it is; since the services have seen that password, change it under
-Services → Logins. Apps that are signed in to Jellyfin stay signed in; a new sign-in needs the login for apps. A
-roll-back to 0.2.1 brings the old file back, but not the old password inside the download client and Audiobookshelf:
-Apply there fails at their login step until you update again.
-
 With an own domain, Loge's Caddy also serves `watch.<domain>` (Jellyfin), `requests.<domain>` (Seerr), `books.<domain>`
 (Audiobookshelf) and `loge.<domain>` (panel) on ports 80/443; the download apps and Bazarr stay LAN-only.
 
@@ -167,21 +165,28 @@ to find the program on the host); free the port and run Apply again.
 
 **Something wrong?** `docker run --rm --network loge --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" doctor`
 checks Docker, `/data`, every container, the last run (panel or `loge apply`; a run cut off by a restart shows as
-failed) and the jobs, and changes nothing. Paste its output into an issue:
-keys and passwords are left out. Without `--network loge` it still runs, but cannot ask the services whether they answer;
+failed) and the jobs, and changes nothing. For an issue, take the "Support report" on the panel's Doctor page: names and addresses
+are replaced in it. The command's output leaves out keys and passwords only, not the names of folders, hosts and containers. Without `--network loge` it still runs, but cannot ask the services whether they answer;
 `--json` prints the same list as JSON, and the exit code is 1 when a check failed.
 `docker run --rm ghcr.io/loge-media/loge-server --help` lists every command, `version` prints Loge's version.
 
 The image has a Docker health check (`GET /api/health` of the panel every 30 s), so `docker ps`, Portainer or an Uptime
 Kuma Docker monitor show the Loge container as `healthy` or `unhealthy`; one-shot runs such as `doctor` or `export` pass it.
 
-## On one laptop, without Docker (prototype)
+## On one laptop, without Docker
 
 Loge Desktop is for one person on one computer who only wants to stream: Loge's player, Jellyfin, AIOStreams and Gelato run as
-background programs of your user, reachable from this computer only. Install the `.deb` with a double click, start "Loge"
-from the applications menu, answer three questions in the browser, press "Watch". On a Mac it is a `.dmg`. Linux on x86-64 (Debian 12, Ubuntu 22.04
-or newer) and Macs with Apple Silicon (macOS 13.5 or newer) for now, and there is no published download yet: `pnpm desktop:build` makes the package. What it does, what it
-ships under which licences and what is open: [docs/desktop.md](docs/desktop.md).
+background programs of your user, reachable from this computer only. Install it, start "Loge", answer three questions, press "Watch".
+
+| System | Package | Opens in |
+|---|---|---|
+| Linux on x86-64: Debian 12, Ubuntu 22.04 or newer | `.deb` | your browser |
+| Mac with Apple Silicon: macOS 13.5 or newer | `.dmg` | a window of its own |
+| Windows 10 or 11 on x64 (tried on Windows 11 only) | installer (`.exe`) | a window of its own |
+
+It is early, and there is no download yet: `pnpm desktop:build` makes the package. Once there are releases, Loge Desktop looks for new
+ones itself and installs one when you say so, if Loge's key has signed it. What it does, what it ships under which licences and
+what is open: [docs/desktop.md](docs/desktop.md).
 
 ## Playing away from home (bitrate and buffering)
 
@@ -271,7 +276,39 @@ folder alone), which only helps while the volume still exists.
   `state.json.lock.next` next to it is the queue: who waits for the lock gets it before a process that just had it.
   Neither holds data or is in an export. If a change has to wait more than 5 s for others, it is not saved and the step that made it fails with a message that says so; run it again.
 
+## Removing Loge Server
+
+This deletes Loge, its services and everything they noted (watched state, users, download history). Your films and series
+stay: these steps delete nothing in the media and downloads folders, whether they are on this host or on a NAS. If you may
+want to come back, [make a backup](#backup-and-moving) first; it holds the settings and logins, not the watched state.
+
+1. **Tailscale:** if Loge is reached through it, choose "Only at home (LAN)" under Access and press Apply. That takes Loge's
+   entries out of Tailscale Serve; without Loge you would have to do it by hand.
+2. **Your own containers** that Loge uses (page "Existing stack") are not touched below, but they are on Loge's network. Take
+   each one off it: `docker network disconnect loge <container>`. What Loge added inside them (connections, a library, a
+   plugin) stays; the page lists it.
+3. **The rest,** on the host. `loge` and `loge-data` are the names from the [install command](#run); with Compose, use yours.
+
+   ```sh
+   docker rm -f loge
+   docker rm -f loge-previous          # only there after an update that was cut off
+   docker ps -aq --filter label=loge.managed=true | xargs -r docker rm -f -v    # the services
+   docker ps -aq --filter label=loge.helper=true | xargs -r docker rm -f -v     # helpers, if one was left behind
+   docker volume ls -q --filter label=loge.managed=true | xargs -r docker volume rm
+   docker volume rm loge-data          # Loge's settings, accounts and keys
+   docker network rm loge
+   ```
+
+   Before the volumes go, `docker volume ls --filter label=loge.managed=true` shows which ones that are. The images stay until
+   you remove them (`docker image ls`, `docker image rm`).
+
+Loge Desktop is removed like any other program of your system. The Windows uninstaller asks about its data; on Linux and macOS the
+data stays in the folder that holds [`logs`](docs/desktop.md#logs) until you delete it, and so does the cache (`~/.cache/loge-desktop`,
+`~/Library/Caches/Loge`).
+
 ## Development
+
+[CONTRIBUTING.md](CONTRIBUTING.md) is the short way in, [SECURITY.md](SECURITY.md) says how to report a security problem.
 
 ```sh
 pnpm install
@@ -279,7 +316,7 @@ pnpm typecheck && pnpm lint && pnpm test
 pnpm exec playwright install --only-shell chromium  # once for the browser tests
 pnpm test:e2e           # build the panel and run the Chromium wizard tests
 pnpm check:sources      # fails if any tracked file names an indexer or stream add-on (hashed denylist)
-LOGE_DATA=./data node src/main.ts serve   # panel on :8080 against the local Docker socket
+LOGE_DATA=./data node src/main.ts serve   # panel on :8080 against the local Docker socket; not on a host that runs Loge
 pnpm dev:web                              # UI with hot reload on :5173, /api proxied to :8080
 LOGE_DATA=./data node src/main.ts apply   # one reconcile run of ./data/loge.yaml
 LOGE_DATA=./data node src/main.ts job favourites   # run one plugin job now

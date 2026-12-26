@@ -1,0 +1,24 @@
+name: Idea
+description: Something Loge should do, or do differently
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do that Loge does not let you do?
+      description: The situation at home, not only the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it look?
+  - type: dropdown
+    id: edition
+    attributes:
+      label: For which Loge?
+      options:
+        - Loge Server
+        - Loge Desktop
+        - Both
+        - I don't know
