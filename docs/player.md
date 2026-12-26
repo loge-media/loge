@@ -301,8 +301,8 @@ With a one-time code from the panel it is `POST /api/auth/handoff` and
 { "token": "loge_app_…", "device": { "id": "…", "name": "Mia's phone", "createdAt": 1766650000000, "lastUsedAt": 1766650000000, "current": true }, "me": { "userId": "…", "name": "Mia", "…": "as GET /api/auth/me" } }
 ```
 
-No cookie is set. The app keeps the token in the system's key store. These two requests must carry neither `Origin` nor
-`Sec-Fetch-Site`: that is how the player tells an app from a web page, which it holds to its own origin (D7). A token sent
+Name and password go only to an address the person has confirmed (2.4.4). No cookie is set. The app keeps the token in the
+system's key store. These two requests must carry neither `Origin` nor `Sec-Fetch-Site`: that is how the player tells an app from a web page, which it holds to its own origin (D7). A token sent
 along counts for nothing here.
 
 **3. Every other request**, pictures below `/jf/` included, carries `Authorization: Bearer loge_app_…`. Never put the
@@ -496,6 +496,9 @@ proof      2rdBchSGlQt-t0npJ4lk0FR9SGZdx5jmQA2GgSYZ610
 
 Whatever an address says before its proof counts for nothing, a 401 included: no stranger can sign the app out.
 
+A proof counts only for the network whose connection it came over. The app takes that from the connection itself, not from
+what the system names as the current network; in every other network the address needs a proof of its own.
+
 **What the server does for it.** It answers only to devices in the home network, over plain HTTP, and only under a `home`
 address from the list. Somebody in the hotel could otherwise pass the question on to the real server, through the own
 domain, say, and hand the app the right answer. The domain and the tailnet are HTTPS and refuse; a request that another
@@ -516,9 +519,12 @@ where such a proxy is set up.
 2. *How*: all addresses at once, 3 s each. `GET /api/health` without the token, the same `serverId`, and for plain HTTP the
    proof. The first in the list that is good wins; when a later one is ready first, wait 1 s for the earlier ones.
    At home, add what the search (2.4.2) finds with this `serverId`: with the proof the person need not be asked.
+   A look belongs to the server that was chosen when it began. When the person has chosen another one since, its result is
+   dropped: an older look never replaces a newer choice.
 3. *Then* ask `GET /api/addresses` and replace the saved list, also when it got shorter.
 4. *None is good*: keep the token and the list, say so ("Not at home? Switch on Tailscale."), look again as in 1.
-5. A redirect is not followed with a token, and `403 home-only` after a change means what it says in 2.4.1.
+5. A redirect is not followed with a token, nor with a name and password. `403 home-only` after a change means what it says
+   in 2.4.1.
 
 **A film that is running** keeps its address as long as that one answers. Coming home does not interrupt it: the app
 changes over when the film has ended or was stopped. When the address stops answering, the film goes on from the
@@ -547,11 +553,21 @@ http://192.168.1.10:8090/#loge=1&id=<serverId>&at=https://loge-test.tail1234.ts.
 - **The app** takes an address only as `https://host[:port]`, or as `http://` with an IPv4 address of a home network
   (10/8, 172.16/12, 192.168/16), and 8 at most. Anything else in it: "not a Loge code".
 - There is no password, name or token in it. It is no secret, and no proof either: anybody can print one. So the app shows
-  the address and the person confirms, and **a code never moves a token**: also when `id` is the known server's, its
+  the addresses and the person confirms (below), and **a code never moves a token**: also when `id` is the known server's, its
   addresses get the token only by the rules in 2.4.3 (from the server's own list, or with the proof).
 
-**The name.** In a tailnet with MagicDNS a machine called `loge` answers to `loge`. The app may try that, on the page where it
-asks for a server and only there:
+**Which address gets the name and the password.** Only one that the person has seen in full, with `http://` or `https://`,
+host and port, and has confirmed. It does not matter how the app came to know it: search, code, name, typing or the server's
+own list.
+
+- After a code, the confirmation shows every address the app may sign in at. One that is not shown there is not used for it.
+- When the app wants to sign in at another address than the confirmed ones, for example at an https address from the list, it
+  shows that one before the person types the password, and asks. Without a yes it does not change over.
+- The same holds for signing in again. The proof in 2.4.3 and a known `serverId` decide about the token only, and do not
+  replace the confirmation.
+
+**The name "loge".** In a tailnet with MagicDNS a machine called `loge` answers to `loge`. The app may try that, on
+the page where it asks for a server and only there:
 
 1. Nobody is signed in and no server is known. Look up `loge`, and find its full name: the canonical name of the answer, or
    the name for its address. It has to be `loge.<something>.ts.net`; anything else is dropped.
@@ -564,22 +580,25 @@ asks for a server and only there:
 
 ### 2.4.5 What the app has to do
 
-The job for Android and iOS, with the rules above. `test/fakes/app-client.ts` is a small app that keeps them.
+The job for Android and iOS, with the rules above. `test/fakes/app-client.ts` is a small example of which address gets the
+token; the pages, the network of a proof and looks that overlap are not in it.
 
 1. **Keep** with the token, in the key store: `device.id`, `serverId`, the address of the sign-in, and the list. A token
    from before without `device.id`: ask for a new sign-in.
 2. **After each sign-in** and each look, ask for `/api/addresses`. The address that has just issued the token may get this
    one request without a proof.
 3. **One gate for the token**, on the native side: HTTPS to an address from the list or that of the sign-in, or plain HTTP
-   with a proof made since the last start, return from the background or change of network. Everything with the token goes
-   through it: API, pictures, speed, reports. Films too, for their address has a ticket. Where the system allows it, tie the
-   connection to the network the proof was made on.
-4. **Look** and change over as in 2.4.3; one address at a time for the whole app.
+   with a proof made since the last start, return from the background or change of network, and only in the network whose
+   connection the proof came over. Everything with the token goes through it: API, pictures, speed, reports. Films too, for
+   their address has a ticket. Where the system allows it, tie the connection to that network.
+4. **Look** and change over as in 2.4.3; one address at a time for the whole app. The result of a look that began before the
+   person chose another server is dropped.
 5. **Films**: stay, or `play` again at the same place, as above. A film handed on to a television needs an address the
    television reaches: `home`, or `domain`.
 6. **The connect page**: the search, the code (camera permission only when the person taps "Scan code"), the name `loge`,
-   and typing. All four lead to the same confirmation with the address in it. When the person types a name and a password
-   and an https address of the same code or list answers, sign in there; profiles need the address at home.
+   and typing. All four lead to the same confirmation, which shows in full every address the app may sign in at. Name and
+   password go only to an address confirmed there. To sign in at another one, also at an https address of the same list, show
+   it before the password is typed and ask; without a yes, stay. Profiles need the address at home.
 7. **Replace** the older rule "the token stays when `serverId` is the same": the id alone no longer moves it.
 8. **Test** with a stranger: a server at the known address with the same `serverId`, which makes up a proof, answers 404 or
    401, or passes the question on. It must see `/api/health` and `/api/auth/proof` and nothing else, and the app must still
