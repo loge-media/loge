@@ -96,7 +96,10 @@ function SuggestionCard({ item }: { item: Suggestion }) {
   }
   const inner = (
     <>
-      <div className="relative aspect-[2/3] overflow-hidden rounded-lg bg-surface-2 shadow-lg ring-1 ring-line-faint transition-transform duration-200 group-hover:scale-[1.03] motion-reduce:transition-none">
+      <div
+        data-title-art
+        className="relative aspect-[2/3] overflow-hidden rounded-lg bg-surface-2 shadow-lg ring-1 ring-line-faint transition-transform duration-200 group-hover:scale-[1.03] motion-reduce:transition-none"
+      >
         <Artwork
           src={sized(item.poster, 360)}
           srcSet={srcSet(item.poster, [240, 360, 480])}

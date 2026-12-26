@@ -17,7 +17,10 @@ export function CatalogPoster({
 }) {
   const { t } = useT();
   const art = (
-    <div className="relative aspect-[2/3] overflow-hidden rounded-lg bg-surface-2 shadow-lg ring-1 ring-line-faint">
+    <div
+      data-title-art
+      className="relative aspect-[2/3] overflow-hidden rounded-lg bg-surface-2 shadow-lg ring-1 ring-line-faint"
+    >
       <Artwork
         src={title.poster ?? undefined}
         name={title.title}

@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
 import { markSignedOut, meQueryKey } from "./features/auth/session.ts";
 import { clearPreviews } from "./features/item/preview.ts";
+import { installPageTransitions } from "./features/shell/page-transition.ts";
 import { setSessionLostHandler } from "./lib/api.ts";
 import { logClientError } from "./lib/client-log.ts";
 import { createQueryClient } from "./lib/query-client.ts";
@@ -55,6 +56,7 @@ export function createApp(): { queryClient: QueryClient; router: AppRouter } {
       .then(() => queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "config" }));
   });
   focusMainOnNavigate(router);
+  installPageTransitions(router);
   return { queryClient, router };
 }
 

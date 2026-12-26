@@ -6,7 +6,11 @@ export interface Preview {
   year: number | null;
   poster: string | null;
   backdrop: string | null;
+  logo: string | null;
 }
+
+/** a card of the library, or one of the catalogue, which has only these three */
+type PreviewSource = Pick<Suggestion, "name" | "year" | "poster"> & Partial<Pick<MediaCard, "backdrop" | "logo">>;
 
 const MAX = 200;
 const previews = new Map<string, Preview>();
@@ -14,10 +18,10 @@ const previews = new Map<string, Preview>();
 export const titlePreviewKey = (kind: string, tmdb: string | number): string => `${kind}:${tmdb}`;
 
 /** `key`: an item's id, or `titlePreviewKey` for a title that has none yet. */
-export function rememberPreview(key: string, from: Pick<MediaCard | Suggestion, "name" | "year" | "poster">): void {
-  const backdrop = "backdrop" in from && typeof from.backdrop === "string" ? from.backdrop : null;
+export function rememberPreview(key: string, from: PreviewSource): void {
   previews.delete(key);
-  previews.set(key, { name: from.name, year: from.year, poster: from.poster, backdrop });
+  const { name, year, poster, backdrop = null, logo = null } = from;
+  previews.set(key, { name, year, poster, backdrop, logo });
   if (previews.size > MAX) previews.delete(previews.keys().next().value as string);
 }
 

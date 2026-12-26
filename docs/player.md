@@ -238,6 +238,11 @@ too.
   asks Docker for Caddy's addresses; the player has no socket, so it resolves the name `caddy` on the loge network. In
   access mode "existing proxy" the socket address counts.
 
+**Into the start page** (`features/auth/curtain.ts`, 2026-12-26): once the sign-in is accepted, a curtain with Loge's
+ring closes over the form, also when a profile is picked. The start page is asked for at the same moment, and the
+curtain opens with its answer, after 1.2 s at the latest; the page takes taps as soon as it moves. Not with reduced
+motion. Signing out, or going back to the profiles, fades.
+
 **"Open" in the panel** signs the admin in without typing, in the way UX4 does for Seerr:
 
 1. `FRONT` gets `player: "signin"`. `/api/open/player` sends the browser to `/.loge/signin?code=…` on the player's
@@ -896,6 +901,17 @@ the second time. So:
   up to four seconds for one that is running. `wait: true` answers when the look is done, after 12 s at the latest (2.8).
 - **"More like this"** is `GET /api/suggestions/similar/<id>`, a question of its own: the same candidates as "Because you
   watched", from the library and outside it, kept for 12 hours per user, with the same rules on who sees what.
+
+- **Nothing jumps when the details come** (2026-12-26). The picture behind the head has a height of its own and stays the
+  same element; it used to grow with the text over it, 13 % on a phone with a long description, which looked like a
+  zoom. The name (or the picture of it) is in its place from the start, with room below for the lines to come. Until the
+  large picture is there, the poster the card had loaded stands in, blurred.
+- **The card's picture becomes the page's, and back** (`features/shell/page-transition.ts`), with the browser's view
+  transitions. A picture that can do this carries `data-title-art`, inside the link or beside it in a `data-hero`. The
+  details are asked for before anything moves, and what is tapped meanwhile is the new page. Browsers without view
+  transitions (Safari before 18) fade the new page in; with reduced motion there is neither. A swipe back that the browser
+  has shown already is not shown twice. An element that has a name in a transition must stay while that runs, or the
+  browser cuts it short.
 
 ### 2.7c Which file is this film?
 

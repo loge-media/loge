@@ -4,6 +4,7 @@ import { Search } from "lucide-react";
 import { previewOf, titlePreviewKey } from "../../features/item/preview.ts";
 import { PreviewPage } from "../../features/item/preview-page.tsx";
 import { titleQuery } from "../../features/item/queries.ts";
+import { TitlePicture } from "../../features/item/title-picture.tsx";
 import { BackButton } from "../../features/shell/back-button.tsx";
 import { useT } from "../../i18n/index.ts";
 import { ApiError } from "../../lib/api.ts";
@@ -37,10 +38,14 @@ function TitlePage() {
       </div>
     );
   }
+  const preview = previewOf(titlePreviewKey(kind, tmdb));
   return (
-    <div className="relative">
-      <BackButton />
-      <PreviewPage preview={previewOf(titlePreviewKey(kind, tmdb))} />
+    <div className="relative isolate">
+      <TitlePicture backdrop={preview?.backdrop ?? null} poster={preview?.poster ?? null} />
+      <div data-title-text>
+        <BackButton />
+        <PreviewPage preview={preview} />
+      </div>
     </div>
   );
 }

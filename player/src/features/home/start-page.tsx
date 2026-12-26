@@ -5,20 +5,21 @@ import { useState } from "react";
 import type { Me, MediaCard } from "../../../../src/player/contracts.ts";
 import { desktop } from "../../../../web/src/lib/edition.ts";
 import { useT } from "../../i18n/index.ts";
-import { api } from "../../lib/api.ts";
 import { formatLongDate } from "../../lib/format.ts";
 import { sized } from "../../lib/image.ts";
 import { EmptyState } from "../../ui/empty-state.tsx";
 import { episodeLine, metaLine, PosterCard, Row, RowSkeleton, WideCard } from "../../ui/media.tsx";
 import { PosterWall } from "../../ui/poster-wall.tsx";
 import { greetingKey } from "../auth/session.ts";
+import { rememberPreview } from "../item/preview.ts";
+import { homeQuery } from "./queries.ts";
 import { SuggestionRow, useSuggestions } from "./suggestions.tsx";
 
 export function StartPage({ me }: { me: Me }) {
   const tr = useT();
   const { t } = tr;
   const [now] = useState(() => new Date());
-  const home = useQuery({ queryKey: ["home"], queryFn: ({ signal }) => api.home({ signal }), staleTime: 60_000 });
+  const home = useQuery(homeQuery);
   const suggestions = useSuggestions();
   const more = suggestions.data;
   const data = home.data;
@@ -155,8 +156,11 @@ function Hero({ item }: { item: MediaCard }) {
   const title = isEpisode ? (item.seriesName ?? item.name) : item.name;
   const detailId = isEpisode && item.seriesId ? item.seriesId : item.id;
   return (
-    <section className="relative isolate flex min-h-[clamp(440px,68vh,720px)] items-end pt-28 pr-(--lg-gutter-r) pb-[clamp(28px,3.4vw,48px)] pl-(--lg-gutter-l)">
-      <div className="absolute inset-0 -z-10 overflow-hidden">
+    <section
+      data-hero
+      className="relative isolate flex min-h-[clamp(440px,68vh,720px)] items-end pt-28 pr-(--lg-gutter-r) pb-[clamp(28px,3.4vw,48px)] pl-(--lg-gutter-l)"
+    >
+      <div data-title-art className="absolute inset-0 -z-10 overflow-hidden">
         {item.backdrop && (
           <img
             src={sized(item.backdrop, 1920, 78)}
@@ -166,7 +170,7 @@ function Hero({ item }: { item: MediaCard }) {
         )}
         <div className="lg-hero-scrim" />
       </div>
-      <div className="max-w-[640px]">
+      <div data-hero-text className="max-w-[640px]">
         <p className="lg-eyebrow">{resume ? t("hero.continue") : t("hero.new")}</p>
         {item.logo ? (
           <>
@@ -191,7 +195,12 @@ function Hero({ item }: { item: MediaCard }) {
             <Play aria-hidden="true" className="fill-current" strokeWidth={2} />
             <span className="lg-btn-label">{resume ? t("action.resume") : t("action.play")}</span>
           </Link>
-          <Link to="/item/$id" params={{ id: detailId }} className="lg-btn lg-btn-glass lg-glass max-sm:w-full">
+          <Link
+            to="/item/$id"
+            params={{ id: detailId }}
+            onClick={() => rememberPreview(detailId, { ...item, name: title, year: isEpisode ? null : item.year })}
+            className="lg-btn lg-btn-glass lg-glass max-sm:w-full"
+          >
             <Info aria-hidden="true" strokeWidth={2} />
             <span>{t("action.details")}</span>
           </Link>
