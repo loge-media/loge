@@ -585,12 +585,19 @@ describe("an update", () => {
     await agreed();
     expect(await go()).toMatchObject({ phase: "confirmed" });
     await wantsBack(NEW);
-    expect(await go({ asks: () => "Nothing on this computer can ask for your password now" })).toMatchObject({
+    started = [];
+    // also when the package's state cannot be read (dpkg-query failed): nothing was changed yet
+    expect(
+      await go({ asks: () => "Nothing on this computer can ask for your password now", unchanged: () => false }),
+    ).toMatchObject({
       kind: "back",
       phase: "aborted",
       reason: "Nothing on this computer can ask for your password now",
     });
     expect(versionOf(program)).toBe(NEW);
+    expect(started).toEqual([NEW]);
+    expect(existsSync(files(data).approved)).toBe(false);
+    expect(wayBack(data, NEW)?.version).toBe(OLD);
   });
 
   describe("the way back that is already open", () => {
@@ -1522,9 +1529,30 @@ describe("Linux: whether pkexec can ask for the password (polkit.ts)", () => {
     expect(b.calls.some((c) => c.includes("RegisterAuthenticationAgent"))).toBe(false);
   });
 
-  it("not allowed at all: said so", () => {
+  it("'not allowed' to pkcheck is no answer: pkexec's details may allow it", () => {
     const b = system({ ...session, pkcheck: { status: 1, err: "Not authorized." } });
-    expect(cannotAsk({ run: b.run })).toMatch(/may not install Loge's updates/);
+    expect(cannotAsk({ run: b.run })).toBeUndefined();
+    expect(b.calls.some((c) => c.includes("RegisterAuthenticationAgent"))).toBe(false);
+  });
+
+  it("asks for 4 s at most in all, and what is late says nothing", () => {
+    let t = 0;
+    const now = vi.spyOn(Date, "now").mockImplementation(() => t);
+    const waits: number[] = [];
+    const b = system({ ...session, ...password, RegisterAuthenticationAgent: { status: 0, out: "" } });
+    const slow = (cmd: string, args: string[], ms?: number) => {
+      waits.push(ms ?? 0);
+      t += 1500;
+      return b.run(cmd, args);
+    };
+    try {
+      expect(cannotAsk({ run: slow })).toBeUndefined();
+    } finally {
+      now.mockRestore();
+    }
+    expect(waits[0]).toBe(4000);
+    expect(waits.every((w) => w <= 4000)).toBe(true);
+    expect(waits.slice(1).every((w, i) => w < (waits[i] as number))).toBe(true);
   });
 
   it("whatever cannot be told stops nothing: no busctl, no login session, no pkcheck, an answer of another kind", () => {

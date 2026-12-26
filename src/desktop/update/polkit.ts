@@ -12,17 +12,21 @@ type Run = typeof run;
 const NO_AGENT =
   "Nothing on this computer can ask for your password now: no polkit agent runs in your session. Start the one of your " +
   "desktop (for example polkit-gnome or lxpolkit) and try again, or install the package from the release page yourself";
-const NOT_ALLOWED =
-  "Your account may not install Loge's updates (polkit does not allow it). Somebody who may has to install the package";
+/** For all asks together: the panel's handler waits for them, and Loge answers its own controls within 5 s. */
+const BUDGET_MS = 4000;
 
 /**
  * Why pkexec could not ask for the password, when that is certain; undefined when it can, or when it cannot be told (no
  * busctl, no login session, an answer of another kind): then the update goes as before.
  */
-export function cannotAsk(o: { run?: Run; pid?: number } = {}): string | undefined {
+export function cannotAsk(o: { run?: Run; pid?: number; budgetMs?: number } = {}): string | undefined {
   const call = o.run ?? run;
+  const end = Date.now() + (o.budgetMs ?? BUDGET_MS);
+  /** what is left of the time; nothing left counts as an answer that says nothing */
+  const left = () => Math.max(1, end - Date.now());
   const bus = (...args: string[]) => {
-    const r = call("busctl", ["--system", "--json=short", "--timeout=5", ...args], 15_000);
+    const ms = left();
+    const r = call("busctl", ["--system", "--json=short", `--timeout=${Math.ceil(ms / 1000)}`, ...args], ms);
     if (!r.ok) return { error: r.err };
     // a method without an answer prints nothing
     if (!r.out.trim()) return { data: undefined };
@@ -39,11 +43,13 @@ export function cannotAsk(o: { run?: Run; pid?: number } = {}): string | undefin
   const id = bus("get-property", login1[0] as string, path[0], "org.freedesktop.login1.Session", "Id").data;
   if (typeof id !== "string" || !id) return undefined;
 
-  // Without -u pkcheck asks nobody: 0 allowed as it is, 1 not allowed, 2 only with the password. Not CheckAuthorization
-  // for the session over the bus: polkitd 126 ends with SIGABRT on that (tried on 2026-12-26).
-  const check = call("pkcheck", ["--action-id", ACTION, "--process", pid], 15_000).status;
-  if (check === 1) return NOT_ALLOWED;
-  if (check !== 2) return undefined; // allowed without a password, or an answer that says nothing certain
+  // Without -u pkcheck asks nobody: 0 allowed as it is, 2 only with the password. 1 "not allowed" is no certain answer:
+  // pkexec gives polkit details (the program) that a rule of the computer may look at, and only root may pass them, so
+  // pkcheck cannot (tried on 2026-12-26); pkexec says it itself then. Not CheckAuthorization for the session over the bus:
+  // polkitd 126 ends with SIGABRT on that (tried on 2026-12-26).
+  const check = call("pkcheck", ["--action-id", ACTION, "--process", pid], left()).status;
+  if (check !== 2) return undefined;
+  if (end <= Date.now()) return undefined;
   const authority = ["org.freedesktop.PolicyKit1", "/org/freedesktop/PolicyKit1/Authority"];
   const iface = "org.freedesktop.PolicyKit1.Authority";
   const session = ["unix-session", "1", "session-id", "s", id];

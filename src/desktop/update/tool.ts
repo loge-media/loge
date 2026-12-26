@@ -233,7 +233,9 @@ export async function perform(
     try {
       if (j.phase === "preparing") {
         await alone(j.wait);
-        asked(j);
+        // nothing was changed yet: given up as it is, whatever the package's state says
+        const no = does.asks(j);
+        if (no) return giveUp(no);
         if (!complete(j.snapshot)) throw new Error("the data from before the update is gone");
       }
       await back();
