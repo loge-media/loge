@@ -3,6 +3,7 @@
 import { NETWORK } from "./catalog.ts";
 import type { Ctx } from "./ctx.ts";
 import type { ContainerSummary, Docker } from "./docker.ts";
+import { busyPort, startWhenFree } from "./ports.ts";
 import { endpointsOf, type Inspect } from "./releases.ts";
 
 export type Endpoint = ReturnType<typeof endpointsOf>[number];
@@ -42,17 +43,23 @@ async function reconnect(docker: Docker, id: string, e: Endpoint): Promise<void>
 /**
  * Start a container that is on these networks. Docker refuses that when one of them was removed while the container was
  * stopped, or when another container took its fixed address there. It then runs without that network: better than not at
- * all. Returns what it lost.
+ * all. Returns what it lost. A taken host port has nothing to do with the networks: that one is waited for or thrown.
  */
-export async function startAgain(docker: Docker, id: string, endpoints: Endpoint[]): Promise<string[]> {
+export async function startAgain(
+  docker: Docker,
+  id: string,
+  endpoints: Endpoint[],
+  log: (m: string) => void = console.log,
+): Promise<string[]> {
   const off: Endpoint[] = [];
   const last = (e: Endpoint) => Number(e.network === NETWORK); // the services are there
   const all = [...endpoints].sort((a, b) => last(a) - last(b));
   for (;;) {
     let failed: unknown;
     try {
-      await docker.start(id);
+      await startWhenFree(docker, id, log);
     } catch (e) {
+      if (busyPort((e as Error).message)) all.length = 0;
       failed = e;
     }
     const next = failed ? all.shift() : undefined;
@@ -107,7 +114,7 @@ export async function startOnNetworks(ctx: Ctx, id: string, container: string, c
       lost.push((x as Error).message);
     }
   }
-  lost.push(...(await startAgain(ctx.docker, container, on)));
+  lost.push(...(await startAgain(ctx.docker, container, on, (m) => ctx.log(`${id}: ${m}`))));
   if (wanted.length) ctx.store.set(networksKey(id), undefined);
   return lost;
 }
