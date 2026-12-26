@@ -868,6 +868,28 @@ describe("a stream looked into ahead of Play", () => {
     await vi.waitFor(() => expect(h.jf.state.playbackBodies).toHaveLength(2));
   });
 
+  it("answers when it is done to who asks for that, also to the second one", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    let go = () => {};
+    h.jf.state.hang = new Promise((done) => {
+      go = () => done(undefined);
+    });
+    const body = { mediaSourceId: IDS.streamSource, wait: true };
+    let answers = 0;
+    const asked = [1, 2].map(async () => {
+      const res = await h.post(`/api/items/${IDS.streamFilm}/warm`, body, cookie);
+      answers += 1;
+      return res.status;
+    });
+    await vi.waitFor(() => expect(h.jf.state.playbackBodies).toHaveLength(1));
+    await new Promise((done) => setTimeout(done, 50));
+    expect(answers).toBe(0);
+    go();
+    expect(await Promise.all(asked)).toEqual([200, 200]);
+    expect(h.jf.state.playbackBodies).toHaveLength(1);
+  });
+
   it("a failure is no answer to Play, and is tried again", async () => {
     const h = harness();
     const cookie = await h.login();

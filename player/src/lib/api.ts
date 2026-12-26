@@ -217,7 +217,7 @@ export const api = {
 
   play: (id: string, body: PlayRequest) => request("POST", `/api/items/${enc(id)}/play`, PlayResponseSchema, body),
   warm: (id: string, mediaSourceId: string) =>
-    request("POST", `/api/items/${enc(id)}/warm`, OkSchema, { mediaSourceId }),
+    request("POST", `/api/items/${enc(id)}/warm`, OkSchema, { mediaSourceId, wait: true }),
   playHealth: (id: string, playSessionId: string, fps: number | null) =>
     request(
       "GET",

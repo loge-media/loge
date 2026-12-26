@@ -3,7 +3,7 @@ import { caddyfile, GATEWAY_ENV, hostnames, PANEL } from "../access.ts";
 import { need, type Service, vol } from "../catalog.ts";
 import { type Config, downloadsAdopted, isAdopted } from "../config.ts";
 import type { Ctx, Secrets } from "../ctx.ts";
-import { fronted, frontServices, type LanSite, TAILNET_PORTS, type TailnetSite } from "../front.ts";
+import { fronted, frontServices, type LanSite, lanPort, TAILNET_PORTS, type TailnetSite } from "../front.ts";
 import { audiobooks } from "./audiobooks.ts";
 import { core } from "./core.ts";
 import { downloads } from "./downloads.ts";
@@ -36,7 +36,7 @@ const access: Plugin = {
         plugin: "access",
         ports: Object.fromEntries([
           ...(domain ? [80, 443] : []).map((p) => [p, `${p}/tcp`]),
-          ...lan.map((l) => [l.port, `${l.port}/tcp`]),
+          ...lan.map((l) => [lanPort(l.port), `${l.port}/tcp`]),
           // only a program on the host itself (Tailscale Serve) reaches these
           ...ts.map((t) => [`127.0.0.1:${t.port}`, `${t.port}/tcp`]),
         ]) as Record<string, string>,
