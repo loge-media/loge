@@ -52,7 +52,7 @@ export async function wizard(ctx: Ctx): Promise<Outcome> {
   const J = ctx.url("jellyfin");
   await ready(ctx);
   const info = await json<{ StartupWizardCompleted: boolean }>(`${J}/System/Info/Public`);
-  if (info.StartupWizardCompleted) return ctx.native ? region(ctx) : ok("wizard already completed");
+  if (info.StartupWizardCompleted) return ok("wizard already completed");
   const { language, country } = ctx.config.locale;
   const h = jfHeaders();
   const cultures = await json<{ Value: string }[]>(`${J}/Localization/Options`, { headers: h }).catch(() => undefined);
@@ -65,6 +65,8 @@ export async function wizard(ctx: Ctx): Promise<Outcome> {
       PreferredMetadataLanguage: language,
     },
   });
+  const locale = localeName(language, country);
+  ctx.store.set(LOCALE_KEY, { jellyfin: locale, loge: locale } satisfies LocaleMark);
   await json(`${J}/Startup/User`, { headers: h });
   await json(`${J}/Startup/User`, {
     headers: h,
@@ -81,16 +83,45 @@ export async function wizard(ctx: Ctx): Promise<Outcome> {
   return done(`admin ${ctx.config.admin.user}`);
 }
 
-/** Loge Desktop completes the wizard before the user has chosen a language (src/desktop/host.ts): it follows here. */
-async function region(ctx: Ctx): Promise<Outcome> {
+/**
+ * What the last Apply knew: `jellyfin`, the language and country Loge set there (or found, on an install from before this
+ * step), and `loge`, those of loge.yaml at that time.
+ */
+interface LocaleMark {
+  jellyfin: string;
+  loge: string;
+}
+const LOCALE_KEY = "jellyfin.locale";
+const localeName = (language: unknown, country: unknown) => `${language || "?"}-${country || "?"}`;
+
+/**
+ * The language and country of titles, overviews and age ratings follow loge.yaml after the first start, too. Somebody who
+ * changed them in Jellyfin keeps their choice: Loge writes only over what it knows from the last time, and only when
+ * loge.yaml has changed since. On an install from before this step nobody can tell who set what is there, so it stays
+ * until the next change in Loge. Loge Desktop always wrote its own there, and goes on from it.
+ */
+export async function metadataLocale(ctx: Ctx): Promise<Outcome> {
   const url = `${ctx.url("jellyfin")}/System/Configuration`;
   const h = jfHeaders(await apiKey(ctx));
   const cur = await json<Record<string, unknown>>(url, { headers: h });
   const { language, country } = ctx.config.locale;
-  if (cur.PreferredMetadataLanguage === language && cur.MetadataCountryCode === country)
-    return ok("wizard already completed");
+  const loge = localeName(language, country);
+  const jellyfin = localeName(cur.PreferredMetadataLanguage, cur.MetadataCountryCode);
+  const mark = ctx.store.get<LocaleMark>(LOCALE_KEY);
+  const remember = (m: LocaleMark) => {
+    if (mark?.jellyfin !== m.jellyfin || mark.loge !== m.loge) ctx.store.set(LOCALE_KEY, m);
+  };
+  if (jellyfin === loge) {
+    remember({ jellyfin, loge });
+    return ok(`metadata in ${loge}`);
+  }
+  if (mark ? mark.jellyfin !== jellyfin || mark.loge === loge : !ctx.native) {
+    if (!mark) remember({ jellyfin, loge });
+    return ok(`kept as set in Jellyfin (${jellyfin}); Jellyfin's dashboard changes it`);
+  }
   await json(url, { headers: h, body: { ...cur, PreferredMetadataLanguage: language, MetadataCountryCode: country } });
-  return done(`titles in ${language}-${country}`);
+  remember({ jellyfin: loge, loge });
+  return done(`metadata in ${loge} (titles already in the library change at their next metadata refresh)`);
 }
 
 const LOGIN_KEY = "jellyfin.login";

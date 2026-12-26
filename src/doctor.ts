@@ -16,7 +16,7 @@ import { type ContainerSummary, Docker, oldDockerNote } from "./docker.ts";
 import { FRONT } from "./front.ts";
 import { HELPER_LABEL, leftover } from "./helpers.ts";
 import { redact } from "./http.ts";
-import { type JobState, jobStates } from "./jobs.ts";
+import { fromTheFuture, type JobState, jobStates } from "./jobs.ts";
 import { LockedError, lockHolder, lockProblem } from "./lock.ts";
 import { ownImageName, resolveOwnImage } from "./own-image.ts";
 import type { Check, RunSummary } from "./panel/runner.ts";
@@ -661,6 +661,14 @@ function jobChecks(states: Record<string, JobState>, active: Job[] | undefined, 
       };
     const age = now - Date.parse(s.at);
     const text = `${s.status} ${ago(age)}${s.detail ? `: ${s.detail}` : ""}`;
+    if (fromTheFuture(s.at, now))
+      return {
+        name,
+        area,
+        ok: false,
+        detail: `${text}. That is in the future, so this server's clock was moved back since.${active ? " The job runs again within a minute or two while the panel runs." : ""}`,
+        ...(fix ? { fix } : {}),
+      };
     if (every && age > 3 * every * 60_000)
       return {
         name,
@@ -858,13 +866,14 @@ const hostPorts = (svc: Service) => [
 
 const gb = (bytes: number) => `${(bytes / 2 ** 30).toFixed(bytes < 10 * 2 ** 30 ? 1 : 0)} GB`;
 
+/** "4 min ago"; "3 h from now" for a time saved while the clock was ahead. */
 function ago(ms: number): string {
   if (Number.isNaN(ms)) return "at an unknown time";
-  const min = Math.round(ms / 60_000);
+  const min = Math.round(Math.abs(ms) / 60_000);
   if (min < 1) return "just now";
-  if (min < 120) return `${min} min ago`;
   const h = Math.round(min / 60);
-  return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
+  const span = min < 120 ? `${min} min` : h < 48 ? `${h} h` : `${Math.round(h / 24)} days`;
+  return `${span} ${ms < 0 ? "from now" : "ago"}`;
 }
 
 /** Every secret value doctor can find, longest first, so none of them reaches the output whatever text carries it. */
