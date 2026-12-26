@@ -893,7 +893,7 @@ the second time. So:
 - **`POST /api/items/<id>/warm`** has Jellyfin look into the version "Play" would start (for a series, the next
   episode's), once someone has stayed on the page for two seconds. Nothing is played or left open, but the debrid
   service is asked for the file as it would be for playing. Streams only, two at a time, each once in ten minutes; "Play" waits
-  up to four seconds for one that is running.
+  up to four seconds for one that is running. `wait: true` answers when the look is done, after 12 s at the latest (2.8).
 - **"More like this"** is `GET /api/suggestions/similar/<id>`, a question of its own: the same candidates as "Because you
   watched", from the library and outside it, kept for 12 hours per user, with the same rules on who sees what.
 
@@ -1048,6 +1048,25 @@ finish a segment that is too short. With room on the disk none of this happens.
   has wins; "original" means the title's own language as Jellyfin reports it. Subtitles: none when the chosen audio is
   one of the listed languages, otherwise the first listed language that has a text track. The "German-made film" guess
   goes.
+- **Before the start** a title's page shows beside "Play" the audio and the subtitles it starts with, and lets both be
+  picked. "Play" asks for them right away, so nothing is switched afterwards; so do "Resume", the start page and the next
+  episode. Switching the audio of a running film takes seconds, because the server has to begin a new stream.
+  - A pick counts for this film or this series on this device (`features/player/title-choice.ts`, the 300 newest).
+    The household's list and the device's own language in the user menu stay as they are. It is a language, not a track
+    number: the next episode and another version have other numbers. Where a file lacks it, the rules above decide.
+  - Picking what would start anyway forgets the pick. A switch in the running film counts as a pick, too, unless its
+    language would not lead to the same track again (a commentary, the second track of a language).
+  - Languages that only another version has are listed with that version, and picking one takes it. It also wins over the
+    version watched last (2.7d), one of the same length first. Whoever then takes a version of a film without that
+    language gives the pick up.
+  - A download does not follow the pick: its dialog has a choice of its own.
+  - **A stream nobody has opened** does not say what it has. The page then says where the languages come from: from the
+    stream's name, or only as wishes from the household's list. The look ahead of "Play" (2.7b) settles it: the page
+    sends `wait: true`, gets its answer once Jellyfin has looked, and reads the title again. "Play" does not wait for
+    that longer than before, and asks once instead of twice afterwards. When the look puts another stream first, that one
+    is looked into as well, but no third.
+  - The picker only shows where the watch page says that it starts this way (`staticData.startsAsPicked`), because Loge's
+    apps have a watch page of their own. `features/player/start-tracks.ts` has all it takes.
 - **Words** move out of the server. It answers with codes and data (`origin: "local"`, `height: 1080`); the SPA owns
   every sentence, in one catalogue file with English text. English and German ship (D9).
 - **Dates and numbers** use the browser's locale.
