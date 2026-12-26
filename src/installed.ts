@@ -16,6 +16,10 @@ export function recordRelease(store: Store): void {
   if (store.get(KEY) !== versions.loge) store.set(KEY, versions.loge);
 }
 
+/** The release that ran here last, as far as anything tells. */
+export const recordedRelease = (store: Store, dataDir: string): string | undefined =>
+  store.get<string>(KEY) ?? installedRelease(dataDir);
+
 type Mount = Inspect["Mounts"][number];
 type Listed = { Id: string; State: string; Labels?: Record<string, string>; Mounts?: Mount[] };
 type Controller = Inspect & { NetworkSettings?: { Networks?: Record<string, { IPAddress?: string }> } };
@@ -83,7 +87,7 @@ export async function checkRelease(
     recordRelease(store);
     return undefined;
   }
-  const known = store.get<string>(KEY) ?? installedRelease(dataDir);
+  const known = recordedRelease(store, dataDir);
   if (known === versions.loge) return undefined;
   if (known)
     throw new Error(

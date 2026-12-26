@@ -460,7 +460,7 @@ describe("one thing at a time during a swap (#48)", () => {
     const w = world();
     compose = { project: "media", service: "loge", swapped: false };
     const go = startSwap(w.docker, dir, "update", { version: NEWER, image: "r/loge:99.0.0" }, () => {}, 5);
-    await expect(go).rejects.toThrow(/project media, service loge.*r\/loge:99\.0\.0.*press Apply/);
+    await expect(go).rejects.toThrow(/project media, service loge.*r\/loge:99\.0\.0.*follow by themselves/);
     expect(w.calls).toEqual([]);
     expect(readPlan(dir)).toBeUndefined();
     expect(swapping()).toBe(false);
