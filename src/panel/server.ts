@@ -39,6 +39,7 @@ import {
   stepsFailed,
   swapping,
 } from "../update.ts";
+import { forgetClips } from "../wire/clips.ts";
 import { internalUrl, playerBehind, sync } from "../wire/player.ts";
 import { buildApi, caddyAddresses, clientIpOf } from "./api.ts";
 import { API_TOKEN_HEADER, CLIENT_IP_HEADER, createAuth, type PanelAuth } from "./auth.ts";
@@ -320,6 +321,7 @@ export async function serve(dataDir: string): Promise<() => Promise<void>> {
   const desired = new Desired(dataDir, store);
   const config = () => (desired.exists() ? desired.current() : undefined);
   keepPlayerTold(dataDir, store, config);
+  forgetClips(dataDir, store);
   watchExposure(docker, store);
   const space = new StreamSpace(docker, config, () => diskOf(dataDir));
   keepStreamSpace(space);

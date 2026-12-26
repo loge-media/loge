@@ -3,6 +3,7 @@
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { asUser, CARD_FIELDS, has, jellyfinFail, kinds, withSeriesLanguage } from "../as-user.ts";
+import { filmOf, isMarked } from "../clips.ts";
 import {
   FavoriteRequestSchema,
   type Home,
@@ -19,6 +20,7 @@ import {
   type SearchResult,
   WarmRequestSchema,
 } from "../contracts.ts";
+import { titleOf } from "../history.ts";
 import { homeLists } from "../home.ts";
 import { fail, type Query, readJson } from "../http.ts";
 import { plainId } from "../jellyfin.ts";
@@ -42,6 +44,7 @@ import {
   videoTranscodeLikely,
 } from "../jellyfin-map.ts";
 import { matchMedia, mediaUrl } from "../media-paths.ts";
+import { isBrief } from "../runtime.ts";
 import type { AppEnv, Services } from "../services.ts";
 import { withTicket } from "../tickets.ts";
 
@@ -336,31 +339,47 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
       const running = warm.get(warmKey(c, id, r.mediaSourceId));
       if (running?.running) await patiently(running.done, WARM_PATIENCE_MS);
       // MediaSourceId always goes with the stream indexes: without it Jellyfin ignores AudioStreamIndex (spike 3d).
-      const raw = await api.post(`/Items/${id}/PlaybackInfo`, {
-        UserId: api.userId,
-        DeviceProfile: r.profile,
-        MaxStreamingBitrate: r.maxBitrate,
-        StartTimeTicks: r.startTicks ?? 0,
-        MediaSourceId: r.mediaSourceId,
-        AudioStreamIndex: r.audioIndex,
-        SubtitleStreamIndex: r.subtitleIndex,
-        EnableDirectPlay: true,
-        EnableDirectStream: true,
-        EnableTranscoding: true,
-        AllowVideoStreamCopy: true,
-        AllowAudioStreamCopy: true,
-        AutoOpenLiveStream: true,
-      });
-      const info = PlaybackInfoSchema.parse(raw);
-      // The version asked for and no other: Jellyfin answers an id it does not know with whatever source it has, and
-      // playing that instead would show a version the user did not pick.
-      const wanted = plainId(r.mediaSourceId);
-      const src = info.MediaSources.find((m) => plainId(m.Id) === wanted);
-      const hasVideo = src?.MediaStreams?.some((m) => m.Type === "Video");
-      // Dead or placeholder stream rows come back without an error.
-      if (!src || !info.PlaySessionId || !hasVideo || src.Container === "hls" || info.ErrorCode) {
-        return fail(c, "version-unavailable");
+      const ask = async (sourceId = r.mediaSourceId) => {
+        const raw = await api.post(`/Items/${id}/PlaybackInfo`, {
+          UserId: api.userId,
+          DeviceProfile: r.profile,
+          MaxStreamingBitrate: r.maxBitrate,
+          StartTimeTicks: r.startTicks ?? 0,
+          MediaSourceId: sourceId,
+          AudioStreamIndex: r.audioIndex,
+          SubtitleStreamIndex: r.subtitleIndex,
+          EnableDirectPlay: true,
+          EnableDirectStream: true,
+          EnableTranscoding: true,
+          AllowVideoStreamCopy: true,
+          AllowAudioStreamCopy: true,
+          AutoOpenLiveStream: true,
+        });
+        const info = PlaybackInfoSchema.parse(raw);
+        // The version asked for and no other: Jellyfin answers an id it does not know with whatever source it has, and
+        // playing that instead would show a version the user did not pick.
+        const wanted = plainId(sourceId);
+        const src = info.MediaSources.find((m) => plainId(m.Id) === wanted);
+        const hasVideo = src?.MediaStreams?.some((m) => m.Type === "Video");
+        // Dead or placeholder stream rows come back without an error.
+        const ok = src && info.PlaySessionId && hasVideo && src.Container !== "hls" && !info.ErrorCode;
+        return ok ? { ...src, PlaySessionId: info.PlaySessionId as string } : undefined;
+      };
+      let src = await ask();
+      if (!src) return fail(c, "version-unavailable");
+      // A stream this short may be what a debrid service plays while it fetches the film. A file of the user's own plays.
+      if (isBrief(src.RunTimeTicks) || isMarked(src)) {
+        const item = DtoSchema.parse(await api.get(`/Items/${id}`));
+        let last = src;
+        const film = await filmOf(s, c, item, src, async (sourceId) => {
+          const next = await ask(sourceId);
+          if (next) last = next;
+          return next;
+        });
+        if (film === "not-ready") return fail(c, "version-unavailable", { detail: film });
+        src = last;
       }
+      const info = { PlaySessionId: src.PlaySessionId };
       const sourceId = src.Id.toLowerCase();
       if (!SOURCE_ID.test(sourceId) || !PLAY_SESSION_ID.test(info.PlaySessionId)) return fail(c, "version-unavailable");
 
@@ -412,6 +431,7 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
       };
       s.playing.opened(info.PlaySessionId, { encoded: videoTranscode, remote: body.remote });
       s.lastPlayed.opened(info.PlaySessionId, src);
+      s.history.opened(info.PlaySessionId, src.RunTimeTicks ?? null);
       s.logger.info("play.start", { user: session.name, playMethod: method, transcodeReasons: transcodeReasons(src) });
       return c.json(body);
     } catch (err) {
@@ -460,11 +480,14 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
     const app = c.get("app");
     if (app) s.tickets[p.event === "stop" ? "stop" : "keep"](app.id, p.playSessionId);
     const api = jf(c);
+    const watcher = { id: api.userId, name: c.get("session").name };
     if (p.at === undefined) s.playing.reported(p.playSessionId, p);
     else {
       try {
-        const { UserData } = DtoSchema.parse(await api.get(`/Items/${id}`));
-        if (Date.parse(UserData?.LastPlayedDate ?? "") > p.at) return c.json({ ok: true } satisfies Ok);
+        const item = DtoSchema.parse(await api.get(`/Items/${id}`));
+        // watched it was, also when the position is out of date by now
+        if (p.event === "stop" && !p.silent) s.history.watchedOffline(watcher, item, p.positionTicks, p.at);
+        if (Date.parse(item.UserData?.LastPlayedDate ?? "") > p.at) return c.json({ ok: true } satisfies Ok);
       } catch (err) {
         return upstream(c, err, "progress");
       }
@@ -496,6 +519,15 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
         await api
           .del("/Videos/ActiveEncodings", { deviceId: c.get("session").deviceId, playSessionId: p.playSessionId })
           .catch(() => null);
+      }
+      const play = p.silent || p.at !== undefined ? null : s.history.reported(watcher, id, p);
+      if (play) {
+        // Its name, for the history. Without an answer the controller brings the playback in a few minutes.
+        const title = await api.get(`/Items/${id}`, {}, 5_000).then(
+          (d) => titleOf(DtoSchema.parse(d)),
+          () => null,
+        );
+        if (title) s.history.watched(watcher, { ...play, title });
       }
       return c.json({ ok: true } satisfies Ok);
     } catch (err) {

@@ -63,7 +63,7 @@ const ROW = "[data-remote-row]";
 
 /** ↑/↓/←/→ of a remote; false when the key is for the film (←/→ jump in it while no control has the focus). */
 function moveFocus(key: string, bar: HTMLElement | null): boolean {
-  const row = document.activeElement?.closest(ROW) ?? bar;
+  const row = document.activeElement?.closest(ROW) ?? document.querySelector(`[role=alert] ${ROW}`) ?? bar;
   const all = [...(row?.querySelectorAll<HTMLElement>("button:not([disabled])") ?? [])].filter((x) => x.offsetParent);
   const at = all.indexOf(document.activeElement as HTMLElement);
   if (at < 0) {
@@ -209,12 +209,13 @@ export function PlayerControls(p: PlayerControlsProps) {
         return;
       }
       if (e.key === "Tab") poke(); // the focus never moves onto something unseen
-      if (tv && !menuOpen && e.key.startsWith("Arrow") && moveFocus(e.key, bar.current)) {
+      const inMenu = menuOpen || !!(e.target as HTMLElement | null)?.closest("[role=menu]");
+      if (tv && !inMenu && e.key.startsWith("Arrow") && moveFocus(e.key, bar.current)) {
         e.preventDefault();
         poke();
         return;
       }
-      if (menuOpen || (e.target as HTMLElement | null)?.closest("input, [role=menu]")) return;
+      if (inMenu || (e.target as HTMLElement | null)?.closest("input")) return;
       const el = video.current;
       if (!el) return;
       const k = e.key.toLowerCase();
@@ -508,19 +509,32 @@ function TrackMenu(p: PlayerControlsProps & { onOpenChange: (open: boolean) => v
   );
 }
 
-function VersionMenu(p: PlayerControlsProps & { onOpenChange: (open: boolean) => void }) {
+type VersionMenuProps = Pick<
+  PlayerControlsProps,
+  "versions" | "versionId" | "prefer" | "originalLanguage" | "onVersion"
+> & {
+  onOpenChange?: (open: boolean) => void;
+  /** a button with words, in place of the icon */
+  words?: string;
+};
+
+export function VersionMenu(p: VersionMenuProps) {
   const tr = useT();
   const { t } = tr;
   const groups = groupVersions(p.versions, p.prefer, p.originalLanguage);
   return (
-    <Menu.Root onOpenChange={p.onOpenChange}>
-      <Menu.Trigger
-        className="grid size-11 place-items-center rounded-pill text-white hover:bg-[rgba(255,255,255,0.14)]"
-        aria-label={t("player.version")}
-        title={t("player.version")}
-      >
-        <Layers aria-hidden="true" className="size-5" />
-      </Menu.Trigger>
+    <Menu.Root onOpenChange={(open) => p.onOpenChange?.(open)}>
+      {p.words ? (
+        <Menu.Trigger className="lg-btn lg-btn-glass lg-glass">{p.words}</Menu.Trigger>
+      ) : (
+        <Menu.Trigger
+          className="grid size-11 place-items-center rounded-pill text-white hover:bg-[rgba(255,255,255,0.14)]"
+          aria-label={t("player.version")}
+          title={t("player.version")}
+        >
+          <Layers aria-hidden="true" className="size-5" />
+        </Menu.Trigger>
+      )}
       <Menu.Portal>
         <Menu.Positioner side="top" sideOffset={10} align="end" className="z-[110] outline-none">
           <Menu.Popup className="lg-menu lg-popover max-h-[60vh] w-[min(380px,92vw)] overflow-y-auto">

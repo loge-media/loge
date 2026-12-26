@@ -162,7 +162,7 @@ describe("daily debrid account job", () => {
   it("warns a week before premium ends, and stays quiet before that", () => {
     expect(debridJobResult({ ok: true, until: inDays(3), detail: "premium until 2026-11-16" }, now)).toEqual({
       status: "ok",
-      detail: "Premium ends in 3 days (2026-11-16); renew it to keep streaming",
+      detail: "warning: Premium ends in 3 days (2026-11-16); renew it to keep streaming",
     });
     expect(debridJobResult({ ok: true, until: inDays(60), detail: "premium until 2027-01-12" }, now)).toEqual({
       status: "ok",

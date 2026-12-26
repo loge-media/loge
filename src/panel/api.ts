@@ -19,6 +19,7 @@ import type { Docker } from "../docker.ts";
 import { makeCtx, run } from "../engine.ts";
 import { LockedError, lockHolder, lockProblem } from "../lock.ts";
 import { streamProbe } from "../probe.ts";
+import { logCleaner } from "../scrub.ts";
 import { swapping } from "../update.ts";
 import { Desired, SECTIONS } from "./desired.ts";
 import { desktopRoutes, SERVER_ONLY } from "./desktopRoutes.ts";
@@ -26,10 +27,12 @@ import { isPublicIpv4, onPublicAddress } from "./exposure.ts";
 import { operationRoutes } from "./operationRoutes.ts";
 import { profileRoutes } from "./profileRoutes.ts";
 import { type Deps, type Env, S, secretsIn, v } from "./routes.ts";
+import { listRunLogs, readRunLog } from "./runLogs.ts";
 import { type Check, Runner } from "./runner.ts";
 import { setupRoutes } from "./setupRoutes.ts";
 import { sourceRoutes } from "./sourceRoutes.ts";
 import { hostnameOf } from "./sso.ts";
+import { stackHealth } from "./stack.ts";
 
 export type { Deps } from "./routes.ts";
 
@@ -219,6 +222,15 @@ export function buildApi(d: Deps) {
     }
   };
 
+  const stack = stackHealth({
+    dataDir,
+    store,
+    docker: d.docker,
+    desired,
+    busy: () => runner.running || swapping(),
+    pending: () => (runner.lastApply()?.rev ?? configRev()) !== configRev(),
+  });
+
   const routes = { ...d, desired, runner, requireUser, need, ctxFor, notLocked };
 
   return (
@@ -232,6 +244,12 @@ export function buildApi(d: Deps) {
       // ---------------------------------------------------------------- health (the image's HEALTHCHECK)
       // No session, no Docker, no state.json: a slow Docker daemon or a broken file must not make the panel "unhealthy".
       .get("/health", (c) => c.json({ ok: true, version: versions.loge }))
+      // for an uptime monitor: is everything Loge runs up? No session, so it says yes or no and nothing else
+      .get("/health/stack", async (c) => {
+        const ok = await stack();
+        c.header("Cache-Control", "no-store");
+        return c.json({ ok }, ok ? 200 : 503);
+      })
       // ---------------------------------------------------------------- setup + session
       .get("/state", async (c) => {
         const existing = !auth.hasAdmin() && desired.exists() ? desired.current() : undefined;
@@ -385,6 +403,18 @@ export function buildApi(d: Deps) {
       .get("/run", requireUser, (c) =>
         c.json({ running: runner.kind ?? null, id: runner.id ?? null, last: runner.last() ?? null }),
       )
+      // the logs of the last runs, for the page to save as a file
+      .get("/run/logs", requireUser, (c) => c.json(listRunLogs(dataDir), 200, { "Cache-Control": "no-store" }))
+      .get("/run/logs/:name", requireUser, (c) => {
+        const name = c.req.param("name");
+        const text = readRunLog(dataDir, name);
+        if (text === undefined) throw new HTTPException(404, { message: "this log is not there (any more)" });
+        // once more as a whole: a secret may have become known, or been wrapped, since the lines were written
+        return c.text(logCleaner(dataDir)(text), 200, {
+          "Content-Disposition": `attachment; filename="loge-${name}"`,
+          "Cache-Control": "no-store",
+        });
+      })
       .get("/run/events", requireUser, (c) =>
         streamSSE(c, async (s) => {
           // Writes go out in order; the stream ends only after the last one ("done") is written.

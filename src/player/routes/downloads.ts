@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { type FileHandle, open, readFile } from "node:fs/promises";
 import { type Context, Hono } from "hono";
 import { asUser, jellyfinFail, withSeriesLanguage } from "../as-user.ts";
+import { filmOf, isLessThan } from "../clips.ts";
 import {
   type Download,
   type DownloadChoice,
@@ -28,6 +29,7 @@ import {
   toVersions,
 } from "../jellyfin-map.ts";
 import { MEDIA_HEADERS } from "../media-paths.ts";
+import { isPlaceholder } from "../runtime.ts";
 import { requireSession } from "../security.ts";
 import type { AppEnv, Services } from "../services.ts";
 import { authOf } from "../session.ts";
@@ -99,29 +101,37 @@ export function downloadRoutes(s: Services): Hono<AppEnv> {
     if (!may.load) return fail(c, "forbidden", { detail: "downloads" });
     const item = DtoSchema.parse(raw);
     if (item.Type !== "Movie" && item.Type !== "Episode") return fail(c, "not-found");
-    const sourceId = wanted ?? toVersions(item).find((v) => !v.unsure)?.id;
+    const sure = toVersions(item).filter((v) => !v.unsure);
+    const film = sure.find((v) => !isPlaceholder(v.runtimeTicks, item.RunTimeTicks, item.Type));
+    const sourceId = wanted ?? (film ?? sure[0])?.id;
     if (!sourceId || !SOURCE_ID.test(sourceId)) return fail(c, wanted ? "not-found" : "version-unavailable");
     // Jellyfin looks into a stream now, if it has not yet: only then the tracks and the length are known. No subtitle
     // is asked for, so none is taken out of the file.
-    const info = PlaybackInfoSchema.parse(
-      await s.jellyfin.call("POST", `/Items/${plainId(item.Id)}/PlaybackInfo`, auth, {
-        query: { userId: session.userId },
-        body: {
-          UserId: session.userId,
-          MediaSourceId: sourceId,
-          SubtitleStreamIndex: -1,
-          DeviceProfile: { DirectPlayProfiles: [{ Type: "Video" }], TranscodingProfiles: [] },
-          EnableDirectPlay: true,
-          AutoOpenLiveStream: false,
-        },
-        timeoutMs: 60_000,
-      }),
-    );
-    const named = info.MediaSources.find((m) => plainId(m.Id) === plainId(sourceId));
-    const src = named && { ...named, Size: (named.Size ?? 0) >= REAL_BYTES ? named.Size : null };
-    const version = src && toVersions({ ...item, MediaSources: [src] })[0];
-    if (!version || info.ErrorCode || !src.MediaStreams?.some((m) => m.Type === "Video"))
-      return fail(c, "version-unavailable");
+    const open = async (id: string) => {
+      const info = PlaybackInfoSchema.parse(
+        await s.jellyfin.call("POST", `/Items/${plainId(item.Id)}/PlaybackInfo`, auth, {
+          query: { userId: session.userId },
+          body: {
+            UserId: session.userId,
+            MediaSourceId: id,
+            SubtitleStreamIndex: -1,
+            DeviceProfile: { DirectPlayProfiles: [{ Type: "Video" }], TranscodingProfiles: [] },
+            EnableDirectPlay: true,
+            AutoOpenLiveStream: false,
+          },
+          timeoutMs: 60_000,
+        }),
+      );
+      const named = info.MediaSources.find((m) => plainId(m.Id) === plainId(id));
+      return info.ErrorCode || !named?.MediaStreams?.some((m) => m.Type === "Video") ? undefined : named;
+    };
+    const opened = await open(sourceId);
+    if (!opened) return fail(c, "version-unavailable");
+    const named = await filmOf(s, c, item, opened, open);
+    if (typeof named === "string") return fail(c, "version-unavailable", { detail: named });
+    const src = { ...named, Size: (named.Size ?? 0) >= REAL_BYTES ? named.Size : null };
+    const version = toVersions({ ...item, MediaSources: [src] })[0];
+    if (!version) return fail(c, "version-unavailable");
     const language = /^(original|[a-z]{2})$/.exec(c.req.query("audio") ?? "")?.[0] ?? null;
     const prefer = withDeviceChoice(c.get("settings").language.audio, language);
     const original = originalLanguage({ ...(await withSeriesLanguage(api, item)), MediaSources: [src] });
@@ -190,6 +200,9 @@ export function downloadRoutes(s: Services): Hono<AppEnv> {
           )
         : null;
       if (original && bytes === null) return fail(c, "version-unavailable");
+      // Jellyfin has seen the film there, but by now the service has thrown it away.
+      if (found.remote && bytes !== null && isLessThan(bytes, src))
+        return fail(c, "version-unavailable", { detail: "not-ready" });
       const card = toCard(item);
       const want: NewDownload = {
         item: {

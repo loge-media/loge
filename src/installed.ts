@@ -12,7 +12,7 @@ import { withData } from "./update-copy.ts";
 
 /** state.json: the release of the last controller (or, without one, of the first `loge apply`). */
 const KEY = "loge.release";
-export function recordRelease(store: Store): void {
+export function recordRelease(store: Pick<Store, "get" | "set">): void {
   if (store.get(KEY) !== versions.loge) store.set(KEY, versions.loge);
 }
 
@@ -63,7 +63,7 @@ type Hook = (svc: Service, id?: string) => Promise<void>;
 export async function checkRelease(
   docker: Docker,
   dataDir: string,
-  store: Store,
+  store: Pick<Store, "get" | "set">,
   whoami: typeof self = self,
 ): Promise<Hook | undefined> {
   const me = await whoami(docker, dataDir);

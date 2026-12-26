@@ -7,7 +7,7 @@ import { parse, stringify } from "yaml";
 import { z } from "zod";
 import { writeDurable } from "./fsutil.ts";
 import { OpenProfilesSchema } from "./player/contracts.ts";
-import { parseCidr } from "./player/net.ts";
+import { type Cidr, normalizeIp, parseCidr } from "./player/net.ts";
 import { arrApps, CONTENT_IDS, PLUGIN_IDS, pluginProblems } from "./plugins/meta.ts";
 
 /**
@@ -240,6 +240,17 @@ export const configSchema = z.object({
     )
     .max(20)
     .optional(),
+  /**
+   * Where a message goes when a job stays red or works again (src/notify.ts); none without it. The address often holds a
+   * topic or a token, so nothing prints it.
+   */
+  notify: z
+    .object({
+      url: z.string().refine((u) => /^https?:$/.test(URL.canParse(u) ? new URL(u).protocol : ""), {
+        message: "must be an address that starts with http:// or https://",
+      }),
+    })
+    .optional(),
   /** B2.3, the player */
   player: z
     .object({
@@ -274,8 +285,63 @@ export const configSchema = z.object({
 
 export type Config = z.infer<typeof configSchema>;
 
-export function loadConfig(path: string): Config {
-  return parseConfig(parse(readFileSync(path, "utf8")), path);
+export function loadConfig(path: string, onUnknownKeys?: (keys: string[]) => void): Config {
+  const raw: unknown = parse(readFileSync(path, "utf8"));
+  const config = parseConfig(raw, path);
+  const unknown = onUnknownKeys ? unknownKeyTexts(raw) : [];
+  if (unknown.length) onUnknownKeys?.(unknown);
+  return config;
+}
+
+/**
+ * Keys in a loge.yaml that Loge does not know, by their path, with the known key a typo was probably meant for. They are
+ * ignored (so an older Loge still reads the file of a newer one), which nobody would notice. `raw` has passed parseConfig.
+ */
+export function unknownKeys(raw: unknown): { path: string; meant?: string }[] {
+  const out: { path: string; meant?: string }[] = [];
+  // the schema leaves out what it does not know, and keeps the free fields of indexers and add-ons as they are
+  const walk = (given: unknown, kept: unknown, path: (string | number)[]) => {
+    if (typeof given !== "object" || !given || typeof kept !== "object" || !kept) return;
+    for (const [k, v] of Object.entries(given)) {
+      const at = [...path, Array.isArray(given) ? Number(k) : k];
+      if (k in kept) walk(v, (kept as Record<string, unknown>)[k], at);
+      else {
+        const free = knownKeys(path).filter((x) => !(x in given));
+        const meant = free.map((x) => ({ x, d: edits(k, x) })).sort((a, b) => a.d - b.d)[0];
+        out.push({ path: at.join("."), ...(meant && meant.d <= 2 && meant.d < k.length ? { meant: meant.x } : {}) });
+      }
+    }
+  };
+  walk(raw, configSchema.safeParse(raw).data, []);
+  return out;
+}
+
+/** The same as text: `acess (did you mean "access"?)`. */
+export const unknownKeyTexts = (raw: unknown): string[] =>
+  unknownKeys(raw).map((u) => `${u.path}${u.meant ? ` (did you mean "${u.meant}"?)` : ""}`);
+
+/** The keys the schema has at a place in loge.yaml. */
+function knownKeys(path: (string | number)[]): string[] {
+  type Node = { properties?: Record<string, Node>; items?: Node; anyOf?: Node[]; oneOf?: Node[] };
+  const flat = (n: Node): Node[] => [n, ...[...(n.anyOf ?? []), ...(n.oneOf ?? [])].flatMap(flat)];
+  let at = flat(z.toJSONSchema(configSchema, { io: "input", unrepresentable: "any" }) as Node);
+  for (const k of path)
+    at = at.flatMap((n) => (typeof k === "number" ? n.items : n.properties?.[k]) ?? []).flatMap(flat);
+  return at.flatMap((n) => Object.keys(n.properties ?? {}));
+}
+
+/** How many letters to add, drop or change to get from `a` to `b`. */
+function edits(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++)
+      next.push(
+        Math.min((row[j] ?? 0) + 1, (next[j - 1] ?? 0) + 1, (row[j - 1] ?? 0) + (a[i - 1] === b[j - 1] ? 0 : 1)),
+      );
+    row = next;
+  }
+  return row[b.length] ?? 0;
 }
 
 /** Validate a config object (from the panel or a file) and apply the same rules as loadConfig. */
@@ -346,6 +412,35 @@ export const RUNS_IN_UTC = "Until then the services run in UTC.";
 export function timeZoneProblem(name: string): string | undefined {
   if (timeZone(name)) return undefined;
   return `"${name}" is not a time zone; use a name like Europe/Zurich or Etc/UTC`;
+}
+
+const cidrs = (list: string[]) => list.map(parseCidr).filter((r): r is Cidr => r !== null);
+/** Networks nobody on the internet has an address in. Not 100.64.0.0/10: some providers put their customers there. */
+const PRIVATE = cidrs(["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10"]);
+const LOOPBACK = cidrs(["127.0.0.0/8", "::1/128"]);
+
+/** Whether all of `inner` is in one of `list`. */
+const within = (inner: Cidr, list: Cidr[]) =>
+  list.some((r) => {
+    const shift = BigInt((r.family === 4 ? 32 : 128) - r.bits);
+    return r.family === inner.family && inner.bits >= r.bits && inner.base >> shift === r.base >> shift;
+  });
+
+/**
+ * Why the player should not trust this entry of `player.trustedProxies`, or undefined. A trusted address may name any
+ * visitor it likes, so a range with strangers in it lets them guess passwords without the limits. Like an unknown time
+ * zone: one that is in loge.yaml already keeps loading, Doctor names it, and the panel saves no new one.
+ */
+export function proxyProblem(entry: string): string | undefined {
+  const plain = normalizeIp(entry);
+  const range = parseCidr(plain) ?? parseCidr(`${plain}/${isIP(plain) === 6 ? 128 : 32}`);
+  if (plain === "localhost" || (range && within(range, LOOPBACK)))
+    return `"${entry}" is never your proxy's address: seen from the player's container that is the player itself. A proxy on this server comes from another one, which Settings → Access can fill in`;
+  if (!range) return undefined;
+  if (range.bits < (range.family === 4 ? 32 : 128) && !within(range, PRIVATE))
+    return `"${entry}" is too wide: it has addresses of strangers on the internet in it, and whoever is trusted can guess passwords without a limit. Name only your proxy's own address`;
+  if (range.base === 0n) return `"${entry}" is no address a proxy can have`;
+  return undefined;
 }
 
 export type HostKey = keyof Config["access"]["hosts"];

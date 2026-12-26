@@ -1,6 +1,7 @@
 import { Menu } from "@base-ui/react/menu";
 import { useQuery } from "@tanstack/react-query";
-import { Check, Download, Info, LogOut, Settings, SlidersHorizontal, Smartphone, Users } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { Check, Download, History, Info, LogOut, Settings, SlidersHorizontal, Smartphone, Users } from "lucide-react";
 import { type Me, UI_LANGUAGES } from "../../../../src/player/contracts.ts";
 import { desktop } from "../../../../web/src/lib/edition.ts";
 import { useLanguage, useT } from "../../i18n/index.ts";
@@ -133,6 +134,12 @@ export function UserMenu({ me }: { me: Me }) {
                 <Menu.LinkItem className="lg-menu-item" href={settingsUrl} target="_blank" rel="noopener noreferrer">
                   <Settings aria-hidden="true" strokeWidth={1.8} />
                   {t("user.settings")}
+                </Menu.LinkItem>
+              )}
+              {config.history && (
+                <Menu.LinkItem className="lg-menu-item" closeOnClick render={<Link to="/history" />}>
+                  <History aria-hidden="true" strokeWidth={1.8} />
+                  {t("history.title")}
                 </Menu.LinkItem>
               )}
               {canDownload && !!downloads.data?.downloads.length && (

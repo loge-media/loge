@@ -8,8 +8,10 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { AppDevices } from "./app-devices.ts";
 import { Catalogue } from "./catalogue.ts";
+import { ClipsToForget } from "./clips.ts";
 import { Downloads } from "./downloads.ts";
 import { HandoffStore } from "./handoff.ts";
+import { WatchHistory } from "./history.ts";
 import { ownNetworks } from "./household.ts";
 import { fail } from "./http.ts";
 import { ItemAccess } from "./item-access.ts";
@@ -21,6 +23,7 @@ import { Playing } from "./playing.ts";
 import { LoginLimiter, WindowLimiter } from "./ratelimit.ts";
 import { authRoutes, profileRoutes } from "./routes/auth.ts";
 import { downloadRoutes, downloadTickets } from "./routes/downloads.ts";
+import { historyRoutes } from "./routes/history.ts";
 import { internalApp } from "./routes/internal.ts";
 import { mediaRoutes } from "./routes/media.ts";
 import { addressesRoute, clientLogRoutes, configRoute, healthRoutes, speedRoute } from "./routes/misc.ts";
@@ -44,6 +47,8 @@ export interface PlayerOptions {
   /** where films to take along are kept (default: `downloads` in `dataDir`), and what is free there */
   downloadsDir?: string;
   freeBytes?: () => Promise<number>;
+  /** how long to wait for Jellyfin to forget a clip (tests) */
+  clipPatienceMs?: number;
   /** the controller's secret for the internal listener */
   token: string;
   /** the built SPA; default `player/dist` next to this source tree */
@@ -138,6 +143,7 @@ export function createPlayer(opts: PlayerOptions): Player {
   const playing = new Playing(now);
   const services: Services = {
     playing,
+    clips: new ClipsToForget(now, opts.clipPatienceMs),
     downloads: new Downloads({
       dir: opts.downloadsDir ?? join(opts.dataDir, "downloads"),
       now,
@@ -171,6 +177,7 @@ export function createPlayer(opts: PlayerOptions): Player {
       logger,
     }),
     lastPlayed: new LastPlayed(opts.dataDir, now, (detail) => logger.warn("lastplayed.unsaved", { detail })),
+    history: new WatchHistory(opts.dataDir, now, (detail) => logger.warn("history.unsaved", { detail })),
     searches: new SearchHistoryStore(opts.dataDir, now, (detail) => logger.warn("searches.unsaved", { detail })),
     sealer: () => {
       const secret = settings.current()?.session.secret;
@@ -221,6 +228,7 @@ export function createPlayer(opts: PlayerOptions): Player {
   api.route("/", downloadRoutes(services));
   api.get("/addresses", addressesRoute());
   api.route("/", mediaRoutes(services));
+  api.route("/history", historyRoutes(services));
   api.route("/search", searchRoutes(services, engine));
   api.route("/suggestions", suggestionRoutes(services, engine));
   api.route("/people", peopleRoutes(services, engine));
@@ -230,7 +238,7 @@ export function createPlayer(opts: PlayerOptions): Player {
   const app = new Hono<AppEnv>();
   app.use("*", netMiddleware(services));
   app.use("*", hostGuard(services));
-  app.use("*", securityHeaders());
+  app.use("*", securityHeaders(services));
   // The internal API is never on the public listener, whatever proxy is in front.
   app.all("/internal", (c) => fail(c, "not-found"));
   app.all("/internal/*", (c) => fail(c, "not-found"));

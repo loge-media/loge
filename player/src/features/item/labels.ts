@@ -43,6 +43,7 @@ export function versionLong(v: Version, tr: Translator): string {
     versionShort(v, tr),
     languageList(versionLanguages(v), tr.lang),
     v.sizeGb != null ? tr.t("version.size", { size: formatNumber(v.sizeGb, 1) }) : null,
+    v.ready === false ? tr.t("version.notReady") : null,
   ]
     .filter(Boolean)
     .join(" · ");
