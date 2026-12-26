@@ -8,8 +8,8 @@ function stat(pid: number): { group: number; started: string } | undefined {
     const s = readFileSync(`/proc/${pid}/stat`, "utf8");
     // the command name (in brackets) may itself contain spaces and brackets
     const f = s.slice(s.lastIndexOf(")") + 2).split(" ");
-    // a zombie holds nothing any more and only waits to be collected
-    return f[0] === "Z" ? undefined : { group: Number(f[2]), started: f[19] ?? "" };
+    // a zombie holds nothing any more and only waits to be collected; "X" is seen for a moment while that happens
+    return f[0] === "Z" || f[0] === "X" ? undefined : { group: Number(f[2]), started: f[19] ?? "" };
   } catch {
     return undefined;
   }
