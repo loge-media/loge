@@ -1,7 +1,7 @@
-# Loge Desktop (prototype)
+# Loge Desktop
 
-Streaming for one person on one laptop: no Docker, WSL, VM, terminal or runtime to install. State: 2026-12-22, Linux x64,
-macOS on Apple Silicon and Windows x64.
+Streaming for one person on one laptop: no Docker, WSL, VM, terminal or runtime to install. State: 2026-12-26, Linux x64,
+macOS on Apple Silicon and Windows x64. Early, and not published: there is no download yet.
 
 ## Approach
 
@@ -209,7 +209,7 @@ program needs a newer macOS than 13.5 (the bundled Node's minimum) or a library 
 
 - `Loge.app`, about 660 MB; `Loge_<version>+desktop1_arm64.dmg`, about 250 MB.
 - The signature is "ad hoc". A Mac that downloaded the image blocks the app until the user allows it in System Settings → Privacy &
-  Security. For others it needs a Developer ID and notarisation: [release.md](release.md#signing-the-mac-app).
+  Security. For others it needs a Developer ID and notarisation: [release.md](release.md#signing-the-mac-app-on-github).
 - Intel Macs: every component exists for them; the pins and a test are missing.
 
 ### Windows
@@ -345,6 +345,16 @@ The bundle has the licence texts and a component list with sources in `licenses/
 5. **Names.** "Jellyfin" is used to say what is inside, not as the product's name.
 
 As with the server edition, Loge names and ships no content sources.
+
+## Logs
+
+`loge.log` is Loge itself, and each service has a file next to it:
+
+| System | Folder |
+|---|---|
+| Linux | `~/.local/share/loge-desktop/logs` |
+| macOS | `~/Library/Application Support/Loge/logs` |
+| Windows | `%LOCALAPPDATA%\Loge\logs` |
 
 ## Checks
 

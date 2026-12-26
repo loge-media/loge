@@ -131,7 +131,7 @@ Built on 2026-12-22; how it looks from the outside is in [desktop.md](desktop.md
 
 The first release: everything in 0.3 except the desktop wiring (added on 2026-12-22), with unit and browser tests against fakes (no Docker, no
 real Jellyfin in CI beyond `scripts/smoke.sh`). Then on a test install and real devices: spike questions 1, 4, 7; HLS through
-the pass-through with a real library; Tailscale Serve; own domain; existing proxy; an update from 0.2.x (no other
+the pass-through with a real library; Tailscale Serve; own domain; existing proxy; an update from the release before (no other
 container recreated, Jellyfin keeps tailnet 443); Safari/iOS native HLS and Android; then `defaultOn: true`.
 Music, the TV app and remote control (B2.4) attach through `Plugin.app().nav` and stay out of this branch.
 
@@ -267,7 +267,7 @@ address only. It never gets a Jellyfin token.
 **1. Is this a Loge the app can talk to?** `GET /api/health`, no sign-in:
 
 ```json
-{ "ok": true, "configured": true, "jellyfin": true, "seerr": null, "release": "0.3.0", "apiVersion": 1, "minClientApi": 1, "serverId": "9f2c…" }
+{ "ok": true, "configured": true, "jellyfin": true, "seerr": null, "release": "X.Y.Z", "apiVersion": 1, "minClientApi": 1, "serverId": "9f2c…" }
 ```
 
 The same body comes with status 503 when something behind the player is down. `apiVersion` is what the server speaks,
@@ -752,7 +752,7 @@ Jellyfin's address is also only known at run time.
   ```json
   {
     "version": 1,
-    "release": "0.3.0",
+    "release": "X.Y.Z",
     "session": { "secret": "…" },
     "jellyfin": { "url": "http://jellyfin:8096" },
     "seerr": { "url": "http://seerr:5055", "apiKey": "…" },

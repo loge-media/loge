@@ -1,0 +1,58 @@
+name: Something does not work
+description: A step fails, a service does not start, a title does not play
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Please leave out passwords, keys, your domain and your addresses, also in screenshots.
+        A security problem does not belong here: [report it privately](https://github.com/loge-media/loge/security/advisories/new).
+  - type: dropdown
+    id: edition
+    attributes:
+      label: Which Loge?
+      options:
+        - Loge Server (Docker)
+        - Loge Desktop on Linux
+        - Loge Desktop on macOS
+        - Loge Desktop on Windows
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: 'On the "Updates" page. For an image you built or pulled by hand, its tag or commit.'
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: What you clicked or ran, and the message word for word. Does it happen again?
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of Loge's doctor
+      description: |
+        **Loge Server:** Doctor → "Support report" → "Copy report". Names, domains and addresses are already replaced in it; read it before you paste it.
+        If the panel does not open, run this on the host. Its output still names folders, hosts and containers: replace what nobody should read.
+        `docker run --rm --network loge --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" doctor`
+        **Loge Desktop** has no doctor: paste the last lines of `loge.log` instead ([where it is](https://github.com/loge-media/loge/blob/master/docs/desktop.md#logs)), without private names.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: system
+    attributes:
+      label: Your system
+      description: |
+        Server: the host (Debian, Synology, …), the output of `docker version`, how you reach Loge (LAN, own domain, own proxy, Tailscale).
+        Desktop: the version of the system. When it is about playing: the browser, app or TV.
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Logs of the service (Services → Logs), screenshots.
