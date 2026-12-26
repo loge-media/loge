@@ -126,6 +126,46 @@ describe("browse", () => {
     }
   });
 
+  it("an episode's original language is its series', which the file's tracks need not say", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const [series, episode, id] = [hex(0x9a1), hex(0x9a2), hex(0x9a3)];
+    const MediaStreams = ["eng", "jpn"].map((Language, i) => ({ Type: "Audio", Index: i + 1, Language }));
+    // Jellyfin 12 names it for the series only; `DefaultAudioStreamIndex` is what this user picked last
+    const show: Record<string, unknown> = { Id: series, Type: "Series", Name: "Invented Show", OriginalLanguage: "ja" };
+    const source = { Id: id, Protocol: "File", DefaultAudioStreamIndex: 1, MediaStreams };
+    h.jf.state.catalogue = [
+      show,
+      {
+        Id: episode,
+        Type: "Episode",
+        Name: "One",
+        LocationType: "FileSystem",
+        SeriesId: series,
+        MediaSources: [source],
+      },
+    ];
+    /** What the page is told, whichever track this user picked last. */
+    const original = async () => {
+      const seen = [];
+      for (const picked of [1, 2]) {
+        source.DefaultAudioStreamIndex = picked;
+        const res = await h.get(`/api/items/${episode}`, cookie);
+        expect(res.status).toBe(200);
+        seen.push(ItemDetailSchema.parse(await res.json()).originalLanguage);
+      }
+      return seen;
+    };
+    expect(await original()).toEqual(["ja", "ja"]);
+    // a series that does not answer is no reason to show no episode
+    h.jf.state.hidden.add(`ada:${series}`);
+    expect(await original()).toEqual(["en", "en"]);
+    // an older Jellyfin does not have the field
+    h.jf.state.hidden.clear();
+    delete show.OriginalLanguage;
+    expect(await original()).toEqual(["en", "en"]);
+  });
+
   it("without streaming, search is one plain library search and the catalogue stays empty", async () => {
     const h = harness({ features: ["films", "series"] });
     const cookie = await h.login();
@@ -207,29 +247,57 @@ describe("mapping", () => {
     expect(toCard(DtoSchema.parse({ Id: hex(1), Type: "Movie" })).name).toBe("");
   });
 
-  it("original language comes from the default audio track of a local version", () => {
-    const item = DtoSchema.parse({
-      Id: hex(1),
-      LocationType: "FileSystem",
-      MediaSources: [
-        {
-          Id: hex(2),
-          Protocol: "Http",
-          MediaStreams: [{ Type: "Audio", Index: 1, Language: "jpn", IsDefault: true }],
-        },
-        {
-          Id: hex(3),
-          Protocol: "File",
-          DefaultAudioStreamIndex: 2,
-          MediaStreams: [
-            { Type: "Audio", Index: 1, Language: "eng" },
-            { Type: "Audio", Index: 2, Language: "ita" },
-          ],
-        },
-      ],
+  describe("original language", () => {
+    const audio = (Index: number, Language: string | null, over: object = {}) => ({
+      ...{ Type: "Audio", Index, Language },
+      ...over,
     });
-    expect(originalLanguage(item)).toBe("it");
-    expect(originalLanguage(DtoSchema.parse({ Id: hex(1) }))).toBeNull();
+    const file = (MediaStreams: object[], over: object = {}) => ({
+      Id: hex(3),
+      Protocol: "File",
+      MediaStreams,
+      ...over,
+    });
+    const of = (OriginalLanguage: string | null | undefined, ...MediaSources: object[]) =>
+      originalLanguage(
+        DtoSchema.parse({ Id: hex(1), Type: "Movie", LocationType: "FileSystem", OriginalLanguage, MediaSources }),
+      );
+    const two = [audio(1, "eng"), audio(2, "ita")];
+
+    it("is the one Jellyfin names, whatever the file's tracks say", () => {
+      expect(of("it", file(two, { DefaultAudioStreamIndex: 1 }))).toBe("it");
+      expect(of("it", file([audio(1, "eng", { IsDefault: true }), audio(2, "ita")]))).toBe("it");
+      // nobody knows yet what a stream has
+      expect(of("ja", { Id: hex(2), Protocol: "Http" })).toBe("ja");
+      expect(of("ja")).toBe("ja");
+      expect(of("ja", file([audio(1, null)]))).toBe("ja");
+    });
+
+    it("stays the same whatever this user picked last, also without a default track", () => {
+      // Jellyfin reports the track the user picked last as `DefaultAudioStreamIndex`
+      for (const named of [undefined, "it"]) {
+        const seen = [1, 2].map((DefaultAudioStreamIndex) => of(named, file(two, { DefaultAudioStreamIndex })));
+        expect(seen).toEqual(named ? ["it", "it"] : ["en", "en"]);
+      }
+    });
+
+    it("comes from the default track of a local file where Jellyfin names none (before version 12)", () => {
+      const stream = { Id: hex(2), Protocol: "Http", MediaStreams: [audio(1, "jpn", { IsDefault: true })] };
+      expect(of(undefined, stream, file([audio(1, "eng"), audio(2, "ita", { IsDefault: true })]))).toBe("it");
+      expect(of(null, stream, file(two))).toBe("en");
+      expect(of(undefined)).toBeNull();
+    });
+
+    it("comes from the file where that is only dubbed, so that a stream does not go before it", () => {
+      expect(of("ja", file([audio(1, "eng"), audio(2, "ita", { IsDefault: true })]))).toBe("it");
+      expect(of("ja", file([audio(1, "eng"), audio(2, "jpn", { Title: "Commentary" })]))).toBe("en");
+      expect(of("ja", file(two), file([audio(1, "jpn")]))).toBe("ja");
+    });
+
+    it("reads what the metadata providers write", () => {
+      const named = ["JPN", "jpn,eng", "Japanese", "cn", "pt-BR", "xx", "", "Klingon"].map((l) => of(l));
+      expect(named).toEqual(["ja", "ja", "ja", "zh", "pt", null, null, null]);
+    });
   });
 
   it("takes the file's default track, not the audio this user picked last (Jellyfin remembers it per user)", () => {

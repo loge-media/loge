@@ -2,7 +2,7 @@
 // favourites. Answers are the small objects of contracts.ts; every id is checked before it goes into a Jellyfin path.
 import { type Context, Hono } from "hono";
 import { z } from "zod";
-import { asUser, CARD_FIELDS, has, jellyfinFail, kinds } from "../as-user.ts";
+import { asUser, CARD_FIELDS, has, jellyfinFail, kinds, withSeriesLanguage } from "../as-user.ts";
 import {
   FavoriteRequestSchema,
   type Home,
@@ -208,9 +208,10 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
       const isSeries = d.Type === "Series";
       // a title of the catalogue got a lasting id with this answer
       const own = plainId(d.Id);
-      const [seasons, target] = await Promise.all([
+      const [seasons, target, titled] = await Promise.all([
         isSeries ? api.get(`/Shows/${own}/Seasons`).then((r) => parseItems(r)) : none,
         isSeries ? seriesTarget(api, own) : Promise.resolve(null),
+        withSeriesLanguage(api, d),
       ]);
       const card = toCard(d, true);
       const body: ItemDetail = {
@@ -227,7 +228,7 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
         lastVersion: isSeries ? null : s.lastPlayed.of(c.get("session").userId, d),
         runtimeTicks: d.RunTimeTicks ? Math.round(d.RunTimeTicks) : null,
         playTarget: isSeries ? (target ? toCard(target, true) : null) : null,
-        originalLanguage: originalLanguage(d),
+        originalLanguage: originalLanguage(titled),
         tmdbId: has(c, "requests") ? tmdbIdOf(d) : null,
       };
       return c.json(body);
