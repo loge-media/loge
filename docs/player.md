@@ -302,8 +302,9 @@ With a one-time code from the panel it is `POST /api/auth/handoff` and
 ```
 
 Name, password, PIN and one-time code go only to an address the person has confirmed (2.4.4). No cookie is set. The app
-keeps the token in the system's key store. These two requests must carry neither `Origin` nor `Sec-Fetch-Site`: that is how the player tells an app from a
-web page, which it holds to its own origin (D7). A token sent along counts for nothing here.
+keeps the token in the system's key store. These two requests must carry neither `Origin` nor `Sec-Fetch-Site`:
+that is how the player tells an app from a web page, which it holds to its own origin (D7). A token sent along counts for
+nothing here.
 
 **3. Every other request**, pictures below `/jf/` included, carries `Authorization: Bearer loge_app_…`. Never put the
 token in an address. Writes are `application/json`, an empty body is `{}`, `DELETE` too. The rule about the origin does
