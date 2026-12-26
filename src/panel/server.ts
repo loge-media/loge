@@ -22,6 +22,7 @@ import { startJobs } from "../jobs.ts";
 import { lockHolder } from "../lock.ts";
 import type { NativeHost } from "../native.ts";
 import { resolveOwnImage } from "../own-image.ts";
+import { keepPortsRetried } from "../port-retry.ts";
 import { attachSelf } from "../reconcile.ts";
 import { Store } from "../secrets.ts";
 import { cleanupProbes } from "../storage.ts";
@@ -298,7 +299,9 @@ export async function serve(dataDir: string): Promise<() => Promise<void>> {
   await attachSelf({ docker }).catch((e: Error) => console.error(`network: ${e.message}`));
   const { app, auth, runner, store } = await createApp(dataDir, docker);
   if (recoverInterruptedRun(store)) console.log("panel: the last run was cut off by a restart; it shows as failed");
-  startJobs(dataDir, store, () => runner.running || swapping());
+  const engineBusy = () => runner.running || swapping();
+  startJobs(dataDir, store, engineBusy);
+  keepPortsRetried({ docker, dataDir, engineBusy });
   startUpdateChecks(docker, dataDir, store);
   const desired = new Desired(dataDir, store);
   const config = () => (desired.exists() ? desired.current() : undefined);

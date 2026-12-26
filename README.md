@@ -161,7 +161,8 @@ publishes them on the machine's tailnet name instead: `https://<name>.<tailnet>.
 (you tick that in the panel) and removes them again when you switch to another way.
 
 These host ports are fixed for now. If one is already taken, the run names the container that holds it (or tells you how
-to find the program on the host); free the port and run Apply again.
+to find the program on the host); free the port and run Apply again. A service that Docker could not start after a restart
+of the host because its port was taken for a moment is started again by the panel, which tries once a minute, ten times.
 
 **Something wrong?** `docker run --rm --network loge --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" doctor`
 checks Docker, `/data`, every container, the last run (panel or `loge apply`; a run cut off by a restart shows as
