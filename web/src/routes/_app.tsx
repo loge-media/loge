@@ -42,8 +42,22 @@ function useCurrentInView(path: string, box: RefObject<HTMLElement | null>) {
   // `box` changes when a passing final test turns the steps into the settings tabs, on the same page
   // biome-ignore lint/correctness/useExhaustiveDependencies: again on every page
   useEffect(() => {
-    const at = box.current?.querySelector<HTMLElement>(".on, .now");
-    if (box.current && at) box.current.scrollLeft = at.offsetLeft - (box.current.clientWidth - at.offsetWidth) / 2;
+    const strip = box.current;
+    if (!strip) return;
+    let put = 0;
+    const centre = () => {
+      const at = strip.querySelector<HTMLElement>(".on, .now");
+      if (at) strip.scrollLeft = at.offsetLeft - (strip.clientWidth - at.offsetWidth) / 2;
+      put = strip.scrollLeft;
+    };
+    centre();
+    // The panel's font can arrive after this and changes every width: centre again, unless the user moved the strip.
+    const fontIn = () => {
+      const kept = Math.min(put, strip.scrollWidth - strip.clientWidth);
+      if (Math.abs(strip.scrollLeft - kept) <= 1) centre();
+    };
+    document.fonts.addEventListener("loadingdone", fontIn);
+    return () => document.fonts.removeEventListener("loadingdone", fontIn);
   }, [path, box]);
 }
 

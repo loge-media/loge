@@ -26,7 +26,8 @@ profiles:
   so everyone needs a password of 8 characters there. After 10 wrong tries in a row Jellyfin locks an account with a PIN; a
   new one opens it again. An account that works from outside has no such lock, or strangers could lock its owner out.
 - **New titles** (`newTitles`) sets the person's rights in Loge's own Seerr, and whether films they mark are downloaded
-  (only with `auto`). In an adopted Seerr the rights stay as the user set them.
+  (only with `auto`). A profile taken out loses these rights with the next Apply; its Seerr user, its requests and rights
+  an admin added there stay. In an adopted Seerr the rights stay as the user set them.
 - **TVs and phones** sign in with Quick Connect: the app shows a code, the panel approves it for a profile.
 - **The player** starts with the profiles as tiles for browsers at home, and "Sign in with a login" below them. From
   outside it shows the ordinary sign-in. `player.openProfiles` (Settings → Profiles, "Open profiles without signing in",
