@@ -96,8 +96,27 @@ function readJsonOrSetAside<T>(path: string, what: string, valid: (v: unknown) =
   return undefined;
 }
 
+const isPlan = (v: unknown) => typeof v === "object" && v !== null && typeof (v as Plan).status === "string";
+
+/** The plan for `loge doctor`, which only looks: `broken` names the files that cannot be read, and they stay in place. */
+export function peekPlan(dataDir: string): { plan?: Plan; broken: string[] } {
+  const broken: string[] = [];
+  const peek = (name: string, valid: (v: unknown) => boolean): unknown => {
+    const path = join(updDir(dataDir), name);
+    if (!existsSync(path)) return undefined;
+    try {
+      const v: unknown = JSON.parse(readFileSync(path, "utf8"));
+      if (valid(v)) return v;
+    } catch {}
+    broken.push(path);
+    return undefined;
+  };
+  const plan = peek("plan.json", isPlan) as Plan | undefined;
+  peek("history.json", Array.isArray);
+  return { plan, broken };
+}
+
 export function readPlan(dataDir: string): Plan | undefined {
-  const isPlan = (v: unknown) => typeof v === "object" && v !== null && typeof (v as Plan).status === "string";
   return readJsonOrSetAside<Plan>(join(updDir(dataDir), "plan.json"), "update plan", isPlan);
 }
 

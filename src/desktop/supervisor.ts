@@ -323,7 +323,9 @@ export class Supervisor {
       const n = Math.min(size, 1024 * 1024);
       const buf = Buffer.alloc(n);
       readSync(fd, buf, 0, n, size - n);
-      return buf.toString("utf8").trimEnd().split("\n").slice(-tail).join("\n");
+      const lines = buf.toString("utf8").trimEnd().split("\n");
+      if (n < size) lines.shift(); // cut in the middle, maybe of a key that would not be recognised any more
+      return lines.slice(-tail).join("\n");
     } finally {
       closeSync(fd);
     }

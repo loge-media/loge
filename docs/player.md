@@ -1111,6 +1111,38 @@ page has its cast from Jellyfin as well. Two questions, so that the library does
 
 Jellyfin tells people apart by name only: two with the same name share one page.
 
+### 2.7i Watch history
+
+"Ben watched Sintel yesterday at 6 PM": a page behind "All" on "Recently watched" and in the user menu, newest first, by
+day in the device's time zone.
+
+**What Jellyfin has.** For each person and title only the last time, and marking a title as watched sets that date, too. Its
+activity log has the start and the end of every playback in every app, but only administrators may read it, it says nothing
+about the position, and it is emptied after 30 days. So the player keeps a list of its own (`src/player/history.ts`,
+`history.json` in its data volume; an update keeps it), from two sources that tell the same playbacks:
+
+- the player's own reports (`/api/items/<id>/progress`, from the browser and Loge's apps), at once;
+- the job `watch-history` (`src/wire/history.ts`), which reads Jellyfin's log every 5 minutes with the controller's key. That
+  adds Jellyfin's other apps, and whatever the player missed.
+
+| | |
+| --- | --- |
+| Who sees what | Administrators the whole household, or one person of it. Everybody else their own. `GET /api/history` decides that, not the page: `?user=` of somebody else is a 403 |
+| What counts | Films and episodes from 2 minutes on. A pause of up to 3 hours is the same entry; what was watched to the end begins a new one |
+| How long | A year, at most 20,000 entries for the household. An account that is deleted takes its entries with it |
+| Deleting | `DELETE /api/history`, for everybody and only one's own. What began before that does not come back from Jellyfin's log |
+| Names and covers | The name is kept, for a title that is gone later. Cover and link are looked up with the rights of who asks |
+
+**What it does not know, it says.** On its first run the job also takes over what Jellyfin only knows as watched: with its
+day and "Time not known", because the date may be that of marking it. How far somebody got in another app is known for the
+last playback of a title only. An app that vanished without a "stop" ended when Jellyfin last heard of it.
+
+- Deleting leaves Jellyfin's own data alone: its log, "watched" and the resume positions. If the player's data volume is
+  lost, the list is filled again from there, for people who had deleted theirs as well.
+- `"history": true` in `GET /api/config` says that a server has it. For an app nothing changes: its reports count as they
+  are. A playback without a `start` report comes from Jellyfin's log, up to 5 minutes later.
+- `silent` playbacks are in neither source and not in the history.
+
 ### 2.8 Language and text
 
 - **Audio and subtitles** follow `presets.language.prefer`, sent with the settings: the first listed language a version
@@ -1120,6 +1152,11 @@ Jellyfin tells people apart by name only: two with the same name share one page.
   it for films and series, so for an episode the server asks for the series. Where Jellyfin is older or knows none, or the
   library's files are only dubbed, it is the language of the file's default track, or of the first one when none is
   flagged. `DefaultAudioStreamIndex` never decides: that is the track this user picked last.
+- **Jellyfin's own apps** know nothing of the preset, so Apply puts its first language into the accounts Loge made: its
+  own user and the profiles (`src/wire/audio-language.ts`). It becomes the preferred audio and subtitle language, and
+  "Play default audio track regardless of language" goes off, because with it Jellyfin does not look at languages. With
+  "original" first nothing is set, or Jellyfin's defaults come back. What somebody chose in Jellyfin stays from then on,
+  and an account Loge did not make is never touched. Jellyfin knows one language only, not the whole list.
 - **Before the start** a title's page shows beside "Play" the audio and the subtitles it starts with, and lets both be
   picked. "Play" asks for them right away, so nothing is switched afterwards; so do "Resume", the start page and the next
   episode. Switching the audio of a running film takes seconds, because the server has to begin a new stream.
@@ -1165,6 +1202,7 @@ Jellyfin tells people apart by name only: two with the same name share one page.
 
 - With a player session: their own Jellyfin view (through the player's routes and `/jf/`), their own Seerr requests.
 - Not: the panel, the *arr apps, other users' data, Seerr's settings, any API key.
+- A Jellyfin administrator sees one thing of the others here: what they have watched (2.7i). Members see only their own.
 - The Jellyfin token is inside HLS addresses while a film plays, and every user knows their own password anyway, so a
   user can always talk to Jellyfin directly on its own port. The player adds no access they did not have.
 - To record for the security page (B2.5): what Jellyfin gives a non-admin user in `MediaSources[].Path` for a stream

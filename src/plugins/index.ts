@@ -129,6 +129,8 @@ const ON_ADOPTED: Record<string, readonly StepId[]> = {
     "subtitleMode",
     // adds accounts of Loge's own and touches no other (src/wire/household.ts)
     "householdProfiles",
+    // for these accounts of Loge's own (src/wire/audio-language.ts)
+    "audioLanguage",
     "disablePluginUpdates",
     "libraries",
     "gelatoPlugin",

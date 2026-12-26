@@ -42,15 +42,24 @@ describe("command line", () => {
     expect(parseCli(["apply", "--data", "/x", "--skip-wire"], {})).toEqual({
       kind: "run",
       cmd: "apply",
-      values: { data: "/x", json: false, "skip-wire": true, force: false },
+      values: { data: "/x", json: false, "skip-wire": true, "dry-run": false, force: false },
       positionals: ["apply"],
     });
     const s = parseCli([], { LOGE_DATA: "/srv/loge" });
     expect(s.kind === "run" && [s.cmd, s.values.data]).toEqual(["serve", "/srv/loge"]);
   });
 
+  it("takes --dry-run for apply only: no other command may do its work for real with it", () => {
+    const a = parseCli(["apply", "--dry-run"], {});
+    expect(a.kind === "run" && a.values["dry-run"]).toBe(true);
+    for (const other of [["import", "file", "--dry-run"], ["--dry-run"], ["job", "favourites", "--dry-run"]]) {
+      const r = parseCli(other, {});
+      expect(r.kind === "usage" && r.error).toMatch(/^--dry-run belongs to apply/);
+    }
+  });
+
   it("lists every command of the usage line in the help", () => {
-    for (const c of ["serve", "apply", "doctor", "adopt", "password", "job", "export", "import", "version"])
+    for (const c of ["serve", "apply", "doctor", "compose", "adopt", "password", "job", "export", "import", "version"])
       expect(HELP).toContain(`  ${c}`);
     expect(HELP.startsWith(USAGE)).toBe(true);
   });
