@@ -78,7 +78,7 @@ formatter), 4 (Seerr 3.5.0 user lookup and import), 7 (plain-HTTP behaviour in F
   and Doctor names one from an older file (`proxyProblem` in `src/config.ts`). A proxy on the same host reaches the
   player from the loge network's gateway (in a container, or pointed at localhost) or from the host's LAN address (on
   the host itself); the Access page offers both. Over IPv6 Docker gives strangers the gateway's address, too, so with a
-  trusted proxy the player's port is on IPv4 only. HSTS is Loge's to set only behind its own Caddy: the rule covers all
+  trusted proxy the player's port is on IPv4 only (unless an IPv6 address is among them: then Docker has IPv6). HSTS is Loge's to set only behind its own Caddy: the rule covers all
   ports of a name, and behind the user's proxy the panel may be on that name over plain http. The device id is the one
   sealed in the session.
 - **D7 CSRF.** Writes need `Content-Type: application/json` and either `Sec-Fetch-Site: same-origin`, or no

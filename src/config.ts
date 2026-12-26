@@ -369,7 +369,7 @@ export function proxyProblem(entry: string): string | undefined {
   if (plain === "localhost" || (range && within(range, LOOPBACK)))
     return `"${entry}" is never your proxy's address: seen from the player's container that is the player itself. A proxy on this server comes from another one, which Settings → Access can fill in`;
   if (!range) return undefined;
-  if (range.bits < (range.family === 4 ? 24 : 64) && !within(range, PRIVATE))
+  if (range.bits < (range.family === 4 ? 32 : 128) && !within(range, PRIVATE))
     return `"${entry}" is too wide: it has addresses of strangers on the internet in it, and whoever is trusted can guess passwords without a limit. Name only your proxy's own address`;
   if (range.base === 0n) return `"${entry}" is no address a proxy can have`;
   return undefined;

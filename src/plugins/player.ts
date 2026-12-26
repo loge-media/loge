@@ -60,7 +60,9 @@ export const player: Plugin = {
     if (!image) return [];
     // Over IPv6 Docker puts an address of its own in place of the visitor's, the same one a proxy on this host has. A
     // stranger who gets at the port that way must not pass for the proxy the user trusts, so it is on IPv4 only then.
-    const v4 = c.access.mode === "proxy" && !!c.player?.trustedProxies?.length;
+    // Who names an IPv6 address has given Docker IPv6, where every visitor keeps their own address.
+    const named = (c.access.mode === "proxy" && c.player?.trustedProxies) || [];
+    const v4 = named.length > 0 && !named.some((p) => p.includes(":"));
     const ports = {
       ...(v4 ? { [lanPort(PLAYER_PORT)]: `${PLAYER_PORT}/tcp` } : {}),
       // A controller outside a container (development) reaches the internal listener on the host's loopback only.

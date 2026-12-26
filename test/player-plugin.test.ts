@@ -101,6 +101,12 @@ describe("the player's container", () => {
     );
     expect(trusting).toMatchObject({ lanPort: 8090, ports: { "0.0.0.0:8090": "8090/tcp" } });
     expect(trusting?.hostPort).toBeUndefined();
+    const v6 = parseConfig({
+      ...raw,
+      access: { mode: "proxy" },
+      player: { trustedProxies: ["172.18.0.1", "fd00::5"] },
+    });
+    expect(byId(v6, "player")?.hostPort).toBe(8090);
     expect(byId(proxy, "caddy")).toBeUndefined();
   });
 
@@ -355,7 +361,7 @@ describe("the player's settings", () => {
       "128.0.0.0/1",
       "10.0.0.0/7",
       "100.64.0.0/10",
-      "203.0.113.0/23",
+      "203.0.113.0/24",
       "2001:db8::/32",
     ])
       expect(proxyProblem(wide), wide).toMatch(/too wide/);
@@ -369,8 +375,7 @@ describe("the player's settings", () => {
       "10.0.0.0/8",
       "fd00::/8",
       "198.51.100.7",
-      "198.51.100.0/24",
-      "2001:db8::/64",
+      "2001:db8::5",
       "edge-proxy",
     ])
       expect(proxyProblem(fine), fine).toBeUndefined();
