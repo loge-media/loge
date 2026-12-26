@@ -102,8 +102,11 @@ formatter), 4 (Seerr 3.5.0 user lookup and import), 7 (plain-HTTP behaviour in F
   the Seerr key on the server).
 - **D11 Requests.** As in 2.7, plus: `X-API-User` is always set by the server from the mapped Seerr user and never
   taken from the client; deleting a request checks ownership and state first. What happens to a household member
-  without a Seerr user is the setting `player.newRequesters` (`import`, the default; `auto`; `admin`), in `loge.yaml`
-  for now; its control in the panel comes later.
+  without a Seerr user is the setting `player.newRequesters`: `import` (default) makes the user in Seerr, `auto` also
+  approves everything they ask for, `admin` refuses until somebody imports them there. Settings → Profiles, "When someone
+  new asks for a title". Profiles have a Seerr user already, with the rights of `newTitles`; only in an adopted Seerr the
+  setting is about them, too, and one with `newTitles: ask` is never approved automatically. It counts once, when the user
+  is made: a later change leaves the rights of existing users alone.
 - **D12 Container.** `ContainerSpec` gains `readOnly`, `capDrop` and `tmpfs` (in the spec hash only when set). The
   player container overrides the image's panel health check. Loge's own image id is looked up once before planning
   (`LOGE_PLAYER_IMAGE` outside a container); without one the player service is skipped with a line in the run.
