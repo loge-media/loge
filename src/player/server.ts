@@ -1,12 +1,14 @@
 // The Loge player's server (docs/player.md §0.3): a slim media API over Jellyfin (and Seerr for requests), the `/jf/`
 // pass-through for media, and the SPA, on a public listener; settings and hand-offs from the controller on an
 // internal one. It never imports Docker, the engine or the panel, so the desktop runs the same process without them.
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { AppDevices } from "./app-devices.ts";
 import { Catalogue } from "./catalogue.ts";
+import { Downloads } from "./downloads.ts";
 import { HandoffStore } from "./handoff.ts";
 import { ownNetworks } from "./household.ts";
 import { fail } from "./http.ts";
@@ -15,8 +17,10 @@ import { JellyfinClient } from "./jellyfin.ts";
 import { LastPlayed } from "./last-played.ts";
 import { createLogger } from "./log.ts";
 import { type Cidr, defaultResolve, type Resolve, TrustedProxies } from "./net.ts";
+import { Playing } from "./playing.ts";
 import { LoginLimiter, WindowLimiter } from "./ratelimit.ts";
 import { authRoutes, profileRoutes } from "./routes/auth.ts";
+import { downloadRoutes, downloadTickets } from "./routes/downloads.ts";
 import { internalApp } from "./routes/internal.ts";
 import { mediaRoutes } from "./routes/media.ts";
 import { addressesRoute, clientLogRoutes, configRoute, healthRoutes, speedRoute } from "./routes/misc.ts";
@@ -33,6 +37,9 @@ import { Tickets } from "./tickets.ts";
 
 export interface PlayerOptions {
   dataDir: string;
+  /** where films to take along are kept (default: `downloads` in `dataDir`), and what is free there */
+  downloadsDir?: string;
+  freeBytes?: () => Promise<number>;
   /** the controller's secret for the internal listener */
   token: string;
   /** the built SPA; default `player/dist` next to this source tree */
@@ -124,7 +131,19 @@ export function createPlayer(opts: PlayerOptions): Player {
     return seerr.client;
   };
 
+  const playing = new Playing(now);
   const services: Services = {
+    playing,
+    downloads: new Downloads({
+      dir: opts.downloadsDir ?? join(opts.dataDir, "downloads"),
+      now,
+      jellyfin,
+      playing,
+      logger,
+      maxBytes: () => settings.current()?.downloads.maxBytes ?? 0,
+      secret: () => settings.current()?.session.secret ?? null,
+      ...(opts.freeBytes ? { free: opts.freeBytes } : {}),
+    }),
     apps: new AppDevices({
       dataDir: opts.dataDir,
       now,
@@ -193,6 +212,7 @@ export function createPlayer(opts: PlayerOptions): Player {
   api.route("/auth", authRoutes(services));
   api.route("/profiles", profileRoutes(services));
   api.get("/speed", speedRoute());
+  api.route("/", downloadRoutes(services));
   api.get("/addresses", addressesRoute());
   api.route("/", mediaRoutes(services));
   api.route("/suggestions", suggestionRoutes(services));
@@ -208,6 +228,7 @@ export function createPlayer(opts: PlayerOptions): Player {
   app.all("/internal/*", (c) => fail(c, "not-found"));
   app.route("/api", api);
   app.all("/jf", (c) => fail(c, "not-found"));
+  app.route("/jf/t", downloadTickets(services));
   app.all("/jf/*", passthrough(services));
   app.use("*", staticSite(opts.dist ?? DEFAULT_DIST, opts.desktop?.panel));
   app.notFound((c) => fail(c, "not-found"));
@@ -244,6 +265,7 @@ export async function runPlayer(env: NodeJS.ProcessEnv = process.env): Promise<{
     dataDir,
     token,
     dist,
+    ...(env.LOGE_PLAYER_DOWNLOADS ? { downloadsDir: env.LOGE_PLAYER_DOWNLOADS } : {}),
     ...(panel ? { desktop: { panel, hosts: [`${hostname}:${port}`] } } : {}),
   });
   const listen = (fetchFn: typeof app.fetch | typeof internal.fetch, p: number) =>
@@ -266,6 +288,7 @@ export async function runPlayer(env: NodeJS.ProcessEnv = process.env): Promise<{
   });
   return {
     close: async () => {
+      await services.downloads.close();
       await Promise.all(
         [publicServer, internalServer].map(
           (srv) =>

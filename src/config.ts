@@ -250,6 +250,11 @@ export const configSchema = z.object({
        * CIDR ranges or host names (resolved by the player). Default: nobody.
        */
       trustedProxies: z.array(proxyEntry).max(8).optional(),
+      /**
+       * Films to take along (docs/player.md §2.4.6): the most the converted files may take on the server's disk, in GB.
+       * 20 when unset; 0 switches downloads off.
+       */
+      downloadsGb: z.number().int().min(0).max(10_000).optional(),
     })
     .optional(),
 });

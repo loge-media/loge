@@ -5,6 +5,7 @@
 import { accessSync, constants, existsSync, readdirSync, readFileSync, statfsSync, statSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { parse } from "yaml";
 import { adoptedHealth, endpoints, kindOf, TITLES } from "./adopt.ts";
 import { NETWORK, type Service, specHash, versions } from "./catalog.ts";
 import { type Config, loadConfig, RUNS_IN_UTC, redactMountError, timeZoneProblem } from "./config.ts";
@@ -71,7 +72,7 @@ export interface Diagnosis {
 
 export async function diagnose(dataDir: string, opts: DoctorOpts = {}): Promise<Diagnosis> {
   const now = opts.now ?? Date.now();
-  const { checks, config, lockHost, others } = await collect(dataDir, { ...opts, now });
+  const { checks, config, lockHost, others, people, folders } = await collect(dataDir, { ...opts, now });
   const extra: [string | undefined, string][] = [
     [lockHost, "<host>"],
     [hostname(), "<host>"],
@@ -82,14 +83,21 @@ export async function diagnose(dataDir: string, opts: DoctorOpts = {}): Promise<
     at: new Date(now).toISOString(),
     version: versions.loge,
     checks,
-    report: supportReport(checks, { now, config, extra }),
+    report: supportReport(checks, { now, config, extra, people, folders }),
   };
 }
 
 async function collect(
   dataDir: string,
   opts: DoctorOpts,
-): Promise<{ checks: DoctorCheck[]; config?: Config; lockHost?: string; others: string[] }> {
+): Promise<{
+  checks: DoctorCheck[];
+  config?: Config;
+  lockHost?: string;
+  others: string[];
+  people: string[];
+  folders: string[];
+}> {
   const docker = opts.docker ?? new Docker();
   const now = opts.now ?? Date.now();
   const health = opts.health ?? quickHealth;
@@ -105,10 +113,12 @@ async function collect(
 
   // 1. Docker
   let all: ContainerSummary[] | undefined;
+  let dockerRoot: string | undefined;
   let where: Where = opts.where ?? (existsSync("/.dockerenv") ? "outside" : "host");
   try {
     const api = await docker.apiVersion();
     const info = await docker.info();
+    dockerRoot = info.DockerRootDir;
     all = await docker.listContainers();
     if (!opts.where && where !== "host") where = (await onNetwork(docker)) ? "network" : "outside";
     // Docker does not report free space; its root dir can only be measured where it is visible, on the host.
@@ -326,6 +336,7 @@ async function collect(
     config,
     lockHost: holder?.host,
     others,
+    ...personal(config ?? rawYaml(configPath), lastReadable ? last : undefined, dockerRoot),
   };
 }
 
@@ -899,9 +910,14 @@ const GENERIC = new Set([
 
 /**
  * Names that say who or where someone is, from loge.yaml: the NAS and its share and login, the domain and e-mail address,
- * the panel's user, the user's own container names, the sources. Each comes with the placeholder that replaces it.
+ * the panel's user, the household's profiles, private folders, the user's own container names, the sources. Each comes with the placeholder that replaces it.
  */
-function privateTerms(config: Config | undefined, extra: [string | undefined, string][]): [string, string][] {
+function privateTerms(
+  config: Config | undefined,
+  extra: [string | undefined, string][],
+  people: string[],
+  folders: string[],
+): [string, string][] {
   const out: [string, string][] = [];
   // shorter names would match inside ordinary words; a short share is still caught where it stands (see sanitize)
   const take = (v: string | undefined, as: string) => {
@@ -928,8 +944,68 @@ function privateTerms(config: Config | undefined, extra: [string | undefined, st
     for (const a of config.sources.streamAddons) take(typeof a === "string" ? a : a.type, "<add-on>");
   }
   for (const [v, as] of extra) take(v, as);
+  for (const p of people) {
+    // the report has single spaces; one letter alone would match too much
+    const name = p.trim().replace(/\s+/g, " ");
+    if (name.length === 2) out.push([name, "<profile>"]);
+    else take(name, "<profile>");
+  }
+  for (const f of folders) out.push(...folderTerms(f));
   // longest first, so a name inside a longer one is not replaced first
   return out.sort((a, b) => b[0].length - a[0].length);
+}
+
+/** loge.yaml as it stands, for one that does not pass the checks: its error message can name a profile, too. */
+function rawYaml(path: string): unknown {
+  try {
+    return parse(readFileSync(path, "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
+/** The names of the household and the folders the checks may show. `yaml` may be a loge.yaml that is not valid. */
+function personal(yaml: unknown, last: RunSummary | undefined, dockerRoot: string | undefined) {
+  const y = yaml as
+    | { profiles?: unknown; storage?: { media?: unknown; downloads?: unknown } | null }
+    | null
+    | undefined;
+  const text = (v: unknown) => (typeof v === "string" ? [v] : []);
+  const people = Array.isArray(y?.profiles) ? y.profiles.flatMap((p) => text(p?.name)) : [];
+  // The names in a failed household step (src/wire/household.ts) may have left loge.yaml since that run.
+  for (const r of last?.results ?? []) {
+    if (r.step !== "household profiles") continue;
+    const m =
+      /already has a user (.+) that Loge did not make: pick another name for (.+)$/.exec(r.detail ?? "") ??
+      /Seerr did not take (.+) over from Jellyfin/.exec(r.detail ?? "");
+    people.push(...(m?.slice(1) ?? []));
+  }
+  return { people, folders: [y?.storage?.media, y?.storage?.downloads, dockerRoot].flatMap(text) };
+}
+
+/** Folders that many systems have, next to the GENERIC words: they say where a path is, not whose it is. */
+const COMMON_FOLDER =
+  /^(srv|mnt|opt|var|lib|usr|tmp|run|home|users|volumes|volume(usb|sata)?\d+|user|disk\d+|cache|appdata|storage|[a-z]:)$/i;
+
+/** A path with every folder replaced that is neither common nor GENERIC: /srv/dora/media → /srv/<folder>/media. */
+function maskFolders(path: string): string {
+  let parent = "";
+  return path.replace(/[^\\/]+/g, (f) => {
+    const own = /^(home|users)$/i.test(parent);
+    parent = f;
+    if (/^<.*>$/.test(f)) return f;
+    if (own) return "<user>";
+    return COMMON_FOLDER.test(f) || GENERIC.has(f.toLowerCase()) ? f : "<folder>";
+  });
+}
+
+/** Every part of `path` that ends in a private folder: whatever lies in that folder is then covered, too. */
+function folderTerms(path: string): [string, string][] {
+  return [...path.replace(/\s+/g, " ").matchAll(/[^\\/]+/g)].flatMap((m): [string, string][] => {
+    const upTo = m.input.slice(0, m.index + m[0].length);
+    const masked = maskFolders(upTo);
+    return masked.endsWith(">") ? [[upTo, masked]] : [];
+  });
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -953,7 +1029,9 @@ export function sanitize(text: string, terms: [string, string][]): string {
     // a login or token inside a URL
     .replace(/(\/\/)[^\s/@]+@/g, "$1***@")
     .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "<email>");
-  for (const [v, as] of terms) t = t.replace(new RegExp(`(?<![\\w-])${escapeRe(v)}(?![\\w-])`, "gi"), as);
+  // a name of two letters only as it is written: "An" is a name, "an" is not
+  for (const [v, as] of terms)
+    t = t.replace(new RegExp(`(?<![\\w-])${escapeRe(v)}(?![\\w-])`, v.length > 2 ? "gi" : "g"), as);
   return (
     t
       // a share or export too short to be a term, where it stands next to the NAS
@@ -973,6 +1051,8 @@ export function sanitize(text: string, terms: [string, string][]): string {
         ipv6,
       )
       .replace(/\/(home|Users)\/[^/\s]+/g, "/$1/<user>")
+      // folders of a run from before loge.yaml changed; /media and /data are left out, the services have those inside
+      .replace(/(?<![\w.>-])\/(?:srv|mnt|volumes|volume(?:usb|sata)?\d+)(?:\/[^\s/"'`,;:()]+)+/gi, maskFolders)
       .replace(/\b([A-Za-z]:\\Users\\)[^\\\s]+/g, "$1<user>")
   );
 }
@@ -980,13 +1060,19 @@ export function sanitize(text: string, terms: [string, string][]): string {
 /**
  * The checks as text to paste into an issue or a support chat: grouped by area, failed first, each with the action the
  * panel offers. Keys and passwords are already out (scrub); here the names of servers, shares, users, containers,
- * sources and addresses are replaced too.
+ * sources and addresses, the profiles and private folders are replaced too.
  */
 export function supportReport(
   checks: DoctorCheck[],
-  o: { now?: number; config?: Config; extra?: [string | undefined, string][] } = {},
+  o: {
+    now?: number;
+    config?: Config;
+    extra?: [string | undefined, string][];
+    people?: string[];
+    folders?: string[];
+  } = {},
 ): string {
-  const terms = privateTerms(o.config, o.extra ?? []);
+  const terms = privateTerms(o.config, o.extra ?? [], o.people ?? [], o.folders ?? []);
   const failed = checks.filter((c) => !c.ok).length;
   const at = new Date(o.now ?? Date.now()).toISOString().slice(0, 16).replace("T", " ");
   const lines = [
@@ -1005,7 +1091,7 @@ export function supportReport(
   }
   lines.push(
     "",
-    "Made by Loge Doctor; nothing was changed. Keys and passwords are left out; servers, shares, domains, users, your own containers, sources and addresses are replaced by placeholders.",
+    "Made by Loge Doctor; nothing was changed. Keys and passwords are left out; servers, shares, domains, users, profiles, private folders, your own containers, sources and addresses are replaced by placeholders.",
   );
   return sanitize(lines.join("\n"), terms);
 }

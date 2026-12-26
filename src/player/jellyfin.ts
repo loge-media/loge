@@ -29,6 +29,14 @@ const UserSchema = z.object({
   Name: z.string().min(1),
   Policy: z.object({ IsAdministrator: z.boolean().nullish(), IsDisabled: z.boolean().nullish() }).nullish(),
 });
+const MayDownloadSchema = z.object({
+  Policy: z
+    .object({
+      EnableContentDownloading: z.boolean().nullish(),
+      EnableVideoPlaybackTranscoding: z.boolean().nullish(),
+    })
+    .nullish(),
+});
 const AuthResultSchema = z.object({ AccessToken: z.string().min(1), User: UserSchema });
 const PublicInfoSchema = z.object({ Version: z.string().nullish() });
 
@@ -152,6 +160,15 @@ export class JellyfinClient {
     if (!parsed.success) throw new UpstreamError("jellyfin", "invalid");
     if (parsed.data.Policy?.IsDisabled) return { ok: false, status: 403, ended: true };
     return { ok: true, user: toUser(parsed.data) };
+  }
+
+  /** What Jellyfin lets this user load and convert (its admin's settings for the account). */
+  async mayDownload(auth: Auth): Promise<{ load: boolean; convert: boolean }> {
+    const raw = await this.call("GET", "/Users/Me", auth);
+    const parsed = MayDownloadSchema.safeParse(raw);
+    if (!parsed.success) throw new UpstreamError("jellyfin", "invalid");
+    const p = parsed.data.Policy;
+    return { load: p?.EnableContentDownloading !== false, convert: p?.EnableVideoPlaybackTranscoding !== false };
   }
 
   /** `POST /Sessions/Logout`: ends this device's session; the token stops working. */
