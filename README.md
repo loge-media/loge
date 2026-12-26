@@ -73,12 +73,15 @@ again with the same options (with Compose: `docker compose pull`, then `docker c
 day for a newer release and lists what it changes; "Update" restarts Loge on the new image through a short-lived helper
 container (if the new one does not come up, the old one is started again), then the services with a new pin restart once.
 Before that, `/data` and those services' volumes are copied to `/data/update/`, and "Roll back" returns to the previous
-release from that copy (changes made since the update are lost). Only the newest copy is kept. Jellyfin's cache volume is
+release from that copy (changes made since the update are lost). Only the newest copy is kept. After a good
+Apply, Loge removes the images it pulled for earlier versions, except those that copy needs; images you had already, or that
+any container uses, stay. Jellyfin's cache volume is
 not copied (Jellyfin rebuilds it), and "Update" refuses to start when the copies would not fit in the data folder with
 1 GB to spare. If you run Loge with
 Compose (also through Portainer or a NAS's container app), the panel does not swap it: the "Updates" tab says which image
-to set in your Compose file. After `docker compose up -d`, press Apply so the services follow. On this way nothing is
-copied first and there is no "Roll back": download the settings backup and copy the services' volumes yourself before. `LOGE_IMAGE` points the release check at another repository (a mirror).
+to set in your Compose file. The same goes for Watchtower or a container you make anew by hand: when Loge starts as a newer
+release, it copies `/data` and those services' volumes and brings the services along by itself. There is no "Roll back" for
+such an update. When Loge starts as an older release than before, it leaves the services alone and says so. `LOGE_IMAGE` points the release check at another repository (a mirror).
 Moving an install from before the first release: [docs/updates.md](docs/updates.md#installs-from-before-the-first-release).
 A Docker call that gets no answer for 60 s fails with "Docker did not answer …" instead of holding the run lock (pulls may
 stay silent for 10 minutes, helper containers for their own time limit); `DOCKER_TIMEOUT_MS` raises the 60 s on a slow host.
@@ -137,7 +140,9 @@ panel's sign-in); their own login stays on behind it, and the panel signs your b
 page at `/.loge/signin` on each service's port, which the panel's "Open" button uses (Jellyfin and Seerr: Jellyfin Quick
 Connect, authorised by Loge; the *arr apps and Bazarr: the panel logs in and hands over the app's own cookie). The
 apps on TVs and phones keep using the same address. With access mode "existing proxy" none of this happens: every
-service keeps its own port and login, and your proxy is in front.
+service keeps its own port and login, and your proxy is in front. With the player on, name your proxy's address under
+Access: only then does the player tell your visitors apart (for its limit on wrong passwords) and notice HTTPS (for its
+sign-in cookie).
 
 Forgot your Loge password? Nothing can show it any more, but whoever has Docker on the host can set a new one:
 `docker run --rm --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" password` prints it once and signs every browser out.
@@ -170,9 +175,18 @@ of the host because its port was taken for a moment is started again by the pane
 
 **Something wrong?** `docker run --rm --network loge --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" doctor`
 checks Docker, `/data`, every container, the last run (panel or `loge apply`; a run cut off by a restart shows as
-failed) and the jobs, and changes nothing. For an issue, take the "Support report" on the panel's Doctor page: names and addresses
+failed), the jobs, the last release check and update, and the clock, and changes nothing. A key in `loge.yaml` that Loge
+does not know, for example a typo, is named there and by `apply`; it is ignored and stops nothing. For an issue, take the "Support report" on the panel's Doctor page: names and addresses
 are replaced in it. The command's output leaves out keys and passwords only, not the names of folders, hosts and containers. Without `--network loge` it still runs, but cannot ask the services whether they answer;
 `--json` prints the same list as JSON, and the exit code is 1 when a check failed.
+The logs of the last 10 runs are in `/data/logs` and under "Download log" below a run's result, a service's own log is on the
+Services page; keys, passwords and links to files are replaced by `***` in both.
+
+**What does Loge run?** `docker run --rm --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" compose > compose.yaml`
+writes its containers as a Compose file, to read, to compare after an update, or to go on without Loge: it uses the
+same volumes. Secrets are left out; the file names each one and where its value is. Loge itself does not use the file, and it
+must not run next to Loge.
+
 `docker run --rm ghcr.io/loge-media/loge-server --help` lists every command, `version` prints Loge's version.
 
 **Messages when something breaks (off by default).** Loge's jobs look after the debrid account, the download apps and more. With an
@@ -344,8 +358,8 @@ docker start loge   # then press Apply
 ### Settings in a volume without a name
 
 Started without `-v loge-data:/data`, Loge keeps its settings in a volume that Docker names with 64 random digits. Everything
-works, until the container is removed and made again: the new one gets a new, empty volume. An update from the panel does not
-work with it either. Loge says so in its log, on its pages and in `doctor`. To move everything to the volume `loge-data`:
+works, also "Update" in the panel, until the container is removed and made again by hand: the new one gets a new, empty
+volume. Loge says so in its log, on its pages and in `doctor`. To move everything to the volume `loge-data`:
 
 ```sh
 docker stop loge

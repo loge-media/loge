@@ -62,6 +62,19 @@ let openedTicks: number | null = null;
 let slowMs = 0;
 /** When set, the invented film has only these versions. */
 let onlySources: unknown[] | null = null;
+/** When set, the debrid service still has to fetch the version `later` of the film, and sends a clip of 8 seconds. */
+let fetching = false;
+const LATER = {
+  ...EXTRA_SOURCE,
+  Id: hex(0x3e0),
+  ETag: hex(0x3e0),
+  Name: "🚀 FHD\n🎬 Invented Film (2001) 1080p\n📦 9 GB\n❌ Not Ready 🔍Some add-on",
+};
+const THERE = {
+  ...EXTRA_SOURCE,
+  Id: hex(0x3e1),
+  Name: "🚀 HD\n🎬 Invented Film (2001) 720p\n📦 4 GB\n⚡Ready 🔍Some add-on",
+};
 /** A stream as the add-on for the user's own files names it. */
 const ownStream = (n: number, line: string) => ({
   ...EXTRA_SOURCE,
@@ -103,7 +116,15 @@ const upstreamFetch = (async (input: string | URL | Request, init?: RequestInit)
     if (resume.track && req.method === "POST" && url.pathname === "/Sessions/Playing/Stopped") {
       resume.ticks = ((await req.clone().json()) as { PositionTicks: number }).PositionTicks;
     }
+    const asks = fetching && req.method === "POST" ? req.clone() : null;
     const res = await jf.app.fetch(req);
+    if (asks && url.pathname === `/Items/${IDS.film}/PlaybackInfo` && res.ok) {
+      const { MediaSourceId } = (await asks.json()) as { MediaSourceId: string };
+      const info = (await res.json()) as { MediaSources: Record<string, unknown>[] };
+      const own =
+        MediaSourceId === LATER.Id ? { ...LATER, RunTimeTicks: 80_000_000, Bitrate: 74_376 } : { Id: MediaSourceId };
+      return Response.json({ ...info, MediaSources: info.MediaSources.map((m) => ({ ...m, ...own })) });
+    }
     if (swapped && url.pathname === `/Items/${IDS.film}/PlaybackInfo` && res.ok) {
       return Response.json(swap((await res.json()) as { MediaSources: Record<string, unknown>[] }));
     }
@@ -119,8 +140,8 @@ const upstreamFetch = (async (input: string | URL | Request, init?: RequestInit)
         UserData: Record<string, unknown>;
       };
       await new Promise((done) => setTimeout(done, slowMs));
-      // with these two a test starts without a resume point, whatever the ones before it played
-      const ticks = resume.ticks ?? (small || openedTicks ? 0 : null);
+      // with these a test starts without a resume point, whatever the ones before it played
+      const ticks = resume.ticks ?? (small || openedTicks || fetching ? 0 : null);
       const userData =
         ticks === null
           ? item.UserData
@@ -241,10 +262,23 @@ afterAll(async () => {
 async function open(options: BrowserContextOptions = {}): Promise<{ page: Page; urls: string[] }> {
   const context = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 800 }, ...options });
   contexts.push(context);
+  // The recorded film is four seconds long and stands for one of 90 minutes; the player does not play a stream that short.
+  await context.addInitScript(
+    `Object.defineProperty(HTMLMediaElement.prototype, "duration", {
+      get() { return this.readyState ? (window.fileSeconds ?? 5400) : NaN; },
+    })`,
+  );
   const page = await context.newPage();
   const urls: string[] = [];
   page.on("request", (r) => urls.push(r.url()));
   return { page, urls };
+}
+
+/** With SHOTS set to a folder: a picture for the pull request. */
+async function shot(page: Page, name: string) {
+  if (!process.env.SHOTS) return;
+  await page.waitForTimeout(500); // let it fade in
+  await page.screenshot({ path: join(process.env.SHOTS, `${name}.png`) });
 }
 
 async function closeAll() {
@@ -491,6 +525,13 @@ describe("the Loge player in a browser", () => {
   });
 
   it("browses films (with a sort change), a film's versions and heart, and a series' seasons and episodes", async () => {
+    const sortedByName = () =>
+      jf.calls.filter(
+        (c) =>
+          c.path === "/Items" && c.query.get("SortBy") === "SortName" && c.query.get("IncludeItemTypes") === "Movie",
+      ).length;
+    // Counted from here: the open list may fetch the other orders ahead, and a tap right after that asks nothing again.
+    const before = sortedByName();
     const { page } = await signedIn();
     await mainNav(page).getByRole("link", { name: "Films" }).click();
     await page.getByRole("heading", { name: "Films", level: 1 }).waitFor();
@@ -498,11 +539,9 @@ describe("the Loge player in a browser", () => {
       .getByRole("link", { name: /Invented Film/ })
       .first()
       .waitFor();
-    const sortedByName = () =>
-      jf.calls.filter((c) => c.path === "/Items" && c.query.get("SortBy") === "SortName").length;
-    const before = sortedByName();
     await page.getByRole("button", { name: "A–Z" }).click();
     await expect.poll(() => page.getByRole("button", { name: "A–Z" }).getAttribute("aria-pressed")).toBe("true");
+    await expect.poll(() => new URL(page.url()).search).toBe("?sort=name");
     await expect.poll(sortedByName).toBeGreaterThan(before);
 
     await page
@@ -1216,6 +1255,81 @@ describe("the Loge player in a browser", () => {
     await until(() => asked.length > 2, "the second try and the header", 15_000);
     expect(asked.slice(0, 3)).toEqual(["0.mp4", "0.mp4", "-1.mp4"]);
     await closeAll();
+  });
+
+  it("says that the debrid service is still fetching a version, and offers the others (2026-12-26)", async () => {
+    await configure({ features: ALL });
+    fetching = true;
+    onlySources = [LATER, THERE];
+    jf.state.original.data = "c".repeat(74_376);
+    try {
+      const { page } = await signedIn();
+      const plays = jf.state.playbackBodies.length;
+      const mark = jf.calls.length;
+      const asked = () => playbackSince(plays).map((b) => b.MediaSourceId);
+      // by itself it starts what is ready
+      await page.goto(`${base}/watch/${IDS.film}`);
+      await expect.poll(() => playedSeconds(page), { timeout: 5_000 }).toBeGreaterThan(0.5);
+      expect(asked()).toEqual([THERE.Id]);
+      // switching over goes on with what plays
+      await page.getByRole("button", { name: "Version", exact: true }).click();
+      await page.getByRole("menuitem", { name: /9 GB · not ready yet$/ }).click();
+      await page.getByText(/doesn't have this version ready yet/).waitFor();
+      expect(await page.getByRole("alert").count()).toBe(0);
+
+      // picked by hand: no other one in its place without a word
+      await page.goto(`${base}/watch/${IDS.film}?v=${LATER.Id}`);
+      const box = page.getByRole("alert");
+      await box.getByText(/only just started to fetch it, which can take minutes, but also hours/).waitFor();
+      await shot(page, "not-ready");
+      expect(asked()).toEqual([THERE.Id, LATER.Id, LATER.Id]);
+      await box.getByRole("button", { name: "Choose another version" }).click();
+      await shot(page, "other-version");
+      await page.getByRole("menuitem", { name: /4 GB$/ }).click();
+      await expect.poll(() => playedSeconds(page), { timeout: 5_000 }).toBeGreaterThan(0.5);
+      expect(await box.count()).toBe(0);
+
+      // nothing but that one: the same words, not "no playable version"
+      onlySources = [LATER];
+      await page.goto(`${base}/watch/${IDS.film}`);
+      await box.getByText(/doesn't have this version ready yet/).waitFor();
+      expect(await box.getByRole("button").allTextContents()).toEqual(["Try again"]);
+      const told = jf.calls.slice(mark).filter((c) => c.path === "/Sessions/Playing" && c.body.includes(LATER.Id));
+      expect(told).toEqual([]);
+
+      // and for a download
+      await page.goto(`${base}/item/${IDS.film}`);
+      await page.getByRole("button", { name: "Download", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Load onto this device" });
+      await dialog.getByText(/doesn't have this version ready yet/).waitFor();
+      await shot(page, "download");
+    } finally {
+      fetching = false;
+      onlySources = null;
+      jf.state.original = {};
+      await closeAll();
+    }
+  });
+
+  it("does not play a clip Jellyfin takes for the film, nor count it as watched", async () => {
+    await configure({ features: ALL });
+    try {
+      const { page } = await signedIn();
+      await page.addInitScript("window.fileSeconds = 8");
+      const mark = jf.calls.length;
+      onlySources = [{ ...THERE, Id: IDS.source }, EXTRA_SOURCE];
+      await page.goto(`${base}/watch/${IDS.film}?v=${IDS.source}`);
+      await page
+        .getByRole("alert")
+        .getByText(/doesn't have this version ready yet/)
+        .waitFor();
+      await page.getByRole("button", { name: "Back" }).first().click();
+      await until(() => callsTo("/Videos/ActiveEncodings", mark).length > 0, "the clean-up");
+      expect(jf.calls.slice(mark).filter((c) => c.path.startsWith("/Sessions/Playing"))).toEqual([]);
+    } finally {
+      onlySources = null;
+      await closeAll();
+    }
   });
 
   it("an explicit switch to a version that can't play says so and keeps the current one", async () => {

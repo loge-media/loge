@@ -20,7 +20,8 @@ newer image; the services follow because their pinned image is part of the spec 
   2. renames it to `<name>-previous` and creates `<name>` from the same settings (env, mounts, ports, restart policy, user
      labels; only what differs from the old image's defaults) with the new image. It is on the same networks before it
      starts, with the aliases, the fixed address and the driver options set there; addresses Docker assigned are not kept.
-     A MAC address set by hand is not either: Docker does not tell it from an assigned one;
+     A MAC address set by hand is not either: Docker does not tell it from an assigned one. A Loge that was started
+     without `-v loge-data:/data` keeps its volume: the helper and the new container get it by the name Docker gave it;
   3. waits up to 3 min for the new panel to answer with the new version, then removes `<name>-previous`;
   4. if it does not: logs the new container's last lines into the plan, removes it, restores `/data`, renames and starts the
      old one again ("rolled back automatically"). If Docker refuses to start the old one because one of its networks was
@@ -77,6 +78,25 @@ another image than the one it runs, while it runs from a version tag (another to
 trace). The tab then asks to
 correct the file. "Roll back" stays possible for such an update.
 
+## When the image is changed outside the panel
+
+Compose, Watchtower, or a container made anew by hand (`src/external-update.ts`). Each start of the panel compares its own
+version with the release `state.json` recorded at the start before, once the setup is finished:
+
+- **A newer one:** before anything writes to `/data`, it is copied to `/data/update/<from>-<time>/`, and the change is noted
+  as an update whose swap is done. From there everything goes as after "Update": one Apply, the volumes of a service copied
+  before it gets its new image, failed steps tried again twice. It does not start when the copies would not fit. If
+  `/data` could not be copied at the start, the next Apply does it before it changes any service.
+- **An older one** (somebody set the image back): no service is changed, because data that a newer version has used may be
+  of no use to an older one. The Updates tab says so and names the release to return to. Pressing Apply nevertheless brings
+  the older versions in, after a copy of the volumes.
+- **The same one:** nothing happens. Two builds with the same version number but other pins are not told apart; press Apply.
+
+It is tried once per change. If Loge is restarted while the services follow, it goes on at the next start, three times at
+most; then, or when steps still fail, the Updates tab says so and "Apply again" finishes it. "Roll back" is not offered: the
+image it would need belongs to Compose, or is not known. The copies stay in `/data/update/`; older ones go once the
+services run on their new versions.
+
 ## `loge apply` and the installed release
 
 An image brings its own pins, so `loge apply` from another release would change the services without the copies above. It
@@ -94,9 +114,8 @@ therefore looks, under the run lock and before it changes anything, which releas
 To go on after a refusal, use the image of the installed release (the README's command takes it from the container), and
 the "Updates" tab to change the release.
 
-What this cannot stop: images and binaries from before this check, which know nothing of it; and replacing Loge's own
-container by hand or with Compose. The new container is then the installed release, and its Apply changes the services
-without a new copy. Make one yourself first.
+What this cannot stop: images and binaries from before this check, which know nothing of it. Replacing Loge's own container
+is another way to change the release, see "When the image is changed outside the panel".
 
 ## When the helper dies
 
@@ -123,6 +142,19 @@ docker ps -a --filter name=loge --format '{{.Names}}  {{.Status}}  {{.Image}}'
 Loge then puts its settings back at its start, and after a cut short rollback also the services' data, before it starts
 them. With large volumes the panel takes a while to appear; `docker logs loge` shows what it does. After that everything is
 as before the attempt: to go on, press "Update" or **"Roll back" once more**.
+
+## Old images
+
+After every Apply without failures (also the one after an update or a rollback) Loge removes images of earlier versions,
+one line in the log says which (`src/images.ts`). A failure there changes nothing about the run. It removes an image only when
+all of this holds, and never with force:
+
+- **Loge pulled it itself.** Each pull is noted by name and id in `/data/update/images.json`. An image that was on the host
+  before, that was pulled again or got another name since, is taken for somebody else's. The small helper image, and what a
+  Loge without this list pulled, stay too; `docker image ls` shows them, `docker image rm` removes them.
+- **No container uses it,** running or not, Loge's or anybody's.
+- **It is not needed:** not a pin of this release, not the release on offer, and not what a copy in `/data/update/` ran on.
+  Those are Loge's image of that release and the images named in the copy's `state.json`. If a copy does not tell, all stay.
 
 ## Files
 
@@ -157,10 +189,10 @@ so an install on the old name sees no newer release. Nothing changes for it by i
    variable and run `docker compose up -d`. The version does not change, so Apply has nothing to do.
 3. The Updates tab now checks the new name. "Update" moves to the next release with the copy of `/data` and the volumes
    and with "Roll back", as above. The variable is kept on the new container and does no harm there. With Compose, the tab says what to change in the
-   file instead, without that copy (see "Loge under Compose").
+   file instead (see "Loge under Compose").
 
 If the version the install runs is already tagged under the new name, step 2 can use `ghcr.io/loge-media/loge-server:X.Y.Z`
-instead, without the variable. Don't start a *newer* release by hand: that skips the copy that "Update" makes.
+instead, without the variable. Don't start a *newer* release by hand: "Roll back" is not possible then.
 
 Not there yet: release notes in the panel (a link to the GitHub release only), automatic updates of the server, signed server
 images.

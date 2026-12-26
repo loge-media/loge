@@ -12,6 +12,9 @@ import { episodeLine, metaLine, PosterCard, Row, RowSkeleton, WideCard } from ".
 import { PosterWall } from "../../ui/poster-wall.tsx";
 import { greetingKey } from "../auth/session.ts";
 import { rememberPreview } from "../item/preview.ts";
+import { cardTarget, useCanMark, WatchedButton } from "../item/watched-button.tsx";
+import { useLibraryAhead } from "../library/ahead.ts";
+import { DEFAULT_SORT } from "../library/queries.ts";
 import { useConfig } from "../shell/config.ts";
 import { homeQuery } from "./queries.ts";
 import { SuggestionRow, useSuggestions } from "./suggestions.tsx";
@@ -19,10 +22,18 @@ import { SuggestionRow, useSuggestions } from "./suggestions.tsx";
 export function StartPage({ me }: { me: Me }) {
   const tr = useT();
   const { t } = tr;
+  const canMark = useCanMark();
   const [now] = useState(() => new Date());
   const home = useQuery(homeQuery);
-  const { history } = useConfig();
   const suggestions = useSuggestions();
+  const { features, history } = useConfig();
+  useLibraryAhead(
+    me.userId,
+    (["films", "series"] as const)
+      .filter((kind) => features.includes(kind))
+      .map((kind) => ({ kind, sort: DEFAULT_SORT })),
+    { ready: home.isSuccess && !home.isFetching, at: home.dataUpdatedAt },
+  );
   const more = suggestions.data;
   const data = home.data;
   const empty =
@@ -85,14 +96,24 @@ export function StartPage({ me }: { me: Me }) {
         {data && data.resume.length > 0 && (
           <Row title={t("start.continue")}>
             {data.resume.map((item) => (
-              <WideCard key={item.id} item={item} play />
+              <WideCard
+                key={item.id}
+                item={item}
+                play
+                action={canMark && <WatchedButton small target={cardTarget(item, tr)} />}
+              />
             ))}
           </Row>
         )}
         {data && data.nextUp.length > 0 && (
           <Row title={t("start.nextUp")}>
             {data.nextUp.map((item) => (
-              <WideCard key={item.id} item={item} play />
+              <WideCard
+                key={item.id}
+                item={item}
+                play
+                action={canMark && <WatchedButton small target={cardTarget(item, tr)} />}
+              />
             ))}
           </Row>
         )}

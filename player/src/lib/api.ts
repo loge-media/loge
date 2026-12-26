@@ -47,6 +47,8 @@ import {
 export type ClientErrorCode = ErrorCode | "network" | "bad-response";
 
 const TIMEOUT_MS = 15_000;
+/** "Play" for a stream nobody has looked into yet, or whose film has just arrived. */
+const PLAY_MS = 60_000;
 /** The server looks into the file first, and one on the internet takes a while to answer. */
 const LOOK_MS = 90_000;
 
@@ -91,6 +93,8 @@ export function setSessionLostHandler(fn: (() => void) | undefined): void {
 export interface CallOptions {
   signal?: AbortSignal | undefined;
   timeoutMs?: number;
+  /** `low`: asked for ahead of time; whatever the page itself loads goes first */
+  priority?: "low" | undefined;
 }
 
 type Method = "GET" | "POST" | "DELETE";
@@ -112,6 +116,7 @@ async function send(method: Method, path: string, body: unknown, options?: CallO
       body: payload,
       credentials: "same-origin",
       cache: "no-store",
+      ...(options?.priority ? { priority: options.priority } : {}),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
   } catch (err) {
@@ -233,8 +238,14 @@ export const api = {
   forgetSearch: (id: string) => request("DELETE", `/api/search/history/${enc(id)}`, SearchHistorySchema, {}),
   forgetSearches: () => request("DELETE", "/api/search/history", SearchHistorySchema, {}),
   favorite: (id: string, on: boolean) => request("POST", `/api/items/${enc(id)}/favorite`, OkSchema, { on }),
+  /** A long series takes Jellyfin a while. */
+  played: (id: string, on: boolean) =>
+    request("POST", `/api/items/${enc(id)}/played`, OkSchema, { on }, { timeoutMs: 45_000 }),
 
-  play: (id: string, body: PlayRequest) => request("POST", `/api/items/${enc(id)}/play`, PlayResponseSchema, body),
+  play: (id: string, body: PlayRequest) =>
+    request("POST", `/api/items/${enc(id)}/play`, PlayResponseSchema, body, {
+      timeoutMs: PLAY_MS,
+    }),
   warm: (id: string, mediaSourceId: string) =>
     request("POST", `/api/items/${enc(id)}/warm`, OkSchema, { mediaSourceId, wait: true }),
   playHealth: (id: string, playSessionId: string, fps: number | null) =>

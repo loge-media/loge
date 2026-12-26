@@ -7,9 +7,11 @@ import { type Ctx, type StepResult, WARNING } from "./ctx.ts";
 import { DISCOVERY } from "./discovery.ts";
 import { type ContainerSummary, onSynology } from "./docker.ts";
 import { http, StopWaiting, until } from "./http.ts";
+import { pullOwn } from "./images.ts";
 import { LockLostError } from "./lock.ts";
 import { hasNoted, keepNetworks, startOnNetworks } from "./networks.ts";
 import { busyPort, outgoing } from "./ports.ts";
+import { logCleaner } from "./scrub.ts";
 import {
   checkStorage,
   dropStaleNasVolumes,
@@ -141,7 +143,9 @@ export async function reconcile(
   await ctx.docker.ensureNetwork(NETWORK, LABELS);
 
   // Pull in parallel, everything else in order.
-  const pulls = await Promise.allSettled(wanted.map((s) => ensureImage(ctx, s.spec.image)));
+  const pulls = await Promise.allSettled(
+    wanted.map((s) => pullOwn(ctx.docker, ctx.store.dataDir, s.spec.image, ctx.log)),
+  );
   const existing = await ctx.docker.listContainers("loge.managed=true");
 
   for (const [i, svc] of wanted.entries()) {
@@ -398,7 +402,9 @@ export async function waitHealthy(
           return { service: svc.id, step: "health", status: "ok", detail: `${Math.round((Date.now() - t0) / 1000)} s` };
         } catch (e) {
           const id = ids.get(svc.id);
-          const tail = id ? crashLine(await ctx.docker.logs(id, 60).catch(() => "")) : "";
+          // it ends up in the result: on the page, in state.json and in the run's log
+          const clean = logCleaner(ctx.store.dataDir);
+          const tail = id ? crashLine(clean(await ctx.docker.logs(id, 60).catch(() => ""))) : "";
           return {
             service: svc.id,
             step: "health",
