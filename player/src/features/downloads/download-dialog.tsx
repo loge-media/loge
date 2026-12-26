@@ -76,12 +76,14 @@ function Choice({ target, options }: { target: DownloadTarget; options: Download
   const [subtitle, setSubtitle] = useState(options.suggestedSubtitle ?? options.subtitles[0]?.index ?? -1);
   // The file as it is has all its tracks in it.
   const converts = cap !== null;
+  const preference = useAudioPreference((s) => s.choice);
   const start = useMutation({
     mutationFn: () =>
       startDownload({
         itemId: target.itemId,
         mediaSourceId: options.mediaSourceId,
         maxBitrate: cap ?? null,
+        ...(options.pending ? { audioLanguage: preference } : {}),
         ...(converts ? { audioIndex: audio, subtitleIndex: withSubtitles ? subtitle : -1, burnIn: withSubtitles } : {}),
       }),
     onSuccess: (d) => {
@@ -107,6 +109,7 @@ function Choice({ target, options }: { target: DownloadTarget; options: Download
       }}
     >
       <div className="grid min-h-0 flex-1 gap-5 overflow-y-auto border-t border-line-soft px-6 py-5">
+        {options.pending && <p className="text-md text-ink-2">{t("download.pendingHint")}</p>}
         <fieldset className="-mx-3 grid gap-1">
           <legend className="px-3 pb-1.5 text-sm font-semibold text-ink-2">{t("download.size")}</legend>
           {inOrder(options.choices).map((c) => {
@@ -176,7 +179,15 @@ function Choice({ target, options }: { target: DownloadTarget; options: Download
         <div className="flex flex-wrap justify-end gap-2.5">
           <Dialog.Close className="lg-btn lg-btn-sm lg-btn-glass lg-glass">{t("common.cancel")}</Dialog.Close>
           <button type="submit" className="lg-btn lg-btn-sm lg-btn-primary" disabled={start.isPending}>
-            {t(start.isPending ? "download.starting" : converts ? "download.start" : "download.startOriginal")}
+            {t(
+              start.isPending
+                ? "download.starting"
+                : options.pending
+                  ? "download.startLater"
+                  : converts
+                    ? "download.start"
+                    : "download.startOriginal",
+            )}
           </button>
         </div>
       </footer>

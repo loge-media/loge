@@ -2,7 +2,7 @@
 // favourites. Answers are the small objects of contracts.ts; every id is checked before it goes into a Jellyfin path.
 import { type Context, Hono } from "hono";
 import type { z } from "zod";
-import { asUser, CARD_FIELDS, has, jellyfinFail, kinds, withSeriesLanguage } from "../as-user.ts";
+import { asUser, CARD_FIELDS, has, jellyfinFail, kinds, whoOf, withSeriesLanguage } from "../as-user.ts";
 import { filmOf, isMarked } from "../clips.ts";
 import {
   FavoriteRequestSchema,
@@ -355,7 +355,7 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
       if (isBrief(src.RunTimeTicks) || isMarked(src)) {
         const item = DtoSchema.parse(await api.get(`/Items/${id}`));
         let last = src;
-        const film = await filmOf(s, c, item, src, async (sourceId) => {
+        const film = await filmOf(s, whoOf(c), item, src, async (sourceId) => {
           const next = await ask(sourceId);
           if (next) last = next;
           return next;

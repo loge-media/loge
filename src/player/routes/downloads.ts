@@ -4,168 +4,34 @@
 import { existsSync } from "node:fs";
 import { type FileHandle, open, readFile } from "node:fs/promises";
 import { type Context, Hono } from "hono";
-import { asUser, jellyfinFail, withSeriesLanguage } from "../as-user.ts";
-import { filmOf, isLessThan } from "../clips.ts";
-import {
-  type Download,
-  type DownloadChoice,
-  type DownloadOptions,
-  DownloadRequestSchema,
-  type Ok,
-} from "../contracts.ts";
-import { heightFor, QUALITY_STEPS } from "../device-profile.ts";
-import type { Entry, NewDownload } from "../downloads.ts";
+import { jellyfinFail, whoOf } from "../as-user.ts";
+import { type Download, DownloadRequestSchema, type Ok } from "../contracts.ts";
+import { look, type Refused, STEPS, wanted } from "../download-look.ts";
+import type { Entry } from "../downloads.ts";
 import { addressFor } from "../household.ts";
 import { fail, readJson, UpstreamError } from "../http.ts";
-import { plainId } from "../jellyfin.ts";
-import {
-  type Dto,
-  DtoSchema,
-  isKind,
-  type MediaSource,
-  originalLanguage,
-  PlaybackInfoSchema,
-  toCard,
-  toVersions,
-} from "../jellyfin-map.ts";
 import { MEDIA_HEADERS } from "../media-paths.ts";
-import { isPlaceholder } from "../runtime.ts";
 import { requireSession } from "../security.ts";
 import type { AppEnv, Services } from "../services.ts";
 import { authOf } from "../session.ts";
-import { pickAudio, resolvePrefer, suggestSubtitle, withDeviceChoice } from "../track-choice.ts";
-import { ITEM_ID, streamExt } from "./media.ts";
+import { ITEM_ID } from "./media.ts";
 
 const DOWNLOAD_ID = /^[A-Za-z0-9_-]{16}$/;
-const SOURCE_ID = /^[0-9a-f]{32}$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const FIELDS = "OriginalTitle,MediaSources,ProviderIds";
-/** A file smaller than this is no film, but the address of one (`.strm`). */
-const REAL_BYTES = 1_000_000;
-/** The index of the file and the pieces' own headers. */
-const OVERHEAD = 1.02;
-
-/** Nothing above 1080p · 8: who wants that takes the original. */
-const STEPS = QUALITY_STEPS.filter((s) => s <= 8_000_000);
-
-/** What a version can be loaded as. */
-export function choicesOf(o: {
-  height: number | null;
-  bitrate: number | null;
-  seconds: number;
-  size: number | null;
-  ext: string | null;
-  convert: boolean;
-}): DownloadChoice[] {
-  const guess = o.bitrate && o.seconds ? Math.round((o.bitrate * o.seconds) / 8) : null;
-  const original: DownloadChoice[] = o.ext
-    ? [{ maxBitrate: null, height: o.height, bytes: o.size ?? guess, exact: o.size !== null, container: o.ext }]
-    : [];
-  if (!o.convert || !o.seconds) return original;
-  const heightOf = (s: number) => (o.height ? Math.min(o.height, heightFor(s)) : heightFor(s));
-  return [
-    ...original,
-    // one that is hardly smaller than the file is not worth the work; and of each picture only the smallest
-    ...STEPS.filter((s) => o.bitrate === null || s < o.bitrate * 0.9)
-      .filter((s, _, all) => !all.some((x) => x < s && heightOf(x) === heightOf(s)))
-      .map((s) => ({
-        maxBitrate: s,
-        height: heightOf(s),
-        bytes: Math.round(((s * o.seconds) / 8) * OVERHEAD),
-        exact: false,
-        container: "mp4",
-      })),
-  ];
-}
-
-interface Look {
-  item: Dto;
-  src: MediaSource;
-  options: DownloadOptions;
-  remote: boolean;
-}
-
 export function downloadRoutes(s: Services): Hono<AppEnv> {
   const routes = new Hono<AppEnv>();
   const off = (c: Context<AppEnv>) => fail(c, "unavailable", { detail: "downloads" });
   const app = (c: Context<AppEnv>) => c.get("app")?.id;
-
-  /** The title, one version of it and what that can be loaded as; or the answer that says why not. */
-  async function look(c: Context<AppEnv>, itemId: string, wanted: string | undefined): Promise<Look | Response> {
-    const api = asUser(s, c);
-    const session = c.get("session");
-    const auth = authOf(session, addressFor(c, session.userId));
-    const [may, raw] = await Promise.all([
-      s.jellyfin.mayDownload(auth),
-      api.get(`/Items/${itemId}`, { Fields: FIELDS }, 20_000),
-    ]);
-    if (!may.load) return fail(c, "forbidden", { detail: "downloads" });
-    const item = DtoSchema.parse(raw);
-    if (item.Type !== "Movie" && item.Type !== "Episode") return fail(c, "not-found");
-    const sure = toVersions(item).filter((v) => !v.unsure);
-    const film = sure.find((v) => !isPlaceholder(v.runtimeTicks, item.RunTimeTicks, item.Type));
-    const sourceId = wanted ?? (film ?? sure[0])?.id;
-    if (!sourceId || !SOURCE_ID.test(sourceId)) return fail(c, wanted ? "not-found" : "version-unavailable");
-    // Jellyfin looks into a stream now, if it has not yet: only then the tracks and the length are known. No subtitle
-    // is asked for, so none is taken out of the file.
-    const open = async (id: string) => {
-      const info = PlaybackInfoSchema.parse(
-        await s.jellyfin.call("POST", `/Items/${plainId(item.Id)}/PlaybackInfo`, auth, {
-          query: { userId: session.userId },
-          body: {
-            UserId: session.userId,
-            MediaSourceId: id,
-            SubtitleStreamIndex: -1,
-            DeviceProfile: { DirectPlayProfiles: [{ Type: "Video" }], TranscodingProfiles: [] },
-            EnableDirectPlay: true,
-            AutoOpenLiveStream: false,
-          },
-          timeoutMs: 60_000,
-        }),
-      );
-      const named = info.MediaSources.find((m) => plainId(m.Id) === plainId(id));
-      return info.ErrorCode || !named?.MediaStreams?.some((m) => m.Type === "Video") ? undefined : named;
-    };
-    const opened = await open(sourceId);
-    if (!opened) return fail(c, "version-unavailable");
-    const named = await filmOf(s, c, item, opened, open);
-    if (typeof named === "string") return fail(c, "version-unavailable", { detail: named });
-    const src = { ...named, Size: (named.Size ?? 0) >= REAL_BYTES ? named.Size : null };
-    const version = toVersions({ ...item, MediaSources: [src] })[0];
-    if (!version) return fail(c, "version-unavailable");
-    const language = /^(original|[a-z]{2})$/.exec(c.req.query("audio") ?? "")?.[0] ?? null;
-    const prefer = withDeviceChoice(c.get("settings").language.audio, language);
-    const original = originalLanguage({ ...(await withSeriesLanguage(api, item)), MediaSources: [src] });
-    const remote = version.origin === "stream";
-    return {
-      item,
-      src,
-      remote,
-      options: {
-        mediaSourceId: version.id,
-        choices: choicesOf({
-          height: version.height,
-          bitrate: version.bitrate,
-          seconds: (src.RunTimeTicks ?? item.RunTimeTicks ?? 0) / 10_000_000,
-          size: src.Size ?? null,
-          ext: streamExt(src.Container),
-          convert: may.convert,
-        }),
-        audio: version.audio,
-        subtitles: version.subtitles,
-        audioIndex: pickAudio(version.audio, resolvePrefer(prefer, original)),
-        remote,
-        suggestedSubtitle: suggestSubtitle(version.subtitles, prefer),
-      },
-    };
-  }
+  const refused = (c: Context<AppEnv>, { code, detail }: Refused) => fail(c, code, detail ? { detail } : {});
 
   routes.get("/items/:id/downloads", async (c) => {
     if (!s.downloads.enabled) return off(c);
     const id = c.req.param("id").toLowerCase();
     if (!ITEM_ID.test(id)) return fail(c, "not-found");
     try {
-      const found = await look(c, id, c.req.query("mediaSourceId"));
-      return found instanceof Response ? found : c.json(found.options);
+      const language = /^(original|[a-z]{2})$/.exec(c.req.query("audio") ?? "")?.[0] ?? null;
+      const want = { itemId: id, mediaSourceId: c.req.query("mediaSourceId"), language };
+      const found = await look(s, whoOf(c), c.get("settings"), want);
+      return "code" in found ? refused(c, found) : c.json(found.options);
     } catch (err) {
       return jellyfinFail(s, c, err, "download options");
     }
@@ -178,61 +44,28 @@ export function downloadRoutes(s: Services): Hono<AppEnv> {
     const r = parsed.data;
     const session = c.get("session");
     try {
-      const found = await look(c, r.itemId, r.mediaSourceId);
-      if (found instanceof Response) return found;
-      const { item, options, src } = found;
-      const choice = options.choices.find((x) => x.maxBitrate === r.maxBitrate);
-      if (!choice) return fail(c, "bad-request", { detail: "maxBitrate" });
-      const original = r.maxBitrate === null;
-      const audio = r.audioIndex == null ? options.audioIndex : r.audioIndex;
-      const track = options.audio.find((t) => t.index === audio) ?? null;
-      if (r.audioIndex != null && !track) return fail(c, "bad-request", { detail: "audioIndex" });
-      const subtitle = options.subtitles.find((t) => t.index === r.subtitleIndex) ?? null;
-      if (r.subtitleIndex >= 0 && !subtitle) return fail(c, "bad-request", { detail: "subtitleIndex" });
-      const itemId = plainId(item.Id);
-      const bytes = original
-        ? await s.downloads.originalSize(
-            session,
-            addressFor(c, session.userId),
-            itemId,
-            options.mediaSourceId,
-            choice.container,
-          )
-        : null;
-      if (original && bytes === null) return fail(c, "version-unavailable");
-      // Jellyfin has seen the film there, but by now the service has thrown it away.
-      if (found.remote && bytes !== null && isLessThan(bytes, src))
-        return fail(c, "version-unavailable", { detail: "not-ready" });
-      const card = toCard(item);
-      const want: NewDownload = {
-        item: {
-          id: itemId,
-          kind: isKind(item.Type) ? item.Type : "Movie",
-          name: card.name,
-          year: card.year,
-          seriesName: card.seriesName,
-          season: card.season,
-          episode: card.episode,
-          poster: card.poster,
-          runtimeTicks: src.RunTimeTicks ?? item.RunTimeTicks ?? null,
-        },
-        sourceId: options.mediaSourceId,
-        maxBitrate: r.maxBitrate,
-        height: choice.height,
-        audioIndex: original ? null : audio,
-        audio: original ? null : track,
-        subtitle,
-        // an image cannot be a file of its own
-        burnIn: !original && subtitle !== null && (r.burnIn || !subtitle.isText),
-        remote: found.remote,
-        ext: choice.container,
-        estimate: choice.bytes ?? 0,
-        bytes,
-      };
+      const who = whoOf(c);
+      const found = await look(s, who, c.get("settings"), { ...r, language: r.audioLanguage ?? null });
+      if ("code" in found) return refused(c, found);
+      const { options } = found;
+      const known = !options.pending;
+      // The film may have arrived since the sizes were guessed, and be smaller than that.
+      const guessed = found.convert && options.remote && STEPS.some((x) => x === r.maxBitrate);
+      if (!guessed && !options.choices.some((x) => x.maxBitrate === r.maxBitrate))
+        return fail(c, "bad-request", { detail: "maxBitrate" });
+      if (known && r.audioIndex != null && !options.audio.some((t) => t.index === r.audioIndex))
+        return fail(c, "bad-request", { detail: "audioIndex" });
+      if (known && r.subtitleIndex >= 0 && !options.subtitles.some((t) => t.index === r.subtitleIndex))
+        return fail(c, "bad-request", { detail: "subtitleIndex" });
+      const want = await wanted(s, who, found, { ...r, audioIndex: r.audioIndex ?? null });
+      if ("code" in want) return refused(c, want);
       s.downloads.seen(session);
       const e = await s.downloads.add(session.userId, want);
       if ("code" in e) return fail(c, e.code, "detail" in e ? { detail: e.detail } : {});
-      s.logger.info("download.asked", { user: session.name, detail: `${r.maxBitrate ?? "original"}` });
+      s.logger.info("download.asked", {
+        user: session.name,
+        detail: `${r.maxBitrate ?? "original"}${known ? "" : " waits for the debrid service"}`,
+      });
       return c.json(s.downloads.shown(e, app(c)));
     } catch (err) {
       return jellyfinFail(s, c, err, "download");
