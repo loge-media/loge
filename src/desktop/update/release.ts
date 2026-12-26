@@ -45,11 +45,20 @@ const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*))?$/;
 export const isVersion = (v: string) => VERSION.test(v);
 export const channelOf = (v: string): Channel => (v.includes("-") ? "beta" : "stable");
 
+/** Two numbers of any length, as text: no rounding beyond 2^53, and "01" is 1. */
+const byNumber = (m: string, n: string) => {
+  const [x, y] = [m.replace(/^0+(?=\d)/, ""), n.replace(/^0+(?=\d)/, "")];
+  return x.length - y.length || (x < y ? -1 : x > y ? 1 : 0);
+};
+
 /** Semantic versioning's order: 1.0.0-beta.2 < 1.0.0-beta.10 < 1.0.0. */
 export function compare(a: string, b: string): number {
   const [x, y] = [VERSION.exec(a), VERSION.exec(b)];
   if (!x || !y) throw new Error(`not a version: ${x ? b : a}`);
-  for (const i of [1, 2, 3]) if (x[i] !== y[i]) return Number(x[i]) - Number(y[i]);
+  for (const i of [1, 2, 3]) {
+    const d = byNumber(x[i] as string, y[i] as string);
+    if (d) return d;
+  }
   if (!x[4] || !y[4]) return x[4] ? -1 : y[4] ? 1 : 0;
   const [p, q] = [x[4].split("."), y[4].split(".")];
   for (let i = 0; i < Math.max(p.length, q.length); i++) {
@@ -57,7 +66,11 @@ export function compare(a: string, b: string): number {
     if (m === undefined || n === undefined) return m === undefined ? -1 : 1;
     if (m === n) continue;
     const [k, l] = [/^\d+$/.test(m), /^\d+$/.test(n)];
-    if (k && l) return Number(m) - Number(n);
+    if (k && l) {
+      const d = byNumber(m, n);
+      if (d) return d;
+      continue;
+    }
     if (k !== l) return k ? -1 : 1;
     return m < n ? -1 : 1;
   }
