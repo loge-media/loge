@@ -600,6 +600,9 @@
   .row + pre.cmd {
     margin-top: 12px;
   }
+  #proxy-hint {
+    overflow-wrap: anywhere;
+  }
   #proxy-example-text {
     max-height: 26rem;
     overflow-y: auto;
