@@ -2,7 +2,8 @@
 //
 // A file that may be another film (`unsure`) comes last and is only played when the user picks it. Before it come the
 // clips a service plays instead of the film, in whatever language. The others in order:
-// a version with a preferred audio language (see language.ts), then one that is not clearly too short, then one this
+// a version with a preferred audio language (see language.ts), then one the debrid service does not have to fetch first,
+// then one that is not clearly too short, then one this
 // device decodes as it is (codec and HDR, so the server only has to pass it on), then the picture size: versions up to
 // the screen's useful height first, the tallest of those first; then a file on the server before a stream; then the
 // server's order.
@@ -74,6 +75,7 @@ export function rankVersions(versions: readonly Version[], input: ChoiceInput): 
         v.unsure ? 1 : 0,
         isClip(v.runtimeTicks, input.runtimeTicks) ? 1 : 0,
         languageRank(v, resolved),
+        v.ready === false ? 1 : 0,
         tooShort(v) ? 1 : 0,
         ...(input.maxBitrate
           ? cappedKey(v, input.caps, input.maxBitrate)

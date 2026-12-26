@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { stringify } from "yaml";
 import { type Service, specHash, versions } from "../src/catalog.ts";
-import { type Config, PLAYER_TAILNET_PORT, parseConfig, tailnetPorts } from "../src/config.ts";
+import { type Config, PLAYER_TAILNET_PORT, parseConfig, proxyProblem, tailnetPorts } from "../src/config.ts";
 import { Secrets } from "../src/ctx.ts";
 import type { Docker } from "../src/docker.ts";
 import { setOwnImageForTest } from "../src/own-image.ts";
@@ -94,6 +94,19 @@ describe("the player's container", () => {
     expect(byId(lan, "player")?.lanPort).toBe(8090);
     expect(byId(lan, "caddy")?.ports?.["0.0.0.0:8090"]).toBe("8090/tcp");
     expect(byId(proxy, "player")?.hostPort).toBe(8090);
+    // over IPv6 a stranger would come with the same address as a proxy on this host: closed once one is trusted
+    const trusting = byId(
+      parseConfig({ ...raw, access: { mode: "proxy" }, player: { trustedProxies: ["172.18.0.1"] } }),
+      "player",
+    );
+    expect(trusting).toMatchObject({ lanPort: 8090, ports: { "0.0.0.0:8090": "8090/tcp" } });
+    expect(trusting?.hostPort).toBeUndefined();
+    const v6 = parseConfig({
+      ...raw,
+      access: { mode: "proxy" },
+      player: { trustedProxies: ["172.18.0.1", "fd00::5"] },
+    });
+    expect(byId(v6, "player")?.hostPort).toBe(8090);
     expect(byId(proxy, "caddy")).toBeUndefined();
   });
 
@@ -295,6 +308,18 @@ describe("the player's settings", () => {
     expect(settingsFor({ config: proxy, store, secrets: new Secrets(store, proxy) }).trustedProxies).toEqual([]);
   });
 
+  it("follow what the panel saves for the first request of someone new", () => {
+    const at = (player?: object) => {
+      const config = parseConfig({ ...raw, player });
+      return settingsFor({ config, store, secrets: new Secrets(store, config) });
+    };
+    for (const newRequesters of ["import", "auto", "admin"] as const)
+      expect(at({ newRequesters }).requests).toEqual({ newRequesters });
+    // the default written out is no change: Apply sends nothing
+    expect(settingsHash(at({ newRequesters: "import" }))).toBe(settingsHash(at()));
+    expect(settingsHash(at({ newRequesters: "admin" }))).not.toBe(settingsHash(at()));
+  });
+
   it("name the streaming catalogue once it exists, and settings saved without it still load", () => {
     const { catalog, ...before } = settingsFor({ config: lan, store, secrets: new Secrets(store, lan) });
     expect(catalog).toBeNull();
@@ -315,12 +340,14 @@ describe("the player's settings", () => {
     const s = settingsFor({ config: own, store, secrets: new Secrets(store, own) });
     expect(s.trustedProxies).toEqual(player.trustedProxies);
     expect(s.cookies).toEqual({ secure: "always" });
+    expect(s.hsts).toBe(false);
     expect(s.requests.newRequesters).toBe("import");
     // with Loge's Caddy in front it is Caddy, whatever the file says
     const fronted = parseConfig({ ...raw, player });
     const f = settingsFor({ config: fronted, store, secrets: new Secrets(store, fronted) });
     expect(f.trustedProxies).toEqual(["caddy"]);
     expect(f.cookies).toEqual({ secure: "auto" });
+    expect(f.hsts).toBe(true);
     // without the keys nothing changes, so the settings hash stays and Apply reports nothing
     const plain = settingsFor({ config: proxy, store, secrets: new Secrets(store, proxy) });
     expect(plain.trustedProxies).toEqual([]);
@@ -337,6 +364,35 @@ describe("the player's settings", () => {
     const nine = Array.from({ length: 9 }, (_, i) => `10.0.0.${i + 1}`);
     expect(() => parseConfig({ ...raw, player: { trustedProxies: nine } })).toThrow(/player\.trustedProxies/);
     expect(() => parseConfig({ ...raw, player: { cookies: "sometimes" } })).toThrow(/player\.cookies/);
+  });
+
+  it("names an entry that trusts strangers, or that no proxy has, and still loads it", () => {
+    for (const wide of [
+      "0.0.0.0/0",
+      "::/0",
+      "128.0.0.0/1",
+      "10.0.0.0/7",
+      "100.64.0.0/10",
+      "203.0.113.0/24",
+      "2001:db8::/32",
+    ])
+      expect(proxyProblem(wide), wide).toMatch(/too wide/);
+    for (const own of ["127.0.0.1", "::1", "localhost", "LOCALHOST", "::ffff:127.0.0.1", "127.0.0.0/8"])
+      expect(proxyProblem(own), own).toMatch(/never your proxy's address/);
+    for (const none of ["0.0.0.0", "::", "0.0.0.0/32"]) expect(proxyProblem(none), none).toMatch(/no address a proxy/);
+    for (const fine of [
+      "192.168.20.10",
+      "172.18.0.1",
+      "172.16.0.0/12",
+      "10.0.0.0/8",
+      "fd00::/8",
+      "198.51.100.7",
+      "2001:db8::5",
+      "edge-proxy",
+    ])
+      expect(proxyProblem(fine), fine).toBeUndefined();
+    const old = parseConfig({ ...raw, access: { mode: "proxy" }, player: { trustedProxies: ["0.0.0.0/0"] } });
+    expect(old.player?.trustedProxies).toEqual(["0.0.0.0/0"]);
   });
 
   it("offer requests only with Seerr's key and somewhere for them to go", () => {

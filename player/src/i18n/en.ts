@@ -238,6 +238,10 @@ export const en = {
   "version.audio": "Audio: {list}",
   "version.subs": "Subtitles: {list}",
   "version.size": "{size} GB",
+  "version.notReady": "not ready yet",
+  "version.other": "Choose another version",
+  "version.fetching":
+    "The debrid service doesn't have this version ready yet. Usually it has only just started to fetch it, which can take minutes, but also hours. Try again later or choose another version.",
   "version.atStart": "Details when it starts",
   "version.groupPreferred": "In your languages",
   "version.groupOther": "Other languages",
@@ -334,7 +338,7 @@ export const en = {
   "download.waiting.playback": "Paused while somebody is watching",
   "download.waiting.sign-in": "Goes on in a moment",
   "download.waiting.retry": "Interrupted; goes on by itself shortly",
-  "download.failed.source": "The film couldn't be converted.",
+  "download.failed.source": "The film couldn't be converted. Another version may work.",
   "download.failed.storage": "The server ran out of room.",
   "download.failed.gone": "The film isn't there any more.",
 

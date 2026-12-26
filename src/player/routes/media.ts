@@ -3,6 +3,7 @@
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { asUser, CARD_FIELDS, has, jellyfinFail, kinds, withSeriesLanguage } from "../as-user.ts";
+import { filmOf, isMarked } from "../clips.ts";
 import {
   FavoriteRequestSchema,
   type Home,
@@ -44,6 +45,7 @@ import {
   videoTranscodeLikely,
 } from "../jellyfin-map.ts";
 import { matchMedia, mediaUrl } from "../media-paths.ts";
+import { isBrief } from "../runtime.ts";
 import type { AppEnv, Services } from "../services.ts";
 import { withTicket } from "../tickets.ts";
 
@@ -339,31 +341,47 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
       const running = warm.get(warmKey(c, id, r.mediaSourceId));
       if (running?.running) await patiently(running.done, WARM_PATIENCE_MS);
       // MediaSourceId always goes with the stream indexes: without it Jellyfin ignores AudioStreamIndex (spike 3d).
-      const raw = await api.post(`/Items/${id}/PlaybackInfo`, {
-        UserId: api.userId,
-        DeviceProfile: r.profile,
-        MaxStreamingBitrate: r.maxBitrate,
-        StartTimeTicks: r.startTicks ?? 0,
-        MediaSourceId: r.mediaSourceId,
-        AudioStreamIndex: r.audioIndex,
-        SubtitleStreamIndex: r.subtitleIndex,
-        EnableDirectPlay: true,
-        EnableDirectStream: true,
-        EnableTranscoding: true,
-        AllowVideoStreamCopy: true,
-        AllowAudioStreamCopy: true,
-        AutoOpenLiveStream: true,
-      });
-      const info = PlaybackInfoSchema.parse(raw);
-      // The version asked for and no other: Jellyfin answers an id it does not know with whatever source it has, and
-      // playing that instead would show a version the user did not pick.
-      const wanted = plainId(r.mediaSourceId);
-      const src = info.MediaSources.find((m) => plainId(m.Id) === wanted);
-      const hasVideo = src?.MediaStreams?.some((m) => m.Type === "Video");
-      // Dead or placeholder stream rows come back without an error.
-      if (!src || !info.PlaySessionId || !hasVideo || src.Container === "hls" || info.ErrorCode) {
-        return fail(c, "version-unavailable");
+      const ask = async (sourceId = r.mediaSourceId) => {
+        const raw = await api.post(`/Items/${id}/PlaybackInfo`, {
+          UserId: api.userId,
+          DeviceProfile: r.profile,
+          MaxStreamingBitrate: r.maxBitrate,
+          StartTimeTicks: r.startTicks ?? 0,
+          MediaSourceId: sourceId,
+          AudioStreamIndex: r.audioIndex,
+          SubtitleStreamIndex: r.subtitleIndex,
+          EnableDirectPlay: true,
+          EnableDirectStream: true,
+          EnableTranscoding: true,
+          AllowVideoStreamCopy: true,
+          AllowAudioStreamCopy: true,
+          AutoOpenLiveStream: true,
+        });
+        const info = PlaybackInfoSchema.parse(raw);
+        // The version asked for and no other: Jellyfin answers an id it does not know with whatever source it has, and
+        // playing that instead would show a version the user did not pick.
+        const wanted = plainId(sourceId);
+        const src = info.MediaSources.find((m) => plainId(m.Id) === wanted);
+        const hasVideo = src?.MediaStreams?.some((m) => m.Type === "Video");
+        // Dead or placeholder stream rows come back without an error.
+        const ok = src && info.PlaySessionId && hasVideo && src.Container !== "hls" && !info.ErrorCode;
+        return ok ? { ...src, PlaySessionId: info.PlaySessionId as string } : undefined;
+      };
+      let src = await ask();
+      if (!src) return fail(c, "version-unavailable");
+      // A stream this short may be what a debrid service plays while it fetches the film. A file of the user's own plays.
+      if (isBrief(src.RunTimeTicks) || isMarked(src)) {
+        const item = DtoSchema.parse(await api.get(`/Items/${id}`));
+        let last = src;
+        const film = await filmOf(s, c, item, src, async (sourceId) => {
+          const next = await ask(sourceId);
+          if (next) last = next;
+          return next;
+        });
+        if (film === "not-ready") return fail(c, "version-unavailable", { detail: film });
+        src = last;
       }
+      const info = { PlaySessionId: src.PlaySessionId };
       const sourceId = src.Id.toLowerCase();
       if (!SOURCE_ID.test(sourceId) || !PLAY_SESSION_ID.test(info.PlaySessionId)) return fail(c, "version-unavailable");
 

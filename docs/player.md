@@ -73,8 +73,14 @@ formatter), 4 (Seerr 3.5.0 user lookup and import), 7 (plain-HTTP behaviour in F
   the panel's `better-auth.*`, as today) on the way to every other service, but only while the player is on, so the
   Caddyfile of an install without the player stays byte for byte the same. The player's tailnet listener sends
   `X-Forwarded-Proto: https` (Serve terminates TLS). In access mode "existing proxy" `player.trustedProxies` (IPs,
-  CIDR ranges or names) and `player.cookies: always` in `loge.yaml` tell the player about the user's own proxy. The
-  device id is the one sealed in the session.
+  CIDR ranges or names) and `player.cookies: always` tell the player about the user's own proxy, on the Access page or
+  in `loge.yaml`. Nobody is trusted by default. The panel saves no entry with strangers' addresses in it (`0.0.0.0/0`),
+  and Doctor names one from an older file (`proxyProblem` in `src/config.ts`). A proxy on the same host reaches the
+  player from the loge network's gateway (in a container, or pointed at localhost) or from the host's LAN address (on
+  the host itself); the Access page offers both. Over IPv6 Docker gives strangers the gateway's address, too, so with a
+  trusted proxy the player's port is on IPv4 only (unless an IPv6 address is among them: then Docker has IPv6). HSTS is Loge's to set only behind its own Caddy: the rule covers all
+  ports of a name, and behind the user's proxy the panel may be on that name over plain http. The device id is the one
+  sealed in the session.
 - **D7 CSRF.** Writes need `Content-Type: application/json` and either `Sec-Fetch-Site: same-origin`, or no
   `Sec-Fetch-Site` and an `Origin` equal to `<proto>://<Host>`. `Origin: null` and a missing `Origin` are refused.
   Loge's apps are no web pages and have a rule of their own (2.4.1).
@@ -102,8 +108,11 @@ formatter), 4 (Seerr 3.5.0 user lookup and import), 7 (plain-HTTP behaviour in F
   the Seerr key on the server).
 - **D11 Requests.** As in 2.7, plus: `X-API-User` is always set by the server from the mapped Seerr user and never
   taken from the client; deleting a request checks ownership and state first. What happens to a household member
-  without a Seerr user is the setting `player.newRequesters` (`import`, the default; `auto`; `admin`), in `loge.yaml`
-  for now; its control in the panel comes later.
+  without a Seerr user is the setting `player.newRequesters`: `import` (default) makes the user in Seerr, `auto` also
+  approves everything they ask for, `admin` refuses until somebody imports them there. Settings → Profiles, "When someone
+  new asks for a title". Profiles have a Seerr user already, with the rights of `newTitles`; only in an adopted Seerr the
+  setting is about them, too, and one with `newTitles: ask` is never approved automatically. It counts once, when the user
+  is made: a later change leaves the rights of existing users alone.
 - **D12 Container.** `ContainerSpec` gains `readOnly`, `capDrop` and `tmpfs` (in the spec hash only when set). The
   player container overrides the image's panel health check. Loge's own image id is looked up once before planning
   (`LOGE_PLAYER_IMAGE` outside a container); without one the player service is skipped with a line in the run.
@@ -134,7 +143,6 @@ real Jellyfin in CI beyond `scripts/smoke.sh`). Then on a test install and real 
 the pass-through with a real library; Tailscale Serve; own domain; existing proxy; an update from the release before (no other
 container recreated, Jellyfin keeps tailnet 443); Safari/iOS native HLS and Android; then `defaultOn: true`.
 Music, the TV app and remote control (B2.4) attach through `Plugin.app().nav` and stay out of this branch.
-
 
 ## 2. Design
 
@@ -236,7 +244,7 @@ too.
   Serve, which keeps `Host`.
 - The client address for the rate limits comes from `X-Forwarded-For` only when the peer is Loge's Caddy. The panel
   asks Docker for Caddy's addresses; the player has no socket, so it resolves the name `caddy` on the loge network. In
-  access mode "existing proxy" the socket address counts.
+  access mode "existing proxy" the socket address counts, unless the user has named their proxy (D6).
 
 **"Open" in the panel** signs the admin in without typing, in the way UX4 does for Seerr:
 
@@ -338,6 +346,8 @@ after `stop`. It is not stored: when it is over, for example after a long pause,
 | 403 `forbidden` | `not-now` | Jellyfin allows this account nothing right now: outside its hours, or away from home without access from there. Keep the token, it works again by itself. A film that is running ends |
 | 403 `forbidden` | `origin` | the app sent `Origin`, or left out `client` |
 | 429 `rate-limited` | none or `loge-login-unavailable` | too many tries: wait `retryAfter` seconds |
+| 422 `version-unavailable` | none | `play`: this version does not open right now, another one may |
+| 422 `version-unavailable` | `not-ready` | `play`: the debrid service does not have this version yet and sends a clip in its place (2.7j). Say that it is usually being fetched, which can take minutes or hours, and offer the other versions |
 | 502, 503, 504 | | something behind the player is down: keep the token, try again |
 
 Only a 401 from `/api/` with this JSON body ends a sign-in. Anything else that says 401 may be a proxy, a hotel's Wi-Fi or
@@ -681,7 +691,7 @@ With `maxBitrate: null` nothing is burnt in, and `audioIndex` changes nothing.
 | `queued` | not started or interrupted; `waiting` says for what: `queue` (others are first), `playback` (somebody is watching, see below), `sign-in` (the server was restarted: it goes on with the next request of this user), `retry` (Jellyfin or the source does not answer; tried again by itself) |
 | `converting` | `progress` 0 to 1, `secondsLeft` once it can be told |
 | `ready` | `url` is there, and `subtitleUrl` if there is one; `bytes` is exact |
-| `failed` | `error`: `source` (this version cannot be converted), `storage` (the server's disk is full), `gone` (the title is no longer there for this user) |
+| `failed` | `error`: `source` (this version cannot be converted), `storage` (the server's disk is full), `gone` (the title is no longer there for this user). With `source` there may be a `detail`, `not-ready` as in the table below; one the app does not know counts as none |
 
 An original has nothing to wait for and is `ready` at once.
 
@@ -709,7 +719,8 @@ title was played somewhere else after that, the report is dropped, and the answe
 |---|---|---|
 | 403 `forbidden` | `downloads` | this account may not download (Jellyfin's "Allow media downloads"), or not convert; also for a file that is ready |
 | 404 `not-found` | | no such title or download for this user; somebody else's looks the same |
-| 422 `version-unavailable` | | the version does not open right now |
+| 422 `version-unavailable` | none | the version does not open right now |
+| 422 `version-unavailable` | `not-ready` | the debrid service does not have this version yet (2.7j): offer another one, or try later |
 | 429 `queue-full` | | 20 of this user are waiting already |
 | 503 `unavailable` | `downloads` | switched off on this server |
 | 507 `no-space` | `limit`, `disk` | the room for downloads is used up, or the server's disk is nearly full: a smaller quality, or delete one |
@@ -945,9 +956,10 @@ then the length is unknown, unless the add-on puts it in the stream's text.
 - **The same length** means within 10 %, and at least 3 minutes: short episodes differ by more.
 - **Too short:** the version goes behind the others in its language, but only once another one is known to have the right
   length; the title's own length may be off. A longer file is mostly a longer cut and loses nothing.
-- **Under 10 minutes and less than half the title:** a sample, or a clip a service plays instead of the film. Jellyfin is
-  not told that it was played, or it would mark the title as watched. Longer files are always reported, because an
-  episode's length in Jellyfin can be wrong. Such a file also goes behind all others, in whatever language.
+- **Under 10 minutes and less than half the title:** a sample, or a clip a service plays instead of the film. A stream like
+  that mostly does not play at all (2.7j). Where it does, and for a file of the user's own, Jellyfin is not told that it
+  was played, or it would mark the title as watched. Longer files are always reported, because an episode's length in
+  Jellyfin can be wrong. Such a file also goes behind all others, in whatever language.
 - **"Resume" takes the version played last,** on every device. Jellyfin keeps the position but not the file, and with
   streams the title's id moves to another file when the list changes. So the player notes the file per user and title in
   `last-played.json` on its volume: ids, a length and a time, no names; the oldest go after 5,000. When the title was
@@ -1154,6 +1166,38 @@ last playback of a title only. An app that vanished without a "stop" ended when 
   are. A playback without a `start` report comes from Jellyfin's log, up to 5 minutes later.
 - `silent` playbacks are in neither source and not in the history.
 
+### 2.7j What a debrid service does not have yet
+
+A version the debrid service does not have comes as a clip of a few seconds ("not available, try again in a few minutes"),
+with a normal answer and as a normal film file. Asking for it is what makes the service fetch the film, which takes minutes
+or hours, and nobody says how far it is. Loge neither plays nor keeps such a clip (`src/player/clips.ts`).
+
+**What counts as one:** a stream under 10 minutes and less than half as long as the title; an episode has to be under 2
+minutes, because Jellyfin often has a wrong length for those and a short cartoon must still play. Without a length of the
+title nothing is refused. A longer cut, a shorter one and a file of the user's own always play and load. Next to such a
+file a stream is known by its path: Gelato writes `/stub` in place of the address.
+
+**Jellyfin keeps what it saw first.** Gelato looks into a stream once and stores the length, so Jellyfin says "8 seconds"
+when the film has long been there, and the other way round when the service has thrown it away (tried with 12.2 and Gelato
+0.26.27). So before the player refuses a version it asks its source for one byte, which tells how big the file is now:
+
+- far more than the clip has: the film is there. Jellyfin has to forget the clip, which takes an administrator's rights the
+  player does not have. The controller does it: it keeps a question open at `GET /internal/clips`, deletes the stream's row
+  as Gelato's own (never the title, never a file; favourites and the resume point stay) and has the title's streams
+  asked for anew. The same version then plays, about a second later. It may have a new id by then, because AIOStreams
+  encrypts part of the address anew each time: it is found again by its name (`sameFile`), and the answer's
+  `mediaSourceId` is the one to use from there on. When the controller does not answer, the version stays "not ready".
+- as little as before: `422 version-unavailable` with the detail `not-ready`. Everybody can ask again at any time.
+
+**The stream's name** says "⚡Ready" or "❌ Not Ready", as AIOStreams knew it when Jellyfin last asked, up to an hour ago
+(`ready` of a version). A version that is not ready stands behind the others in its language and says so in the menu. It
+does not decide by itself: a film Jellyfin remembers behind that name is only refused when the byte says it is gone.
+
+**In the player:** "Play" goes on to the next version by itself. One that was picked by hand is not swapped without a word:
+the page says that the service is still fetching it and offers the other versions. When a clip still gets through because
+Jellyfin remembers a film there, the web player sees its length when it opens the file, stops and says the same, and
+Jellyfin is not told that anything was played. In a stream the server converts it cannot see that.
+
 ### 2.8 Language and text
 
 - **Audio and subtitles** follow `presets.language.prefer`, sent with the settings: the first listed language a version
@@ -1163,6 +1207,11 @@ last playback of a title only. An app that vanished without a "stop" ended when 
   it for films and series, so for an episode the server asks for the series. Where Jellyfin is older or knows none, or the
   library's files are only dubbed, it is the language of the file's default track, or of the first one when none is
   flagged. `DefaultAudioStreamIndex` never decides: that is the track this user picked last.
+- **Jellyfin's own apps** know nothing of the preset, so Apply puts its first language into the accounts Loge made: its
+  own user and the profiles (`src/wire/audio-language.ts`). It becomes the preferred audio and subtitle language, and
+  "Play default audio track regardless of language" goes off, because with it Jellyfin does not look at languages. With
+  "original" first nothing is set, or Jellyfin's defaults come back. What somebody chose in Jellyfin stays from then on,
+  and an account Loge did not make is never touched. Jellyfin knows one language only, not the whole list.
 - **Before the start** a title's page shows beside "Play" the audio and the subtitles it starts with, and lets both be
   picked. "Play" asks for them right away, so nothing is switched afterwards; so do "Resume", the start page and the next
   episode. Switching the audio of a running film takes seconds, because the server has to begin a new stream.

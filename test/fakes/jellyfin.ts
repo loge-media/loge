@@ -142,6 +142,19 @@ export function fakeJellyfin() {
     encoding: "one",
     /** the pieces' header cannot be had right now */
     noInit: false,
+    /** what Jellyfin knows of a file other than usual: its length, its bitrate, a stream's row and name */
+    source: {} as {
+      Id?: string;
+      RunTimeTicks?: number | null;
+      Bitrate?: number | null;
+      ETag?: string;
+      Name?: string;
+      Path?: string;
+    },
+    /** the streamed film's versions, when they are not the usual one */
+    versions: null as Record<string, unknown>[] | null,
+    /** how long the converted film is */
+    seconds: 5400,
     /** what lies behind an original's address: its content, its date, a refusal, or a range nobody asked for */
     original: {} as { data?: string; date?: string; status?: number; shift?: number },
     /** called for every piece before it is answered; a number is the status of a refusal */
@@ -340,6 +353,8 @@ export function fakeJellyfin() {
       [episode, season].find((x) => x.Id === c.req.param("id"));
     if (!found) return c.body(null, 404);
     const item = seen(found);
+    if (state.versions && c.req.param("id") === IDS.streamFilm)
+      return c.json({ ...item, MediaSources: state.versions });
     const { lastPlayed: LastPlayedDate } = state;
     return c.json(LastPlayedDate ? { ...item, UserData: { ...(item.UserData as object), LastPlayedDate } } : item);
   });
@@ -355,11 +370,12 @@ export function fakeJellyfin() {
     const token = tokenOf(c.req.raw.headers) ?? "";
     const playSessionId = "c".repeat(32);
     if (body.DeviceProfile?.Name === "Loge download") {
-      const source = id === IDS.streamFilm ? streamSource : localSource;
+      const source = { ...(id === IDS.streamFilm ? streamSource : localSource), ...state.source };
       const TranscodingUrl = `/videos/${id}/master.m3u8?DeviceId=dev&MediaSourceId=${source.Id}&VideoCodec=h264&VideoBitrate=1&ApiKey=${token}`;
       return c.json({ MediaSources: [{ ...source, TranscodingUrl }], PlaySessionId: hex(0xd000 + nextPlay++) });
     }
-    if (id === IDS.film) return c.json({ MediaSources: [localSource], PlaySessionId: playSessionId });
+    if (id === IDS.film)
+      return c.json({ MediaSources: [{ ...localSource, ...state.source }], PlaySessionId: playSessionId });
     if (id === IDS.streamFilm) {
       return c.json({
         MediaSources: [
@@ -369,6 +385,7 @@ export function fakeJellyfin() {
               { Type: "Video", Index: 0, Codec: "hevc", Width: 3840, Height: 2160, VideoRangeType: "DOVI" },
               { Type: "Audio", Index: 1, Codec: "eac3", Language: "eng", Channels: 6, IsDefault: true },
             ],
+            ...state.source,
             SupportsDirectPlay: false,
             TranscodingUrl: transcodingUrl(id, token),
             TranscodingSubProtocol: "hls",
@@ -522,7 +539,7 @@ export function fakeJellyfin() {
     const refused = await state.onPiece?.(n);
     if (refused) return c.body(null, refused as 500);
     state.given.push(n);
-    return c.body(new Uint8Array(piece(n, 5400 / state.pieces)));
+    return c.body(new Uint8Array(piece(n, state.seconds / state.pieces)));
   });
   media.get("/Videos/:id/:source/Subtitles/:n/Stream.vtt", (c) =>
     state.noSubtitles
@@ -561,6 +578,7 @@ export function testSettings(over: Partial<PlayerSettings> = {}): PlayerSettings
     trustedProxies: [],
     allowedHosts: [],
     cookies: { secure: "auto" },
+    hsts: true,
     features: ["films", "series", "streaming", "requests", "keep"],
     nav: [],
     language: { audio: ["original", "en"], ui: "en", country: "US" },

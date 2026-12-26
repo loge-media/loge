@@ -10,6 +10,7 @@ export type StepId =
   | "apiKey"
   | "apps"
   | "appsLogin"
+  | "audioLanguage"
   | "bookLibraries"
   | "clientAddresses"
   | "debridAccount"
