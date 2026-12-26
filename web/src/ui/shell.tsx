@@ -5,8 +5,10 @@ import { type ReactNode, useEffect } from "react";
 import { apiToken, stateQuery } from "../lib/api.ts";
 import { authClient } from "../lib/auth.ts";
 import { desktop } from "../lib/edition.ts";
+import { isLocal } from "../lib/host.ts";
 import { useWatch } from "../lib/watch.ts";
 import { WATCH } from "../lib/window-bar.ts";
+import { Notice } from "./form.tsx";
 
 /** The browser tab's title: the page, then the product. */
 export function useTitle(title: string) {
@@ -81,6 +83,19 @@ export function Shell(p: { children: ReactNode; top?: ReactNode; nav?: ReactNode
         </div>
       </header>
       <main>
+        {s?.internet && location.protocol === "http:" && !isLocal(location.hostname) ? (
+          <div id="plain-http">
+            <Notice kind="warn">
+              This page is not encrypted, and this server is on the internet. Others on the way can read your password
+              here and take over your session. If the panel has an https address, use that one. If not, set one up under
+              Access: your own domain, or Tailscale. Until then you can reach the panel through SSH:{" "}
+              <code>
+                ssh -L 8080:localhost:{location.port || "80"} {location.hostname}
+              </code>
+              , then open http://localhost:8080.
+            </Notice>
+          </div>
+        ) : null}
         {p.nav}
         {p.children}
       </main>

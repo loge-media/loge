@@ -28,6 +28,11 @@ docker run -d --name loge --restart unless-stopped -p 8080:8080 \
 docker logs loge          # prints the one-time setup token
 ```
 
+On a rented server, or any other host with a public address, publish the panel on the server itself only
+(`-p 127.0.0.1:8080:8080`) and open it through SSH: `ssh -L 8080:localhost:8080 <server>`, then `http://localhost:8080`.
+Port 8080 speaks plain http, so your password would otherwise cross the internet unencrypted. Afterwards choose your own
+domain or Tailscale under access; the panel then has an https address of its own.
+
 On a Synology, [docs/synology.md](docs/synology.md) says what to choose in the setup.
 
 Open `http://<host>:8080`, enter the token and create the admin account (your Loge login; the panel keeps its password

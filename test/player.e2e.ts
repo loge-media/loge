@@ -484,7 +484,9 @@ describe("the Loge player in a browser", () => {
     expect((await versions.allTextContents())[0]).toContain("Audio: German, English · Subtitles: English, French");
     expect((await versions.allTextContents())[1]).toContain("Audio: English");
     await page.keyboard.press("Escape");
-    await page.getByText("Audio: German, English · Subtitles: English, French").first().waitFor();
+    // Beside "Play": what it starts with.
+    await page.getByRole("button", { name: "Audio: German" }).waitFor();
+    await page.getByRole("button", { name: "Subtitles: English" }).waitFor();
 
     // With the feature `keep` the heart is "Keep"; it marks the film a favourite in Jellyfin and back.
     const heart = page.getByRole("button", { name: "Keep", exact: true });
@@ -789,6 +791,188 @@ describe("the Loge player in a browser", () => {
     await closeAll();
   });
 
+  const menu = (page: Page, name: string | RegExp) => page.getByRole("button", { name });
+  /** Of the open menu: one that was just left is still there while it fades out. */
+  const option = (page: Page, name: string | RegExp) =>
+    page.locator("[role=menu][data-open]").getByRole("menuitemradio", { name });
+  const keptPicks = (page: Page) =>
+    page.evaluate("JSON.parse(localStorage.getItem('loge-player-titles') ?? '{}')") as Promise<Record<string, unknown>>;
+
+  it("starts in the audio and subtitles picked on the film's page, at once, and again the next time", async () => {
+    const { page } = await signedIn("ada", { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    await page.goto(`${base}/item/${IDS.film}`);
+    await menu(page, "Audio: German").tap();
+    await option(page, "English").tap();
+    await menu(page, "Audio: English").waitFor();
+    // By the rules an English film would come without subtitles here.
+    await menu(page, /^Subtitles/).tap();
+    await option(page, /./).first().waitFor();
+    expect(await option(page, /./).allTextContents()).toEqual([
+      "Off",
+      "English",
+      expect.stringMatching(/^French \(forced\).*burned in$/),
+    ]);
+    await option(page, "English").tap();
+    await menu(page, "Subtitles: English").waitFor();
+
+    for (const start of [`/item/${IDS.film}`, "/"]) {
+      await page.goto(`${base}${start}`);
+      const from = jf.state.playbackBodies.length;
+      const mark = jf.calls.length;
+      await page
+        .getByRole("link", { name: /^(Play|Resume)/ })
+        .first()
+        .tap();
+      await until(() => callsTo("/Sessions/Playing", mark).length > 0, "the start report");
+      // One question, no switch afterwards.
+      expect(playbackSince(from).map((b) => [b.AudioStreamIndex, b.SubtitleStreamIndex])).toEqual([[2, 3]]);
+    }
+    // The device's own setting stays as it was, and so does every other title.
+    expect(await page.evaluate("localStorage.getItem('loge-player-audio')")).toBeNull();
+    await page.goto(`${base}/item/${IDS.film}`);
+    await menu(page, "Audio: English").tap();
+    await option(page, /^German/).tap();
+    await menu(page, "Subtitles: English").tap();
+    await option(page, "Off").tap();
+    await expect.poll(() => keptPicks(page)).toEqual({ [IDS.film]: { subtitle: null } });
+    await menu(page, "Subtitles: Off").tap();
+    await option(page, "English").tap();
+    // Back to what starts anyway: nothing is left of it.
+    await expect.poll(() => keptPicks(page)).toEqual({});
+    await closeAll();
+  });
+
+  it("keeps a switch made in the film for its next start", async () => {
+    const { page } = await signedIn();
+    await playFilm(page);
+    await page.getByRole("button", { name: "Audio and subtitles" }).click();
+    await page.getByRole("menuitem", { name: /^English · AAC/ }).click();
+    await expect.poll(() => keptPicks(page)).toEqual({ [IDS.film]: { audio: "en" } });
+    await page.goto(`${base}/item/${IDS.film}`);
+    await menu(page, "Audio: English").waitFor();
+    await closeAll();
+  });
+
+  it("picks with the keyboard and a television's remote, whose Back only closes the menu", async () => {
+    const { page } = await signedIn();
+    await page.goto(`${base}/item/${IDS.film}`);
+    await page.getByRole("link", { name: /^(Play|Resume)/ }).focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => page.evaluate("!!document.activeElement.closest('[role=menu]')")).toBe(true);
+    await page.evaluate(
+      `document.activeElement.dispatchEvent(Object.defineProperty(new KeyboardEvent("keydown", { key: "GoBack", bubbles: true, cancelable: true }), "keyCode", { value: 461 }))`,
+    );
+    await expect.poll(() => option(page, /./).count()).toBe(0);
+    expect(page.url()).toContain(`/item/${IDS.film}`);
+    await expect.poll(() => page.evaluate("document.activeElement.getAttribute('aria-label')")).toBe("Audio: German");
+    await page.keyboard.press("Enter");
+    await option(page, "English").waitFor();
+    for (let i = 0; i < 4 && (await page.locator("[role=menuitemradio]:focus").textContent()) !== "English"; i++) {
+      await page.keyboard.press("ArrowDown");
+    }
+    await page.keyboard.press("Enter");
+    await menu(page, "Audio: English").waitFor();
+    await closeAll();
+  });
+
+  /** The item's answer in this browser, with these versions instead of its own. */
+  async function withVersions(page: Page, id: string, versions: () => Record<string, unknown>[]) {
+    await page.route(`**/api/items/${id}`, async (route) => {
+      const item = await (await route.fetch()).json();
+      await route.fulfill({ json: { ...item, lastVersion: null, versions: versions() } });
+    });
+  }
+  const stream = (id: number, extra: Record<string, unknown> = {}) => ({
+    ...{ id: hex(id), origin: "stream", name: "Some stream", height: 1080, hdr: null, videoCodec: null, sizeGb: 5 },
+    ...{ audio: [], subtitles: [], languages: [], unsure: false, runtimeTicks: null, bitrate: null },
+    ...extra,
+  });
+  const inFile = (index: number, language: string, isText: boolean) => ({
+    ...{ index, language, isText, title: null, codec: "aac", channels: 2, isDefault: false, isForced: false },
+  });
+
+  it("offers only wishes for a stream nobody has opened, and what it really has once the server has looked", async () => {
+    await configure({ language: { audio: ["original", "de", "en"], ui: "en", country: "US" } });
+    const { page } = await signedIn();
+    let opened = false;
+    const has = { audio: [inFile(1, "ja", false), inFile(2, "en", false)], subtitles: [inFile(3, "de", true)] };
+    await withVersions(page, IDS.streamFilm, () => [stream(0x3e0, opened ? has : {})]);
+    let looked = () => {};
+    const look = new Promise<void>((done) => {
+      looked = done;
+    });
+    let looks = 0;
+    await page.route("**/api/items/*/warm", async (route) => {
+      looks += 1;
+      await look;
+      await route.fulfill({ json: { ok: true } });
+    });
+    await page.goto(`${base}/item/${IDS.streamFilm}`);
+    await menu(page, "Audio, if there: German").click();
+    await page.getByText("If the stream has it").waitFor();
+    await page.keyboard.press("Escape");
+    await menu(page, "Subtitles: Automatic").waitFor();
+    await expect.poll(() => looks, { timeout: 5_000 }).toBe(1);
+    opened = true;
+    looked();
+    await menu(page, "Audio: English").click();
+    await option(page, /./).first().waitFor();
+    expect(await option(page, /./).allTextContents()).toEqual(["Japanese", "English"]);
+    await page.waitForTimeout(2_500);
+    expect(looks).toBe(1);
+    await closeAll();
+    await configure();
+  });
+
+  it("a language that only another version has takes that version", async () => {
+    const { page } = await signedIn();
+    await withVersions(page, IDS.streamFilm, () => [
+      stream(0x3e1, { languages: ["en"], height: 2160 }),
+      stream(0x3e2, { languages: ["it"], height: 720 }),
+    ]);
+    await page.goto(`${base}/item/${IDS.streamFilm}`);
+    await page.getByRole("link", { name: /Stream · 4K$/ }).waitFor();
+    await menu(page, "Audio: English").click();
+    await page.getByText("In another version").waitFor();
+    await option(page, /^Italian/).click();
+    const asked = page.waitForRequest((r) => r.url().endsWith(`/api/items/${IDS.streamFilm}/play`));
+    await page.getByRole("link", { name: /Stream · 720p$/ }).click();
+    expect((await asked).postDataJSON().mediaSourceId).toBe(hex(0x3e2));
+    // Back to the other version by hand: Italian is not wanted any more.
+    await page.goto(`${base}/item/${IDS.streamFilm}`);
+    await menu(page, "Audio: Italian").waitFor();
+    await menu(page, /^Version/).click();
+    await option(page, /4K/).click();
+    await menu(page, "Audio: English").waitFor();
+    await expect.poll(() => keptPicks(page)).toEqual({});
+    await closeAll();
+  });
+
+  it("a pick on a series' page counts for its episodes", async () => {
+    const { page } = await signedIn();
+    const file = {
+      origin: "local",
+      audio: [{ ...inFile(1, "de", false), isDefault: true }, inFile(2, "en", false)],
+      subtitles: [inFile(3, "de", true)],
+      languages: ["de", "en"],
+    };
+    await withVersions(page, IDS.episode, () => [stream(0x3e3, file)]);
+    await page.goto(`${base}/item/${IDS.series}`);
+    await menu(page, /^Audio: /).click();
+    await page.getByText("For this series, on this device").waitFor();
+    await option(page, /^(German|English)$/)
+      .filter({ hasText: "English" })
+      .click();
+    await menu(page, /^Subtitles/).click();
+    await option(page, "German").click();
+    const asked = page.waitForRequest((r) => r.url().endsWith(`/api/items/${IDS.episode}/play`));
+    // Not by "Play" on this page, but from the list of its episodes.
+    await page.getByRole("region", { name: "Episodes" }).getByRole("link", { name: /Pilot/ }).click();
+    expect((await asked).postDataJSON()).toMatchObject({ audioIndex: 2, subtitleIndex: 3 });
+    await closeAll();
+  });
+
   it("reports stop at the played position when the player is left inside the app (Back, Stop, browser Back)", async () => {
     const { page } = await signedIn();
     const leaveBy = [
@@ -978,6 +1162,24 @@ describe("the Loge player in a browser", () => {
     }
   });
 
+  it("asks Jellyfin for the piece to start with before the stream's header, also after a try without an answer", async () => {
+    const { page } = await signedIn();
+    const asked: string[] = [];
+    // Later than hls.js waits (10 s), like a server that converts slowly; the second try gets its answer.
+    await page.route(/\/hls1\//, async (route) => {
+      const name = new URL(route.request().url()).pathname.split("/").at(-1) ?? "";
+      asked.push(name);
+      if (asked.length > 1) await route.fulfill({ body: "SEGMENT", contentType: "video/mp4" });
+    });
+    await page.goto(`${base}/watch/${IDS.streamFilm}`);
+    await until(() => asked.length > 0, "the first piece");
+    await page.waitForTimeout(500);
+    expect(asked).toEqual(["0.mp4"]);
+    await until(() => asked.length > 2, "the second try and the header", 15_000);
+    expect(asked.slice(0, 3)).toEqual(["0.mp4", "0.mp4", "-1.mp4"]);
+    await closeAll();
+  });
+
   it("an explicit switch to a version that can't play says so and keeps the current one", async () => {
     const { page } = await signedIn();
     await playFilm(page);
@@ -1128,7 +1330,7 @@ describe("the Loge player in a browser", () => {
       // Who stays on a stream's page has it looked into before "Play".
       const warmed = page.waitForRequest((r) => r.url().endsWith(`/api/items/${IDS.streamFilm}/warm`));
       await page.goto(`${base}/item/${IDS.streamFilm}`);
-      expect((await warmed).postDataJSON()).toEqual({ mediaSourceId: IDS.streamSource });
+      expect((await warmed).postDataJSON()).toEqual({ mediaSourceId: IDS.streamSource, wait: true });
       await page.goto(`${base}/`);
 
       // While Jellyfin looks for a title, its page already says which one it is.

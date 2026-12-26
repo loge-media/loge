@@ -318,6 +318,12 @@ said "all green, 0 changed" "the second apply changes nothing in Tailscale"
 # (looked for here: the first apply's line also lists what it added, and the table cuts a long line off)
 said "certificate valid until 2036-11-11" "the step read the certificate"
 
+say "the LAN ports are published on IPv4 only"
+# over IPv6 Docker passes everyone on with an address of its own, which looks like home
+bound="$(docker port loge-caddy 8096/tcp)"
+[ "$bound" = "0.0.0.0:8096" ] || fail "Jellyfin's LAN port is published as: $bound"
+pass "Jellyfin's LAN port: $bound"
+
 say "tailnet visitors count as away from home for Jellyfin, LAN clients do not"
 for port in 48096 48080; do
   bound="$(docker port loge-caddy "$port/tcp")"

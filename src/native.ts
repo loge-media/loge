@@ -41,6 +41,8 @@ export interface UpdateInfo {
   checked?: string;
   /** why the last check or download failed */
   problem?: string;
+  /** a newer release that was published without its signature: Loge does not take it */
+  unsigned?: string;
   /**
    * new: not checked yet. current: nothing newer. offered: there is one. ready: it is downloaded and checked. agreed: it is
    * installed at the next start.

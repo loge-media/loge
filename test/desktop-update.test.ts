@@ -23,7 +23,7 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { acquireInstance, instanceHeld, ownLoge, type Status } from "../src/desktop/control.ts";
 import { download } from "../src/desktop/update/download.ts";
-import { newest } from "../src/desktop/update/feed.ts";
+import { newest, Unsigned } from "../src/desktop/update/feed.ts";
 import {
   type Checking,
   checking,
@@ -31,6 +31,7 @@ import {
   proves,
   record,
   takeTurn,
+  toolComes,
   waitingFor,
 } from "../src/desktop/update/handover.ts";
 import {
@@ -44,11 +45,12 @@ import {
   write,
 } from "../src/desktop/update/journal.ts";
 import { publicKey, verifySignature } from "../src/desktop/update/minisign.ts";
+import { ACTION, cannotAsk } from "../src/desktop/update/polkit.ts";
 import { type Install, NotAllowed, swapBack, swapIn, unchanged } from "../src/desktop/update/program.ts";
 import { channelOf, compare, type Package, readRelease } from "../src/desktop/update/release.ts";
 import { restoreSnapshot, takeSnapshot } from "../src/desktop/update/snapshot.ts";
-import { type Parts, perform } from "../src/desktop/update/tool.ts";
-import { createUpdater, type Updater } from "../src/desktop/update/updater.ts";
+import { type Parts, perform, SAY_MS } from "../src/desktop/update/tool.ts";
+import { createUpdater, NotNow, type Updater } from "../src/desktop/update/updater.ts";
 import { minisign, releaseServer, testKey, testRelease } from "./fakes/release.ts";
 
 // takeSnapshot ends with the system's sync: on a busy CI runner one test of this file took over 5 s for it (2026-12-24)
@@ -120,6 +122,12 @@ describe("releases", () => {
     const sorted = ["1.0.0-alpha", "1.0.0-beta.2", "1.0.0-beta.10", "1.0.0", "1.0.1-beta.1", "1.2.0", "1.10.0"];
     expect([...sorted].reverse().sort(compare)).toEqual(sorted);
     expect(compare("1.0.0", "1.0.0")).toBe(0);
+    // a number with leading zeros is that number, and what follows it still counts; nothing beyond 2^53 is rounded
+    expect(compare("1.0.0-rc.01.9", "1.0.0-rc.1.2")).toBeGreaterThan(0);
+    expect(compare("1.0.0-rc.1.2", "1.0.0-rc.01.9")).toBeLessThan(0);
+    expect(compare("1.01.0", "1.1.0")).toBe(0);
+    expect(compare("1.0.0-rc.9007199254740993", "1.0.0-rc.9007199254740992")).toBeGreaterThan(0);
+    expect(compare("9007199254740993.0.0", "9007199254740992.0.0")).toBeGreaterThan(0);
     expect(() => compare("1.0", "1.0.0")).toThrow(/not a version/);
     expect(channelOf("1.0.0-beta.1")).toBe("beta");
   });
@@ -165,7 +173,8 @@ describe("releases", () => {
     const s = server.source([key.pub]);
     const r = release("1.0.0");
     r.signature = undefined;
-    await expect(newest(s, "stable")).rejects.toThrow(/not signed/);
+    await expect(newest(s, "stable")).rejects.toThrow(Unsigned);
+    await expect(newest(s, "stable")).rejects.toThrow(/Loge 1\.0\.0 was published without a signature/);
     release("1.0.0", {}, testKey());
     await expect(newest(s, "stable")).rejects.toThrow(/does not know/);
     const changed = release("1.0.0");
@@ -175,6 +184,37 @@ describe("releases", () => {
     release("1.1.0-beta.1");
     release("1.1.0-beta.2").signature = undefined;
     expect((await newest(s, "beta"))?.release.version).toBe("1.1.0-beta.1");
+  });
+
+  it("a release published without its signature does not hide the signed one before it", async () => {
+    const s = server.source([key.pub]);
+    release("1.0.0");
+    release("1.1.0").signature = undefined;
+    // "latest" is the unsigned one: the newest signed stable release from the list, and which one was left out
+    expect(await newest(s, "stable")).toMatchObject({ release: { version: "1.0.0" }, unsigned: "1.1.0" });
+    expect(await newest(s, "beta")).toMatchObject({ release: { version: "1.0.0" }, unsigned: "1.1.0" });
+    // a beta before the unsigned stable release is not offered on stable; on beta the newest signed one is
+    release("1.1.0-beta.1");
+    expect(await newest(s, "stable")).toMatchObject({ release: { version: "1.0.0" }, unsigned: "1.1.0" });
+    expect(await newest(s, "beta")).toMatchObject({ release: { version: "1.1.0-beta.1" }, unsigned: "1.1.0" });
+    // without the list (GitHub's API refused, say) it stays at "not signed", never at an older one by guess
+    server.hook.on = (req, res) => {
+      if (req.url !== "/list") return false;
+      res.writeHead(403).end();
+      return true;
+    };
+    await expect(newest(s, "stable")).rejects.toThrow(Unsigned);
+    server.hook.on = undefined;
+    // what an unsigned "latest" names was never checked: a manifest of 1.0.0 there does not hide the signed 1.0.0, and the
+    // page names the tag
+    const wrong = release("1.2.0");
+    wrong.manifest = server.releases.get("1.0.0")?.manifest as Buffer;
+    wrong.signature = undefined;
+    expect(await newest(s, "stable")).toMatchObject({ release: { version: "1.0.0" }, unsigned: "1.2.0" });
+    server.releases.delete("1.2.0");
+    // nothing signed in reach: "not signed", and nothing offered
+    for (const v of ["1.0.0", "1.1.0-beta.1"]) (server.releases.get(v) as { signature?: string }).signature = undefined;
+    await expect(newest(s, "stable")).rejects.toThrow(/Loge 1\.1\.0 was published without a signature/);
   });
 });
 
@@ -562,6 +602,43 @@ describe("an update", () => {
     expect(versionOf(program)).toBe(NEW);
   });
 
+  it("Linux without anybody to ask for the password: given up before anything is copied, and the old version opens", async () => {
+    const before = contents();
+    await agreed();
+    let staged = false;
+    const j = await go({
+      asks: () => "Nothing on this computer can ask for your password now",
+      stage: () => {
+        staged = true;
+      },
+    });
+    expect(j).toMatchObject({ phase: "aborted", reason: "Nothing on this computer can ask for your password now" });
+    expect(staged).toBe(false);
+    expect(existsSync((j as Journal).snapshot)).toBe(false);
+    expect(versionOf(program)).toBe(OLD);
+    expect(started).toEqual([OLD]);
+    expect(contents()).toEqual(before);
+    // not again by itself at the next start
+    expect(existsSync(files(data).approved)).toBe(false);
+    // the way back, too: the version that works stays
+    await agreed();
+    expect(await go()).toMatchObject({ phase: "confirmed" });
+    await wantsBack(NEW);
+    started = [];
+    // also when the package's state cannot be read (dpkg-query failed): nothing was changed yet
+    expect(
+      await go({ asks: () => "Nothing on this computer can ask for your password now", unchanged: () => false }),
+    ).toMatchObject({
+      kind: "back",
+      phase: "aborted",
+      reason: "Nothing on this computer can ask for your password now",
+    });
+    expect(versionOf(program)).toBe(NEW);
+    expect(started).toEqual([NEW]);
+    expect(existsSync(files(data).approved)).toBe(false);
+    expect(wayBack(data, NEW)?.version).toBe(OLD);
+  });
+
   describe("the way back that is already open", () => {
     const NEXT = "1.2.0";
     const no = (what: string) => () => {
@@ -688,12 +765,82 @@ describe("an update", () => {
     onStart = (v) => v === NEW && trial("failed", "jellyfin does not run with it");
     await expect(go(refused)).rejects.toThrow("macOS said no.");
     expect(read<Journal>(files(data).journal)).toMatchObject({ phase: "reverting" });
-    // opened again without allowing it
+    const told = `Loge ${NEW} does not work here. macOS said no. Then open Loge again.`;
+    expect(said).toEqual([told]);
+    // the tool has ended without a result: a start right after it does not wait for it (#70)
+    expect(read<Journal>(files(data).journal)?.left).toBeDefined();
+    const from = Date.now();
+    expect(toolComes(files(data))).toBe(false);
+    expect(Date.now() - from).toBeLessThan(1000);
+    // opened again without allowing it, while that dialog may still be open: no second one on top of it (#70)
     await expect(go(refused)).rejects.toThrow("macOS said no.");
-    expect(said).toEqual(Array(2).fill(`Loge ${NEW} does not work here. macOS said no. Then open Loge again.`));
+    expect(said).toEqual([told]);
+    // once it has gone by itself, the next refusal says it again
+    const f = files(data).said;
+    write(f, { ...(read<{ at: number }>(f) as { at: number }), at: Date.now() - SAY_MS - 1 });
+    await expect(go(refused)).rejects.toThrow("macOS said no.");
+    expect(said).toEqual([told, told]);
     expect(await go({ say: (m) => said.push(m) })).toMatchObject({ phase: "reverted" });
     expect(versionOf(program)).toBe(OLD);
     expect(said).toHaveLength(2);
+  });
+
+  it("says so when a failed swap may not be undone either, and undoes it once it may (#71)", async () => {
+    const before = contents();
+    await agreed();
+    const j = read<Journal>(files(data).journal) as Journal;
+    write(files(data).journal, { ...j, mode: "window" });
+    const said: string[] = [];
+    await expect(
+      go({
+        swapIn: () => {
+          throw new Error("the copy broke off");
+        },
+        swapBack: () => {
+          throw new NotAllowed("macOS said no.");
+        },
+        say: (m) => said.push(m),
+      }),
+    ).rejects.toThrow("macOS said no.");
+    expect(said).toEqual([
+      `Loge ${NEW} could not be installed, and Loge ${OLD} could not be put back yet. macOS said no. Then open Loge again.`,
+    ]);
+    expect(read<Journal>(files(data).journal)).toMatchObject({ phase: "swapping" });
+    // opened again, still not allowed: the same refusal, in other words now ("does not work here"), is not said twice
+    await expect(
+      go({
+        swapBack: () => {
+          throw new NotAllowed("macOS said no.");
+        },
+        say: (m) => said.push(m),
+      }),
+    ).rejects.toThrow("macOS said no.");
+    expect(said).toHaveLength(1);
+    expect(await go({ say: (m) => said.push(m) })).toMatchObject({ phase: "reverted" });
+    expect(versionOf(program)).toBe(OLD);
+    expect(contents()).toEqual(before);
+    expect(said).toHaveLength(1);
+  });
+
+  it("a dialog that could not be shown is shown at the next start (#70)", async () => {
+    await agreed();
+    const j = read<Journal>(files(data).journal) as Journal;
+    write(files(data).journal, { ...j, mode: "window" });
+    onStart = (v) => v === NEW && trial("failed", "jellyfin does not run with it");
+    const no = () => {
+      throw new NotAllowed("macOS said no.");
+    };
+    await expect(
+      go({
+        swapBack: no,
+        say: () => {
+          throw new Error("osascript is not there");
+        },
+      }),
+    ).rejects.toThrow("osascript is not there");
+    const said: string[] = [];
+    await expect(go({ swapBack: no, say: (m) => said.push(m) })).rejects.toThrow("macOS said no.");
+    expect(said).toHaveLength(1);
   });
 
   it("waits for a window that seems to stay only once, also when the way back is refused (#87)", async () => {
@@ -1165,6 +1312,26 @@ describe("an update", () => {
       expect(existsSync(files(data).approved)).toBe(false);
     });
 
+    it("an end of an earlier tool that lies ahead, after the clock went back, is no end of the one starting now", async () => {
+      await agreed();
+      const f = files(data);
+      const now = Date.now();
+      write(f.journal, {
+        ...(read<Journal>(f.journal) as Journal),
+        launched: new Date(now).toISOString(),
+        left: new Date(now + 3_600_000).toISOString(),
+      });
+      const control = resolve("src/desktop/control.ts");
+      const tool = spawn(process.execPath, [
+        "--input-type=module",
+        "-e",
+        `const { acquireInstance } = await import(${JSON.stringify(control)});
+         setTimeout(() => { acquireInstance(${JSON.stringify(f.dir)}); setInterval(() => {}, 1000); }, 700);`,
+      ]);
+      expect(toolComes(f)).toBe(true);
+      tool.kill();
+    });
+
     it("opened twice, it waits for the tool that is just starting instead of giving the update up", async () => {
       await agreed();
       const control = resolve("src/desktop/control.ts");
@@ -1304,15 +1471,92 @@ describe("in the running Loge", () => {
     expect(() => u.approve(false)).toThrow(/not ready/);
   });
 
-  it("no release yet is up to date; an unsigned one is a problem, not an offer", async () => {
+  it("no release yet is up to date; an unsigned one is no offer and no failure, and the signed one before it is offered", async () => {
     const u = make();
     await u.check();
     expect(u.info()).toMatchObject({ phase: "current" });
     expect(u.info().problem).toBeUndefined();
     release("1.1.0").signature = undefined;
     await u.check();
-    expect(u.info()).toMatchObject({ problem: expect.stringMatching(/not signed/) });
+    // the version here stays, and the page says why
+    expect(u.info()).toMatchObject({ phase: "current", unsigned: "1.1.0" });
+    expect(u.info().problem).toBeUndefined();
     expect(u.info().offer).toBeUndefined();
+    expect(existsSync(files(dir).offer)).toBe(false);
+    // a signed one between this version and the unsigned one, which stays "latest"
+    server.releases.delete("1.1.0");
+    release("1.0.5");
+    release("1.1.0").signature = undefined;
+    await u.check();
+    expect(u.info()).toMatchObject({ phase: "offered", offer: { version: "1.0.5" }, unsigned: "1.1.0" });
+    // once the unsigned one is signed after all, it is the offer
+    release("1.1.0");
+    await u.check();
+    expect(u.info()).toMatchObject({ phase: "offered", offer: { version: "1.1.0" } });
+    expect(u.info().unsigned).toBeUndefined();
+    await u.close();
+  });
+
+  it("a release published without its signature keeps an offer that was found before, and its download", async () => {
+    release("1.0.5");
+    const u = make();
+    await u.check();
+    await u.download();
+    expect(u.info()).toMatchObject({ phase: "ready", offer: { version: "1.0.5" } });
+    // the list is not there: only "latest", which is the unsigned one
+    server.hook.on = (req, res) => {
+      if (req.url !== "/list") return false;
+      res.writeHead(502).end();
+      return true;
+    };
+    release("1.1.0").signature = undefined;
+    await u.check();
+    expect(u.info()).toMatchObject({ phase: "ready", offer: { version: "1.0.5" }, unsigned: "1.1.0" });
+    expect(u.info().problem).toBeUndefined();
+    server.hook.on = undefined;
+    await u.close();
+  });
+
+  it("past a release without its signature a list that is behind takes no offer away, nor gives an older one", async () => {
+    release("1.0.0");
+    release("1.2.0");
+    const u = make();
+    await u.check();
+    await u.download();
+    expect(u.info()).toMatchObject({ phase: "ready", offer: { version: "1.2.0" } });
+    // the list does not have 1.2.0 yet, nor what is newer
+    const listed = (versions: string[]) => {
+      server.hook.on = (req, res) => {
+        if (req.url !== "/list") return false;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(versions.map((v) => ({ tag_name: `v${v}`, draft: false }))));
+        return true;
+      };
+    };
+    release("1.1.0");
+    release("1.3.0").signature = undefined;
+    listed(["1.3.0", "1.1.0"]);
+    await u.check();
+    expect(u.info()).toMatchObject({ phase: "ready", offer: { version: "1.2.0" }, unsigned: "1.3.0" });
+    listed(["1.3.0", "1.0.0"]);
+    await u.check();
+    expect(u.info()).toMatchObject({ phase: "ready", offer: { version: "1.2.0" }, unsigned: "1.3.0" });
+    server.hook.on = undefined;
+    await u.close();
+  });
+
+  it("a beta that was downloaded is gone on stable, also when stable has only a release without its signature", async () => {
+    const u = make();
+    u.set({ channel: "beta" });
+    release("1.1.0-beta.1");
+    await u.check();
+    await u.download();
+    expect(u.info()).toMatchObject({ phase: "ready", offer: { version: "1.1.0-beta.1" } });
+    release("1.1.0").signature = undefined;
+    u.set({ channel: "stable" });
+    await expect.poll(() => u.info().offer).toBeUndefined();
+    expect(u.info()).toMatchObject({ unsigned: "1.1.0" });
+    expect(() => u.approve(false)).toThrow(/not ready/);
     await u.close();
   });
 
@@ -1339,6 +1583,43 @@ describe("in the running Loge", () => {
     await u.check();
     expect(u.info().offer).toBeUndefined();
     await u.close();
+  });
+
+  it("Linux: says before Loge ends when nobody could ask for the password", async () => {
+    release("1.1.0", { target: "linux-x64" });
+    let no: string | undefined = "Nothing on this computer can ask for your password now";
+    let asked = 0;
+    const deb: Install = { kind: "deb", path: "/opt/loge-desktop", target: "linux-x64" };
+    const u = make({
+      install: deb,
+      asks: () => {
+        asked++;
+        return no;
+      },
+    });
+    await u.check();
+    await u.download();
+    expect(u.info()).toMatchObject({ phase: "ready" });
+    expect(() => u.approve(true)).toThrow(NotNow);
+    expect(() => u.approve(false)).toThrow(/can ask for your password/);
+    expect(existsSync(files(dir).approved)).toBe(false);
+    no = undefined;
+    u.approve(false);
+    expect(u.info()).toMatchObject({ phase: "agreed" });
+    expect(asked).toBe(3);
+    await u.close();
+    // elsewhere it is not asked at all
+    release("1.1.0");
+    rmSync(files(dir).offer, { recursive: true, force: true });
+    const other = make({
+      asks: () => {
+        throw new Error("asked");
+      },
+    });
+    await other.check();
+    await other.download();
+    other.approve(false);
+    await other.close();
   });
 
   it("shows what this computer cannot install, and does not download it", async () => {
@@ -1402,5 +1683,96 @@ describe("the tool", () => {
       .map((f) => f.slice(resolve(".").length + 1))
       .filter((f) => !f.startsWith("src/desktop/update/"));
     expect(outside.sort()).toEqual(["src/desktop/control.ts", "src/fsutil.ts"]);
+  });
+});
+
+describe("Linux: whether pkexec can ask for the password (polkit.ts)", () => {
+  type Answer = { status: number; out?: string; err?: string };
+  /** busctl's answers by method or property, and pkcheck's exit code */
+  const system = (answers: Record<string, Answer>) => {
+    const calls: string[][] = [];
+    const run = (cmd: string, args: string[]) => {
+      calls.push([cmd, ...args]);
+      const what = cmd === "pkcheck" ? "pkcheck" : (args.find((a) => a in answers) ?? "");
+      const a = answers[what] ?? { status: 1, err: `no answer for ${cmd} ${what}` };
+      return { ok: a.status === 0, status: a.status, out: a.out ?? "", err: a.err ?? "" };
+    };
+    return { run, calls };
+  };
+  const session = {
+    GetSessionByPID: { status: 0, out: '{"type":"o","data":["/org/freedesktop/login1/session/_32"]}' },
+    Id: { status: 0, out: '{"type":"s","data":"2"}' },
+  };
+  // pkcheck without -u: 2 "Authorization requires authentication"
+  const password = { pkcheck: { status: 2, err: "Authorization requires authentication and -u wasn't passed." } };
+
+  it("no password dialog in the session: said, and why", () => {
+    // as busctl prints a method without an answer: nothing
+    const b = system({ ...session, ...password, RegisterAuthenticationAgent: { status: 0, out: "" } });
+    expect(cannotAsk({ run: b.run, pid: 4242 })).toMatch(/no polkit agent runs in your session/);
+    // the session of this process, and the action of the package's policy
+    expect(b.calls[0]).toContain("4242");
+    expect(b.calls.find((c) => c[0] === "pkcheck")).toEqual(["pkcheck", "--action-id", ACTION, "--process", "4242"]);
+    const register = b.calls.at(-1) as string[];
+    expect(register).toEqual(expect.arrayContaining(["busctl", "--system", "unix-session", "session-id", "2"]));
+  });
+
+  it("the session has its agent: nothing to say", () => {
+    const b = system({
+      ...session,
+      ...password,
+      RegisterAuthenticationAgent: {
+        status: 1,
+        err: "Call failed: An authentication agent already exists for the given subject",
+      },
+    });
+    expect(cannotAsk({ run: b.run })).toBeUndefined();
+  });
+
+  it("allowed without a password: no agent is needed, and none is looked for", () => {
+    const b = system({ ...session, pkcheck: { status: 0 } });
+    expect(cannotAsk({ run: b.run })).toBeUndefined();
+    expect(b.calls.some((c) => c.includes("RegisterAuthenticationAgent"))).toBe(false);
+  });
+
+  it("'not allowed' to pkcheck is no answer: pkexec's details may allow it", () => {
+    const b = system({ ...session, pkcheck: { status: 1, err: "Not authorized." } });
+    expect(cannotAsk({ run: b.run })).toBeUndefined();
+    expect(b.calls.some((c) => c.includes("RegisterAuthenticationAgent"))).toBe(false);
+  });
+
+  it("asks for 4 s at most in all, and what is late says nothing", () => {
+    let t = 0;
+    const now = vi.spyOn(Date, "now").mockImplementation(() => t);
+    const waits: number[] = [];
+    const b = system({ ...session, ...password, RegisterAuthenticationAgent: { status: 0, out: "" } });
+    const slow = (cmd: string, args: string[], ms?: number) => {
+      waits.push(ms ?? 0);
+      t += 1500;
+      return b.run(cmd, args);
+    };
+    try {
+      expect(cannotAsk({ run: slow })).toBeUndefined();
+    } finally {
+      now.mockRestore();
+    }
+    expect(waits[0]).toBe(4000);
+    expect(waits.every((w) => w <= 4000)).toBe(true);
+    expect(waits.slice(1).every((w, i) => w < (waits[i] as number))).toBe(true);
+  });
+
+  it("whatever cannot be told stops nothing: no busctl, no login session, no pkcheck, an answer of another kind", () => {
+    expect(cannotAsk({ run: system({}).run })).toBeUndefined();
+    const outside = system({ GetSessionByPID: { status: 1, err: "PID 7 does not belong to any known session" } });
+    expect(cannotAsk({ run: outside.run })).toBeUndefined();
+    expect(cannotAsk({ run: system({ ...session, Id: { status: 0, out: "nonsense" } }).run })).toBeUndefined();
+    // pkcheck missing (spawn error) or ended otherwise
+    expect(cannotAsk({ run: system({ ...session, pkcheck: { status: 4 } }).run })).toBeUndefined();
+    const noBus = system({
+      ...session,
+      ...password,
+      RegisterAuthenticationAgent: { status: 1, err: "Connection refused" },
+    });
+    expect(cannotAsk({ run: noBus.run })).toBeUndefined();
   });
 });

@@ -618,12 +618,14 @@ jobs:
               gh release delete-asset "$TAG" loge-release.json.minisig -R "$GITHUB_REPOSITORY" --yes
             fi
             gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber release/*
-            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes-file release/RELEASE_NOTES.md
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes-file release/RELEASE_NOTES.md \
+              --title "Loge $VERSION (not signed for updates: do not publish yet)"
           elif ! grep -q "release not found" view.err; then
             cat view.err; exit 1
           else
             gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --verify-tag "${pre[@]}" \
-              --title "Loge $VERSION" --notes-file release/RELEASE_NOTES.md release/*
+              --title "Loge $VERSION (not signed for updates: do not publish yet)" \
+              --notes-file release/RELEASE_NOTES.md release/*
           fi
 
   # Every artifact that holds a program goes at the end, whatever happened: they are public while they exist. The

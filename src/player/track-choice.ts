@@ -34,10 +34,12 @@ export function withDeviceChoice(prefer: readonly string[], device: string | nul
   return [device, ...prefer.filter((p) => p !== device)];
 }
 
-/** A version's audio languages: from its tracks, or from its name when the tracks are not known yet. */
+/**
+ * A version's audio languages: from its tracks, or from its name when the tracks are not known yet. One that only a
+ * commentary has does not count: nobody watches a film in it, and `pickAudio` does not take it.
+ */
 export function versionLanguages(v: Pick<Version, "audio" | "languages">): string[] {
-  const fromTracks = v.audio.map((a) => a.language).filter((l): l is string => Boolean(l));
-  return [...new Set(fromTracks.length ? fromTracks : v.languages)];
+  return v.audio.some((a) => a.language) ? spokenLanguages(v.audio) : [...new Set(v.languages)];
 }
 
 /**
@@ -52,6 +54,12 @@ export function languageRank(v: Pick<Version, "audio" | "languages">, resolved: 
 }
 
 const COMMENTARY = /commentary|kommentar/i;
+
+/** The languages spoken in a file, without those that only a commentary has. */
+export function spokenLanguages(audio: readonly Track[]): string[] {
+  const languages = audio.filter((a) => !COMMENTARY.test(a.title ?? "")).map((a) => a.language);
+  return [...new Set(languages.filter((l): l is string => Boolean(l)))];
+}
 
 /** The audio track to ask for: the first in the preferred languages, or null to keep the version's default. */
 export function pickAudio(audio: readonly Track[], resolved: readonly string[]): number | null {
