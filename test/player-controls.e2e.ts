@@ -458,7 +458,10 @@ for (const engine of [chromium, webkit]) {
       await quality(page).focus();
       await page.keyboard.press("Enter");
       await expect.poll(() => page.getByRole("menuitemradio").count()).toBe(7);
+      // The entries are there a moment before the focus is on one, and a key pressed in between is lost.
+      await expect.poll(() => page.locator("[role=menuitemradio]:focus").count()).toBe(1);
       await page.keyboard.press("End");
+      await expect.poll(() => focusedStep(page)).toBe("480p · 1 Mbit/s");
       await page.keyboard.press("ArrowUp");
       await expect.poll(() => focusedStep(page)).toBe("720p · 2 Mbit/s");
       await page.keyboard.press("Enter");
