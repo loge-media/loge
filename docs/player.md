@@ -554,17 +554,16 @@ http://192.168.1.10:8090/#loge=1&id=<serverId>&at=https://loge-test.tail1234.ts.
 - **The app** takes an address only as `https://host[:port]`, or as `http://` with an IPv4 address of a home network
   (10/8, 172.16/12, 192.168/16), and 8 at most. Anything else in it: "not a Loge code".
 - There is no password, name or token in it. It is no secret, and no proof either: anybody can print one. So the app shows
-  the addresses and the person confirms (below), and **a code never moves a token**: also when `id` is the known server's, its
+  the address and the person confirms (below), and **a code never moves a token**: also when `id` is the known server's, its
   addresses get the token only by the rules in 2.4.3 (from the server's own list, or with the proof).
 
 **Which address gets the sign-in.** Name and password, a profile's PIN and the one-time code for `/api/auth/handoff` go only
 to an address that the person has seen in full, with `http://` or `https://`, host and port, and has confirmed. It does not
 matter how the app came to know it: search, code, name, typing or the server's own list.
 
-- After a code, the confirmation shows every address the app may sign in at. One that is not shown there is not used for it.
-- When the app wants to sign in at another address than the confirmed ones, for example at an https address from the list, it
-  shows that one before the person types the password or the PIN, or before it sends the one-time code, and asks. Without a
-  yes it does not change over.
+- After a code, the confirmation shows the address the app connects to. That yes is for this address alone.
+- When the app wants to sign in at another one, from the code or the list, it shows that one before the person types the
+  password or the PIN, or before it sends the one-time code, and asks. Without a yes it is not used for the sign-in.
 - When the network changes between the check of the `serverId` and the sending of the sign-in, the app stops and asks again.
 - The same holds for signing in again. The proof in 2.4.3 and a known `serverId` decide about the token only, and do not
   replace the confirmation.
@@ -599,10 +598,10 @@ token; the pages, the network of a proof and looks that overlap are not in it.
 5. **Films**: stay, or `play` again at the same place, as above. A film handed on to a television needs an address the
    television reaches: `home`, or `domain`.
 6. **The connect page**: the search, the code (camera permission only when the person taps "Scan code"), the name `loge`,
-   and typing. All four lead to the same confirmation, which shows in full every address the app may sign in at. Name,
-   password, PIN and one-time code go only to an address confirmed there. To sign in at another one, also at an https address
-   of the same list, show it before anything is typed or sent and ask; without a yes, stay. When the network changes between
-   the check of the `serverId` and the sending, stop and ask again. Profiles need the address at home.
+   and typing. All four lead to the same confirmation, which shows in full the address the app connects to. Name, password,
+   PIN and one-time code go only to a confirmed address. To sign in at another one, also at an https address of the same code
+   or list, show it before anything is typed or sent and ask; without a yes, do not use it for the sign-in. When the network
+   changes between the check of the `serverId` and the sending, stop and ask again. Profiles need the address at home.
 7. **Replace** the older rule "the token stays when `serverId` is the same": the id alone no longer moves it.
 8. **Test** with a stranger: a server at the known address with the same `serverId`, which makes up a proof, answers 404 or
    401, or passes the question on. It must see `/api/health` and `/api/auth/proof` and nothing else, and the app must still
