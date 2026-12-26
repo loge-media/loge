@@ -24,7 +24,8 @@ import {
 } from "../tailscale.ts";
 import type { Host, Plugin } from "./types.ts";
 
-const TITLES: Record<TsKey, string> = {
+/** What each published site is called, on the Access page and on the tailnet. */
+export const TITLES: Record<TsKey, string> = {
   jellyfin: "Jellyfin",
   seerr: "Requests (Seerr)",
   audiobooks: "Audiobookshelf",

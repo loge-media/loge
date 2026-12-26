@@ -345,7 +345,11 @@ export class Docker {
         RestartCount?: number;
         Config: { Labels: Record<string, string> };
         HostConfig?: { PortBindings?: Record<string, { HostIp?: string; HostPort?: string }[] | null> | null };
-        NetworkSettings?: { Networks?: Record<string, { IPAddress?: string; GlobalIPv6Address?: string }> };
+        NetworkSettings?: {
+          Networks?: Record<string, { IPAddress?: string; GlobalIPv6Address?: string }>;
+          /** what Docker published; HostConfig.PortBindings is what was asked for */
+          Ports?: Record<string, { HostIp?: string; HostPort?: string }[] | null> | null;
+        };
       }
     | undefined
   > {
