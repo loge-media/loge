@@ -268,10 +268,11 @@ sources and says so there.
 ### The link to the running version's source
 
 AGPL-3.0 §13: whoever uses Loge over a network can get the source of the version that runs. The panel links to it at the foot of
-every page, the player under "About Loge". The address is `github.com/loge-media/loge/tree/<commit>`: `ci.yml` passes
-the commit to the image build (`LOGE_COMMIT`), `scripts/desktop/build.ts` takes it from git. A build without it, or from
-files that are in no commit, links to the repository. A changed Loge, or an app around the player, sets
-`VITE_LOGE_SOURCE` to its own address for the web builds (`player/src/lib/source.ts`).
+every page, the player under "About Loge". The address is `github.com/<repository>/tree/<commit>` of the repository that builds, so a
+fork's CI names the fork: `ci.yml` passes it to the image build (`LOGE_SOURCE`), `scripts/desktop/build.ts` finds it out. A build
+from files that are in no published commit links to Loge's repository. Whoever builds a changed Loge by hand says where its
+source is: `docker build --build-arg LOGE_SOURCE=https://…`, and `VITE_LOGE_SOURCE=https://…` for `desktop:build`, the
+web builds and an app around the player (`player/src/lib/source.ts`).
 
 ### Sources
 

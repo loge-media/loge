@@ -56,6 +56,7 @@ import {
 import { download } from "./download.ts";
 import { withoutAbsent } from "./lockfile.ts";
 import { buildName, packageVersion } from "./names.ts";
+import { sourceAddress } from "./source.ts";
 
 interface Download {
   url: string;
@@ -421,16 +422,6 @@ function windowsProblems(p: string, rel: string): string[] {
   return bad;
 }
 
-/** The commit the pages link to as their source; none when what is built here is in no commit. */
-function commit(): string {
-  try {
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
-    return git("status", "--porcelain") ? "" : git("rev-parse", "HEAD");
-  } catch {
-    return "";
-  }
-}
-
 /** Whose releases this build takes. A key that does not parse must fail here, not on every user's computer. */
 function updateSource(text: string): string {
   const s = JSON.parse(text) as Source;
@@ -775,8 +766,12 @@ async function main(): Promise<void> {
 
   say("app: panel, player and server");
   const env = { PATH: `${join(hostNode, "bin")}:${process.env.PATH}`, COREPACK_ENABLE_DOWNLOAD_PROMPT: "0", CI: "1" };
+  const source = sourceAddress(process.env, (...args) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" }).trim(),
+  );
+  say(source ? `the pages link to ${source}` : "the pages link to the repository: this is in no published commit");
   for (const s of ["build:web", "build:player"])
-    sh("corepack", ["pnpm", "run", s], root, { ...env, VITE_LOGE_COMMIT: commit() });
+    sh("corepack", ["pnpm", "run", s], root, { ...env, VITE_LOGE_SOURCE: source });
   const app = join(dir, "app");
   for (const ui of ["web", "player"]) mkdirSync(join(app, ui), { recursive: true });
   for (const f of ["package.json", "pnpm-lock.yaml", "versions.json", "src"])

@@ -12,9 +12,9 @@ COPY tsconfig.json tsconfig.web.json tsconfig.player.json ./
 COPY web ./web
 COPY player ./player
 COPY src ./src
-# the commit this is built from, for the link to its source in the panel and the player (player/src/lib/source.ts)
-ARG LOGE_COMMIT=""
-RUN VITE_LOGE_COMMIT="$LOGE_COMMIT" sh -c "pnpm build:web && pnpm build:player"
+# where the source of this build is, for the link in the panel and the player (player/src/lib/source.ts)
+ARG LOGE_SOURCE=""
+RUN VITE_LOGE_SOURCE="$LOGE_SOURCE" sh -c "pnpm build:web && pnpm build:player"
 
 FROM base AS deps
 RUN pnpm install --prod --frozen-lockfile
