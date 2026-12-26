@@ -118,6 +118,8 @@ export interface State {
   lastCheck?: string;
   /** why the last check failed */
   problem?: string;
+  /** the newest release, published without its signature: not offered, the version here stays */
+  unsigned?: string;
   /** a version that was tried and taken back: offered again only when the user asks */
   refused?: { version: string; reason: string; at: string };
   /** the last result the user has seen, by the journal's `at` */

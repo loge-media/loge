@@ -255,6 +255,11 @@ offer, or no installation. Signature and hash are checked after the download and
 installation, and the new program is unpacked only then, from the file that was just checked: an unpacked folder that
 lay there is never used. There is no way around it, and no installation "without check".
 
+A release published without its signature (by mistake: `publish.yml` makes it a draft again) does not stop the updates.
+Loge skips it and offers the newest signed release before it, if that is newer than the installed one. If there is none,
+it stays at its version, shows "Loge X.Y.Z was published without its signature" in the update page, and checks again
+later; a signed version is offered once there is one. An offer that was already there is kept.
+
 What the system checks stays as it is: on a Mac the new app must pass `codesign --verify --strict`, and once the installed app is
 signed with a Developer ID, by the same team; the Windows installer must have the same publisher once `Loge.exe` is signed. Loge
 removes no quarantine and changes no setting of the system.

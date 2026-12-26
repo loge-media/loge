@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { UpdateInfo } from "../../native.ts";
 import { download, intact, WrongFile } from "./download.ts";
-import { type Found, newest } from "./feed.ts";
+import { type Found, newest, Unsigned } from "./feed.ts";
 import {
   type Approved,
   ended,
@@ -72,6 +72,14 @@ export function createUpdater(o: UpdaterOptions): Updater {
 
   const state = () => read<State>(f.state) ?? {};
   const save = (s: State) => write(f.state, { ...state(), ...s });
+  /** newer than this version; a word that is no version is not */
+  const newer = (v: string) => {
+    try {
+      return compare(v, o.version) > 0;
+    } catch {
+      return false;
+    }
+  };
   const channel = (): Channel => state().channel ?? channelOf(o.version);
   const auto = () => state().auto ?? true;
   const pkgOf = (s: Signed | undefined) => (s && install ? s.package(install.target) : undefined);
@@ -149,11 +157,35 @@ export function createUpdater(o: UpdaterOptions): Updater {
   async function look(): Promise<void> {
     if (!trusted || !source) return;
     await next("checking", async (signal) => {
-      const found = await newest(source, channel(), { signal, ...(o.fetcher ? { fetcher: o.fetcher } : {}) });
+      // A release without its signature is never taken; it is no reason to fail either: the version here stays, or the
+      // newest signed one before it is offered.
+      const found = await newest(source, channel(), { signal, ...(o.fetcher ? { fetcher: o.fetcher } : {}) }).catch(
+        (e: Error) => {
+          if (!(e instanceof Unsigned)) throw e;
+          return { unsigned: e.version } as const;
+        },
+      );
       signal.throwIfAborted();
-      const { problem: _, ...before } = state();
-      write(f.state, { ...before, lastCheck: new Date().toISOString() } satisfies State);
-      if (found && compare(found.release.version, o.version) > 0) keep(found);
+      const { problem: _, unsigned: __, ...before } = state();
+      const unsigned = found?.unsigned;
+      write(f.state, {
+        ...before,
+        lastCheck: new Date().toISOString(),
+        ...(unsigned ? { unsigned } : {}),
+      } satisfies State);
+      if (unsigned) log(`update: Loge ${unsigned} was published without a signature; it is not offered`);
+      const signed = found && "release" in found ? found : undefined;
+      // Past a release without its signature, the list may be behind: an offer it does not name yet is no reason to go.
+      // It is signed, and of this channel.
+      const stays = !!unsigned && !!offer && (channel() === "beta" || channelOf(offer.release.version) === "stable");
+      const kept = offer?.release.version;
+      if (
+        signed &&
+        compare(signed.release.version, o.version) > 0 &&
+        !(stays && kept && compare(kept, signed.release.version) > 0)
+      )
+        keep(signed);
+      else if (stays) return;
       else if (offer && !agreed()) {
         // the release was taken back, or the channel is another one now
         remove(f.offer);
@@ -238,6 +270,7 @@ export function createUpdater(o: UpdaterOptions): Updater {
         page: source?.releases ?? "",
         ...(s.lastCheck ? { checked: s.lastCheck } : {}),
         ...((problem ?? s.problem) ? { problem: problem ?? s.problem } : {}),
+        ...(s.unsigned && newer(s.unsigned) ? { unsigned: s.unsigned } : {}),
         phase:
           busy ??
           (a?.kind === "update" && r ? "agreed" : r ? "ready" : offer ? "offered" : s.lastCheck ? "current" : "new"),
