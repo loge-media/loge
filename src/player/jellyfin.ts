@@ -189,7 +189,7 @@ export class JellyfinClient {
     method: "GET" | "POST" | "DELETE",
     path: string,
     auth: Auth,
-    options: { query?: Query; body?: unknown; timeoutMs?: number } = {},
+    options: { query?: Query; body?: unknown; timeoutMs?: number; signal?: AbortSignal } = {},
   ): Promise<unknown> {
     const headers = this.headers(auth, auth.token, auth.ip);
     if (options.body !== undefined) headers["Content-Type"] = "application/json";
@@ -198,6 +198,7 @@ export class JellyfinClient {
       headers,
       ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
       ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
     });
     if (!res.ok) {
       await res.body?.cancel();

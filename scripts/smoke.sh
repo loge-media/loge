@@ -267,6 +267,21 @@ expect 2 "import over an existing config is refused" loge import "/in/$bundle"
 EXTRA=()
 before="$(indata 'sha256sum < /data/secrets/services.pass')"
 
+say "the same through stdout and stdin, encrypted, into another empty volume (an anonymous one, gone with its container)"
+echo "a passphrase for the smoke test" >"$WORK/pass"
+echo "not that passphrase" >"$WORK/wrong"
+piped_export() {
+  docker run --rm -v "$DATA:/data" -v "$WORK/pass:/pass:ro" "$IMAGE" export --out - --passphrase-file /pass >"$WORK/piped.enc"
+}
+piped_import() { docker run --rm -i -v "$WORK/$1:/pass:ro" "$IMAGE" import - --passphrase-file /pass <"$WORK/piped.enc"; }
+expect 0 "export to stdout" piped_export
+[ "$(head -n 1 "$WORK/piped.enc")" = LOGE-ENC1 ] || fail "stdout does not start with the encrypted bundle"
+pass "stdout holds the encrypted bundle"
+expect 2 "import from stdin with the wrong passphrase" piped_import wrong
+said "wrong passphrase" "it says what is wrong"
+expect 0 "import from stdin" piped_import pass
+said "Restored the settings" "the settings are back"
+
 say "the host is lost: the panel, every container, every service volume and the data volume go"
 docker rm -f loge-smoke-panel >/dev/null
 forget_services

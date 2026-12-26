@@ -4,7 +4,8 @@
 // loge doctor: read-only checks to paste into an issue (src/doctor.ts); --json prints them as a list.
 // loge job <id>: run one plugin job now; 0 when it ran or had nothing to do (a service it needs is missing), 1 when it
 // failed, 3 as above. loge swap: the update helper (started by the panel, see src/update.ts).
-// loge export / loge import FILE: the settings in /data as one backup file and back (src/backup.ts).
+// loge export / loge import FILE: the settings in /data as one backup file and back (src/backup.ts); `-`
+// is stdout and stdin.
 // loge password: a new password for the panel's admin when the old one is forgotten (printed once; all sessions end).
 // loge help / --help, loge version / --version: usage and version (src/cli.ts), without Docker or /data.
 // loge adopt: read-only report of the containers on this host Loge could adopt instead of creating its own (src/adopt.ts).
@@ -154,9 +155,10 @@ async function main(): Promise<number> {
   }
   if (cmd === "export" || cmd === "import") {
     const backup = await import("./backup.ts"); // loaded on demand: node:sqlite
+    const passphraseFile = values["passphrase-file"];
     return cmd === "export"
-      ? backup.exportCommand(values.data, values.out)
-      : backup.importCommand(values.data, positionals[1], values.force);
+      ? backup.exportCommand(values.data, { out: values.out, passphraseFile })
+      : backup.importCommand(values.data, positionals[1], { force: values.force, passphraseFile });
   }
   if (cmd === "password") {
     const [{ createAuth }, { Store }] = await Promise.all([import("./panel/auth.ts"), import("./secrets.ts")]);
