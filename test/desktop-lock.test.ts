@@ -24,7 +24,7 @@ function desktop(on: (what: string) => void) {
   const supervisor = {
     outdated: () => false,
     pid: () => undefined,
-    status: () => ({ state: "failed", since: 0 }),
+    status: () => ({ state: "starting", since: 0 }),
     start: async (id: string) => tell(`start ${id}`),
     ready: async (id: string) => {
       tell(`ready ${id}`);

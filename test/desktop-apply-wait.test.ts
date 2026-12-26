@@ -26,15 +26,19 @@ const later = <T>() => {
 
 type Wait = Parameters<Supervisor["ready"]>[2];
 /** A desktop whose services run already; `ready` decides how each wait for a service ends, `n` counting Jellyfin's. */
-function desktop(ready: (id: string, n: number, wait: Wait) => Promise<void>) {
+function desktop(ready: (id: string, n: number, wait: Wait) => Promise<void>, failed: () => string[] = () => []) {
   const d = dirs({ LOGE_DESKTOP_DATA: mkdtempSync(join(tmpdir(), "loge-desktop-wait-")) });
   ensureConfig(d.data);
   let jellyfin = 0;
+  const restarted: string[] = [];
   const supervisor = {
     outdated: () => false,
     pid: () => 1,
     // the wiring after the waits finds nothing to talk to, and says so in its steps
-    status: () => ({ state: "failed", since: 0 }),
+    status: (id: string) => ({ state: failed().includes(id) ? "failed" : "starting", since: 0 }),
+    restart: async (id: string) => {
+      restarted.push(id);
+    },
     ready: (id: string, _ms?: number, wait?: Wait) => ready(id, id === "jellyfin" ? ++jellyfin : 0, wait),
   } as unknown as Supervisor;
   const host = createHost({
@@ -56,7 +60,7 @@ function desktop(ready: (id: string, n: number, wait: Wait) => Promise<void>) {
       .finally(() => {
         done = true;
       });
-  return { claim: () => host.claim(config), run, lines, done: () => done };
+  return { claim: () => host.claim(config), run, lines, restarted, done: () => done };
 }
 
 const health = (r: Awaited<ReturnType<ReturnType<typeof desktop>["run"]>>) =>
@@ -152,4 +156,20 @@ it("does not wait for the account without end when Jellyfin's API does not follo
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("starts a Jellyfin anew whose start had failed, and no other service (#84)", async () => {
+  account.wizard = async () => ({ status: "ok" });
+  let failed = ["jellyfin"];
+  const d = desktop(
+    async () => {},
+    () => failed,
+  );
+  const r = await d.run();
+  expect(d.restarted).toEqual(["jellyfin"]);
+  expect(r.results[0]).toMatchObject({ service: "jellyfin", step: "process", status: "done" });
+  expect(health(r)).toEqual(["jellyfin ok", "aiostreams ok", "player ok"]);
+  failed = [];
+  await d.run();
+  expect(d.restarted).toEqual(["jellyfin"]);
 });

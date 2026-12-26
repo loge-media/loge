@@ -52,6 +52,8 @@ interface Entry {
   since: number;
   /** why it is not running */
   note?: string;
+  /** since when it has said without a break that its start failed (ServiceSpec.broken) */
+  broken?: number;
   /** when it ended by itself lately */
   crashes: number[];
   retry?: NodeJS.Timeout;
@@ -64,6 +66,8 @@ interface Entry {
 const STOP_MS = 20_000;
 /** How long a service that is still starting gets to come up before it is stopped; Jellyfin needs about 5 s. */
 const UP_MS = 15_000;
+/** A service that says for this long that its start failed has given up, although its process still runs. */
+const BROKEN_MS = 30_000;
 const LOG_MAX = 10 * 1024 * 1024;
 /** This many crashes within CRASH_WINDOW_MS and the service stays down until somebody restarts it. */
 const CRASH_MAX = 5;
@@ -83,14 +87,22 @@ export class Supervisor {
   private readonly pidDir: string;
   private readonly log: (m: string) => void;
   private readonly backoffMs: number;
+  private readonly brokenMs: number;
   private readonly rotation: NodeJS.Timeout;
   private closing = false;
 
-  constructor(o: { logDir: string; pidDir: string; log?: (m: string) => void; backoffMs?: number }) {
+  constructor(o: {
+    logDir: string;
+    pidDir: string;
+    log?: (m: string) => void;
+    backoffMs?: number;
+    brokenMs?: number;
+  }) {
     this.logDir = o.logDir;
     this.pidDir = o.pidDir;
     this.log = o.log ?? (() => {});
     this.backoffMs = o.backoffMs ?? 1000;
+    this.brokenMs = o.brokenMs ?? BROKEN_MS;
     for (const d of [o.logDir, o.pidDir]) mkdirSync(d, { recursive: true, mode: 0o700 });
     this.rotation = setInterval(() => this.rotate(), 10 * 60_000);
     this.rotation.unref();
@@ -154,6 +166,7 @@ export class Supervisor {
     e.state = "starting";
     e.since = Date.now();
     e.note = undefined;
+    e.broken = undefined;
     let out: number | undefined;
     try {
       const settings = spec.settings?.() ?? {};
@@ -293,6 +306,22 @@ export class Supervisor {
   }
 
   /**
+   * "failed" once the service has said for a while, without a break, that its start failed. Jellyfin stays there for ten
+   * minutes to show its log, and cannot recover; while it converts its database it says something else.
+   */
+  private judge(e: Entry, pid: number | undefined, says: string | undefined): void {
+    if (e.state !== "starting" || !pid || pid !== e.child?.pid || !says || says !== e.spec.broken) {
+      e.broken = undefined;
+      return;
+    }
+    e.broken ??= Date.now();
+    if (Date.now() - e.broken < this.brokenMs || !listensOn(pid, Number(new URL(e.spec.health).port))) return;
+    e.state = "failed";
+    e.note = "its start failed";
+    this.log(`${e.spec.id}: says that its start failed; not waited for any longer`);
+  }
+
+  /**
    * Wait until the service answers on its health address; fails at once when it was stopped or gave up. One that says it
    * is busy is slow, not stuck: with `patientMs` it gets that long in all, and `timeoutMs` counts from the last time it
    * said so. `busy` is called once, when that takes longer than `timeoutMs`.
@@ -306,15 +335,20 @@ export class Supervisor {
     let says: string | undefined;
     const busy = () => !!says && says !== "up" && !!e.spec.healthy && says !== e.spec.broken;
     while (Date.now() < end) {
-      if (e.state === "failed" || (e.state === "stopped" && !e.child))
-        throw new Error(`${id} is not running${e.note ? ` (${e.note})` : ""}; its log: ${this.logPath(id)}`);
       const pid = e.child?.pid;
       says = pid ? await asked(e.spec) : undefined;
       // it is this process that answers: another program may have taken the port, and would be sent Loge's passwords
       if (says === "up" && pid && pid === e.child?.pid && listensOn(pid, Number(new URL(e.spec.health).port))) {
-        if (e.state === "starting") e.state = "running";
+        // "failed" with its process still there: it has come up after all (judge)
+        if (e.state === "starting" || e.state === "failed") {
+          e.state = "running";
+          e.note = e.broken = undefined;
+        }
         return;
       }
+      this.judge(e, pid, says);
+      if (e.state === "failed" || (e.state === "stopped" && !e.child))
+        throw new Error(`${id} is not running${e.note ? ` (${e.note})` : ""}; its log: ${this.logPath(id)}`);
       if (busy()) {
         const now = Date.now();
         end = Math.min(last, Math.max(end, now + timeoutMs));
