@@ -1,7 +1,7 @@
 // Updates: newer Loge releases and what they change, the update itself (Loge restarts, the services follow), rollback,
 // and a backup of the settings to download.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { api, call, errText, type RunSummary } from "../../lib/api.ts";
 import { Field, Notice, Spinner, Text } from "../../ui/form.tsx";
@@ -85,6 +85,52 @@ function BackupCard() {
   );
 }
 
+const FileName = (p: { name: string }) => (
+  <>
+    {" "}
+    (<code>{p.name}</code>)
+  </>
+);
+
+/** Compose made Loge's container, so the new version belongs in its file: Loge says how and does not swap it. */
+function ByCompose(p: {
+  compose: { project: string; service: string; files?: string; swapped: boolean };
+  image: string;
+}) {
+  const { project, service, files, swapped } = p.compose;
+  return (
+    <div id="by-compose">
+      <p>
+        Loge runs under Compose (project {project}, service {service}), so the update is made there:
+      </p>
+      <ol className="howto">
+        <li>
+          Download the backup below. It holds the settings only: on this way Loge copies no data of the services, so
+          copy their volumes yourself if you want a way back.
+        </li>
+        <li>
+          In your Compose file{files ? <FileName name={files} /> : null}, set the image of the service:{" "}
+          <code>{p.image}</code>
+        </li>
+        <li>
+          Run <code>docker compose up -d {service}</code> in the folder and with the options you started it with. With
+          Portainer or a NAS's container app, edit the project and start it again there.
+        </li>
+        <li>
+          Open <Link to="/apply">Apply</Link> and start it: the services move to their new versions.
+        </li>
+      </ol>
+      <p className="muted">"Roll back" is not possible for an update like this.</p>
+      {swapped ? (
+        <p id="compose-swapped">
+          Until then, leave the project as it is: Loge got its present version without Compose, so the file may still
+          name an older one. That one would start on data the newer one has used already.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function UpdatesPage() {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
@@ -155,6 +201,16 @@ function UpdatesPage() {
           Loge runs directly on this host, not in a container: update it the way you installed it.
         </Notice>
       ) : null}
+      {d.compose?.swapped && !latest ? (
+        <div id="compose-swapped">
+          <Notice kind="warn">
+            Loge runs under Compose, but got its present version without it (from this page, or by another tool). Set
+            the image to <code>{d.image}</code> in your Compose file
+            {d.compose.files ? <FileName name={d.compose.files} /> : null}. Otherwise the next change to that file can
+            bring an older Loge back, on data the newer one has used already.
+          </Notice>
+        </div>
+      ) : null}
       {d.check?.error ? <Notice kind="warn">Release check: {d.check.error}</Notice> : null}
       {check.error ? <Notice kind="error">{errText(check.error)}</Notice> : null}
 
@@ -196,22 +252,28 @@ function UpdatesPage() {
                   </a>
                 </p>
               ) : null}
-              <p className="muted">
-                The panel is away for about a minute while Loge restarts. Each service with a new version restarts once;
-                its data is copied first, so you can roll back.
-              </p>
-              {start.error ? <Notice kind="error">{errText(start.error)}</Notice> : null}
-              <div className="actions">
-                <button
-                  type="button"
-                  id="update"
-                  className="primary"
-                  disabled={!d.inContainer || start.isPending}
-                  onClick={() => start.mutate(latest.version)}
-                >
-                  {start.isPending ? <Spinner /> : `Update to ${latest.version}`}
-                </button>
-              </div>
+              {d.compose ? (
+                <ByCompose compose={d.compose} image={latest.image} />
+              ) : (
+                <>
+                  <p className="muted">
+                    The panel is away for about a minute while Loge restarts. Each service with a new version restarts
+                    once; its data is copied first, so you can roll back.
+                  </p>
+                  {start.error ? <Notice kind="error">{errText(start.error)}</Notice> : null}
+                  <div className="actions">
+                    <button
+                      type="button"
+                      id="update"
+                      className="primary"
+                      disabled={!d.inContainer || start.isPending}
+                      onClick={() => start.mutate(latest.version)}
+                    >
+                      {start.isPending ? <Spinner /> : `Update to ${latest.version}`}
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           ) : (
             <h2 id="uptodate">{d.check ? "Loge is up to date." : "Not checked yet."}</h2>
@@ -288,6 +350,12 @@ function UpdatesPage() {
             Settings, accounts and the data of the services that got a new version go back to how they were before the
             update on {when(d.rollback.since)}. Changes made since then (new requests, watched state) are lost.
           </p>
+          {d.compose ? (
+            <p id="rollback-compose">
+              Loge runs under Compose: afterwards set the image to version {d.rollback.version} in your Compose file,
+              too.
+            </p>
+          ) : null}
           {back.error ? <Notice kind="error">{errText(back.error)}</Notice> : null}
           <div className="actions">
             <button

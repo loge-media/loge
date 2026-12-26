@@ -21,6 +21,7 @@ import type { Docker } from "../src/docker.ts";
 import { acquireRunLock, LockedError, lockHolder } from "../src/lock.ts";
 import {
   applyProblem,
+  type Compose,
   finishPlan,
   history,
   type Plan,
@@ -38,6 +39,7 @@ import {
 } from "../src/update.ts";
 import { backupData, checkCopy, restoreData } from "../src/update-copy.ts";
 
+let compose: Compose | undefined;
 vi.mock("../src/releases.ts", async (original) => ({
   ...(await original<typeof import("../src/releases.ts")>()),
   self: async () => ({
@@ -45,6 +47,7 @@ vi.mock("../src/releases.ts", async (original) => ({
     image: "r/loge:latest",
     imageId: "sha256:me",
     dataSource: "loge-data",
+    compose,
     raw: { Config: { Env: [] }, HostConfig: {} },
   }),
 }));
@@ -55,6 +58,7 @@ const BACKUP = "b1";
 let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "loge-swap-"));
+  compose = undefined;
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -450,6 +454,28 @@ describe("one thing at a time during a swap (#48)", () => {
     expect(applyProblem(dir)).toContain("is taking over");
     writePlan(dir, planOf({ from: "0.0.1", to: ME, status: "applying" }));
     expect(applyProblem(dir)).toBeUndefined();
+  });
+
+  it("does not swap a container that Compose made, and says what to change", async () => {
+    const w = world();
+    compose = { project: "media", service: "loge", swapped: false };
+    const go = startSwap(w.docker, dir, "update", { version: NEWER, image: "r/loge:99.0.0" }, () => {}, 5);
+    await expect(go).rejects.toThrow(/project media, service loge.*r\/loge:99\.0\.0.*press Apply/);
+    expect(w.calls).toEqual([]);
+    expect(readPlan(dir)).toBeUndefined();
+    expect(swapping()).toBe(false);
+    expect(lockHolder(dir)).toBeUndefined();
+  });
+
+  it("still rolls back an update that was made from the panel under Compose", async () => {
+    const w = await updated();
+    w.raw.inspect = async () => undefined;
+    compose = { project: "media", service: "loge", swapped: true };
+    const to = rollbackTarget(dir);
+    expect(to).toBeDefined();
+    if (to) await startSwap(w.docker, dir, "rollback", to, () => {}, 5);
+    expect(w.calls).toContain("create loge-updater");
+    await until(() => !swapping());
   });
 
   it("a rollback is refused at once when its backup is incomplete", async () => {

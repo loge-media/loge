@@ -226,6 +226,13 @@ export async function startSwap(
   const me = await self(docker, dataDir);
   if (!me) throw new Error("Loge does not run in a container here; update it the way you installed it");
   if (!me.dataSource) throw new Error(`no volume or folder is mounted at ${dataDir}`);
+  // Compose would not hear of it: the next time it creates the container anew, the image in its file is back, an older
+  // release on data a newer one has used. The way back stays open for an update that was made like this before.
+  if (kind === "update" && me.compose)
+    throw new Error(
+      `Loge runs under Compose (project ${me.compose.project}, service ${me.compose.service}). Set the image to ` +
+        `${to.image} in your Compose file, bring the project up again, then press Apply in the panel`,
+    );
   const cur = readPlan(dataDir);
   if (swapping() || (cur && (cur.status === "swapping" || cur.status === "applying")))
     throw new Error("an update is already in progress");

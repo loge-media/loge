@@ -139,6 +139,7 @@ export function operationRoutes({
           current: versions.loge,
           image: me?.image ?? null,
           inContainer: !!me,
+          compose: me?.compose ?? null,
           check: lastCheck(store) ?? null,
           plan: readPlan(dataDir) ?? null,
           history: history(dataDir),

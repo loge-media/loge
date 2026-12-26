@@ -10,6 +10,7 @@ import { notesUrl } from "../src/releases.ts";
 import type { Store } from "../src/secrets.ts";
 import {
   checkReleases,
+  composeOf,
   copiedVolumes,
   diffVersions,
   endpointsOf,
@@ -74,6 +75,35 @@ describe("what a release changes", () => {
     expect(d).toContainEqual({ what: "newthing", from: undefined, to: "x/y:1" });
     expect(d.find((x) => x.what.includes("Gelato"))?.to).toBe("9.0.0.0");
     expect(diffVersions(versions, versions)).toEqual([]);
+  });
+});
+
+describe("a controller that Compose made", () => {
+  const labels = {
+    "com.docker.compose.project": "media",
+    "com.docker.compose.service": "loge",
+    "com.docker.compose.image": "sha256:old",
+    "com.docker.compose.project.config_files": "/srv/stacks/media/compose.yml",
+  };
+  const made = (Image: string, Labels?: Record<string, string>, tag = "1.2.3") =>
+    composeOf({ Image, Config: { Image: `r.example:5000/loge:${tag}`, Labels } } as never);
+
+  it("is recognised by its labels, and so is a swap behind Compose's back", () => {
+    const files = "/srv/stacks/media/compose.yml";
+    expect(made("sha256:old", labels)).toEqual({ project: "media", service: "loge", files, swapped: false });
+    expect(made("sha256:new", labels)?.swapped).toBe(true);
+    // the panel only ever swaps to a version; :latest renewed by another tool is what the file says, too
+    expect(made("sha256:new", labels, "latest")?.swapped).toBe(false);
+    expect(made("sha256:new", { ...labels, "com.docker.compose.project.config_files": "/a.yml,/b.yml" })?.files).toBe(
+      "/a.yml, /b.yml",
+    );
+    const { "com.docker.compose.image": _, ...older } = labels;
+    expect(made("sha256:new", older)?.swapped).toBe(false);
+  });
+
+  it("is not one started with docker run", () => {
+    expect(made("sha256:old")).toBeUndefined();
+    expect(made("sha256:old", { mine: "1" })).toBeUndefined();
   });
 });
 
