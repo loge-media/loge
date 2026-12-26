@@ -1,6 +1,7 @@
 // Hardware transcoding: the render node of the chosen card, and only the codecs it decodes (#31). The cards and their
-// vainfo output are made up here; none of this ran on a real GPU.
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+// vainfo output are made up here, except fixtures/vainfo-intel-uhd-630.txt: what Jellyfin 12.2's own vainfo said about a
+// real card, with the arguments Loge uses.
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -34,6 +35,15 @@ describe("decodersFrom", () => {
     expect(decodersFrom(vainfo([...INTEL_OLD, "HEVCMain", "VP9Profile0"]))).toMatchObject({
       hevc10: false,
       vp9_10: false,
+    });
+  });
+
+  it("reads what a real Intel UHD 630 answers: 10 bit yes, AV1 no", () => {
+    const real = readFileSync(new URL("fixtures/vainfo-intel-uhd-630.txt", import.meta.url), "utf8");
+    expect(decodersFrom(real)).toEqual({
+      codecs: ["h264", "hevc", "mpeg2video", "vc1", "vp8", "vp9"],
+      hevc10: true,
+      vp9_10: true,
     });
   });
 
