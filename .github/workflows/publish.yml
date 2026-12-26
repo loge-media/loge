@@ -47,9 +47,10 @@ jobs:
           done
           if [ -z "$problem" ]; then
             gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$d" -p loge-release.json -p loge-release.json.minisig
-            if problem="$(node scripts/release/image-tags.ts signed --tag "$TAG" --dir "$d" 2>&1)"; then
-              echo "$problem"; exit 0
-            fi
+            rc=0; problem="$(node scripts/release/image-tags.ts signed --tag "$TAG" --dir "$d" 2>&1)" || rc=$?
+            if [ "$rc" = 0 ]; then echo "$problem"; exit 0; fi
+            # 3: not signed for updates; anything else is a failure of the check, and the release stays as it is
+            if [ "$rc" != 3 ]; then echo "::error::the check failed ($rc): $problem"; exit 1; fi
           fi
           gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=true
           msg="$TAG was published, but it is not signed for updates ($problem). It is a draft again; no image tag was moved. Sign it with pnpm release:sign-draft $TAG, then publish it (docs/release.md, \"Before Publish\")."

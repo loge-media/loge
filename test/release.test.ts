@@ -13,6 +13,7 @@ import {
   ciTags,
   digestOf,
   masterIsLatest,
+  NOT_SIGNED,
   newer,
   newestImage,
   publishTags,
@@ -492,13 +493,18 @@ describe("assemble", () => {
       });
     // what gh release download leaves when the release has none of the two files
     mkdirSync(dir, { recursive: true });
-    expect(signed()).toMatchObject({ status: 1, stderr: expect.stringMatching(/loge-release.json is missing/) });
+    expect(signed()).toMatchObject({
+      status: NOT_SIGNED,
+      stderr: expect.stringMatching(/loge-release.json is missing/),
+    });
     await assembleRelease({ ...args(await stage()), dryRun: false });
-    expect(signed()).toMatchObject({ status: 1, stderr: expect.stringMatching(/is missing/) });
+    expect(signed()).toMatchObject({ status: NOT_SIGNED, stderr: expect.stringMatching(/is missing/) });
     // a key that is not in update.json is no signature either
     writeFileSync(join(dir, SIGNATURE), minisign(readFileSync(join(dir, MANIFEST)), testKey()));
-    expect(signed()).toMatchObject({ status: 1, stderr: expect.stringMatching(/does not know/) });
-    expect(signed("v9.9.9").status).toBe(1);
+    expect(signed()).toMatchObject({ status: NOT_SIGNED, stderr: expect.stringMatching(/does not know/) });
+    expect(signed("v9.9.9").status).toBe(NOT_SIGNED);
+    // a check that fails itself is another answer: publish.yml leaves the release as it is then
+    expect(signed("").status).toBe(1);
   });
 
   it("a manifest signed for another release is no signature of this one", async () => {
@@ -813,8 +819,9 @@ describe("workflows", () => {
     expect(run).toContain("--draft=true");
     expect(run).toContain('signed --tag \\"$TAG\\"');
     expect(run).toContain("exit 1");
-    // a download that failed proves nothing: it fails the step, and the release stays as it is
-    expect(run).not.toContain("|| true");
+    // a download that failed proves nothing: it fails the step, and the release stays as it is; so does a failed check
+    expect(run).not.toContain("|| true;");
+    expect(run).toContain(`[ \\"$rc\\" != ${NOT_SIGNED} ]`);
     // the check never waits in the queue of ghcr-tags, where GitHub may replace a waiting job
     expect(signed?.concurrency).toBeUndefined();
     expect(publish.jobs.image?.needs).toBe("signed");
