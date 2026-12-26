@@ -3,17 +3,26 @@
 // and Tailwind's style sheet would be missing. A package without a text, or under a licence nobody read, fails the build.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { Plugin } from "vite";
 import { copyleftOf, type Notice, noticeProblems, noticeText, packageDir, readPackage, sorted } from "./notices.ts";
 
 export const FILE = "licenses.txt";
+
+/** Vite is Loge's own dependency, Rolldown is Vite's. */
+const bundlerDir = (name: string) => {
+  const vite = dirname(createRequire(import.meta.url).resolve("vite/package.json"));
+  return name === "vite" ? vite : dirname(createRequire(join(vite, "package.json")).resolve("rolldown/package.json"));
+};
 
 /** `@import "name…"` in Loge's own style sheets: the plugins resolve these before the bundler sees them. */
 export const importedPackages = (css: string) =>
   [...css.matchAll(/@import\s+(?:url\()?["']((?:@[^/"']+\/)?[^./"'][^/"']*)/g)]
     .map((m) => m[1] ?? "")
     .filter((name) => !/^https?:/.test(name));
+
+/** Code the bundler adds itself: `\0vite/preload-helper.js`, `\0rolldown/runtime.js`. */
+export const bundlerOf = (id: string) => /^\0(vite|rolldown)\//.exec(id)?.[1];
 
 export function licences(app: string): Plugin {
   const styles = new Set<string>();
@@ -55,7 +64,8 @@ export function licences(app: string): Plugin {
             ? out.originalFileNames.map((f) => resolve(root, f))
             : Object.entries(out.modules).flatMap(([id, m]) => (m.renderedLength ? [id] : []));
         for (const id of from) {
-          const dir = packageDir(id);
+          const bundler = bundlerOf(id);
+          const dir = bundler ? bundlerDir(bundler) : packageDir(id);
           if (dir) dirs.add(dir);
         }
       }

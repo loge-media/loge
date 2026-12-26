@@ -35,7 +35,10 @@ COPY src ./src
 COPY --from=web /app/web/dist ./web/dist
 COPY --from=web /app/player/dist ./player/dist
 # /app/licenses: every Debian and npm package in here with its licence and source; stops the build when one has none
-RUN --mount=type=bind,source=scripts,target=/build/scripts node /build/scripts/licences/image.ts write
+COPY scripts/licences /build/scripts/licences
+COPY scripts/release/sources.ts /build/scripts/release/sources.ts
+COPY scripts/desktop/npm-sources.json /build/scripts/desktop/npm-sources.json
+RUN node /build/scripts/licences/image.ts write && rm -r /build
 VOLUME /data
 EXPOSE 8080
 # GET /api/health of the panel; passes for the one-shot commands (apply, doctor, export, swap, …), see src/healthcheck.ts

@@ -25,7 +25,7 @@ import {
   packageDir,
   readPackage,
 } from "../scripts/licences/notices.ts";
-import { importedPackages, licences } from "../scripts/licences/vite.ts";
+import { bundlerOf, importedPackages, licences } from "../scripts/licences/vite.ts";
 import type { Components, NpmSources } from "../scripts/release/sources.ts";
 
 const MIT = "Copyright (c) someone\n\nPermission is hereby granted, free of charge, to any person";
@@ -120,7 +120,7 @@ describe("a web bundle", () => {
 
   it("lists the code and the fonts in it, not what was left out", async () => {
     const text = await bundle({ LICENSE: MIT });
-    expect([...namesIn(text)]).toEqual(["a-font 2.0.0", "used 1.2.3"]);
+    expect([...namesIn(text)]).toEqual(["a-font 2.0.0", "used 1.2.3", expect.stringMatching(/^vite \d/)]);
     expect(text).toContain("SIL OPEN FONT LICENSE");
   });
 
@@ -207,8 +207,16 @@ describe("the server image", () => {
   it("the Dockerfile puts them in and checks them", () => {
     const text = readFileSync("Dockerfile", "utf8");
     expect(text).toMatch(/^COPY .*\bLICENSE\b.* \.\/$/m);
-    expect(text).toMatch(/^RUN .*licences\/image\.ts write$/m);
+    expect(text).toMatch(/^RUN .*licences\/image\.ts write && rm -r \/build$/m);
+    // Docker without buildx builds it, too
+    expect(text).not.toMatch(/^RUN --mount/m);
   });
+});
+
+it("code that the bundler adds itself has its maker's licence", () => {
+  expect(bundlerOf("\0vite/preload-helper.js")).toBe("vite");
+  expect(bundlerOf("\0rolldown/runtime.js")).toBe("rolldown");
+  expect(bundlerOf("/app/web/src/vite/main.ts")).toBeUndefined();
 });
 
 describe("Loge Desktop", () => {
