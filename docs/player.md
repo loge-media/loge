@@ -712,7 +712,6 @@ title was played somewhere else after that, the report is dropped, and the answe
 | 404 `not-found` | | no such title or download for this user; somebody else's looks the same |
 | 422 `version-unavailable` | none | the version does not open right now |
 | 422 `version-unavailable` | `not-ready` | the debrid service does not have this version yet (2.7j): offer another one, or try later |
-| 422 `version-unavailable` | `clip` | the file is only a clip, not the film: another version |
 | 429 `queue-full` | | 20 of this user are waiting already |
 | 503 `unavailable` | `downloads` | switched off on this server |
 | 507 `no-space` | `limit`, `disk` | the room for downloads is used up, or the server's disk is nearly full: a smaller quality, or delete one |
