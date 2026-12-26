@@ -23,6 +23,7 @@ import {
   type ImageConfig,
   type Inspect,
   likeSpec,
+  mountsWithData,
   parseRef,
   repoOf,
   self,
@@ -315,8 +316,7 @@ export async function startSwap(
         Env: me.raw.Config.Env ?? [],
         Labels: { "loge.helper": "true" },
         HostConfig: {
-          Binds: me.raw.HostConfig.Binds ?? null,
-          Mounts: me.raw.HostConfig.Mounts ?? null,
+          ...mountsWithData(me.raw, dataDir),
           NetworkMode: NETWORK,
           AutoRemove: true,
         },
@@ -550,11 +550,12 @@ export async function swap(
   try {
     await docker.rename(old.Id, `${plan.container}-previous`);
     renamed = true;
+    const like = { ...old, HostConfig: { ...old.HostConfig, ...mountsWithData(old, dataDir) } };
     id = (
       await docker.call<{ Id: string }>(
         "POST",
         `/containers/create?name=${encodeURIComponent(plan.container)}`,
-        likeSpec(old, oldImage, plan.toImage),
+        likeSpec(like, oldImage, plan.toImage),
       )
     ).Id;
     // before the start: its panel must be reachable by the same names and addresses from the first moment on

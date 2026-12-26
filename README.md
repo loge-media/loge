@@ -355,8 +355,8 @@ docker start loge   # then press Apply
 ### Settings in a volume without a name
 
 Started without `-v loge-data:/data`, Loge keeps its settings in a volume that Docker names with 64 random digits. Everything
-works, until the container is removed and made again: the new one gets a new, empty volume. An update from the panel does not
-work with it either. Loge says so in its log, on its pages and in `doctor`. To move everything to the volume `loge-data`:
+works, also "Update" in the panel, until the container is removed and made again by hand: the new one gets a new, empty
+volume. Loge says so in its log, on its pages and in `doctor`. To move everything to the volume `loge-data`:
 
 ```sh
 docker stop loge
