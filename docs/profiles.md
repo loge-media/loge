@@ -60,6 +60,10 @@ titles it can play (the library, and with streaming everything that streams).
 - Docker can put an address of its own in place of the visitor's: IPv6 without IPv6 in Docker, some NAS systems,
   rootless Docker, Docker Desktop, a browser on the server itself. In access modes "domain" and "tailscale" the player
   then does not know who is asking, and shows the sign-in; Settings → Profiles says so once it happened. In mode "lan",
-  where nothing is reachable from outside, such a visitor is at home. Jellyfin has no such rule: do not open its port to
-  the internet over IPv6 while a profile has no real password.
+  where nothing is meant to be reachable from outside, such a visitor is at home.
+- For that reason the services' ports in the home network answer on IPv4 only. Over IPv6 Docker would hide every
+  visitor, also one from the internet. Ports 80 and 443 (mode "domain") stay open for both; there a visitor without an
+  address of their own is away from home, for the player and for Jellyfin.
+- Rootless Docker hides IPv4 visitors as well. On a server that is reachable from the internet, use mode "domain" or
+  "tailscale" with it.
 - No age limits, no pictures, and no profiles in Loge Desktop.
