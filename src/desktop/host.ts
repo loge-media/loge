@@ -157,7 +157,7 @@ export function createHost(o: {
                 );
                 if (!(await Promise.race([settled, sleep(Math.max(0, t0 + PATIENT_MS - Date.now()))])))
                   throw new Error(
-                    `jellyfin answers, but its account could not be created; its log: ${join(dirs.logs, "jellyfin.log")}`,
+                    `jellyfin answers, but its account is still not created; the next Apply goes on from there. Its log: ${join(dirs.logs, "jellyfin.log")}`,
                   );
               }
               left(id, "answers");
