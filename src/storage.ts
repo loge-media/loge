@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { posix } from "node:path";
 import { versions } from "./catalog.ts";
 import { type Config, downloadsAdopted, nasVolume, redactMountError, storageLayout } from "./config.ts";
-import type { Docker } from "./docker.ts";
+import { type Docker, onSynology } from "./docker.ts";
 import { arrApps, DOWNLOAD_CATEGORY, META } from "./plugins/meta.ts";
 
 export interface StorageCheck {
@@ -61,10 +61,6 @@ export function suggestedOwner(r: Pick<StorageCheck, "foreign">): string | null 
 const ownerText = (owners: string[]) =>
   owners.map((o) => (o === "?:?" ? "an owner Loge could not read" : o)).join(" and ");
 
-/** Folders on a Synology's own volumes (/volume1, /volumeUSB1, …), where DSM's shared-folder permissions decide. */
-export const onSynology = (c: Config): boolean =>
-  !c.storage.nas && [c.storage.media, c.storage.downloads].some((p) => /^\/volume(?:USB)?\d+(?:\/|$)/.test(p));
-
 /**
  * On a Synology, DSM's permissions of the shared folder (ACLs) decide who may write, and a chown does not change them.
  * What works: the services run as a DSM user who may write there.
@@ -73,10 +69,10 @@ const SYNOLOGY_ADVICE =
   "On a Synology the shared folder's permissions decide, not the folder's owner, so chown does not help. Run the services as a DSM user with Read/Write permission on this shared folder (Control Panel → Shared Folder → Edit → Permissions): put that user's uid and gid under Advanced. `id <user>` over SSH shows them; the first user made on a Synology is often 1026, group 100.";
 
 /** What to do about folders that keep their owner: run as that owner where that is possible, or change it by hand. */
-function ownerAdvice(c: Config, r: Pick<StorageCheck, "foreign">): string {
+function ownerAdvice(c: Config, r: Pick<StorageCheck, "foreign">, synology: boolean): string {
   const own = `${c.storage.uid}:${c.storage.gid}`;
   const as = suggestedOwner(r);
-  if (onSynology(c))
+  if (synology)
     return as
       ? `If these are your files, run Loge as ${as} (user and group under Advanced). ${SYNOLOGY_ADVICE}`
       : `If these are your files: ${SYNOLOGY_ADVICE}`;
@@ -88,15 +84,15 @@ function ownerAdvice(c: Config, r: Pick<StorageCheck, "foreign">): string {
 
 /**
  * The note for folders on this host that already have files and another owner: Loge uses them without changing their
- * owner, and what Loge adds belongs to the services' user. Undefined when there is none.
+ * owner, and what Loge adds belongs to the services' user. Undefined when there is none. `synology`: Loge runs on one.
  */
-export function foreignOwnerWarning(c: Config, r: Pick<StorageCheck, "foreign">): string | undefined {
+export function foreignOwnerWarning(c: Config, r: Pick<StorageCheck, "foreign">, synology = false): string | undefined {
   const f = r.foreign;
   if (!f?.length) return undefined;
   const own = `${c.storage.uid}:${c.storage.gid}`;
   const one = f.length === 1;
   const owners = [...new Set(f.map((x) => x.owner))];
-  return `${f.map((x) => x.path).join(" and ")} already ${one ? "has" : "have"} files and ${one ? "belongs" : "belong"} to ${ownerText(owners)}. Loge leaves ${one ? "its" : "their"} owner as it is and uses ${one ? "the folder" : "the folders"} as its library: Jellyfin shows what is in there, Radarr and Sonarr manage, rename and delete there, and what Loge adds belongs to ${own}. ${ownerAdvice(c, r)} If they belong to another setup, give Loge an empty folder of its own instead, for example ${ownFolder(c)}.`;
+  return `${f.map((x) => x.path).join(" and ")} already ${one ? "has" : "have"} files and ${one ? "belongs" : "belong"} to ${ownerText(owners)}. Loge leaves ${one ? "its" : "their"} owner as it is and uses ${one ? "the folder" : "the folders"} as its library: Jellyfin shows what is in there, Radarr and Sonarr manage, rename and delete there, and what Loge adds belongs to ${own}. ${ownerAdvice(c, r, synology)} If they belong to another setup, give Loge an empty folder of its own instead, for example ${ownFolder(c)}.`;
 }
 
 /** A path inside the helper container as a person knows it: on this host, or on the NAS. */
@@ -225,12 +221,13 @@ export async function checkStorage(docker: Docker, c: Config, log?: (m: string) 
         const seen = r?.code === 0 ? r.output.trim() : "";
         out = out.replace(" (?)", ` (${seen ? `${seen}; ` : ""}uid ${own} may not even open it)`);
       }
+      const synology = !c.storage.nas && (await onSynology(docker));
       const theirs = kept.find((f) => out.includes(`cannot write in ${f.path} `));
       const hint = c.storage.nas
         ? "Check the share's permissions for this login (or the NFS export's uid mapping)."
         : theirs
-          ? `${theirs.path} already has files and belongs to ${ownerText([theirs.owner])}; Loge does not change the owner of a folder with files in it. ${ownerAdvice(c, { foreign: [theirs] })} Or give Loge an empty folder of its own, for example ${ownFolder(c)}.`
-          : onSynology(c)
+          ? `${theirs.path} already has files and belongs to ${ownerText([theirs.owner])}; Loge does not change the owner of a folder with files in it. ${ownerAdvice(c, { foreign: [theirs] }, synology)} Or give Loge an empty folder of its own, for example ${ownFolder(c)}.`
+          : synology
             ? SYNOLOGY_ADVICE
             : `Fix on the host: sudo chown -R ${own} <folder>, or pick the uid:gid that owns the folder.`;
       const failed = fail(lines, `${out} ${hint}`);
@@ -321,7 +318,8 @@ export async function checkStorage(docker: Docker, c: Config, log?: (m: string) 
       ...(foreign.length ? { foreign } : {}),
     };
   } catch (e) {
-    return fail(lines, (e as Error).message);
+    const msg = (e as Error).message;
+    return fail(lines, msg, !!missingFolder(msg) && (await onSynology(docker)));
   }
 }
 
@@ -443,19 +441,19 @@ export function mountHint(error: string): string {
 
 /**
  * Docker's error for a folder on this host that does not exist and that this Docker does not create (Synology's does
- * not), in words: what is missing and what to do. Undefined for any other error.
+ * not), in words: what is missing and what to do. Undefined for any other error. `synology`: Loge runs on one.
  */
-export function missingFolder(error: string): string | undefined {
+export function missingFolder(error: string, synology = false): string | undefined {
   const m =
     /Bind mount failed: '([^']+)' does not exists?/i.exec(error) ??
     /bind source path does not exist: (\S+)/i.exec(error);
   if (!m) return undefined;
   const docker = (error.match(/(?:Bind mount failed|invalid mount config|bind source path)[^\n]*/i)?.[0] ?? "").trim();
-  return `The folder ${m[1]} does not exist on this host. Create it first (on a Synology: in File Station, inside a shared folder such as /volume1/Media), or choose a folder that exists, then try again. (Docker: ${docker})`;
+  return `The folder ${m[1]} does not exist on this host. Create it first${synology ? " in File Station, inside a shared folder such as /volume1/Media" : ""}, or choose a folder that exists, then try again. (Docker: ${docker})`;
 }
 
-function fail(lines: StorageCheck["lines"], error: string): StorageCheck {
-  const msg = missingFolder(error) ?? mountHint(error) + redactMountError(error);
+function fail(lines: StorageCheck["lines"], error: string, synology = false): StorageCheck {
+  const msg = missingFolder(error, synology) ?? mountHint(error) + redactMountError(error);
   lines.push({ ok: false, text: msg });
   return { ok: false, lines, error: msg };
 }

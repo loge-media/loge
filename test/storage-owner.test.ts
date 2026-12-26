@@ -219,6 +219,7 @@ describe.skipIf(!posix)("a media folder on this host that already has files", ()
     const h = host();
     h.env.STAT_FAILS_AS_USER = "1";
     chmodSync(join(h.media, "Movies"), 0o555);
+    h.docker.info = async () => ({ ServerVersion: "24.0.2", OperatingSystem: "Synology NAS" });
     const r = await checkStorage(h.docker, cfg({ media: "/volume1/Media", downloads: "/volume1/Media/downloads" }));
     chmodSync(join(h.media, "Movies"), 0o755);
     expect(r.ok).toBe(false);
@@ -233,11 +234,15 @@ describe.skipIf(!posix)("a media folder on this host that already has files", ()
     expect(r.error).not.toMatch(/LOGE-UNREADABLE/);
   });
 
-  it.skipIf(root)("still suggests chown on another Linux host", async () => {
+  it.skipIf(root)("still suggests chown on another Linux host, also with a folder named /volume1", async () => {
     const h = host();
+    h.docker.info = async () => ({ ServerVersion: "29.0.0", OperatingSystem: "Debian GNU/Linux 13 (trixie)" });
     h.env.STAT_FAILS_AS_USER = "1";
     chmodSync(join(h.media, "Movies"), 0o555);
-    const r = await checkStorage(h.docker, cfg());
+    const r = await checkStorage(h.docker, cfg({ media: "/volume1/Media", downloads: "/volume1/Media/downloads" }));
+    // Docker does not say what it runs on: the same
+    h.docker.info = () => Promise.reject(new Error("connect EACCES /var/run/docker.sock"));
+    expect((await checkStorage(h.docker, cfg())).error).toMatch(/sudo chown -R 1000:1000/);
     chmodSync(join(h.media, "Movies"), 0o755);
     expect(r.error).toMatch(/\(owner 1026:100, mode 755; uid 1000:1000 may not even open it\)/);
     expect(r.error).toMatch(/sudo chown -R 1000:1000/);

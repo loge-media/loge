@@ -8,6 +8,7 @@ import { versions } from "../catalog.ts";
 import { type Config, parseConfig, tailscaleSchema } from "../config.ts";
 import { Secrets } from "../ctx.ts";
 import { discovery } from "../discovery.ts";
+import { onSynology } from "../docker.ts";
 import { detect } from "../hardware.ts";
 import { http } from "../http.ts";
 import { listNas, NFS_VERSIONS, nfsExports, SERVER_RE, SMB_VERSIONS, smbShares } from "../nas.ts";
@@ -87,6 +88,8 @@ export function setupRoutes({ desired, store, docker, dataDir, requireUser }: Ro
       .get("/browse", requireUser, v("query", z.object({ path: z.string().max(4096).default("/") })), async (c) =>
         c.json(await browse(docker, c.req.valid("query").path)),
       )
+      // what the storage page says differently on a Synology (the guide, DSM's users)
+      .get("/storage/host", requireUser, async (c) => c.json({ synology: await onSynology(docker) }))
       // the media folder that fits this host, before one is chosen
       .get("/storage/suggest", requireUser, async (c) => c.json(await suggestMedia(docker)))
       .post(
@@ -106,7 +109,7 @@ export function setupRoutes({ desired, store, docker, dataDir, requireUser }: Ro
           // the top of a share that already holds a library: say so before anything is installed on it
           const warning = sharedRootWarning(cfg, res, store.get<string>(STORAGE_KNOWN_KEY)) ?? null;
           // folders with files that belong to someone else: left as they are, with the owner the panel can offer
-          const note = foreignOwnerWarning(cfg, res);
+          const note = foreignOwnerWarning(cfg, res, await onSynology(docker));
           // (a failed write test says it in its error already.) No owner to offer when it is root's, unreadable or
           // not the same for every folder.
           const owner = note ? { text: res.ok ? note : null, uidgid: suggestedOwner(res) } : null;

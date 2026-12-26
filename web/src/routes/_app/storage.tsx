@@ -30,6 +30,7 @@ type Secrets = { nasPassword: string } | undefined;
 const foldersOf = (s: Storage): Folders => ({ media: s.media, downloads: s.downloads });
 /** the default downloads folder, below the media folder */
 const downloadsIn = (media: string) => (media ? `${media.replace(/\/+$/, "")}/downloads` : "");
+const SYNOLOGY_GUIDE = "https://github.com/loge-media/loge/blob/master/docs/synology.md";
 const listHost = (path: string) => call(api.browse.$get({ query: { path } }));
 const listNas = (storage: Storage, secrets: Secrets, path: string, findVersion = false) =>
   call(api.storage.nas.list.$post({ json: { storage, secrets, path, findVersion } }));
@@ -71,6 +72,15 @@ function StoragePage() {
       : share),
     ...(ids ?? suggestedOwner ?? { uid: 1000, gid: 1000 }),
   };
+  // Loge on a Synology itself, as Docker there says; not known (yet): nothing is said about one
+  const host = useQuery({
+    queryKey: ["storage-host"],
+    queryFn: () => call(api.storage.host.$get()),
+    enabled: kind === "local",
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  });
+  const synology = kind === "local" && !!host.data?.synology;
   const setFolders = kind === "local" ? setLocal : setShare;
   const [d, setD] = useState<NasDraft>(() => draftOf(init));
   const [pw, setPw] = useState("");
@@ -259,7 +269,7 @@ function StoragePage() {
             {
               value: "local",
               label: "Folder on this host",
-              hint: "a disk or a mount the machine Loge runs on already has; Loge on the NAS itself: this one, e.g. /volume1/media",
+              hint: "a disk or a mount the machine Loge runs on already has; Loge on the NAS itself: this one",
             },
             {
               value: "smb",
@@ -284,6 +294,14 @@ function StoragePage() {
           ]}
         />
 
+        {synology ? (
+          <small className="hint">
+            Loge runs on a Synology here.{" "}
+            <a id="synology-guide" href={SYNOLOGY_GUIDE} target="_blank" rel="noreferrer">
+              What to choose here
+            </a>
+          </small>
+        ) : null}
         {kind === "local" ? folders : null}
         {suggesting ? (
           <small className="hint">
@@ -522,7 +540,7 @@ function StoragePage() {
           </div>
           <small className="hint">
             Files are written as this user
-            <Term id="uidgid" />.{" "}
+            <Term id={synology ? "uidgidSynology" : "uidgid"} />.{" "}
             {kind === "smb"
               ? "On SMB the NAS checks the login; files show up as this user."
               : "Picking a folder fills in its owner."}
