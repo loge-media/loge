@@ -123,6 +123,12 @@ start|stop|restart|status` do the same in a terminal; on the Mac `Loge.app/Conte
   "Unhealthy", also while it converts its database) is slow, not stuck: it gets ten minutes, and Apply says so. Apply waits for the attempts
   to create Jellyfin's account only once Jellyfin answers, and no longer than those ten minutes in all. After an Apply that
   gave up, the next one goes on from there.
+- A Jellyfin that answers `Unhealthy` for 30 seconds without a break counts as failed: Apply and the check of a new version
+  end then, and the next Apply starts it anew. A slow conversion does not look like that. In Jellyfin 12.2 the page that
+  answers during the start says `Degraded` until the start ends in an error it does not recover from
+  (`SetupServer.SoftStop`, called only where `Program.StartServer` catches one); then it says `Unhealthy` for ten minutes
+  and ends. Tried with 200,000 made-up films whose names it had to convert: `Degraded` in all of 972 answers over 100
+  seconds, `Unhealthy` within a second of a conversion that fails. To be looked at again with a new major version.
 - AIOStreams answers only when its anime data sets are loaded: 100 MB at the first start. They are on only when anime is picked in
   the wizard; Apply restarts it when that changes, and then waits up to ten minutes.
 - Jellyfin ends at once with less than 2 GB of free disk space. Loge checks that first and says so.
@@ -318,8 +324,9 @@ the files are listed in `journal.ts`).
 - AIOStreams can load for minutes at its first start. A new version whose AIOStreams is still "starting" after 90 seconds,
   with everything else running, counts as good. One that never gets further is not noticed by the update; the way back
   by hand remains.
-- The check of a new version waits up to 10 minutes, also for a service that is clearly stuck. Ending it sooner, when
-  Jellyfin keeps answering `Unhealthy`, needs proof first that a slow conversion of a big library does not look the same.
+- The check of a new version waits up to 10 minutes for a service that is slow or does not answer. It ends sooner only when
+  a service gives up: one that ended five times, or a Jellyfin that says for 30 seconds without a break that its start
+  failed (`Unhealthy`; see "Life cycle").
 - The list of releases comes from GitHub over https. Whoever could change it can hide a new version, but not offer an
   older or a changed one.
 - Another program of the same user can change that user's own files, Loge's app included, as with every installation for one user.
