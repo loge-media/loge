@@ -1034,6 +1034,19 @@ position in it, then open the stream. Safari on an iPhone picks its own order. T
 Jellyfin's 6 seconds: it can only cut a copied film at a keyframe but lists pieces of equal length, so with 3 seconds and a
 keyframe every 5 it would list 100 pieces where there are 60, and the film would hang near its end.
 
+**The first piece may take long.** A slow server, or one with two films at once, can need a minute until it has a piece.
+Jellyfin says in `GET /Sessions` how far its encoder is in the film. While that number changes, the player server goes on
+waiting for the piece, 5 minutes at most. When it has not changed for 30 s the request ends with 504, as it does when
+Jellyfin does not answer at all (`whileItWorks`). Before the first picture there is no number, and a slow start looks like
+a hang: those 30 s hold for it, too.
+
+- `GET /api/items/:id/play-health` has the number as `reached` (percent; null or missing: not known), also before the
+  playback was reported.
+- The browser's player says "The server is preparing the film …" as long as `reached` moves and nothing of the film is
+  there. Where it used to give up after a few failed requests, it asks `reached` first and tries on, 10 minutes at most
+  since the first one that failed. Asking again does not make Jellyfin start over: the encoder goes on where it is.
+- An app has limits of its own. It should wait 60 s or more for a piece, and look at `reached` before it gives up.
+
 **When it hangs** the player says who is slow. The line is timed while the film waits, because an empty buffer alone does not
 tell a slow line from a slow source. "Lower quality" is there when the line or the server is too slow, for a stream from
 the internet too, but not for a slow source: a smaller picture is made from the same file. A server that converts slower than

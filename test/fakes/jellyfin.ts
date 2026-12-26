@@ -142,6 +142,10 @@ export function fakeJellyfin() {
     encoding: "one",
     /** the pieces' header cannot be had right now */
     noInit: false,
+    /** a piece for watching waits for this */
+    piece: null as Promise<void> | null,
+    /** how far the encoder is each time somebody asks, for a film that has not begun to play */
+    reached: null as (() => number | null) | null,
     /** what Jellyfin knows of a file other than usual: its length, its bitrate, a stream's row and name */
     source: {} as {
       Id?: string;
@@ -409,6 +413,10 @@ export function fakeJellyfin() {
   // is known by its device and the item it plays. `deviceId` filters as in Jellyfin.
   authed.get("/Sessions", (c) => {
     const device = new URL(c.req.url).searchParams.get("deviceId");
+    if (state.reached) {
+      const CompletionPercentage = state.reached();
+      return c.json([{ DeviceId: device, TranscodingInfo: { Framerate: 5, CompletionPercentage } }]);
+    }
     const all = [
       {
         DeviceId: device ?? "player-device",
@@ -529,7 +537,10 @@ export function fakeJellyfin() {
   });
   media.get("/videos/:id/hls1/:p/:seg", async (c) => {
     const device = new URL(c.req.url).searchParams.get("DeviceId") ?? "";
-    if (!device.startsWith("loge-download-")) return c.body("SEGMENT", 200, { "Content-Type": "video/mp4" });
+    if (!device.startsWith("loge-download-")) {
+      await state.piece;
+      return c.body("SEGMENT", 200, { "Content-Type": "video/mp4" });
+    }
     if (!user(c)) return c.body(null, 401);
     const n = Number.parseInt(c.req.param("seg"), 10);
     if (n < 0 && state.noInit) return c.body(null, 500);
@@ -607,6 +618,7 @@ export function harness(
     resolve?: (h: string) => Promise<string[]>;
     ownNetworks?: string[];
     failureDelayMs?: number;
+    mediaPatienceMs?: number;
     /** free bytes on the disk for downloads (default: plenty) */
     free?: () => number;
     /** answers at http://loge-panel.test, the address in `loge.url` */
@@ -648,6 +660,7 @@ export function harness(
       fetch: fetchFn,
       now: () => t,
       failureDelayMs: opts.failureDelayMs ?? 0,
+      ...(opts.mediaPatienceMs ? { mediaPatienceMs: opts.mediaPatienceMs } : {}),
       ownNetworks: () => (opts.ownNetworks ?? []).map(parseCidr).filter((r) => r !== null),
       logSink: (line) => lines.push(line),
       freeBytes: async () => opts.free?.() ?? 1e12,

@@ -633,6 +633,8 @@ export const PlayHealthSchema = z.object({
   transcode: z
     .object({
       speed: z.number().nullable(),
+      /** how far into the film it is, in percent; as long as it changes, the encoder works */
+      reached: z.number().nullish(),
       videoDirect: z.boolean(),
       hardware: z.boolean(),
     })

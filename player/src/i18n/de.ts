@@ -462,8 +462,11 @@ export const de: Catalog = {
   "stall.offline.title": "Kein Internet",
   "stall.source.title": "Die Quelle liefert zu langsam",
   "stall.server.title": "Der Server kommt nicht nach",
+  "stall.first.title": "Der Server bereitet den Film vor …",
   "stall.device.title": "Deine Verbindung ist zu langsam",
   "stall.unknown.title": "Lädt …",
+  "stall.detail.server-first":
+    "Er rechnet schon um. Bis die ersten Bilder da sind, kann es eine Minute dauern, und länger, wenn noch jemand schaut.",
   "stall.detail.offline": "Dieses Gerät hat gerade keine Verbindung.",
   "stall.detail.source-slow-to-server":
     "Der Server bekommt diese Version nur mit {speed} Echtzeit von ihrer Quelle. Eine andere Version hilft meist.",

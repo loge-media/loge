@@ -64,6 +64,8 @@ export interface PlayerOptions {
   logSink?: (line: string) => void;
   /** wait after a wrong password (default 1 s); tests pass 0 */
   failureDelayMs?: number;
+  /** how long a film may give no sign of life before the request for it ends (default 30 s) */
+  mediaPatienceMs?: number;
 }
 
 export interface Player {
@@ -203,6 +205,7 @@ export function createPlayer(opts: PlayerOptions): Player {
       );
     }),
     failureDelayMs: opts.failureDelayMs ?? 1_000,
+    mediaPatienceMs: opts.mediaPatienceMs ?? 30_000,
   };
 
   services.catalogue.warm();
