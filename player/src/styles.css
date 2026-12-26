@@ -425,6 +425,22 @@
     opacity: 0.66;
   }
 
+  /* What "Play" starts with: a menu, or only words where there is nothing to choose. */
+  .lg-pick {
+    min-width: 0;
+    max-width: 100%;
+    padding: 0 18px 0 16px;
+  }
+
+  .lg-pick-fixed {
+    cursor: default;
+    color: var(--lg-ink-2);
+  }
+
+  .lg-pick-fixed:active:not(:disabled) {
+    transform: none;
+  }
+
   .lg-icon-btn {
     display: inline-grid;
     place-items: center;
@@ -1109,6 +1125,24 @@
   .lg-dialog[data-starting-style],
   .lg-dialog[data-ending-style] {
     transform: translateY(32px);
+  }
+}
+
+/* Side by side below a "Play" as wide as the page. */
+@media (max-width: 39.999rem) {
+  .lg-pick {
+    flex: 1 1 calc(50% - 10px);
+    justify-content: flex-start;
+    gap: 7px;
+    padding: 0 12px 0 14px;
+  }
+
+  .lg-pick > svg:last-child:not(:first-child) {
+    margin-left: auto;
+  }
+
+  .lg-pick > svg:first-child {
+    display: none;
   }
 }
 

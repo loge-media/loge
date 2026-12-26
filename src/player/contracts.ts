@@ -127,7 +127,7 @@ export const PlayerSettingsSchema = z.object({
   /** where the tiles are shown and a profile without a PIN opens (household.ts) */
   openProfiles: OpenProfilesSchema.default("home"),
   /**
-   * Docker can put its own address in place of the visitor's (IPv6 without IPv6 in Docker, some NAS systems). True only
+   * Docker can put its own address in place of the visitor's (some NAS systems, rootless Docker). True only
    * where nothing of Loge's is reachable from outside: such a visitor then counts as at home, anywhere else as unknown.
    */
   hiddenIsHome: z.boolean().default(false),
@@ -544,7 +544,11 @@ export const PlayHealthSchema = z.object({
 export type PlayHealth = z.infer<typeof PlayHealthSchema>;
 
 /** `POST /api/items/<id>/warm`: this version will probably be played next. */
-export const WarmRequestSchema = z.object({ mediaSourceId: z.string().min(1).max(64) });
+export const WarmRequestSchema = z.object({
+  mediaSourceId: z.string().min(1).max(64),
+  /** answer once it has been looked into: the title's versions then say which tracks it has */
+  wait: z.boolean().optional(),
+});
 
 export const ProgressRequestSchema = z.object({
   event: z.enum(["start", "progress", "stop"]),

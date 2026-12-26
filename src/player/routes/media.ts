@@ -65,6 +65,11 @@ const SORTS: Record<z.infer<typeof LibrarySortSchema>, { SortBy: string; SortOrd
 const WARM_MS = 10 * 60_000;
 const WARM_AT_ONCE = 2;
 const WARM_PATIENCE_MS = 4_000;
+/** The same for the title's page, which only wants to know the tracks. Below the 15 s after which a browser gives up. */
+const WARM_ANSWER_MS = 12_000;
+/** Until it is done, or for so long. */
+const patiently = (done: Promise<void>, ms: number) =>
+  Promise.race([done, new Promise<void>((go) => setTimeout(go, ms).unref())]);
 
 /** Video extensions the pass-through accepts for `stream.<ext>` (media-paths.ts), from Jellyfin's container list. */
 const CONTAINER_EXT: Record<string, string> = {
@@ -284,11 +289,16 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
     if (!parsed.ok) return parsed.res;
     const ok = () => c.json({ ok: true } satisfies Ok);
     if (!has(c, "streaming")) return ok();
-    const { mediaSourceId } = parsed.data;
+    const { mediaSourceId, wait } = parsed.data;
+    const finished = async (w: { done: Promise<void> } | undefined) => {
+      if (wait && w) await patiently(w.done, WARM_ANSWER_MS);
+      return ok();
+    };
     const now = s.now();
     for (const [k, w] of warm) if (!w.running && now - w.at > WARM_MS) warm.delete(k);
     const key = warmKey(c, id, mediaSourceId);
-    if (warm.has(key) || [...warm.values()].filter((w) => w.running).length >= WARM_AT_ONCE) return ok();
+    if (warm.has(key) || [...warm.values()].filter((w) => w.running).length >= WARM_AT_ONCE)
+      return finished(warm.get(key));
     const api = jf(c);
     const entry = { at: now, running: true, done: Promise.resolve() };
     warm.set(key, entry);
@@ -309,7 +319,7 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
           s.logger.warn("jellyfin.failed", { upstream: "jellyfin", reason: (err as Error).name, detail: "warm" });
         },
       );
-    return ok();
+    return finished(entry);
   });
 
   routes.post("/items/:id/play", async (c) => {
@@ -324,9 +334,7 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
       // Being opened already: its end is nearer than that of a second look at the same stream.
       // One that hangs is not waited for.
       const running = warm.get(warmKey(c, id, r.mediaSourceId));
-      if (running?.running) {
-        await Promise.race([running.done, new Promise<void>((done) => setTimeout(done, WARM_PATIENCE_MS).unref())]);
-      }
+      if (running?.running) await patiently(running.done, WARM_PATIENCE_MS);
       // MediaSourceId always goes with the stream indexes: without it Jellyfin ignores AudioStreamIndex (spike 3d).
       const raw = await api.post(`/Items/${id}/PlaybackInfo`, {
         UserId: api.userId,
