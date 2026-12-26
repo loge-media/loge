@@ -9,6 +9,7 @@ import { type ContainerSummary, onSynology } from "./docker.ts";
 import { http, StopWaiting, until } from "./http.ts";
 import { LockLostError } from "./lock.ts";
 import { hasNoted, keepNetworks, startOnNetworks } from "./networks.ts";
+import { busyPort, outgoing } from "./ports.ts";
 import {
   checkStorage,
   dropStaleNasVolumes,
@@ -172,7 +173,7 @@ export async function reconcile(
     } catch (e) {
       if (e instanceof LockLostError) throw e;
       const msg = (e as Error).message;
-      const hint = portConflict(msg) ? portHint(msg, await ctx.docker.listContainers().catch(() => [])) : "";
+      const hint = busyPort(msg) ? portHint(msg, await ctx.docker.listContainers().catch(() => [])) : "";
       const synology = !!missingFolder(msg) && (await onSynology(ctx.docker));
       results.push(problem(svc, missingFolder(msg, synology) ?? hint + msg));
     }
@@ -214,13 +215,6 @@ const problem = (svc: Service, why: string): StepResult =>
 /** States of a container that is up, or will be again by its restart policy. */
 const STOPPABLE = new Set(["running", "restarting"]);
 
-/** The host port of Docker's "port is already allocated" / "address already in use" start error, if it is one. */
-function portConflict(error: string): number | undefined {
-  if (!/port is already allocated|address already in use/i.test(error)) return undefined;
-  const m = /:(\d{1,5})(?=(?:\/(?:tcp|udp))?:? (?:failed|bind|Error))/.exec(error);
-  return m ? Number(m[1]) : undefined;
-}
-
 /** The running container that publishes this host port, if one does. */
 export function portOwner(port: number, containers: ContainerSummary[]): ContainerSummary | undefined {
   return containers.find((c) => c.State === "running" && c.Ports?.some((p) => p.PublicPort === port));
@@ -228,12 +222,13 @@ export function portOwner(port: number, containers: ContainerSummary[]): Contain
 
 /** A taken host port in words: which running container publishes it, or how to find the program on the host. */
 export function portHint(error: string, containers: ContainerSummary[]): string {
-  const port = portConflict(error);
+  const port = busyPort(error);
   if (!port) return "";
   const owner = portOwner(port, containers);
   const who = owner
     ? `container "${(owner.Names[0] ?? owner.Id.slice(0, 12)).replace(/^\//, "")}". Stop that container`
-    : `a program on the host (find it with: ss -ltnp 'sport = :${port}'). Stop it`;
+    : // a high port can also be held by a connection, which is not in the list of listening programs
+      `a program on the host (find it with: ss -${outgoing(port) ? "tanp" : "ltnp"} 'sport = :${port}'). Stop it`;
   return `Port ${port} on this host is already in use by ${who}, or free the port, then run Apply again. `;
 }
 

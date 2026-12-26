@@ -459,7 +459,7 @@ export function fakeJellyfin() {
     }
     const own = `${version ? `MediaSourceId=${version}&` : ""}ApiKey=${token}`;
     return c.body(
-      `#EXTM3U\n#EXT-X-MAP:URI="hls1/main/-1.mp4?${own}&x=1"\n#EXTINF:6.0,\nhls1/main/0.mp4?${own}&runtimeTicks=0\n#EXT-X-ENDLIST\n`,
+      `#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-MAP:URI="hls1/main/-1.mp4?${own}&x=1"\n#EXTINF:6.0,\nhls1/main/0.mp4?${own}&runtimeTicks=0\n#EXT-X-ENDLIST\n`,
       200,
       { "Content-Type": "application/x-mpegURL" },
     );

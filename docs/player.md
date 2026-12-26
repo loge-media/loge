@@ -1002,6 +1002,15 @@ top: the best two, the best three of at most 4 Mbit/s and two of those in each l
 (`cutList` in `src/wire/aiostreams.ts`). The 20 others and their order stay as they were. An installation gets this with
 the Apply after the update, and a title's versions an hour later at most (2.7c).
 
+**One start, not two.** For a stream that Jellyfin makes (another audio track, a smaller picture, burned-in subtitles) a
+player needs a header (`-1.mp4`) and the piece the film goes on with. Jellyfin has no header until it converts. Asked for
+the header first, it converts from the film's beginning, and the piece makes it stop and start again at the right place.
+Whatever makes the piece makes the header, too, so the browser's player asks for the piece first and for the header once
+the piece has come (`hls-loader.ts`). An app that plays HLS itself should do the same: ask for the piece with the start
+position in it, then open the stream. Safari on an iPhone picks its own order. The pieces are not made shorter than
+Jellyfin's 6 seconds: it can only cut a copied film at a keyframe but lists pieces of equal length, so with 3 seconds and a
+keyframe every 5 it would list 100 pieces where there are 60, and the film would hang near its end.
+
 **When it hangs** the player says who is slow. The line is timed while the film waits, because an empty buffer alone does not
 tell a slow line from a slow source. "Lower quality" is there when the line or the server is too slow, for a stream from
 the internet too, but not for a slow source: a smaller picture is made from the same file. A server that converts slower than

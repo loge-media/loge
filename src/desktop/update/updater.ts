@@ -18,6 +18,7 @@ import {
   wayBack,
   write,
 } from "./journal.ts";
+import { cannotAsk } from "./polkit.ts";
 import type { Install } from "./program.ts";
 import { type Channel, channelOf, compare, readRelease, type Signed, type Source } from "./release.ts";
 import { freeSpace } from "./snapshot.ts";
@@ -37,6 +38,8 @@ export interface UpdaterOptions {
   source?: Source;
   log?: (m: string) => void;
   fetcher?: typeof fetch;
+  /** Linux: why nobody could be asked for the password now (polkit.ts) */
+  asks?: () => string | undefined;
 }
 
 export interface Updater {
@@ -72,6 +75,12 @@ export function createUpdater(o: UpdaterOptions): Updater {
 
   const state = () => read<State>(f.state) ?? {};
   const save = (s: State) => write(f.state, { ...state(), ...s });
+  /** Before Loge ends for it: pkexec without a password dialog would end at once, and the old version open again. */
+  const canAsk = () => {
+    if (install?.kind !== "deb") return;
+    const no = (o.asks ?? cannotAsk)();
+    if (no) throw new NotNow(no);
+  };
   /** newer than this version; a word that is no version is not */
   const newer = (v: string) => {
     try {
@@ -327,11 +336,13 @@ export function createUpdater(o: UpdaterOptions): Updater {
       const r = ready();
       if (!r) throw new NotNow("the new version is not ready yet");
       if (install?.cannot) throw new NotNow(install.cannot);
+      canAsk();
       agree("update", r.version, reopen);
     },
     back: (reopen) => {
       const way = wayBack(o.dataDir, o.version);
       if (!way) throw new NotNow("there is no earlier version to go back to");
+      canAsk();
       agree("back", way.version, reopen);
     },
     later: () => remove(f.approved, f.reopen),
