@@ -176,6 +176,47 @@ describe("supervisor", () => {
     expect(Date.now() - t).toBeGreaterThan(700);
   });
 
+  /** Says "Degraded" from the start on, and "Healthy" after `ms`; with `quiet`, nothing from then on. */
+  const slow = (ms: number, quiet = false) =>
+    `const t = Date.now(); require("node:http").createServer((q, r) => { const late = Date.now() - t > ${ms}; if (!late) r.end("Degraded"); else if (!${quiet}) r.end("Healthy"); }).listen(process.env.PORT, "127.0.0.1");`;
+  const startup = { healthy: "Healthy", broken: "Unhealthy" };
+
+  it("waits longer for a service that says it is still starting, and says so once (#84)", async () => {
+    const { s } = await setup(slow(2500), startup);
+    await s.start("svc");
+    // without the patience it would be given up
+    await expect(s.ready("svc", 1000)).rejects.toThrow(/was still starting after 1 s; its log: .*svc\.log/);
+    let told = 0;
+    await s.ready("svc", 1000, { patientMs: 20_000, busy: () => told++ });
+    expect(s.status("svc").state).toBe("running");
+    expect(told).toBeLessThanOrEqual(1);
+  });
+
+  it("gives up on one that is still starting when its patience ends, and on one that falls silent (#84)", async () => {
+    const a = await setup(slow(60_000), startup);
+    await a.s.start("svc");
+    let told = 0;
+    await expect(a.s.ready("svc", 500, { patientMs: 1500, busy: () => told++ })).rejects.toThrow(/still starting/);
+    expect(told).toBe(1);
+    const b = await setup(slow(800, true), startup);
+    await b.s.start("svc");
+    const t = Date.now();
+    await expect(b.s.ready("svc", 1000, { patientMs: 60_000 })).rejects.toThrow(/did not come up within/);
+    expect(Date.now() - t).toBeLessThan(10_000);
+  });
+
+  it("gives a service that never answers no more time than before (#84)", async () => {
+    const { s } = await setup("setInterval(() => {}, 1000)", startup);
+    await s.start("svc");
+    const t = Date.now();
+    await expect(s.ready("svc", 700, { patientMs: 60_000 })).rejects.toThrow(/did not come up within 1 s/);
+    expect(Date.now() - t).toBeLessThan(5000);
+    // nor one that says its start has failed
+    const b = await setup(SERVE.replace("Healthy", "Unhealthy"), startup);
+    await b.s.start("svc");
+    await expect(b.s.ready("svc", 700, { patientMs: 60_000 })).rejects.toThrow(/did not come up within/);
+  });
+
   // Windows asks with Ctrl+Break, and only a service with a console of its own, which the ones of these tests are not
   // (test/desktop.test.ts has that case; scripts/desktop/smoke.ts restarts the real Jellyfin)
   it.skipIf(process.platform === "win32")(

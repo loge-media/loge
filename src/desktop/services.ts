@@ -152,6 +152,8 @@ export function serviceSpecs(b: Bundle, d: Dirs, ports: Ports, secrets: Secrets)
       },
       health: `${url(ports.jellyfin)}/health`,
       healthy: "Healthy",
+      // before that "Degraded", also while it converts its database, then for a moment that it is loading, in its language
+      broken: "Unhealthy",
       stopWhenUp: true,
       prepare: () => {
         for (const p of [join(jf, "config"), join(d.cache, "jellyfin"), join(d.logs, "jellyfin")])

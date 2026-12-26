@@ -31,6 +31,8 @@ export interface ServiceSpec {
   health: string;
   /** what the answer must say; Jellyfin's start-up page also answers with 200, but "Degraded" */
   healthy?: string;
+  /** what it says instead when its start has failed; any other answer means that it is still getting ready, see ready() */
+  broken?: string;
   /** a SIGTERM during its start gets lost and it never ends (Jellyfin): wait until it is up before stopping it */
   stopWhenUp?: boolean;
   /** before every start: folders, configuration files */
@@ -67,9 +69,12 @@ const LOG_MAX = 10 * 1024 * 1024;
 const CRASH_MAX = 5;
 const CRASH_WINDOW_MS = 5 * 60_000;
 
-const answers = async (spec: ServiceSpec): Promise<boolean> => {
+/** "up", or what it says instead; undefined when it does not answer. */
+const asked = async (spec: ServiceSpec): Promise<string | undefined> => {
   const r = await http(spec.health, { timeoutMs: 3000 }).catch(() => undefined);
-  return !!r && r.status >= 200 && r.status < 300 && (!spec.healthy || r.text.trim() === spec.healthy);
+  if (!r) return undefined;
+  const text = r.text.trim();
+  return r.status >= 200 && r.status < 300 && (!spec.healthy || text === spec.healthy) ? "up" : text;
 };
 
 export class Supervisor {
@@ -230,7 +235,7 @@ export class Supervisor {
     const gone = new Promise<void>((resolve) => child.once("exit", () => resolve()));
     const { pid } = child;
     if (early && e.spec.stopWhenUp)
-      for (const end = Date.now() + UP_MS; Date.now() < end && e.child === child && !(await answers(e.spec)); )
+      for (const end = Date.now() + UP_MS; Date.now() < end && e.child === child && (await asked(e.spec)) !== "up"; )
         await sleep(200);
     // it ended while we waited: its number may be another process's by now
     if (e.child !== child) {
@@ -287,23 +292,42 @@ export class Supervisor {
     return { state: restarting && !this.closing ? "starting" : state, since, ...(note ? { note } : {}) };
   }
 
-  /** Wait until the service answers on its health address; fails at once when it was stopped or gave up. */
-  async ready(id: string, timeoutMs = 120_000): Promise<void> {
+  /**
+   * Wait until the service answers on its health address; fails at once when it was stopped or gave up. One that says it
+   * is busy is slow, not stuck: with `patientMs` it gets that long in all, and `timeoutMs` counts from the last time it
+   * said so. `busy` is called once, when that takes longer than `timeoutMs`.
+   */
+  async ready(id: string, timeoutMs = 120_000, o: { patientMs?: number; busy?: () => void } = {}): Promise<void> {
     const e = this.entry(id);
-    const end = Date.now() + timeoutMs;
+    const since = Date.now();
+    const last = since + Math.max(timeoutMs, o.patientMs ?? 0);
+    let end = since + timeoutMs;
+    let told = false;
+    let says: string | undefined;
+    const busy = () => !!says && says !== "up" && !!e.spec.healthy && says !== e.spec.broken;
     while (Date.now() < end) {
       if (e.state === "failed" || (e.state === "stopped" && !e.child))
         throw new Error(`${id} is not running${e.note ? ` (${e.note})` : ""}; its log: ${this.logPath(id)}`);
       const pid = e.child?.pid;
-      const up = !!pid && (await answers(e.spec));
+      says = pid ? await asked(e.spec) : undefined;
       // it is this process that answers: another program may have taken the port, and would be sent Loge's passwords
-      if (up && pid === e.child?.pid && listensOn(pid, Number(new URL(e.spec.health).port))) {
+      if (says === "up" && pid && pid === e.child?.pid && listensOn(pid, Number(new URL(e.spec.health).port))) {
         if (e.state === "starting") e.state = "running";
         return;
       }
+      if (busy()) {
+        const now = Date.now();
+        end = Math.min(last, Math.max(end, now + timeoutMs));
+        if (!told && now - since > timeoutMs) {
+          told = true;
+          o.busy?.();
+        }
+      }
       await sleep(250);
     }
-    throw new Error(`${id} did not answer within ${Math.round(timeoutMs / 1000)} s; its log: ${this.logPath(id)}`);
+    const waited = Math.round((Date.now() - since) / 1000);
+    const why = busy() ? `was still starting after ${waited} s` : `did not come up within ${waited} s`;
+    throw new Error(`${id} ${why}; its log: ${this.logPath(id)}`);
   }
 
   private logPath(id: string): string {
