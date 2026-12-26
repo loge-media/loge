@@ -1,4 +1,5 @@
 // Minimal Docker Engine API client over the unix socket (node:http, no dependencies).
+import { statSync } from "node:fs";
 import { request } from "node:http";
 import { helperLabels } from "./helpers.ts";
 import { cmpVersion } from "./version.ts";
@@ -87,6 +88,35 @@ export class DockerError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+/**
+ * Why the Docker socket cannot be used, and what to change: the first thing a new user sees in `docker logs loge` when the
+ * `docker run` line is not quite right. The error keeps its code; any other error is returned as it is.
+ */
+export function explainSocketError(e: Error, path: string, uid = process.getuid?.()): Error {
+  const { code } = e as NodeJS.ErrnoException;
+  const st = (() => {
+    try {
+      return statSync(path);
+    } catch {
+      return undefined;
+    }
+  })();
+  const passIn = `-v /var/run/docker.sock:${path}`;
+  const elsewhere = "with rootless Docker the socket is elsewhere on the host: put that path before the colon";
+  let why: string;
+  if (code === "ENOENT") why = `there is no socket at ${path}. Start Loge's container with ${passIn} (${elsewhere})`;
+  else if (code === "ECONNREFUSED" && st?.isDirectory())
+    why = `${path} is a folder, not a socket. Docker makes an empty one when the path before the colon in ${passIn} does not exist on the host (${elsewhere})`;
+  else if (code === "ECONNREFUSED")
+    why = `nothing answers at ${path}. Is Docker running on the host? If it was restarted since, restart Loge's container too`;
+  else if ((code === "EACCES" || code === "EPERM") && uid === 0)
+    why = `the host does not let Loge's container use ${path}, although it runs as root. With SELinux on the host, start it with --security-opt label=disable`;
+  else if (code === "EACCES" || code === "EPERM")
+    why = `user ${uid ?? "?"} may not use ${path}. Start Loge's container without --user${st ? `, or add --group-add ${st.gid} (the socket's group)` : ""}`;
+  else return e;
+  return Object.assign(new Error(`cannot reach Docker: ${why} (${e.message})`, { cause: e }), { code });
 }
 
 export interface ContainerSummary {
@@ -204,7 +234,7 @@ export class Docker {
           res.on("error", reject);
         },
       );
-      req.on("error", reject);
+      req.on("error", (e) => reject(explainSocketError(e, this.socketPath)));
       req.setTimeout(timeoutMs, () => {
         const where = path.replace(/^\/v[\d.]+/, "");
         reject(new DockerError(0, `Docker did not answer ${method} ${where} within ${timeoutMs / 1000} s`));
@@ -344,6 +374,7 @@ export class Docker {
         /** Error: why the last start failed; Docker clears it at the next one that works */
         State: { Running: boolean; Status: string; ExitCode?: number; OOMKilled?: boolean; Error?: string };
         RestartCount?: number;
+        Mounts?: { Type: string; Name?: string; Destination: string }[];
         Config: { Labels: Record<string, string> };
         HostConfig?: { PortBindings?: Record<string, { HostIp?: string; HostPort?: string }[] | null> | null };
         NetworkSettings?: {

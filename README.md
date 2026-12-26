@@ -29,6 +29,8 @@ docker run -d --name loge --restart unless-stopped -p 8080:8080 \
 docker logs loge          # prints the one-time setup token
 ```
 
+If Loge cannot use Docker's socket, the log says why and what to change in the command.
+
 The Docker socket (`/var/run/docker.sock`) lets Loge create and change containers. It also makes Loge as powerful as root on
 this host: whoever controls Loge's panel controls the machine. So give the panel a password of its own, and open it to the
 internet only if you have to. None of the services gets the socket, only Loge and, for the
@@ -319,6 +321,23 @@ docker start loge   # then press Apply
   never needs to be removed by hand; removing it while a Loge process runs would let a second one write next to it.
   `state.json.lock.next` next to it is the queue: who waits for the lock gets it before a process that just had it.
   Neither holds data or is in an export. If a change has to wait more than 5 s for others, it is not saved and the step that made it fails with a message that says so; run it again.
+
+### Settings in a volume without a name
+
+Started without `-v loge-data:/data`, Loge keeps its settings in a volume that Docker names with 64 random digits. Everything
+works, until the container is removed and made again: the new one gets a new, empty volume. An update from the panel does not
+work with it either. Loge says so in its log, on its pages and in `doctor`. To move everything to the volume `loge-data`:
+
+```sh
+docker stop loge
+# copies everything; stops with a message if loge-data already holds something
+docker run --rm --volumes-from loge -v loge-data:/new --entrypoint sh "$(docker inspect -f '{{.Image}}' loge)" \
+  -c 'if [ -n "$(ls -A /new)" ]; then echo "loge-data is not empty" >&2; exit 1; fi; cp -a /data/. /new/'
+docker rename loge loge-old
+```
+
+Then start Loge as under [Run](#run). When your settings are all there, `docker rm -v loge-old` removes the old container and
+its volume. Loge's services keep running meanwhile; with Compose, add `loge-data:/data` to the file instead of the last step.
 
 ## Removing Loge Server
 
