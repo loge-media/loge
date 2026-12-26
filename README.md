@@ -175,6 +175,19 @@ The logs of the last 10 runs are in `/data/logs` and under "Download log" below 
 Services page; keys, passwords and links to files are replaced by `***` in both.
 `docker run --rm ghcr.io/loge-media/loge-server --help` lists every command, `version` prints Loge's version.
 
+**Messages when something breaks (off by default).** Loge's jobs look after the debrid account, the download apps and more. With an
+address in `/data/loge.yaml` Loge sends one message there when a job fails twice in a row, when it works again, and when it has a
+warning (premium ends in a week):
+
+```yaml
+notify: { url: https://push.example/loge-alerts }
+```
+
+Any push service or webhook that takes a `POST` with text works (the title comes as the header `Title`; a login goes in front of the
+host, `https://user:password@…`). The message names the job, never a film, a person or a server; the reason is in the panel under
+Services. A job that goes back and forth sends at most one of each kind a day, and `loge doctor` says when a message did not arrive.
+Keep the address to yourself: whoever knows it can often read along.
+
 The image has a Docker health check (`GET /api/health` of the panel every 30 s), so `docker ps`, Portainer or an Uptime
 Kuma Docker monitor show the Loge container as `healthy` or `unhealthy`; one-shot runs such as `doctor` or `export` pass it.
 

@@ -2,7 +2,7 @@
 // panel and in Apply, not as a "fatal player error" in Jellyfin. Services without a known endpoint are not checked.
 import type { Config } from "./config.ts";
 import type { Ctx, Outcome } from "./ctx.ts";
-import { ok } from "./ctx.ts";
+import { ok, WARNING } from "./ctx.ts";
 import { DEBRID_SERVICES } from "./debridServices.ts";
 
 export interface DebridCheck {
@@ -152,7 +152,7 @@ export function debridJobResult(
     if (days <= 7)
       return {
         status: "ok",
-        detail: `Premium ends in ${days} day${days === 1 ? "" : "s"} (${day(r.until)}); renew it to keep streaming`,
+        detail: `${WARNING}Premium ends in ${days} day${days === 1 ? "" : "s"} (${day(r.until)}); renew it to keep streaming`,
       };
   }
   return { status: "ok", detail: r.detail };

@@ -273,7 +273,7 @@ describe("config patches", () => {
     const fixed = ["version", "admin", "backup"];
     expect([...SECTIONS].sort()).toEqual(
       Object.keys(configSchema.shape)
-        .filter((k) => !fixed.includes(k))
+        .filter((k) => !fixed.includes(k) && k !== "notify") // by hand in loge.yaml
         .sort(),
     );
   });

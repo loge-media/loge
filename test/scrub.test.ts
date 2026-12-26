@@ -46,6 +46,9 @@ describe("a secret Loge knows", () => {
     const all = secretValues(dir, config);
     expect(all).toEqual(expect.arrayContaining(["known-one", "known-two", "known-three", "known-four"]));
     expect(all).not.toContain("newest first");
+    const url = "https://push.example/my-own-topic";
+    const alerts = secretValues(dir, { ...config, notify: { url } });
+    expect(scrub(`no answer from ${url}`, alerts)).not.toContain("my-own-topic");
   });
 
   it("is known at once when it is new, and without a usable loge.yaml", () => {
@@ -135,9 +138,10 @@ describe("what a log is read for", () => {
       { length: 5000 },
       (_, i) => `${at}[Info] Line ${i} of a log: GET http://radarr:7878/api/v3/movie?page=${i} took ${i} ms, all fine`,
     ).join("\n");
-    const t0 = performance.now();
+    // the processor's time, not the clock's: other test files run at the same time
+    const before = process.cpuUsage();
     scrubLog(text, secrets);
-    expect(performance.now() - t0).toBeLessThan(3000);
+    expect(process.cpuUsage(before).user / 1000).toBeLessThan(3000);
   });
 
   it("doctor's own texts keep their addresses", () => {

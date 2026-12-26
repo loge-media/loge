@@ -7,6 +7,7 @@ import { loadConfig } from "./config.ts";
 import type { Ctx, Outcome, StepResult } from "./ctx.ts";
 import { makeCtx } from "./engine.ts";
 import { acquireRunLock, LockedError, type RunLock } from "./lock.ts";
+import { notifyJob } from "./notify.ts";
 import { jobs } from "./plugins/index.ts";
 import type { Job } from "./plugins/types.ts";
 import type { Store } from "./secrets.ts";
@@ -18,6 +19,8 @@ export interface JobState {
   at: string;
   status: StepResult["status"];
   detail?: string;
+  /** failures in a row, this one included; missing after anything else (and in results of older versions) */
+  failures?: number;
 }
 
 /** What `runJob` answers. `locked`: another run holds the run lock, so nothing ran and nothing was stored. */
@@ -74,16 +77,20 @@ async function runOnce(
       return { at: new Date().toISOString(), status: "skipped", detail: e.message, locked: true };
     throw e;
   }
+  let state: JobState;
   try {
-    return await runLocked(dataDir, store, job, log, ctxOf, onHang, lock.check);
+    state = await runLocked(dataDir, store, job, log, ctxOf, onHang, lock.check);
   } finally {
     lock.release();
   }
+  // without the lock: a receiver that does not answer must not hold up an Apply
+  await notifyJob(join(dataDir, "loge.yaml"), store, job, state);
+  return state;
 }
 
 /**
  * Never rejects: a broken loge.yaml or an unreachable Docker daemon is a failed job like any other, stored so the
- * Services page shows it and the job waits its normal interval before the next try. So is a job that hangs: it cannot be
+ * Services page shows it and the next try comes when `nextRun` says. So is a job that hangs: it cannot be
  * stopped, but it must not hold the run lock, and with it every Apply, update and other job.
  */
 async function runLocked(
@@ -126,7 +133,10 @@ async function runLocked(
     log((e as Error).message);
     state = { at: new Date().toISOString(), status: "failed", detail: (e as Error).message };
   }
-  store.set(KEY, { ...(store.get<Record<string, JobState>>(KEY) ?? {}), [job.id]: state });
+  const states = jobStates(store);
+  const before = states[job.id];
+  if (state.status === "failed") state.failures = (before?.status === "failed" ? (before.failures ?? 1) : 0) + 1;
+  store.set(KEY, { ...states, [job.id]: state });
   return state;
 }
 
@@ -138,9 +148,18 @@ export const jobStates = (store: Store) => store.get<Record<string, JobState>>(K
  */
 export const fromTheFuture = (at: string, now: number): boolean => Date.parse(at) - now > 60_000;
 
-/** A job is due once its interval has passed; one that seems to have run in the future would otherwise wait for that day. */
-const isDue = (job: Job, last: JobState | undefined, now: number): boolean =>
-  !last || fromTheFuture(last.at, now) || !(now - Date.parse(last.at) < job.everyMinutes * 60_000);
+/** The first try again after a failure; each further one waits twice as long, up to the job's own interval. */
+const RETRY_MINUTES = 15;
+
+/** When a job runs next (ms since 1970): after its interval, or sooner after a failure. */
+export function nextRun(job: Pick<Job, "everyMinutes">, last: JobState): number {
+  const retry = last.status === "failed" ? RETRY_MINUTES * 2 ** Math.min((last.failures ?? 1) - 1, 20) : Infinity;
+  return Date.parse(last.at) + Math.min(retry, job.everyMinutes) * 60_000;
+}
+
+/** One that seems to have run in the future is due at once, or it would wait for that day. */
+export const due = (job: Pick<Job, "everyMinutes">, last: JobState | undefined, now: number): boolean =>
+  !last || fromTheFuture(last.at, now) || !(now < nextRun(job, last));
 
 /** Check every minute which jobs are due. Returns a stop function. */
 export function startJobs(
@@ -157,7 +176,7 @@ export function startJobs(
     try {
       const states = jobStates(store);
       for (const job of jobs(loadConfig(path))) {
-        if (!isDue(job, states[job.id], Date.now())) continue;
+        if (!due(job, states[job.id], Date.now())) continue;
         // runJob records failures itself; one job's trouble must not hold up the others.
         const s = await runJob(dataDir, store, job, () => {}, ctxOf).catch(
           (e: Error): JobState => ({ at: new Date().toISOString(), status: "failed", detail: e.message }),

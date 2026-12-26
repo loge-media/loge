@@ -17,8 +17,9 @@ import { lookAtHost } from "./discovery.ts";
 import { type ContainerSummary, Docker, oldDockerNote } from "./docker.ts";
 import { FRONT } from "./front.ts";
 import { HELPER_LABEL, leftover } from "./helpers.ts";
-import { fromTheFuture, type JobState, jobStates } from "./jobs.ts";
+import { fromTheFuture, type JobState, jobStates, nextRun } from "./jobs.ts";
 import { LockedError, lockHolder, lockProblem } from "./lock.ts";
+import { notifyState } from "./notify.ts";
 import { ownImageName, resolveOwnImage } from "./own-image.ts";
 import { onPublicAddress } from "./panel/exposure.ts";
 import type { Check, RunSummary } from "./panel/runner.ts";
@@ -316,6 +317,15 @@ async function collect(
   try {
     checks.push(...lastRunChecks(store.get<RunSummary>("panel.lastRun"), now));
     checks.push(...jobChecks(jobStates(store), config ? jobs(config) : undefined, now));
+    // where to is not said: the address often holds a topic or a token
+    const sent = config?.notify ? notifyState(store).last : undefined;
+    if (sent && !sent.ok)
+      add(
+        "Messages",
+        false,
+        `the last one${whenOf(sent.at, now)} did not arrive: ${sent.detail}. Check notify.url in loge.yaml`,
+        "runs",
+      );
   } catch (e) {
     // Store's message names the file and the way out, not the parser's message, which would quote the file's logins
     add("state.json", false, `${(e as Error).message} Last run and jobs are unknown.`, "system");
@@ -680,7 +690,8 @@ function jobChecks(states: Record<string, JobState>, active: Job[] | undefined, 
     const area = JOB_AREA[id] ?? "runs";
     // only a job of loge.yaml can be run from the panel
     const fix: Fix | undefined = active ? { kind: "job", job: id } : undefined;
-    const every = active?.find((j) => j.id === id)?.everyMinutes;
+    const job = active?.find((j) => j.id === id);
+    const every = job?.everyMinutes;
     const s = states[id];
     if (!s)
       return {
@@ -710,7 +721,9 @@ function jobChecks(states: Record<string, JobState>, active: Job[] | undefined, 
         ...(fix ? { fix } : {}),
       };
     const ok = s.status !== "failed";
-    return { name, area, ok, detail: text, ...(!ok && fix ? { fix } : {}) };
+    const wait = ok || !job ? undefined : Math.max(1, Math.ceil((nextRun(job, s) - now) / 60_000));
+    const detail = wait ? `${text.replace(/\.$/, "")}. Next try in ${wait} min while the panel runs` : text;
+    return { name, area, ok, detail, ...(!ok && fix ? { fix } : {}) };
   });
 }
 

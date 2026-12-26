@@ -70,6 +70,7 @@ const answers = (): Record<string, unknown> => ({
       plugin: "core",
       everyMinutes: 720,
       last: { status: "failed", at, detail: `http://fixture.example/${"path/".repeat(20)} answered 503` },
+      next: "2026-01-02T03:19:05Z",
     },
   ],
   "GET /api/apps-login": { user: "admin", password: "fixture" },
@@ -281,6 +282,23 @@ it("an indexer unticked on Sources says what becomes of it, and can be ticked ag
   // the user's own, never picked here: shown, not Loge's to change
   expect(await row("Fixture three").locator("input").isDisabled()).toBe(true);
   expect(await row("Fixture three").locator("input").isChecked()).toBe(true);
+  expect(await overflow(page)).toBe(0);
+  await page.close();
+});
+
+it("says when a failed job is tried again", async () => {
+  const { page, api } = await open(390);
+  const [job] = api["GET /api/jobs"] as object[];
+  const soon = new Date(Date.now() + 9 * 60_000).toISOString();
+  api["GET /api/jobs"] = [
+    { ...job, id: "soon", next: soon },
+    { ...job, id: "due" },
+    { ...job, id: "fine", last: { status: "ok", at }, next: soon },
+  ];
+  await page.goto(`${url}/services`);
+  expect(await page.locator("#job-soon .next-try").textContent()).toMatch(/^next try .*\d\d:\d\d/);
+  expect(await page.locator("#job-due .next-try").textContent()).toBe("next try in a moment");
+  expect(await page.locator("#job-fine .next-try").count()).toBe(0);
   expect(await overflow(page)).toBe(0);
   await page.close();
 });

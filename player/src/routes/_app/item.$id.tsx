@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, Navigate, useRouter } from "@tanstack/react-router";
 import { Check, ChevronDown, HardDrive, Heart, Inbox, Play, Star } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { ItemDetail, Person, Season, Version } from "../../../../src/player/contracts.ts";
+import type { ItemDetail, Season, Version } from "../../../../src/player/contracts.ts";
 import { DownloadButton } from "../../features/downloads/download-button.tsx";
 import { useCanDownload } from "../../features/downloads/store.ts";
 import { SuggestionRow } from "../../features/home/suggestions.tsx";
@@ -14,6 +14,7 @@ import {
   versionLanguagesLine,
   versionShort,
 } from "../../features/item/labels.ts";
+import { PersonCard } from "../../features/item/person-card.tsx";
 import { previewOf } from "../../features/item/preview.ts";
 import { PreviewPage } from "../../features/item/preview-page.tsx";
 import { itemQuery, similarQuery } from "../../features/item/queries.ts";
@@ -306,26 +307,6 @@ function Detail({ item }: { item: ItemDetail }) {
         <SuggestionRow title={t("item.similar")} items={similar.data?.items ?? []} />
       </div>
     </>
-  );
-}
-
-function PersonCard({ person: p }: { person: Person }) {
-  const { t } = useT();
-  const role = p.kind === "director" ? t("item.director") : p.kind === "writer" ? t("item.writer") : p.role;
-  return (
-    <li className="w-[96px] shrink-0 snap-start text-center">
-      <div className="mx-auto size-20 overflow-hidden rounded-pill bg-surface-3 ring-1 ring-line-faint">
-        {p.image ? (
-          <img src={sized(p.image, 160)} alt="" loading="lazy" className="size-full object-cover" />
-        ) : (
-          <span aria-hidden="true" className="grid size-full place-items-center text-lg font-bold text-ink-3">
-            {Array.from(p.name)[0] ?? "?"}
-          </span>
-        )}
-      </div>
-      <p className="mt-2 line-clamp-2 text-xs font-semibold">{p.name}</p>
-      {role && <p className="line-clamp-1 text-xs text-ink-3">{role}</p>}
-    </li>
   );
 }
 

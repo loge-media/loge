@@ -40,6 +40,7 @@ export function secretValues(dataDir: string, config: Config | undefined): strin
   take(config?.sources.debrid?.keyFile);
   take(config?.admin.passwordFile);
   if (config?.storage.nas?.type === "smb") take(config.storage.nas.passwordFile);
+  if (config?.notify) add(config.notify.url); // often holds a topic or a token
   for (const s of [...(config?.sources.indexers ?? []), ...(config?.sources.streamAddons ?? [])])
     if (typeof s === "object") for (const v of sourceSecrets("fields" in s ? s.fields : s.options)) add(v);
   return [...out].sort((a, b) => b.length - a.length);
