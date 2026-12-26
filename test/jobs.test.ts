@@ -44,21 +44,6 @@ describe("job setup failures", () => {
   });
 });
 
-describe("a job skipped for a missing service", () => {
-  it("is stored, and not taken for one the run lock kept out (#23)", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "loge-jobs-"));
-    writeFileSync(
-      join(dir, "loge.yaml"),
-      stringify({ version: 1, storage: { media: "/m", downloads: "/m/dl" }, admin: { passwordFile: "/x" } }),
-    );
-    const store = new Store(dir);
-    const ctx = async () => ({ container: () => undefined }) as unknown as Ctx;
-    const s = await runJob(dir, store, { ...job, needs: ["jellyfin"] }, () => {}, ctx);
-    expect(s).toEqual({ at: expect.any(String), status: "skipped", detail: "missing: jellyfin" });
-    expect(jobStates(store).probe).toEqual(s);
-  });
-});
-
 describe("a job that hangs (#84)", () => {
   const setup = () => {
     const dir = mkdtempSync(join(tmpdir(), "loge-jobs-"));
@@ -119,5 +104,20 @@ describe("a job that hangs (#84)", () => {
     expect(s.status).toBe("failed");
     fail(new Error("late")); // vitest fails on an unhandled rejection
     await new Promise((r) => setTimeout(r, 0));
+  });
+});
+
+describe("a job skipped for a missing service", () => {
+  it("is stored, and not taken for one the run lock kept out (#23)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "loge-jobs-"));
+    writeFileSync(
+      join(dir, "loge.yaml"),
+      stringify({ version: 1, storage: { media: "/m", downloads: "/m/dl" }, admin: { passwordFile: "/x" } }),
+    );
+    const store = new Store(dir);
+    const ctx = async () => ({ container: () => undefined }) as unknown as Ctx;
+    const s = await runJob(dir, store, { ...job, needs: ["jellyfin"] }, () => {}, ctx);
+    expect(s).toEqual({ at: expect.any(String), status: "skipped", detail: "missing: jellyfin" });
+    expect(jobStates(store).probe).toEqual(s);
   });
 });
