@@ -20,7 +20,8 @@ newer image; the services follow because their pinned image is part of the spec 
   2. renames it to `<name>-previous` and creates `<name>` from the same settings (env, mounts, ports, restart policy, user
      labels; only what differs from the old image's defaults) with the new image. It is on the same networks before it
      starts, with the aliases, the fixed address and the driver options set there; addresses Docker assigned are not kept.
-     A MAC address set by hand is not either: Docker does not tell it from an assigned one;
+     A MAC address set by hand is not either: Docker does not tell it from an assigned one. A Loge that was started
+     without `-v loge-data:/data` keeps its volume: the helper and the new container get it by the name Docker gave it;
   3. waits up to 3 min for the new panel to answer with the new version, then removes `<name>-previous`;
   4. if it does not: logs the new container's last lines into the plan, removes it, restores `/data`, renames and starts the
      old one again ("rolled back automatically"). If Docker refuses to start the old one because one of its networks was
