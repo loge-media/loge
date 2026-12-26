@@ -56,6 +56,14 @@ const WINDOW_MS = 5_500;
 /** Single titles in the same time, of the fifteen: Jellyfin's streaming plugin reads titles there too. */
 const TITLES_AT_ONCE = 10;
 
+/** What a search found is good for this long, for everybody who types the same. */
+const SEARCH_MS = 10 * 60_000;
+const MAX_SEARCHES = 200;
+/** Fewer letters fit half of all titles. */
+const MIN_SEARCH = 3;
+/** Of the lists in that time those for somebody who types: the start page needs the others. */
+const TYPED_AT_ONCE = 12;
+
 /** Parts of a film series looked up one by one, when the search for its name did not bring them. */
 const MAX_PARTS = 12;
 /** What TMDB adds to a film series' name, in the languages of the player. */
@@ -202,6 +210,8 @@ export class Catalogue {
   #unchecked = new Map<string, Pick<Title, "kind" | "tmdb">>();
   /** titles looked up for their name, once each */
   #asked = new Set<string>();
+  /** what the catalogue's search found, in memory only: these are somebody's words */
+  #searches = new Map<string, Listed>();
   #checking = false;
   #busy = 0;
   /** when the last lists were asked for */
@@ -239,6 +249,7 @@ export class Catalogue {
       this.#failed = new Map();
       this.#unchecked = new Map();
       this.#asked = new Set();
+      this.#searches = new Map();
       this.#manifest = null;
       this.#load(key);
     }
@@ -361,6 +372,58 @@ export class Catalogue {
     return all.filter((_, i) => there[i]);
   }
 
+  /** The titles of the lists that are here already; nothing is asked for. */
+  known(kinds: readonly Kind[]): Title[] {
+    if (!this.#current()) return [];
+    const lists = kinds.flatMap((kind) =>
+      [...this.#lists].filter(([id]) => id === `popular:${kind}` || id.startsWith(`genre:${kind}:`)),
+    );
+    return this.released(lists.flatMap(([, l]) => l.titles));
+  }
+
+  /**
+   * What the catalogue's own search finds, while somebody types. It never waits for its turn, since by then more letters
+   * are typed: null says that there is no room for it right now. Ends with `signal`.
+   */
+  async search(typed: string, kinds: readonly Kind[], signal: AbortSignal): Promise<Title[] | null> {
+    const source = this.#current();
+    const q = typed.toLowerCase();
+    if (!source || q.length < MIN_SEARCH || kinds.length === 0) return [];
+    const key = `${kinds.join()}:${q}`;
+    const now = this.#d.now();
+    const kept = this.#searches.get(key);
+    if (kept && now - kept.at < SEARCH_MS) return kept.titles;
+    let found: Title[];
+    if (source.base === null) {
+      const seerr = this.#d.seerr();
+      if (!seerr) return [];
+      found = (await seerr.find(q, source.language, signal)).filter((t) => kinds.includes(t.kind));
+    } else {
+      this.#prune();
+      if (this.#busy + kinds.length > LANES || this.#starts.length + kinds.length > TYPED_AT_ONCE) return null;
+      const lists = await Promise.all(
+        kinds.map(async (kind) => {
+          const list = await this.#find(kind, "search", source);
+          return list ? this.#pages(kind, source, [`${list.id}/search=${encodeURIComponent(q)}`], signal) : [];
+        }),
+      );
+      // the best film, the best series, the second-best film …
+      const longest = Math.max(...lists.map((l) => l.length));
+      const mixed = Array.from({ length: longest }, (_, i) => lists.flatMap((l) => l[i] ?? [])).flat();
+      // Not `released()`: that writes down which days it looked up. Where the day is not known the title's page says so.
+      const year = new Date(now).getUTCFullYear();
+      found = mixed.filter((t) => {
+        const premiere = this.#premieres.get(titleKey(t.kind, t.tmdb));
+        return t.year <= year && (premiere == null || this.isOut(t.kind, premiere));
+      });
+    }
+    if (this.#source !== source) return [];
+    this.#learn(found);
+    this.#searches.set(key, { at: now, titles: found });
+    if (this.#searches.size > MAX_SEARCHES) this.#searches.delete(this.#searches.keys().next().value as string);
+    return found;
+  }
+
   /** Whether the lists can be opened in Jellyfin (streaming) or only be asked for. */
   playable(): boolean {
     return this.#current()?.base != null;
@@ -454,11 +517,12 @@ export class Catalogue {
     }
   }
 
-  async #get(url: string): Promise<unknown> {
+  async #get(url: string, signal?: AbortSignal): Promise<unknown> {
+    const timeout = AbortSignal.timeout(TIMEOUT_MS);
     const res = await this.#d.fetch(url, {
       headers: { Accept: "application/json" },
       redirect: "manual",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
     if (!res.ok) {
       await res.body?.cancel();
@@ -481,11 +545,11 @@ export class Catalogue {
     return found ? { id: found.id, options: found.extra?.find((e) => e.name === "genre")?.options ?? [] } : null;
   }
 
-  async #pages(kind: Kind, source: Source, paths: string[]): Promise<Title[]> {
+  async #pages(kind: Kind, source: Source, paths: string[], signal?: AbortSignal): Promise<Title[]> {
     const type = kind === "Movie" ? "movie" : "series";
     const got = await Promise.allSettled(
       paths.map(async (p) => {
-        const raw = await this.#inLane(() => this.#get(`${source.base}/catalog/${type}/${p}.json`));
+        const raw = await this.#inLane(() => this.#get(`${source.base}/catalog/${type}/${p}.json`, signal));
         const { metas } = z.object({ metas: z.array(z.unknown()) }).parse(raw);
         for (const m of metas) refuseError(m);
         return metas;
@@ -527,15 +591,19 @@ export class Catalogue {
     return MetaSchema.parse(meta);
   }
 
+  #prune(): void {
+    const now = Date.now();
+    this.#starts = this.#starts.filter((t) => t > now - WINDOW_MS && t <= now);
+  }
+
   async #inLane<T>(fn: () => Promise<T>): Promise<T> {
     if (this.#busy >= LANES) await new Promise<void>((r) => this.#waiting.push(r));
     else this.#busy++;
     try {
       for (;;) {
-        const now = Date.now();
-        this.#starts = this.#starts.filter((t) => t > now - WINDOW_MS && t <= now);
+        this.#prune();
         if (this.#starts.length < LISTS_AT_ONCE) break;
-        const wait = (this.#starts[0] as number) + WINDOW_MS - now;
+        const wait = (this.#starts[0] as number) + WINDOW_MS - Date.now();
         await new Promise<void>((r) => setTimeout(r, wait).unref());
       }
       this.#starts.push(Date.now());

@@ -238,7 +238,7 @@ export class SeerrClient {
     method: "GET" | "POST" | "DELETE",
     path: string,
     as: number | "key",
-    options: { query?: Query; body?: unknown } = {},
+    options: { query?: Query; body?: unknown; signal?: AbortSignal } = {},
   ): Promise<unknown> {
     const headers: Record<string, string> = { "X-Api-Key": this.#key, Accept: "application/json" };
     if (as !== "key") {
@@ -250,6 +250,7 @@ export class SeerrClient {
       method,
       headers,
       ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
       timeoutMs: this.#timeoutMs,
     });
     if (!res.ok) {
@@ -314,6 +315,17 @@ export class SeerrClient {
       if (t) out.push(t);
     }
     return out;
+  }
+
+  /** Films and series by name for the suggestions (the key's own rights), without what is there or asked for already. */
+  async find(query: string, language: string, signal: AbortSignal): Promise<Title[]> {
+    const raw = await this.#call("GET", "/api/v1/search", "key", { query: { query, page: 1, language }, signal });
+    return SearchPageSchema.parse(raw).results.flatMap((r) => {
+      const type = (r as { mediaType?: unknown } | null)?.mediaType;
+      if (type !== "movie" && type !== "tv") return [];
+      // What is not out yet can be asked for all the same.
+      return newTitles(type === "tv" ? "Series" : "Movie", { results: [r] }, () => true);
+    });
   }
 
   async title(as: number, mediaType: "movie" | "tv", tmdbId: number): Promise<CatalogTitle | null> {

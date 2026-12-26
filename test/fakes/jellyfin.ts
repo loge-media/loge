@@ -303,7 +303,9 @@ export function fakeJellyfin() {
       const hits = state.catalogue.filter((x) => types.includes(String(x.Type)) && x.Name === term);
       if (hits.length > 0) return c.json(list(hits));
     }
-    let all = Object.values(items).filter((x) => types.includes(String(x.Type)));
+    let all = [...Object.values(items), ...state.library].filter(
+      (x) => types.includes(String(x.Type)) && !state.hidden.has(`${user(c)?.name}:${x.Id}`),
+    );
     if (types.includes("Episode")) all = [...all, episode];
     if (term?.startsWith("local:")) all = all.filter((x) => x.LocationType !== "Remote");
     return c.json(list(all));
