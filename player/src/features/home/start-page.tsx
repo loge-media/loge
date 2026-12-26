@@ -100,13 +100,6 @@ export function StartPage({ me }: { me: Me }) {
             items={b.items}
           />
         ))}
-        {data && data.recent.length > 0 && (
-          <Row title={t("start.recent")}>
-            {data.recent.map((item) => (
-              <WideCard key={item.id} item={item} />
-            ))}
-          </Row>
-        )}
         {data && data.latestFilms.length > 0 && (
           <Row
             title={t("start.latestFilms")}
@@ -141,6 +134,13 @@ export function StartPage({ me }: { me: Me }) {
             <SuggestionRow title={t("start.popularFilms")} items={more.films} />
             <SuggestionRow title={t("start.popularSeries")} items={more.series} />
           </>
+        )}
+        {data && data.recent.length > 0 && (
+          <Row title={t("start.recent")}>
+            {data.recent.map((item) => (
+              <WideCard key={item.id} item={item} />
+            ))}
+          </Row>
         )}
       </div>
     </>

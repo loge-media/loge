@@ -6,7 +6,7 @@ import { parse, stringify } from "yaml";
 import { containerSpec, type Service, specHash, versions } from "../src/catalog.ts";
 import { loadConfig } from "../src/config.ts";
 import { Secrets } from "../src/ctx.ts";
-import type { ContainerSummary, Docker } from "../src/docker.ts";
+import { type ContainerSummary, Docker } from "../src/docker.ts";
 import { type DoctorOpts, doctor, formatChecks, runDoctor } from "../src/doctor.ts";
 import { helperLabels } from "../src/helpers.ts";
 import { acquireRunLock } from "../src/lock.ts";
@@ -568,7 +568,9 @@ describe("loge doctor", () => {
     } as unknown as Docker;
     const checks = await run(s.dir, [], { docker: down });
     expect(failed(checks)).toEqual(["Docker", "Services"]);
-    expect(find(checks, "Docker")?.detail).toMatch(/^cannot reach Docker: connect ENOENT .* Is the socket passed in/);
+    expect(find(checks, "Docker")?.detail).toBe("cannot reach Docker: connect ENOENT /var/run/docker.sock");
+    const missing = find(await run(s.dir, [], { docker: new Docker(join(s.dir, "no.sock")) }), "Docker");
+    expect(missing?.detail).toMatch(/^cannot reach Docker: there is no socket at .* -v \/var\/run\/docker\.sock:/);
     expect(find(checks, "loge.yaml")?.ok).toBe(true);
     // a daemon Loge cannot talk to says so in its own words
     const old = { apiVersion: () => Promise.reject(new Error("Docker Engine with API 1.30 is too old for Loge")) };

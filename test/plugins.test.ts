@@ -178,9 +178,10 @@ describe("plugin manifests", () => {
   it("collects steps and jobs only from active plugins", () => {
     const minimal = parseConfig({ ...raw, mode: "download", plugins: ["core", "downloads"] });
     expect(steps(minimal).some((s) => s.service === "bazarr")).toBe(false);
-    expect(jobs(minimal).map((j) => j.id)).toEqual(["first-imports", "download-health"]);
-    expect(jobs(all).map((j) => j.id)).toEqual(["first-imports", "download-health", "favourites"]);
-    expect(jobs(parseConfig({ ...raw, mode: "streaming", plugins: ["core", "streaming"] }))).toEqual([]);
+    expect(jobs(minimal).map((j) => j.id)).toEqual(["settings-backup", "first-imports", "download-health"]);
+    expect(jobs(all).map((j) => j.id)).toEqual(["settings-backup", "first-imports", "download-health", "favourites"]);
+    const streaming = jobs(parseConfig({ ...raw, mode: "streaming", plugins: ["core", "streaming"] }));
+    expect(streaming.map((j) => j.id)).toEqual(["settings-backup"]);
     // Caddy fronts the services in every access mode but "proxy" (UX4)
     expect(activePlugins(minimal).map((p) => p.id)).toEqual(["core", "downloads", "access"]);
     expect(activePlugins({ ...minimal, access: { ...minimal.access, mode: "proxy" } }).map((p) => p.id)).toEqual([

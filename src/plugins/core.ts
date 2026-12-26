@@ -1,6 +1,7 @@
 // Core: Jellyfin, always on.
 import { need, vol } from "../catalog.ts";
 import { storageLayout } from "../config.ts";
+import type { Ctx } from "../ctx.ts";
 import { debridJob, debridStep } from "../debrid.ts";
 import { fronted } from "../front.ts";
 import * as household from "../wire/household.ts";
@@ -110,11 +111,23 @@ export const core: Plugin = {
     { service: "jellyfin", id: "libraries", step: "libraries", needs: J, run: jf.libraries },
     { service: "jellyfin", id: "transcoding", step: "transcoding", needs: J, run: jf.transcoding },
   ],
-  // premium runs out or a key is revoked long after the last Apply; ask the service once a day
-  jobs: (c) =>
-    c.sources.debrid
+  jobs: (c) => [
+    // premium runs out or a key is revoked long after the last Apply; ask the service once a day
+    ...(c.sources.debrid
       ? [{ id: "debrid-account", title: "Check the debrid account", everyMinutes: 1440, needs: [], run: debridJob }]
-      : [],
+      : []),
+    ...(c.backup?.keep === 0
+      ? []
+      : [
+          {
+            id: "settings-backup",
+            title: "Back up the settings",
+            everyMinutes: 1440,
+            needs: [],
+            run: async (ctx: Ctx) => (await import("../backup.ts")).backupJob(ctx), // on demand: node:sqlite
+          },
+        ]),
+  ],
   links: [{ service: "jellyfin", title: "Jellyfin" }],
   hosts: [{ service: "jellyfin", key: "jellyfin", target: "jellyfin:8096" }],
 };
