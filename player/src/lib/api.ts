@@ -15,6 +15,7 @@ import {
   EpisodesSchema,
   type ErrorCode,
   HealthSchema,
+  HistorySchema,
   HomeSchema,
   ItemDetailSchema,
   type LibraryKind,
@@ -25,6 +26,8 @@ import {
   MyRequestsSchema,
   OkSchema,
   OpenedSchema,
+  PersonDetailSchema,
+  PersonMoreSchema,
   PlayHealthSchema,
   type PlayRequest,
   PlayResponseSchema,
@@ -204,11 +207,19 @@ export const api = {
   signOutDevice: (id: string) => request("DELETE", `/api/auth/devices/${enc(id)}`, OkSchema, {}),
 
   home: (o?: CallOptions) => request("GET", "/api/home", HomeSchema, undefined, o),
+  history: (user: string | null, before: string | null, o?: CallOptions) => {
+    const q = new URLSearchParams({ ...(user ? { user } : {}), ...(before ? { before } : {}) });
+    return request("GET", `/api/history?${q}`, HistorySchema, undefined, o);
+  },
+  clearHistory: () => request("DELETE", "/api/history", OkSchema, {}),
   suggestions: (o?: CallOptions) => request("GET", "/api/suggestions", SuggestionsSchema, undefined, o),
   openTitle: (kind: string, tmdb: string, o?: CallOptions) =>
     request("GET", `/api/suggestions/open/${enc(kind)}/${enc(tmdb)}`, OpenedSchema, undefined, o),
   similar: (id: string, o?: CallOptions) =>
     request("GET", `/api/suggestions/similar/${enc(id)}`, SimilarSchema, undefined, o),
+  person: (id: string, o?: CallOptions) => request("GET", `/api/people/${enc(id)}`, PersonDetailSchema, undefined, o),
+  personMore: (id: string, o?: CallOptions) =>
+    request("GET", `/api/people/${enc(id)}/more`, PersonMoreSchema, undefined, o),
   library: (kind: LibraryKind, sort: LibrarySort, start: number, o?: CallOptions) =>
     request("GET", `/api/library/${kind}?sort=${sort}&start=${start}`, LibraryPageSchema, undefined, o),
   item: (id: string, o?: CallOptions) => request("GET", `/api/items/${enc(id)}`, ItemDetailSchema, undefined, o),

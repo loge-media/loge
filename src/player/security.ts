@@ -69,12 +69,13 @@ export function hostGuard(s: Services): MiddlewareHandler<AppEnv> {
  * Headers on every answer. `/jf/` answers get their own (MEDIA_HEADERS, set by the pass-through) and only keep
  * `nosniff` from here; HSTS goes only on answers that went out as HTTPS.
  */
-export function securityHeaders(): MiddlewareHandler<AppEnv> {
+export function securityHeaders(s: Services): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     await next();
     const h = c.res.headers;
     h.set("X-Content-Type-Options", "nosniff");
-    if (c.get("net")?.https) h.set("Strict-Transport-Security", "max-age=31536000");
+    if (c.get("net")?.https && s.settings.current()?.hsts !== false)
+      h.set("Strict-Transport-Security", "max-age=31536000");
     if (isMediaPath(c.req.path)) return;
     h.set("Referrer-Policy", "same-origin");
     h.set("X-Frame-Options", "DENY");

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stringify } from "yaml";
 import type { Ctx } from "../src/ctx.ts";
-import { jobStates, runJob, startJobs } from "../src/jobs.ts";
+import { due, jobStates, nextRun, runJob, startJobs } from "../src/jobs.ts";
 import type { Job } from "../src/plugins/types.ts";
 import { Store } from "../src/secrets.ts";
 
@@ -170,5 +170,51 @@ describe("a job skipped for a missing service", () => {
     const s = await runJob(dir, store, { ...job, needs: ["jellyfin"] }, () => {}, ctx);
     expect(s).toEqual({ at: expect.any(String), status: "skipped", detail: "missing: jellyfin" });
     expect(jobStates(store).probe).toEqual(s);
+  });
+});
+
+describe("the next try after a failure (#19)", () => {
+  const min = (n: number) => n * 60_000;
+  const now = Date.parse("2026-01-02T12:00:00.000Z");
+  const last = (more: object) => ({ at: new Date(now).toISOString(), status: "failed" as const, ...more });
+  const after = (everyMinutes: number, state: Parameters<typeof nextRun>[1]) =>
+    (nextRun({ everyMinutes }, state) - now) / min(1);
+
+  it.each([
+    ["ok: its interval", 1440, { status: "ok" as const }, 1440],
+    ["skipped: its interval", 1440, { status: "skipped" as const }, 1440],
+    ["one failure", 1440, { failures: 1 }, 15],
+    ["one from an older version, without a count", 1440, {}, 15],
+    ["two", 1440, { failures: 2 }, 30],
+    ["three", 1440, { failures: 3 }, 60],
+    ["many: never later than the interval", 1440, { failures: 400 }, 1440],
+    ["a job that runs more often than that", 5, { failures: 1 }, 5],
+  ])("%s", (_, every, state, minutes) => {
+    expect(after(every, last(state))).toBe(minutes);
+    const job = { everyMinutes: every };
+    expect(due(job, last(state), now + min(minutes) - 1)).toBe(false);
+    expect(due(job, last(state), now + min(minutes))).toBe(true);
+  });
+
+  it("is at once without a result, or with one from the future", () => {
+    expect(due({ everyMinutes: 60 }, undefined, now)).toBe(true);
+    expect(due({ everyMinutes: 60 }, last({ at: new Date(now + min(90)).toISOString() }), now)).toBe(true);
+  });
+
+  it("counts the failures in a row; a success or a skip ends the row", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "loge-jobs-"));
+    writeFileSync(join(dir, "loge.yaml"), stringify({ version: 1, storage: { media: "/m", downloads: "/m/dl" } }));
+    const store = new Store(dir);
+    const ctx = async () => ({ container: () => ({}) }) as unknown as Ctx;
+    const seen: (number | undefined)[] = [];
+    for (const status of ["failed", "failed", "ok", "failed", "skipped", "failed"] as const) {
+      const run = async () => {
+        if (status === "failed") throw new Error("no");
+        return { status };
+      };
+      await runJob(dir, store, { ...job, run }, () => {}, ctx);
+      seen.push(jobStates(store).probe?.failures);
+    }
+    expect(seen).toEqual([1, 2, undefined, 1, undefined, 1]);
   });
 });

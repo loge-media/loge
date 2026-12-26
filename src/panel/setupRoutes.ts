@@ -3,7 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { dnsCheck, frontDoor, lanAddress, portCheck } from "../access.ts";
 import { known } from "../addresses.ts";
-import { adoptReport, endpoints } from "../adopt.ts";
+import { adoptReport, endpoints, gateway } from "../adopt.ts";
 import { versions } from "../catalog.ts";
 import { type Config, DEFAULT_HOSTS, hostProblems, isAdopted, parseConfig, tailscaleSchema } from "../config.ts";
 import { Secrets } from "../ctx.ts";
@@ -199,7 +199,12 @@ export function setupRoutes({
       })
       // who holds ports 80/443 on this host, and whether a reverse proxy runs here (read-only)
       // and this host's address on the LAN, for the addresses the pages show when the panel is open on the host itself
-      .get("/access/front", requireUser, async (c) => c.json({ ...(await frontDoor(docker)), lan: await lan() }))
+      // `gateway`: with `lan` the addresses a proxy on this host reaches the player from. The first for one in a container
+      // or one that is pointed at localhost, the second for one that runs on the host itself. Null before the first Apply.
+      .get("/access/front", requireUser, async (c) => {
+        const own = gateway(docker).catch(() => undefined);
+        return c.json({ ...(await frontDoor(docker)), lan: await lan(), gateway: (await own) ?? null });
+      })
       // every site Loge publishes and the host port it is on; the download apps stay at home and are not listed
       .get("/access/targets", requireUser, async (c) => {
         const cfg = need();

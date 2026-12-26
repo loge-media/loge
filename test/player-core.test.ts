@@ -208,6 +208,17 @@ describe("sign-in, cookies and the scheme", () => {
     expect((await h.get("/api/auth/me", renamed, { peer: "10.9.0.2" })).status).toBe(401);
   });
 
+  it("sets no HSTS behind the user's own proxy: the panel may be on the same name over plain http", async () => {
+    const h = harness({ trustedProxies: ["10.9.0.2"], hsts: false });
+    const res = await h.request(
+      "/api/config",
+      { headers: { "X-Forwarded-Proto": "https", "X-Forwarded-For": "198.51.100.7" } },
+      { peer: "10.9.0.2" },
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("strict-transport-security")).toBeNull();
+  });
+
   it("ignores X-Forwarded-Proto and X-Forwarded-For from a peer that is not a trusted proxy", async () => {
     const h = harness({ trustedProxies: ["10.9.0.2"] });
     const res = await h.post(

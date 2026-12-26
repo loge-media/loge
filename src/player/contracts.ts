@@ -99,6 +99,11 @@ export const PlayerSettingsSchema = z.object({
   /** `host[:port]` values the player answers for; empty = any. Loge Desktop sets its own at the start instead. */
   allowedHosts: z.array(z.string().min(1).max(260)).max(32),
   cookies: z.object({ secure: z.enum(["auto", "always"]) }),
+  /**
+   * Whether answers over HTTPS tell browsers to use nothing else on this host name (HSTS). Not behind the user's own proxy:
+   * the rule counts for every port of the name and for a year, and the panel may be on it over plain http.
+   */
+  hsts: z.boolean().default(true),
   features: z.array(FeatureSchema),
   /** B2.4: tabs a plugin adds; ids of pages compiled into the SPA */
   nav: z.array(z.object({ id: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/), order: z.number().int() })).max(16),
@@ -190,6 +195,10 @@ export const PublicConfigSchema = z.object({
   language: z.object({ audio: z.array(z.string()), ui: UiLanguageSchema, country: z.string() }),
   /** films can be loaded to watch without a connection; absent on an older server */
   downloads: z.boolean().optional(),
+  /** `/api/people` is there; absent on an older server */
+  people: z.boolean().optional(),
+  /** there is a watch history (`/api/history`); absent on an older server */
+  history: z.boolean().optional(),
 });
 export type PublicConfig = z.infer<typeof PublicConfigSchema>;
 
@@ -383,6 +392,44 @@ export const SimilarSchema = z.object({ items: z.array(SuggestionSchema), pendin
 export type Similar = z.infer<typeof SimilarSchema>;
 
 export const OpenedSchema = z.object({ id: z.string() });
+
+/** What someone did for a title, as far as the player names it. */
+export const PersonJobSchema = z.enum(["actor", "director", "writer"]);
+export type PersonJob = z.infer<typeof PersonJobSchema>;
+const creditFields = { jobs: z.array(PersonJobSchema), /** the character */ role: z.string().nullable() };
+
+/** `GET /api/people/<id>`: someone from a title's `people`, and what the library has with them. */
+export const PersonDetailSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  image: z.string().nullable(),
+  /** days, "1970-05-02" */
+  born: z.string().nullable(),
+  died: z.string().nullable(),
+  birthplace: z.string().nullable(),
+  biography: z.string().nullable(),
+  /** the most frequent first */
+  jobs: z.array(PersonJobSchema),
+  /** films and series, the newest first, appearances as themselves last */
+  library: z.array(MediaCardSchema.extend(creditFields)),
+});
+export type PersonDetail = z.infer<typeof PersonDetailSchema>;
+export type PersonCard = PersonDetail["library"][number];
+
+/** `GET /api/people/<id>/more`: their other titles, a question of its own because it asks beyond Jellyfin. */
+export const PersonMoreSchema = z.object({
+  /** in the library too, whose entry does not name the person */
+  library: PersonDetailSchema.shape.library,
+  titles: z.array(
+    SuggestionSchema.extend({
+      ...creditFields,
+      /** someone asked for it already */
+      requested: z.boolean(),
+    }),
+  ),
+});
+export type PersonMore = z.infer<typeof PersonMoreSchema>;
+export type PersonTitle = PersonMore["titles"][number];
 
 export const LibraryKindSchema = z.enum(["films", "series"]);
 export type LibraryKind = z.infer<typeof LibraryKindSchema>;
@@ -679,6 +726,81 @@ export const DownloadSchema = z.object({
 });
 export type Download = z.infer<typeof DownloadSchema>;
 export const DownloadsSchema = z.object({ downloads: z.array(DownloadSchema) });
+
+// ------------------------------------------------------------------ watch history (docs/player.md §2.7i)
+
+export const HISTORY_PAGE_SIZE = 40;
+const UserIdSchema = z.string().regex(/^[0-9a-f]{32}$/);
+
+/** What was watched, as it was called then: a title that has left the library keeps its name here. */
+export const HistoryTitleSchema = z.object({
+  kind: z.enum(["Movie", "Episode"]),
+  name: z.string().max(300),
+  year: z.number().int().nullable(),
+  seriesName: z.string().max(300).nullable(),
+  season: z.number().int().nullable(),
+  episode: z.number().int().nullable(),
+});
+export type HistoryTitle = z.infer<typeof HistoryTitleSchema>;
+
+export const HistoryEntrySchema = z.object({
+  id: z.string(),
+  person: z.object({ id: z.string(), name: z.string() }),
+  /** when it began, ms; null when nobody knows */
+  at: z.number().int().nullable(),
+  /** false: from before Loge kept a history. Then only the day of `at` counts, and it may be the day it was marked. */
+  timeKnown: z.boolean(),
+  /** watched to the end; null when nobody knows */
+  finished: z.boolean().nullable(),
+  /** 0 to 1: how far, when it was not finished */
+  progress: z.number().min(0).max(1).nullable(),
+  item: HistoryTitleSchema.extend({
+    /** null when whoever asks cannot open it (any more) */
+    id: z.string().nullable(),
+    poster: z.string().nullable(),
+  }),
+});
+export type HistoryEntry = z.infer<typeof HistoryEntrySchema>;
+
+/**
+ * `GET /api/history?user=<id>&before=<next>`: newest first. Administrators get the household, or one person with `user`.
+ * Everybody else gets their own; somebody else's is 403. `DELETE /api/history` deletes one's own.
+ */
+export const HistorySchema = z.object({
+  entries: z.array(HistoryEntrySchema),
+  /** for the next page; null on the last */
+  next: z.string().nullable(),
+  /** for administrators: who has something in it */
+  people: z.array(z.object({ id: z.string(), name: z.string() })),
+});
+export type History = z.infer<typeof HistorySchema>;
+
+/** `GET /internal/history`: up to when (ms) the player has what Jellyfin logged; null before the first time. */
+export const HistoryStateSchema = z.object({ until: z.number().int().nullable() });
+
+export const HISTORY_CHUNK = 50;
+/** One playback as Jellyfin tells it (src/wire/history.ts). */
+export const HistoryPlaySchema = z.object({
+  userId: UserIdSchema,
+  itemId: UserIdSchema,
+  title: HistoryTitleSchema,
+  start: z.number().int().nullable(),
+  end: z.number().int().nullable(),
+  /** false: only that it was watched, from the title's own data; `start` is Jellyfin's date for that, if it has one */
+  exact: z.boolean(),
+  finished: z.boolean().nullable(),
+  progress: z.number().min(0).max(1).nullable(),
+});
+export type HistoryPlay = z.infer<typeof HistoryPlaySchema>;
+/** `POST /internal/history`, from the controller. */
+export const HistoryPushSchema = z.object({
+  /** every account Jellyfin has; the history of others goes */
+  users: z.array(z.object({ id: UserIdSchema, name: z.string().max(256) })).max(500),
+  plays: z.array(HistoryPlaySchema).max(HISTORY_CHUNK),
+  /** with the last part of a run */
+  until: z.number().int().nullable(),
+});
+export type HistoryPush = z.infer<typeof HistoryPushSchema>;
 
 // ------------------------------------------------------------------ requests (feature `requests`, Seerr)
 
