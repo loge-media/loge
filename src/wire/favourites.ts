@@ -3,7 +3,7 @@
 // already (the user's own library, or one copied in by hand) is not downloaded again. Un-favouriting changes nothing.
 import { isAdopted, storageLayout } from "../config.ts";
 import { type Ctx, done, type Outcome, ok } from "../ctx.ts";
-import { json } from "../http.ts";
+import { HttpError, json } from "../http.ts";
 import { arrClient } from "./arr.ts";
 import { notKept } from "./household.ts";
 import { apiKey, jfHeaders } from "./jellyfin.ts";
@@ -17,7 +17,13 @@ interface Item {
   ProductionYear?: number;
   Path?: string;
   ProviderIds?: Record<string, string>;
-  UserData?: { IsFavorite?: boolean; Played?: boolean };
+}
+
+interface UserData {
+  IsFavorite?: boolean;
+  Played?: boolean;
+  PlaybackPositionTicks?: number;
+  LastPlayedDate?: string;
 }
 
 const tmdbOf = (i: Item) => {
@@ -32,6 +38,61 @@ const isStream = (i: Item) => (i.Path ?? "").startsWith("gelato://");
 const isLocal = (i: Item) =>
   !!i.Path && !isStream(i) && !i.Path.startsWith("/config/gelato/") && !/\.strm$/i.test(i.Path);
 
+/**
+ * Delete a film's stream entry in favour of its files, once every user has what they had on it on a file they can see.
+ * Answers why it was not deleted. Everything is read before anything is written, and any error but "this user cannot see
+ * it" (404) ends the job before the deletion; the next run tries again.
+ */
+async function replace(
+  J: string,
+  h: Record<string, string>,
+  users: { Id: string }[],
+  stream: Item,
+  files: Item[],
+): Promise<string | undefined> {
+  const at = (item: Item, user: { Id: string }) => `${J}/UserItems/${item.Id}/UserData?userId=${user.Id}`;
+  const read = (item: Item, user: { Id: string }) =>
+    json<UserData>(at(item, user), { headers: h }).catch((e: unknown) => {
+      if (e instanceof HttpError && e.status === 404) return undefined;
+      throw e;
+    });
+  const carry: { to: string; data: UserData }[] = [];
+  let seen = false;
+  for (const u of users) {
+    const from = await read(stream, u);
+    if (!from) continue;
+    seen = true;
+    let file: { item: Item; has: UserData } | undefined;
+    for (const item of files) {
+      const has = await read(item, u);
+      if (!has) continue;
+      file = { item, has };
+      break;
+    }
+    if (!file) return "a Jellyfin user may see it, but not the file";
+    const { has } = file;
+    const data: UserData = {
+      ...(from.IsFavorite && !has.IsFavorite ? { IsFavorite: true } : {}),
+      ...(from.Played && !has.Played ? { Played: true } : {}),
+      ...(from.PlaybackPositionTicks && !has.PlaybackPositionTicks
+        ? { PlaybackPositionTicks: from.PlaybackPositionTicks }
+        : {}),
+    };
+    if (!Object.keys(data).length) continue;
+    // "Continue watching" goes by it
+    if (from.LastPlayedDate && !has.LastPlayedDate) data.LastPlayedDate = from.LastPlayedDate;
+    carry.push({ to: at(file.item, u), data });
+  }
+  // a 404 for everyone says more about the question than about who may see what
+  if (!seen) return "no Jellyfin user sees it";
+  for (const { to, data } of carry) await json(to, { headers: h, body: data });
+  await json(`${J}/Items/${stream.Id}`, { method: "DELETE", headers: h });
+  return undefined;
+}
+
+const keptText = ([why, films]: [string, string[]]) =>
+  `; kept the stream entry of ${films.slice(0, 3).join(", ")}${films.length > 3 ? ` and ${films.length - 3} more` : ""}: ${why}`;
+
 export async function sync(ctx: Ctx): Promise<Outcome> {
   const J = ctx.url("jellyfin");
   const h = jfHeaders(await apiKey(ctx));
@@ -44,30 +105,27 @@ export async function sync(ctx: Ctx): Promise<Outcome> {
       )
     ).Items;
   const notes: string[] = [];
+  const kept = new Map<string, string[]>();
 
-  // 1. A local file and a stream entry of the same film: keep the file, carry favourite/played over, drop the entry.
-  // Only the first user's view; the films found there as files count as on disk for step 2.
+  // 1. A local file and a stream entry of the same film: keep the file, carry each user's favourite, played and resume
+  // position over, drop the entry. Asked without a user, since one who may not see every film would hide some; the films
+  // found here as files count as on disk for step 2.
   const onDisk = new Set<number>();
-  const first = users[0];
-  if (first) {
-    const byTmdb = new Map<number, Item[]>();
-    for (const i of await items(first.Id, "")) {
-      const t = tmdbOf(i);
-      if (t) byTmdb.set(t, [...(byTmdb.get(t) ?? []), i]);
-    }
-    for (const [tmdb, group] of byTmdb) {
-      const local = group.find(isLocal);
-      if (!local) continue;
-      onDisk.add(tmdb);
-      for (const st of group.filter(isStream)) {
-        for (const u of users) {
-          const ud = (await json<Item>(`${J}/Users/${u.Id}/Items/${st.Id}`, { headers: h })).UserData ?? {};
-          if (ud.IsFavorite) await json(`${J}/UserFavoriteItems/${local.Id}?userId=${u.Id}`, { headers: h, body: {} });
-          if (ud.Played) await json(`${J}/UserPlayedItems/${local.Id}?userId=${u.Id}`, { headers: h, body: {} });
-        }
-        await json(`${J}/Items/${st.Id}`, { method: "DELETE", headers: h });
-        notes.push(`merged ${st.Name} (${st.ProductionYear ?? "?"})`);
-      }
+  const byTmdb = new Map<number, Item[]>();
+  const all = `${J}/Items?Recursive=true&IncludeItemTypes=Movie&Fields=ProviderIds,Path`;
+  for (const i of (await json<{ Items: Item[] }>(all, { headers: h, timeoutMs: 120_000 })).Items) {
+    const t = tmdbOf(i);
+    if (t) byTmdb.set(t, [...(byTmdb.get(t) ?? []), i]);
+  }
+  for (const [tmdb, group] of byTmdb) {
+    const files = group.filter(isLocal);
+    if (!files.length) continue;
+    onDisk.add(tmdb);
+    for (const st of group.filter(isStream)) {
+      const name = `${st.Name} (${st.ProductionYear ?? "?"})`;
+      const why = await replace(J, h, users, st, files);
+      if (why) kept.set(why, [...(kept.get(why) ?? []), name]);
+      else notes.push(`merged ${name}`);
     }
   }
 
@@ -118,6 +176,6 @@ export async function sync(ctx: Ctx): Promise<Outcome> {
     }
     if (failed.length) throw new Error(`${notes.length ? `${notes.join(", ")}; ` : ""}failed ${failed.join("; ")}`);
   }
-  const already = local ? ` (${local} already on disk)` : "";
+  const already = (local ? ` (${local} already on disk)` : "") + [...kept].map(keptText).join("");
   return notes.length ? done(notes.join(", ") + already) : ok(`${favs.size} favourite film(s), all kept${already}`);
 }

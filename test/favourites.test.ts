@@ -30,6 +30,10 @@ interface Film {
   Path: string;
   tmdb: number;
   favourite?: boolean;
+  /** what a user has on it beyond `favourite` (which is ada's) */
+  data?: Record<string, Record<string, unknown>>;
+  /** the users who may not see it: Jellyfin answers 404 to everything about it */
+  hidden?: string[];
 }
 
 const servers: Server[] = [];
@@ -37,7 +41,17 @@ afterEach(() => {
   for (const s of servers.splice(0)) s.close();
 });
 
-async function stack(films: Film[]) {
+interface Opts {
+  users?: { Id: string; Name: string }[];
+  /** answers with this status to a request that would change what a user has */
+  failWrites?: number;
+  /** answers 404 to every question about what a user has */
+  noUserData?: boolean;
+}
+
+async function stack(films: Film[], opts: Opts = {}) {
+  const users = opts.users ?? [{ Id: USER, Name: "ada" }];
+  const written: { film: string; user: string; data: Record<string, unknown> }[] = [];
   const added: Record<string, unknown>[] = [];
   const deleted: string[] = [];
   const view = (f: Film) => ({
@@ -46,7 +60,12 @@ async function stack(films: Film[]) {
     ProductionYear: f.ProductionYear,
     Path: f.Path,
     ProviderIds: { Tmdb: String(f.tmdb) },
-    UserData: { IsFavorite: !!f.favourite, Played: false },
+  });
+  const dataOf = (f: Film, user: string) => ({
+    IsFavorite: user === USER && !!f.favourite,
+    Played: false,
+    PlaybackPositionTicks: 0,
+    ...f.data?.[user],
   });
   const server = createServer((req, res) => {
     let raw = "";
@@ -72,21 +91,27 @@ async function stack(films: Film[]) {
         return send({ tmdbId: Number(url.searchParams.get("tmdbId")), title: "?" });
       // Jellyfin
       if (path === "/System/Info") return send({});
-      if (path === "/Users") return send([{ Id: USER, Name: "ada" }]);
-      if (path === `/Users/${USER}/Items`) {
+      if (path === "/Users") return send(users);
+      if (path === "/Items") return send({ Items: films.map(view) }); // no user: everything
+      const list = path.match(/^\/Users\/(\w+)\/Items$/)?.[1];
+      if (list) {
         const favs = url.searchParams.get("Filters") === "IsFavorite";
-        return send({ Items: films.filter((f) => !favs || f.favourite).map(view) });
+        const seen = films.filter((f) => !f.hidden?.includes(list));
+        return send({ Items: seen.filter((f) => !favs || dataOf(f, list).IsFavorite).map(view) });
       }
-      const one = path.match(/^\/Users\/\w+\/Items\/(\w+)$/);
+      const one = path.match(/^\/UserItems\/(\w+)\/UserData$/)?.[1];
       if (one) {
-        const f = films.find((x) => x.Id === one[1]);
-        return f ? send(view(f)) : send({}, 404);
-      }
-      const fav = path.match(/^\/UserFavoriteItems\/(\w+)$/);
-      if (fav) {
-        const f = films.find((x) => x.Id === fav[1]);
-        if (f) f.favourite = true;
-        return send({});
+        const user = url.searchParams.get("userId") ?? "";
+        const f = films.find((x) => x.Id === one);
+        if (!f || opts.noUserData || f.hidden?.includes(user)) return send({}, 404);
+        if (req.method === "POST") {
+          if (opts.failWrites) return send({}, opts.failWrites);
+          const data = JSON.parse(raw);
+          written.push({ film: one[0] as string, user, data });
+          f.data = { ...f.data, [user]: { ...f.data?.[user], ...data } };
+          if (user === USER && data.IsFavorite) f.favourite = true;
+        }
+        return send(dataOf(f, user));
       }
       const del = path.match(/^\/Items\/(\w+)$/);
       if (del && req.method === "DELETE") {
@@ -114,7 +139,7 @@ async function stack(films: Film[]) {
     container: () => undefined,
     log: () => {},
   };
-  return { ctx, added, deleted, films };
+  return { ctx, added, deleted, films, written };
 }
 
 const film = (Id: string, Path: string, favourite = false): Film => ({
@@ -179,5 +204,109 @@ describe("keep favourites", () => {
       ["8", true],
     ]);
     expect(t.added).toEqual([]);
+  });
+});
+
+describe("merging with several Jellyfin users (#40)", () => {
+  const KID = "b".repeat(32);
+  const ada = { Id: USER, Name: "ada" };
+  const kid = { Id: KID, Name: "ben" };
+  const file = (more: Partial<Film> = {}): Film => ({ ...film("3", "/media/movies/x/film.mkv"), ...more });
+  const stream = (more: Partial<Film> = {}): Film => ({ ...film("4", "gelato://movie/4242"), ...more });
+  const other = (): Film => ({ ...film("5", "gelato://movie/77", true), Name: "Second Film", tmdb: 77 });
+
+  it.each([
+    ["last", [ada, kid]],
+    ["first", [kid, ada]],
+  ])("merges although a user sees neither entry, and goes on to Radarr (that user %s)", async (_where, users) => {
+    const s = await stack([file({ hidden: [KID] }), stream({ hidden: [KID], favourite: true }), other()], { users });
+    expect(await sync(s.ctx)).toEqual({
+      status: "done",
+      detail: "merged The Lighthouse Keeper (2019), added Second Film (2019) (1 already on disk)",
+    });
+    expect(s.deleted).toEqual(["4".repeat(32)]);
+    expect(s.written).toEqual([{ film: "3", user: USER, data: { IsFavorite: true } }]);
+    expect(s.added).toMatchObject([{ tmdbId: 77 }]);
+  });
+
+  it("carries played and the resume position over, for each user their own", async () => {
+    const date = "2026-01-02T03:04:05.0000000Z";
+    const s = await stack(
+      [
+        file(),
+        stream({ data: { [USER]: { PlaybackPositionTicks: 900, LastPlayedDate: date }, [KID]: { Played: true } } }),
+      ],
+      { users: [ada, kid] },
+    );
+    await sync(s.ctx);
+    expect(s.written).toEqual([
+      { film: "3", user: USER, data: { PlaybackPositionTicks: 900, LastPlayedDate: date } },
+      { film: "3", user: KID, data: { Played: true } },
+    ]);
+    expect(s.deleted).toHaveLength(1);
+  });
+
+  it("keeps a resume position the file has already, and writes nothing without need", async () => {
+    const s = await stack([
+      file({ favourite: true, data: { [USER]: { PlaybackPositionTicks: 500 } } }),
+      stream({ favourite: true, data: { [USER]: { PlaybackPositionTicks: 900, LastPlayedDate: "2026-01-02" } } }),
+    ]);
+    await sync(s.ctx);
+    expect(s.written).toEqual([]);
+    expect(s.deleted).toHaveLength(1);
+    expect(s.films[0]?.data?.[USER]?.PlaybackPositionTicks).toBe(500);
+  });
+
+  it("does not delete a stream entry whose file one of its users cannot see, and goes on", async () => {
+    const s = await stack([file({ hidden: [KID] }), stream({ favourite: true }), other()], { users: [ada, kid] });
+    const kept = "kept the stream entry of The Lighthouse Keeper (2019): a Jellyfin user may see it, but not the file";
+    expect(await sync(s.ctx)).toEqual({
+      status: "done",
+      detail: `added Second Film (2019) (1 already on disk); ${kept}`,
+    });
+    expect(s.deleted).toEqual([]);
+    expect(s.written).toEqual([]); // nor half a merge
+  });
+
+  it("names three of the films it kept at most", async () => {
+    const films = [1, 2, 3, 4, 5].flatMap((n): Film[] => [
+      { ...file({ hidden: [KID] }), Id: `a${n}`, tmdb: n },
+      { ...stream(), Id: `b${n}`, Name: `Film ${n}`, tmdb: n },
+    ]);
+    const s = await stack(films, { users: [ada, kid] });
+    expect((await sync(s.ctx)).detail).toContain(
+      "; kept the stream entry of Film 1 (2019), Film 2 (2019), Film 3 (2019) and 2 more: a Jellyfin user",
+    );
+    expect(s.deleted).toEqual([]);
+  });
+
+  it("takes the file each user can see when there are two", async () => {
+    const second: Film = { ...film("6", "/media/kids/x/film.mkv"), hidden: [USER] };
+    const s = await stack(
+      [file({ hidden: [KID] }), second, stream({ data: { [KID]: { Played: true } }, favourite: true })],
+      {
+        users: [ada, kid],
+      },
+    );
+    await sync(s.ctx);
+    expect(s.written.map((w) => [w.film, w.user])).toEqual([
+      ["3", USER],
+      ["6", KID],
+    ]);
+    expect(s.deleted).toHaveLength(1);
+  });
+
+  it("deletes nothing when no user sees the stream entry, or there is no user", async () => {
+    const a = await stack([file(), stream({ favourite: true })], { noUserData: true });
+    expect((await sync(a.ctx)).detail).toContain("no Jellyfin user sees it");
+    const b = await stack([file(), stream()], { users: [] });
+    await sync(b.ctx);
+    expect([...a.deleted, ...b.deleted]).toEqual([]);
+  });
+
+  it.each([500, 404, 403])("fails and deletes nothing when carrying over is answered with %s", async (failWrites) => {
+    const s = await stack([file(), stream({ favourite: true })], { failWrites });
+    await expect(sync(s.ctx)).rejects.toThrow(String(failWrites));
+    expect(s.deleted).toEqual([]);
   });
 });
