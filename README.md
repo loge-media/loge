@@ -77,8 +77,9 @@ release from that copy (changes made since the update are lost). Only the newest
 not copied (Jellyfin rebuilds it), and "Update" refuses to start when the copies would not fit in the data folder with
 1 GB to spare. If you run Loge with
 Compose (also through Portainer or a NAS's container app), the panel does not swap it: the "Updates" tab says which image
-to set in your Compose file. After `docker compose up -d`, press Apply so the services follow. On this way nothing is
-copied first and there is no "Roll back": download the settings backup and copy the services' volumes yourself before. `LOGE_IMAGE` points the release check at another repository (a mirror).
+to set in your Compose file. The same goes for Watchtower or a container you make anew by hand: when Loge starts as a newer
+release, it copies `/data` and those services' volumes and brings the services along by itself. There is no "Roll back" for
+such an update. When Loge starts as an older release than before, it leaves the services alone and says so. `LOGE_IMAGE` points the release check at another repository (a mirror).
 Moving an install from before the first release: [docs/updates.md](docs/updates.md#installs-from-before-the-first-release).
 A Docker call that gets no answer for 60 s fails with "Docker did not answer …" instead of holding the run lock (pulls may
 stay silent for 10 minutes, helper containers for their own time limit); `DOCKER_TIMEOUT_MS` raises the 60 s on a slow host.
@@ -355,8 +356,8 @@ docker start loge   # then press Apply
 ### Settings in a volume without a name
 
 Started without `-v loge-data:/data`, Loge keeps its settings in a volume that Docker names with 64 random digits. Everything
-works, until the container is removed and made again: the new one gets a new, empty volume. An update from the panel does not
-work with it either. Loge says so in its log, on its pages and in `doctor`. To move everything to the volume `loge-data`:
+works, also "Update" in the panel, until the container is removed and made again by hand: the new one gets a new, empty
+volume. Loge says so in its log, on its pages and in `doctor`. To move everything to the volume `loge-data`:
 
 ```sh
 docker stop loge

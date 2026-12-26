@@ -65,6 +65,20 @@ it("saves no unknown time zone, but an old one in loge.yaml does not block the o
   }
 });
 
+it("saves what the first request of someone new leads to, next to the player's other settings", () => {
+  const { dir, desired } = fixture();
+  try {
+    desired.save({ storage: { media: "/m", downloads: "/m/dl" }, access: { mode: "proxy" } });
+    const player = { newRequesters: "admin", trustedProxies: ["192.168.20.10"], cookies: "always" };
+    expect(desired.save({ profiles: [{ id: "doradora", name: "Dora" }], player }).valid).toBe(true);
+    expect(desired.current()?.player).toEqual(player);
+    expect(() => desired.save({ player: { ...player, newRequesters: "everyone" } })).toThrow(/newRequesters/);
+    expect(desired.current()?.player).toEqual(player);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 it("saves no proxy that would let strangers in, but an old one in loge.yaml does not block the page", () => {
   const { dir, desired } = fixture();
   const player = (...trustedProxies: string[]) => ({ player: { newRequesters: "auto", trustedProxies } });

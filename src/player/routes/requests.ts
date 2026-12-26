@@ -130,11 +130,14 @@ export function requestRoutes(s: Services): Hono<AppEnv> {
   const requester = async (c: Context<AppEnv>, create = true): Promise<number | null> => {
     const seerr = client();
     const jellyfinUserId = c.get("session").userId;
-    if (profileOf(c.get("settings"), jellyfinUserId)?.requests === false) return null;
+    const profile = profileOf(c.get("settings"), jellyfinUserId);
+    if (profile?.requests === false) return null;
     const found = await requesters.find(seerr, jellyfinUserId);
     if (found !== null) return found;
-    const mode = c.get("settings").requests.newRequesters;
-    if (mode === "admin" || !create) return null;
+    const wanted = c.get("settings").requests.newRequesters;
+    if (wanted === "admin" || !create) return null;
+    // A profile that is to ask first does, also in a Seerr whose rights Loge does not set (household.ts `requesters`).
+    const mode = profile && !profile.keep ? "import" : wanted;
     // A member's first requests often come together (a few taps); they share one import.
     let flight = importing.get(jellyfinUserId);
     if (!flight) {

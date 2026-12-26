@@ -25,6 +25,7 @@ import {
 } from "../../features/player/choose-version.ts";
 import { PlayerControls, VersionMenu } from "../../features/player/controls.tsx";
 import type { Diagnosis } from "../../features/player/diagnose.ts";
+import { Retries } from "../../features/player/headway.ts";
 import { pieceFirst } from "../../features/player/hls-loader.ts";
 import { audioLanguage, spokenLanguages } from "../../features/player/language.ts";
 import { useLine } from "../../features/player/line.ts";
@@ -436,20 +437,26 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
           fLoader: pieceFirst(HlsCtor),
         });
         hls.current = h;
-        let networkRetries = 0;
+        const retries = new Retries();
+        // A dropped connection: try again where it stopped before giving up. A server that converts slowly is not one:
+        // as long as its encoder gets on, there is something to wait for.
+        const again = async () => {
+          const [health] = await Promise.all([
+            api.playHealth(item.id, play.playSessionId, play.fps ?? null).catch(() => null),
+            new Promise((done) => window.setTimeout(done, retries.pause)),
+          ]);
+          if (cancelled) return;
+          if (retries.again(health?.transcode?.reached, Date.now())) h.startLoad();
+          else setError(trRef.current.t("player.interrupted"));
+        };
         h.on(HlsCtor.Events.ERROR, (_e, data) => {
           if (!data.fatal) return;
           logClientError("warn", "player hls fatal", `${data.type} ${data.details}`);
           if (data.type === HlsCtor.ErrorTypes.MEDIA_ERROR) h.recoverMediaError();
-          else if (data.type === HlsCtor.ErrorTypes.NETWORK_ERROR && networkRetries < 3) {
-            // A dropped connection: try again where it stopped before giving up.
-            networkRetries += 1;
-            window.setTimeout(() => h.startLoad(), 2000 * networkRetries);
-          } else setError(trRef.current.t("player.interrupted"));
+          else if (data.type === HlsCtor.ErrorTypes.NETWORK_ERROR) void again();
+          else setError(trRef.current.t("player.interrupted"));
         });
-        h.on(HlsCtor.Events.FRAG_LOADED, () => {
-          networkRetries = 0;
-        });
+        h.on(HlsCtor.Events.FRAG_LOADED, () => retries.came());
         h.loadSource(play.url);
         h.attachMedia(el);
         h.on(HlsCtor.Events.MANIFEST_PARSED, () => void el.play().catch(() => undefined));
