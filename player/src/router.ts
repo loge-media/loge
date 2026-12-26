@@ -71,6 +71,9 @@ function focusMainOnNavigate(router: AppRouter): void {
     const restore = restoring;
     restoring = false;
     if (!fromLocation || !pathChanged || restore) return;
-    document.getElementById("main")?.focus({ preventScroll: true });
+    const main = document.getElementById("main");
+    // The search page has put it into its field already.
+    if (document.activeElement !== main && main?.contains(document.activeElement)) return;
+    main?.focus({ preventScroll: true });
   });
 }

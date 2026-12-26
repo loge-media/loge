@@ -1,7 +1,7 @@
 import type { Translator } from "../i18n/translate.ts";
 import { ApiError } from "./api.ts";
 
-/** Why there is no film behind a version, by the server's code (docs/player.md §2.7g); null for any other. */
+/** Why there is no film behind a version, by the server's code (docs/player.md §2.7i); null for any other. */
 export function noFilmText(detail: string | null | undefined, { t }: Translator): string | null {
   if (detail === "not-ready") return t("version.fetching");
   return detail === "clip" ? t("version.clip") : null;

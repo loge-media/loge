@@ -1,4 +1,4 @@
-// Versions a debrid service does not have yet (docs/player.md §2.7g). It then sends a clip of a few seconds in place of the
+// Versions a debrid service does not have yet (docs/player.md §2.7i). It then sends a clip of a few seconds in place of the
 // film, and starts to fetch that. Gelato measures the clip and keeps what it found for good: Jellyfin still says "8 seconds"
 // when the film has long been there (tried with 12.2 and Gelato 0.26.27). So the player looks at how big the file is now,
 // and when it is the film, has the controller make Jellyfin forget the clip, which takes an administrator's rights.

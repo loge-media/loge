@@ -13,6 +13,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { PANEL_PORT } from "../access.ts";
 import { versions } from "../catalog.ts";
 import { type Config, loadConfig } from "../config.ts";
+import { inUnnamedVolume, unnamedVolumeNote } from "../data-volume.ts";
 import { lookAtHost } from "../discovery.ts";
 import { Docker } from "../docker.ts";
 import { makeCtx, run } from "../engine.ts";
@@ -299,6 +300,7 @@ export async function serve(dataDir: string): Promise<() => Promise<void>> {
   // Join the loge network (alias loge-panel): the panel reaches services by name, Caddy reaches the panel.
   await attachSelf({ docker }).catch((e: Error) => console.error(`network: ${e.message}`));
   const { app, auth, runner, store } = await createApp(dataDir, docker);
+  if (await inUnnamedVolume(docker, dataDir).catch(() => false)) console.warn(`warning: ${unnamedVolumeNote(dataDir)}`);
   if (recoverInterruptedRun(store)) console.log("panel: the last run was cut off by a restart; it shows as failed");
   const engineBusy = () => runner.running || swapping();
   startJobs(dataDir, store, engineBusy);

@@ -1,5 +1,5 @@
 // Has Jellyfin forget a stream it took for a clip, when the player finds that the film is there by now (docs/player.md
-// §2.7g, src/player/clips.ts). Gelato looks into a stream once and keeps the length; only a row that was deleted is looked
+// §2.7i, src/player/clips.ts). Gelato looks into a stream once and keeps the length; only a row that was deleted is looked
 // into again. Deleting takes an administrator's rights, which the player does not have.
 import { existsSync } from "node:fs";
 import { join } from "node:path";

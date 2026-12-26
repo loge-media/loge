@@ -5,13 +5,14 @@ import type { Context } from "hono";
 import { z } from "zod";
 import { type AsUser, asUser, CARD_FIELDS, has, kinds } from "./as-user.ts";
 import { alike, type Kind, type Title, titleKey } from "./catalogue.ts";
-import type { Similar, Suggestion, Suggestions } from "./contracts.ts";
+import type { Similar, Suggestion, Suggestions, TitleSuggestions } from "./contracts.ts";
 import { homeLists } from "./home.ts";
 import { profileOf } from "./household.ts";
 import type { Query } from "./http.ts";
 import { plainId } from "./jellyfin.ts";
 import { type Dto, DtoSchema, dedupeByProvider, isStreamOnly, tmdbIdOf, toCard } from "./jellyfin-map.ts";
 import type { AppEnv, Services } from "./services.ts";
+import { forms, matchRank } from "./title-match.ts";
 
 const BECAUSE_ROWS = 3;
 /** Watched titles looked at for those rows; one that leads to too little is passed over. */
@@ -216,6 +217,37 @@ export class SuggestionEngine {
       .slice(0, BECAUSE_ITEMS)
       .map((x) => this.#shown(x));
     return { items, pending: found === null };
+  }
+
+  /**
+   * Titles outside the library that fit what somebody is typing: the popular ones, which are here already, and what the
+   * catalogue's own search finds. `taken`: `titleKey` of what the library has.
+   */
+  async matching(
+    c: Context<AppEnv>,
+    typed: string,
+    max: number,
+    taken: ReadonlySet<string>,
+    signal: AbortSignal,
+  ): Promise<TitleSuggestions> {
+    const api = asUser(this.#s, c);
+    const { catalogue } = this.#s;
+    const wanted = (["Movie", "Series"] as const).filter((k) => has(c, k === "Movie" ? "films" : "series"));
+    const rights = await this.rights(c, api);
+    if (!rights.stream && !rights.request) return { items: [], pending: false };
+    // Without an answer from outside the popular ones are left.
+    const found = await catalogue.search(typed, wanted, signal).catch(() => [] as Title[]);
+    const q = forms(typed);
+    const best = new Map<string, { title: Title; rank: number }>();
+    for (const title of [...(found ?? []), ...catalogue.known(wanted)]) {
+      const key = titleKey(title.kind, title.tmdb);
+      if (best.has(key) || taken.has(key) || this.#gone(api, title.kind, title.tmdb)) continue;
+      // The search also knows other names of a title: such a hit comes last, but it is one.
+      const rank = matchRank(forms(title.name), q) ?? (found?.includes(title) ? 9 : null);
+      if (rank !== null) best.set(key, { title, rank });
+    }
+    const items = [...best.values()].sort((a, b) => a.rank - b.rank).slice(0, max);
+    return { items: items.map((x) => fromTitle(x.title, !rights.stream)), pending: found === null };
   }
 
   /** Not to be offered: just asked for, for adults, or without anything to play. */
@@ -452,7 +484,7 @@ const strip = ({ kind, id, tmdbId, name, year, poster, request }: Suggestion): S
   request,
 });
 
-function fromItem(d: Dto): Suggestion {
+export function fromItem(d: Dto): Suggestion {
   const card = toCard(d);
   return {
     kind: kindOf(d),
