@@ -526,6 +526,7 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       void Promise.resolve(stopped).finally(() => {
         void qc.invalidateQueries({ queryKey: ["home"] });
         void qc.invalidateQueries({ queryKey: ["item", item.id] });
+        void qc.invalidateQueries({ queryKey: ["library"] });
       });
       if (live.current === r) live.current = null;
       hls.current?.destroy();
