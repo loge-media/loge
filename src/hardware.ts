@@ -7,6 +7,8 @@ export interface Gpu {
   node: string;
   vendor: "intel" | "amd" | "nvidia" | "other";
   driver: string;
+  /** the PCI device id ("0x4692"), so a swapped card is seen as another one */
+  id?: string;
 }
 
 export interface Hardware {
@@ -33,8 +35,46 @@ export function scanDrm(root = "/sys/class/drm"): Gpu[] {
     try {
       driver = basename(readlinkSync(join(dev, "driver")));
     } catch {}
-    return { node: `/dev/dri/${node}`, vendor, driver };
+    const id = read(join(dev, "device"));
+    return { node: `/dev/dri/${node}`, vendor, driver, ...(id ? { id } : {}) };
   });
+}
+
+/** The card Jellyfin uses for a choice, in the order of `choices()`; undefined when none of that kind is seen. */
+export function cardFor(gpus: Gpu[], transcode: "vaapi" | "qsv"): Gpu | undefined {
+  const first = (vendor: Gpu["vendor"]) => gpus.find((g) => g.vendor === vendor);
+  return first("intel") ?? (transcode === "vaapi" ? first("amd") : undefined);
+}
+
+/** Its render node; the usual first one when the card is not seen. */
+export const renderNode = (gpus: Gpu[], transcode: "vaapi" | "qsv"): string =>
+  cardFor(gpus, transcode)?.node ?? "/dev/dri/renderD128";
+
+/** Jellyfin's names for the codecs, in the order it lists them, and the VAAPI profiles that belong to each. */
+const PROFILES: [codec: string, profile: RegExp][] = [
+  ["h264", /^H264/],
+  ["hevc", /^HEVC/],
+  ["mpeg2video", /^MPEG2/],
+  ["vc1", /^VC1/],
+  ["vp8", /^VP8/],
+  ["vp9", /^VP9/],
+  ["av1", /^AV1/],
+];
+
+export interface Decoders {
+  codecs: string[];
+  hevc10: boolean;
+  vp9_10: boolean;
+}
+
+/** What a card decodes, from the output of `vainfo`: only the VLD entry points are decoders. */
+export function decodersFrom(vainfo: string): Decoders {
+  const found = [...vainfo.matchAll(/^\s*VAProfile(\w+)\s*:\s*VAEntrypointVLD\s*$/gm)].map((m) => m[1] as string);
+  return {
+    codecs: PROFILES.filter(([, profile]) => found.some((f) => profile.test(f))).map(([codec]) => codec),
+    hevc10: found.includes("HEVCMain10"),
+    vp9_10: found.includes("VP9Profile2"),
+  };
 }
 
 function read(p: string): string | undefined {
