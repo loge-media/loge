@@ -300,6 +300,13 @@ the files are listed in `journal.ts`).
   minutes; opening Loge again meanwhile shows no second one on top of it.
 - **Linux, other packages:** Loge repairs its own package only. While other packages are unfinished an update does not start
   (apt would finish them, too) and says which; a way back then goes through `dpkg` for Loge's package alone.
+- **Linux without a password dialog:** `pkexec` gets the password from the desktop's polkit agent (it runs with
+  `--disable-internal-agent`); some light desktops and window managers start none. Before Loge ends for an update or a
+  way back, it asks polkit whether one runs in the session (`pkcheck`, then a registration over the system bus that
+  polkit refuses while the session has its agent; `src/desktop/update/polkit.ts`). Without one, it says so and stays,
+  instead of stopping, copying the data and opening the old version again. The tool asks again before it copies
+  anything, for an update that runs at the next start. When it cannot be told (no `busctl`, no login session) the
+  update goes as before.
 - **Programs Loge cannot replace** (a folder that was not installed, an app the account may not change, a package without
   `pkexec`): it says so and links the package.
 

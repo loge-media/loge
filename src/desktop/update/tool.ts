@@ -28,6 +28,7 @@ import {
   vacant,
   write,
 } from "./journal.ts";
+import { cannotAsk } from "./polkit.ts";
 import * as program from "./program.ts";
 import { compare, type Package, readRelease, type Source } from "./release.ts";
 import { complete, dataSize, freeSpace, restoreSnapshot, sizeOf, takeSnapshot } from "./snapshot.ts";
@@ -62,6 +63,8 @@ export interface Parts {
   atLogin: (j: Journal, on: boolean) => void;
   /** to the user, while no Loge is there to show it */
   say: (message: string) => void;
+  /** Linux: why nobody could be asked for the password now (polkit.ts) */
+  asks: (j: Journal) => string | undefined;
 }
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -138,6 +141,7 @@ export async function perform(
     start: startProgram,
     atLogin,
     say,
+    asks: (j) => (j.program.kind === "deb" ? cannotAsk() : undefined),
     ...o.parts,
   };
   const only = acquireInstance(f.dir);
@@ -218,6 +222,15 @@ export async function perform(
     reopen(j.mode);
   };
 
+  /**
+   * Linux: pkexec without anybody to ask for the password ends at once. Found out here, before anything is copied: the
+   * running Loge asked before it ended (updater.ts), but an update for the next start runs later, maybe in another session.
+   */
+  const asked = (j: Journal) => {
+    const no = does.asks(j);
+    if (no) throw new Error(no);
+  };
+
   /** Nothing was changed: the version that was there goes on, with its own way back. */
   const giveUp = (reason: string) => {
     if (!j) return;
@@ -235,6 +248,9 @@ export async function perform(
     try {
       if (j.phase === "preparing") {
         await alone(j.wait);
+        // nothing was changed yet: given up as it is, whatever the package's state says
+        const no = does.asks(j);
+        if (no) return giveUp(no);
         if (!complete(j.snapshot)) throw new Error("the data from before the update is gone");
       }
       await back();
@@ -259,6 +275,7 @@ export async function perform(
     if (j.phase === "preparing") {
       try {
         await alone(j.wait);
+        asked(j);
         const pkg = await checked(dataDir, source, j).catch((e: Error) => {
           // of no use any more: the next check loads it anew
           clear(f.offer);
