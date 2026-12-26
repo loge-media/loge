@@ -72,7 +72,7 @@ export async function checkRelease(
     throw new Error(
       `this is Loge ${versions.loge}, but the container ${name} ${v ? `runs Loge ${v}` : "is made from another image"}; nothing was changed. ` +
         `Apply with its own image: docker run --rm --volumes-from ${name} "$(docker inspect -f '{{.Image}}' ${name})" apply. ` +
-        'To change the release use "Updates" in the panel, which copies the data first.',
+        'To change the release go through "Updates" in the panel.',
     );
   }
   if (found.length) return undefined;
@@ -88,7 +88,7 @@ export async function checkRelease(
   if (known)
     throw new Error(
       `this is Loge ${versions.loge}, but the services belong to Loge ${known}; nothing was changed. ` +
-        `Apply with the image tag ${known}. To change the release start the panel of ${known} and use "Updates", which copies the data first.`,
+        `Apply with the image tag ${known}. To change the release start the panel of ${known} and go through "Updates".`,
     );
   return async (svc, id) => {
     if (!id && !(await withData(docker, copiedVolumes(volumesOf(svc)))).length) return;

@@ -311,6 +311,39 @@ it("an update with failed steps says so and offers to apply again", async () => 
   await page.close();
 });
 
+it("says how to update a Loge that runs under Compose, and offers no button for it", async () => {
+  const { page, api } = await open(390);
+  const compose = { project: "media", service: "loge", files: "/srv/stacks/media/compose.yml", swapped: false };
+  const latest = { version: "1.1.0", image: "registry.example/fixture/loge:1.1.0", changes: [] };
+  const update = { ...(api["GET /api/update"] as object), check: { at, latest } };
+  api["GET /api/update"] = { ...update, compose };
+  await page.goto(`${url}/updates`);
+  const steps = page.locator("#by-compose");
+  await steps.getByText("registry.example/fixture/loge:1.1.0").waitFor();
+  await steps.getByText("/srv/stacks/media/compose.yml").waitFor();
+  expect(await page.locator("#update").count()).toBe(0);
+  expect(await page.locator("#compose-swapped").count()).toBe(0);
+  expect(await overflow(page)).toBe(0);
+  // one that an earlier release swapped from the panel: its Compose file still names the older image
+  api["GET /api/update"] = { ...update, compose: { ...compose, swapped: true } };
+  await page.goto(`${url}/updates`);
+  await steps.locator("#compose-swapped").waitFor();
+  await page.locator("#rollback-compose").waitFor();
+  expect(await page.getByText("registry.example/fixture/loge:1.0.0").count()).toBe(1);
+  // and with nothing newer to move to, the file should name the present one
+  api["GET /api/update"] = { ...update, check: { at }, compose: { ...compose, swapped: true } };
+  await page.goto(`${url}/updates`);
+  await page.locator("#compose-swapped").getByText("registry.example/fixture/loge:1.0.0").waitFor();
+  await page.locator("#rollback-compose").waitFor();
+  expect(await overflow(page)).toBe(0);
+  // without Compose everything is as before
+  api["GET /api/update"] = { ...update, compose: null };
+  await page.goto(`${url}/updates`);
+  await page.locator("#update").waitFor();
+  expect(await page.locator("#by-compose, #compose-swapped, #rollback-compose").count()).toBe(0);
+  await page.close();
+});
+
 it("asks before a rollback", async () => {
   const { page, seen } = await open(1280);
   await page.goto(`${url}/updates`);
