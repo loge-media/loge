@@ -1,6 +1,6 @@
 import { Menu } from "@base-ui/react/menu";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, Link, Navigate } from "@tanstack/react-router";
+import { createFileRoute, Link, Navigate, useRouter } from "@tanstack/react-router";
 import { Check, ChevronDown, HardDrive, Heart, Inbox, Play, Star } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ItemDetail, Person, Season, Version } from "../../../../src/player/contracts.ts";
@@ -17,13 +17,22 @@ import {
 import { previewOf } from "../../features/item/preview.ts";
 import { PreviewPage } from "../../features/item/preview-page.tsx";
 import { itemQuery, similarQuery } from "../../features/item/queries.ts";
-import { useWarmStream } from "../../features/item/use-warm-stream.ts";
+import { TrackPicker } from "../../features/item/track-picker.tsx";
+import { useStays, useWarmStream } from "../../features/item/use-warm-stream.ts";
 import { usePrefer } from "../../features/player/audio-preference.ts";
-import { chooseVersion } from "../../features/player/choose-version.ts";
+import { type ChoiceInput, chooseVersion } from "../../features/player/choose-version.ts";
 import { languageRank, resolvePrefer, versionLanguages } from "../../features/player/language.ts";
 import { timeWhenQuiet } from "../../features/player/measure.ts";
 import { probeCaps } from "../../features/player/probe.ts";
 import { useCap, useQuality } from "../../features/player/quality.ts";
+import {
+  afterVersion,
+  offerAudio,
+  preferFor,
+  type TitleChoice,
+  withAudio,
+} from "../../features/player/start-tracks.ts";
+import { setTitleChoice, titleOf, useTitleChoice } from "../../features/player/title-choice.ts";
 import { SeasonPicker } from "../../features/requests/request-actions.tsx";
 import { BackButton } from "../../features/shell/back-button.tsx";
 import { useConfig } from "../../features/shell/config.ts";
@@ -69,33 +78,85 @@ function ItemPage() {
   );
 }
 
+const NO_CHOICE: TitleChoice = {};
+
+/** Stands in until the episode a series starts is known. */
+const UNKNOWN: Version = {
+  id: "",
+  origin: "stream",
+  name: null,
+  height: null,
+  hdr: null,
+  videoCodec: null,
+  sizeGb: null,
+  audio: [],
+  subtitles: [],
+  languages: [],
+  unsure: false,
+  runtimeTicks: null,
+  bitrate: null,
+};
+
 function Detail({ item }: { item: ItemDetail }) {
   const tr = useT();
   const { t } = tr;
   const config = useConfig();
-  const prefer = usePrefer(config.language.audio);
+  const household = usePrefer(config.language.audio);
+  const title = titleOf(item);
+  const canPick = useRouter().routesById["/_app/watch/$id"].options.staticData?.startsAsPicked === true;
+  const kept = useTitleChoice(title);
+  const picks = canPick ? kept : NO_CHOICE;
+  const prefer = preferFor(household, picks);
   const isSeries = item.kind === "Series";
   const [caps] = useState(probeCaps);
   // "Play" chooses by what the line carries, so it is timed while the page is read.
   const auto = useQuality((s) => s.quality === "auto");
   useEffect(() => (auto ? timeWhenQuiet() : undefined), [auto]);
   const maxBitrate = useCap();
-  const choose = (x: ItemDetail) =>
-    chooseVersion(x.versions, {
-      prefer,
+  const ranking = (x: ItemDetail) => ({
+    caps,
+    runtimeTicks: x.runtimeTicks,
+    last: x.lastVersion,
+    maxBitrate,
+  });
+  const choose = (x: ItemDetail, choice: TitleChoice = picks) => {
+    const input: ChoiceInput = {
+      ...ranking(x),
+      prefer: preferFor(household, choice),
       originalLanguage: x.originalLanguage,
-      caps,
-      runtimeTicks: x.runtimeTicks,
-      last: x.lastVersion,
-      maxBitrate,
-    });
+      picked: choice.audio,
+    };
+    return chooseVersion(x.versions, input);
+  };
   // Only what the user picked here. The page shows a kept answer first, and which version was played last (or which
   // ones there are) can be different in the fresh one.
   const [picked, setPicked] = useState<string>();
   const [requestOpen, setRequestOpen] = useState(false);
   const pickedVersion = item.versions.find((v) => v.id === picked);
   const version = pickedVersion ?? choose(item);
-  useWarmStream(item, version, choose);
+  // A series starts one of its episodes, and only that knows its languages. A streamed one is looked up like a stream.
+  const stays = useStays();
+  const target = item.playTarget;
+  const episode = useQuery({
+    ...itemQuery(target?.id ?? ""),
+    enabled: isSeries && target !== null && (stays || !target.streamOnly),
+  });
+  const plays = isSeries ? episode.data : item;
+  const starts = isSeries ? plays && choose(plays) : version;
+  useWarmStream(plays, starts, stays, `${picked ?? ""} ${picks.audio ?? ""}`);
+  const pickVersion = (id: string) => {
+    setPicked(id);
+    const v = item.versions.find((x) => x.id === id);
+    if (v && title === item.id) setTitleChoice(title, afterVersion(kept, versionLanguages(v)));
+  };
+  const pickAudioLanguage = (language: string) => {
+    // One that only another version has: the picked one makes way for it.
+    const stay = pickedVersion && versionLanguages(pickedVersion).includes(language) ? pickedVersion : undefined;
+    if (!stay) setPicked(undefined);
+    const input = { prefer: household, originalLanguage: plays?.originalLanguage ?? null, choice: NO_CHOICE };
+    const usual = stay ?? (plays && choose(plays, NO_CHOICE)) ?? UNKNOWN;
+    setTitleChoice(title, withAudio(kept, language, offerAudio(usual, [], input).current));
+  };
   const similar = useQuery(similarQuery(item.id));
   const resume = item.progress != null && item.progress > 0;
   const playTarget = isSeries ? item.playTarget : item;
@@ -174,11 +235,22 @@ function Detail({ item }: { item: ItemDetail }) {
                 </span>
               </Link>
             ) : null}
+            {canPick && playTarget && (isSeries || version) && (
+              <TrackPicker
+                series={item.kind !== "Movie"}
+                version={starts ?? UNKNOWN}
+                versions={plays?.versions ?? []}
+                input={{ prefer: household, originalLanguage: plays?.originalLanguage ?? null, choice: picks }}
+                ranking={ranking(plays ?? item)}
+                onAudio={pickAudioLanguage}
+                onChoice={(choice) => setTitleChoice(title, choice)}
+              />
+            )}
             {!isSeries && (item.versions.length > 1 || unsureOnly) && (
               <VersionMenu
                 versions={item.versions}
                 value={version?.id}
-                onChange={setPicked}
+                onChange={pickVersion}
                 prefer={prefer}
                 originalLanguage={item.originalLanguage}
               />
@@ -204,7 +276,7 @@ function Detail({ item }: { item: ItemDetail }) {
               </>
             )}
           </div>
-          {!isSeries && version && versionLanguagesLine(version, tr) && (
+          {!canPick && !isSeries && version && versionLanguagesLine(version, tr) && (
             <p className="mt-3 text-sm text-ink-2">{versionLanguagesLine(version, tr)}</p>
           )}
           {!isSeries && item.versions.length === 0 && (

@@ -1,38 +1,69 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ItemDetail, Version } from "../../../../src/player/contracts.ts";
 import { api } from "../../lib/api.ts";
-import { itemQuery } from "./queries.ts";
+import { sourceOf } from "../player/start-tracks.ts";
+import { itemKey } from "./queries.ts";
 
 /** Only for who stays on the page: every stream looked into is a question to the debrid service. */
 const STAYS_MS = 2_000;
+/** What a look finds can put another stream first, which is looked into then: so many in a row, unless someone picks. */
+const IN_A_ROW = 2;
+/** The server answers early when it is busy or the source takes long: then the tracks are asked for once more. */
+const AGAIN_MS = 6_000;
+
+/** Whether somebody has stayed on this page. */
+export function useStays(): boolean {
+  const [stays, setStays] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setStays(true), STAYS_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return stays;
+}
 
 /**
- * Has the server look into the stream "Play" would start, so that it starts at once: a film's chosen version, or a
- * series' next episode, whose versions are asked for first. Files in the library need none of it.
+ * Has the server look into the stream "Play" would start, so that it starts at once and the page can say which languages
+ * it has. Files in the library need none of it. `picks` changes when the user picks something on the page.
  */
 export function useWarmStream(
-  item: ItemDetail,
+  item: ItemDetail | undefined,
   version: Version | undefined,
-  choose: (item: ItemDetail) => Version | undefined,
+  stays: boolean,
+  picks: string,
 ): void {
   const qc = useQueryClient();
-  const episodeId = item.kind === "Series" ? item.playTarget?.id : undefined;
-  const versionId = version?.origin === "stream" ? version.id : undefined;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `choose` is a new function at every render
+  const looked = useRef(new Set<string>());
+  const row = useRef({ picks, count: 0 });
+  const here = useRef(true);
   useEffect(() => {
-    if (!episodeId && !versionId) return;
-    let left = false;
-    const warm = async () => {
-      if (!episodeId) return versionId ? api.warm(item.id, versionId) : undefined;
-      const episode = await qc.fetchQuery(itemQuery(episodeId));
-      const v = choose(episode);
-      return !left && v?.origin === "stream" ? api.warm(episode.id, v.id) : undefined;
-    };
-    const timer = setTimeout(() => void warm().catch(() => undefined), STAYS_MS);
+    here.current = true;
     return () => {
-      left = true;
-      clearTimeout(timer);
+      here.current = false;
     };
-  }, [qc, item.id, episodeId, versionId]);
+  }, []);
+  const itemId = item?.id;
+  const versionId = version?.origin === "stream" ? version.id : undefined;
+  const asks = version ? sourceOf(version) !== "tracks" : false;
+  useEffect(() => {
+    if (!stays || !itemId || !versionId || looked.current.has(versionId)) return;
+    if (row.current.picks !== picks) row.current = { picks, count: 0 };
+    if (row.current.count >= IN_A_ROW) return;
+    const look = async () => {
+      looked.current.add(versionId);
+      row.current.count += 1;
+      for (const last of [false, true]) {
+        await api.warm(itemId, versionId);
+        if (!asks || !here.current) return;
+        await qc.invalidateQueries({ queryKey: itemKey(itemId), exact: true });
+        const now = qc.getQueryData<ItemDetail>(itemKey(itemId))?.versions.find((v) => v.id === versionId);
+        if (last || !now || sourceOf(now) === "tracks") return;
+        await new Promise((done) => setTimeout(done, AGAIN_MS));
+        if (!here.current) return;
+      }
+    };
+    // Who goes through the versions does not mean every one of them.
+    const timer = setTimeout(() => void look().catch(() => undefined), looked.current.size ? STAYS_MS : 0);
+    return () => clearTimeout(timer);
+  }, [qc, itemId, versionId, asks, stays, picks]);
 }

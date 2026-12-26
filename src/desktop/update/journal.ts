@@ -38,6 +38,8 @@ export function files(dataDir: string) {
     program: at("program"),
     launch: at("launch"),
     tool: at("tool"),
+    /** the last dialog of the tool, so that a start right after it does not show a second one */
+    said: at("said.json"),
   };
 }
 
@@ -79,6 +81,8 @@ export interface Journal {
   since: string;
   /** when a launcher started the tool for it last */
   launched?: string;
+  /** when a tool ended without getting to one of the ends: the next start goes on at once */
+  left?: string;
   target: Target;
   program: Program;
   /** the data folder's logs */
@@ -235,5 +239,5 @@ export function tidy(dataDir: string, version: string): void {
   };
   sweep(dirname(j.snapshot), /^before-/);
   if (j.program.kind !== "deb") sweep(dirname(j.previous), /^(previous-|failed|staged)/);
-  clear(f.tool, f.trial);
+  clear(f.tool, f.trial, f.said);
 }
