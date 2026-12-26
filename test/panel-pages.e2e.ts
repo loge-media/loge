@@ -75,6 +75,7 @@ const answers = (): Record<string, unknown> => ({
   ],
   "GET /api/apps-login": { user: "admin", password: "fixture" },
   "GET /api/run": { running: null, id: null, last: last(1) },
+  "GET /api/run/logs": [],
   "GET /api/hardware": { gpus: [], nvidia: {}, options: ["vaapi"], notes: [] },
   "GET /api/browse": { path: "/srv/media", exists: true, dirs: ["Movies"] },
   "GET /api/storage/host": { synology: false },
@@ -228,6 +229,35 @@ it("opens a service's log under its own row and keeps the navigation on screen",
   expect(nav && nav.y >= 0 && nav.y < 20).toBe(true);
   await page.locator("#svc-radarr .logs-btn").click();
   expect(await page.locator(".logs").count()).toBe(0);
+  await page.close();
+});
+
+it("saves a service's log and the logs of the last runs as files", async () => {
+  const { page, api } = await open(390);
+  const name = "2026-01-02T03-04-05-000Z-apply.log";
+  api["GET /api/run"] = { running: null, id: null, last: { ...last(1), log: name } };
+  api["GET /api/run/logs"] = [
+    { name, kind: "apply", at, size: 10 },
+    { name: "2026-01-01T03-04-05-000Z-test.log", kind: "test", at, size: 10 },
+  ];
+  api[`GET /api/run/logs/${name}`] = "[   0s] apply started";
+  const saved = async (button: string) => {
+    const [file] = await Promise.all([page.waitForEvent("download"), page.locator(button).click()]);
+    return file.suggestedFilename();
+  };
+  await page.goto(`${url}/services`);
+  await page.locator("#svc-radarr .logs-btn").click();
+  expect(await saved("#log-download")).toMatch(/^loge-radarr-\d{4}-\d\d-\d\d-\d{4}\.log$/);
+  expect(await page.locator("#log-copy").count()).toBe(1); // 127.0.0.1 counts as secure
+  expect(await overflow(page)).toBe(0);
+  await page.goto(`${url}/apply`);
+  expect(await saved("#run-log")).toBe(`loge-${name}`);
+  await page.locator("#older-logs summary").click();
+  expect(await page.locator("#older-logs li").count()).toBe(1);
+  // one that is gone says so
+  await page.locator("#older-logs li button").click();
+  await page.getByText("no fixture for").waitFor();
+  expect(await overflow(page)).toBe(0);
   await page.close();
 });
 

@@ -9,15 +9,7 @@ import { parse } from "yaml";
 import { PANEL_PORT } from "./access.ts";
 import { adoptedHealth, endpoints, kindOf, TITLES } from "./adopt.ts";
 import { NETWORK, type Service, specHash, versions } from "./catalog.ts";
-import {
-  type Config,
-  hostProblems,
-  LEFT_OUT,
-  loadConfig,
-  RUNS_IN_UTC,
-  redactMountError,
-  timeZoneProblem,
-} from "./config.ts";
+import { type Config, hostProblems, LEFT_OUT, loadConfig, RUNS_IN_UTC, timeZoneProblem } from "./config.ts";
 import { Secrets } from "./ctx.ts";
 import { inUnnamedVolume, unnamedVolumeNote } from "./data-volume.ts";
 import { AREAS, type Area, type DoctorCheck, type Fix, fixLabel } from "./diagnosis.ts";
@@ -25,7 +17,6 @@ import { lookAtHost } from "./discovery.ts";
 import { type ContainerSummary, Docker, oldDockerNote } from "./docker.ts";
 import { FRONT } from "./front.ts";
 import { HELPER_LABEL, leftover } from "./helpers.ts";
-import { redact } from "./http.ts";
 import { fromTheFuture, type JobState, jobStates, nextRun } from "./jobs.ts";
 import { LockedError, lockHolder, lockProblem } from "./lock.ts";
 import { notifyState } from "./notify.ts";
@@ -37,6 +28,7 @@ import type { Job } from "./plugins/types.ts";
 import { quickHealth } from "./probe.ts";
 import { portOwner, selfId } from "./reconcile.ts";
 import { type CheckResult, lastCheck } from "./releases.ts";
+import { scrub, secretValues } from "./scrub.ts";
 import { Store } from "./secrets.ts";
 import { nasVolumesFor } from "./storage.ts";
 import { LOW } from "./stream-space.ts";
@@ -1041,35 +1033,6 @@ function span(ms: number): string {
   const min = Math.round(ms / 60_000);
   const h = Math.round(min / 60);
   return min < 120 ? `${min} min` : h < 48 ? `${h} h` : `${Math.round(h / 24)} days`;
-}
-
-/** Every secret value doctor can find, longest first, so none of them reaches the output whatever text carries it. */
-function secretValues(dataDir: string, config: Config | undefined): string[] {
-  const out = new Set<string>();
-  const take = (path: string | undefined) => {
-    try {
-      if (!path || statSync(path).size > 65536) return;
-      const v = readFileSync(path, "utf8").trim();
-      if (v.length >= 6) out.add(v);
-    } catch {}
-  };
-  const dir = join(dataDir, "secrets");
-  try {
-    for (const f of readdirSync(dir)) take(join(dir, f));
-  } catch {}
-  take(config?.sources.debrid?.keyFile);
-  take(config?.admin.passwordFile);
-  if (config?.storage.nas?.type === "smb") take(config.storage.nas.passwordFile);
-  return [...out].sort((a, b) => b.length - a.length);
-}
-
-/** `key=value` and `key: value` for names that hold credentials, wherever they stand (redact() only knows query strings). */
-const KEYED = /((?:api[_-]?key|passkey|token|password|passwd|secret|cookie)["']?\s*[=:]\s*["']?)[^\s"'&,;]+/gi;
-
-function scrub(text: string, secrets: string[]): string {
-  let t = text;
-  for (const v of secrets) t = t.replaceAll(v, "***");
-  return redactMountError(redact(t)).replace(KEYED, "$1***");
 }
 
 // ------------------------------------------------------------------ the support report
