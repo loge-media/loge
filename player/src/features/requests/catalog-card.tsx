@@ -10,8 +10,11 @@ export function CatalogPoster({
   title,
   children,
   className,
+  sub,
 }: {
   title: CatalogTitle;
+  /** the line below the name, in place of the year */
+  sub?: string | undefined;
   children?: ReactNode;
   className?: string;
 }) {
@@ -47,7 +50,7 @@ export function CatalogPoster({
       <div className="min-w-0">
         <p className="truncate text-sm font-semibold">{title.title}</p>
         <p className="truncate text-xs text-ink-3">
-          {[title.year, title.mediaType === "tv" ? t("meta.series") : null].filter(Boolean).join(" · ")}
+          {sub || [title.year, title.mediaType === "tv" ? t("meta.series") : null].filter(Boolean).join(" · ")}
         </p>
       </div>
       {children}

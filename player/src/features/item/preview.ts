@@ -17,6 +17,8 @@ const previews = new Map<string, Preview>();
 
 export const titlePreviewKey = (kind: string, tmdb: string | number): string => `${kind}:${tmdb}`;
 
+export const personPreviewKey = (id: string): string => `person:${id}`;
+
 /** `key`: an item's id, or `titlePreviewKey` for a title that has none yet. */
 export function rememberPreview(key: string, from: PreviewSource): void {
   previews.delete(key);

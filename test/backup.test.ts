@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { createCipheriv, scryptSync } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -16,15 +18,23 @@ import { describe, expect, it, vi } from "vitest";
 import {
   BackupError,
   type Bundle,
+  backupJob,
   exportBundle,
   exportCommand,
   importBundle,
   importCommand,
   pathProblem,
+  readAll,
   readBundle,
 } from "../src/backup.ts";
+import { readPassphrase } from "../src/backup-crypt.ts";
 import { versions } from "../src/catalog.ts";
+import { parseConfig } from "../src/config.ts";
+import type { Ctx } from "../src/ctx.ts";
+import { runJob } from "../src/jobs.ts";
 import { acquireRunLock, LockedError } from "../src/lock.ts";
+import { jobs } from "../src/plugins/index.ts";
+import { Store } from "../src/secrets.ts";
 import { backupData, restoreData } from "../src/update-copy.ts";
 
 // not "loge-backup-": panel-backup.test.ts, which runs at the same time, watches the folders with that name
@@ -231,16 +241,14 @@ describe("loge import", () => {
     other.db.exec("PRAGMA journal_mode = WAL");
     other.db.exec("DELETE FROM user");
     writeFileSync(join(other.dir, "secrets", "radarr.apikey"), "only here\n");
-    writeFileSync(join(other.dir, "panel.db-journal"), "left by a crash");
     mkdirSync(join(other.dir, ".import-killed", "new"), { recursive: true }); // an import that was killed
     const rest = tree(other.dir, ["loge.yaml", "state.json", "secrets", "panel.db", "panel.db-wal", "panel.db-shm"]);
-    delete rest["panel.db-journal"];
 
     const r = importBundle(other.dir, path, { force: true });
     other.db.close();
     expect(r.replaced).toBe(true);
     expect(readFileSync(join(other.dir, "loge.yaml"), "utf8")).toBe(YAML);
-    // no secret of the old install survives, nor its WAL or journal next to the new database
+    // no secret of the old install survives, nor its WAL next to the new database
     expect(readdirSync(join(other.dir, "secrets")).sort()).toEqual(["admin.pass", "panel.secret", "sonarr.apikey"]);
     expect(readdirSync(other.dir).filter((n) => n.startsWith("panel.db"))).toEqual(["panel.db"]);
     expect(readdirSync(other.dir).filter((n) => n.startsWith(".import-"))).toEqual([]);
@@ -248,7 +256,8 @@ describe("loge import", () => {
     expect(restored.prepare("SELECT id, name, email FROM user").all()).toEqual([USER]);
     restored.close();
     // update copies, older bundles and the like are untouched
-    expect(tree(other.dir, ["loge.yaml", "state.json", "secrets", "panel.db"])).toEqual(rest);
+    const saved = r.previous?.path.slice(other.dir.length + 1) ?? "none";
+    expect(tree(other.dir, ["loge.yaml", "state.json", "secrets", "panel.db", saved])).toEqual(rest);
     expect(existsSync(join(other.dir, "run.lock"))).toBe(false);
   });
 
@@ -261,7 +270,9 @@ describe("loge import", () => {
     writeFileSync(join(fresh, "secrets", "panel.secret"), "of the new host\n");
     writeFileSync(join(fresh, "secrets", "jellyfin.apikey"), "stray\n");
     writeFileSync(join(fresh, "state.json"), '{"panel.draft":{}}');
+    writeFileSync(join(fresh, "panel.db-journal"), "left by a crash");
     importBundle(fresh, path);
+    expect(readdirSync(fresh).filter((n) => n.startsWith("panel.db"))).toEqual(["panel.db"]);
     expect(readdirSync(join(fresh, "secrets")).sort()).toEqual(["admin.pass", "panel.secret", "sonarr.apikey"]);
     expect(readFileSync(join(fresh, "secrets", "panel.secret")).equals(Buffer.from([0, 255, 10, 13, 128]))).toBe(true);
     expect(readFileSync(join(fresh, "state.json"), "utf8")).toBe(PORTABLE);
@@ -394,8 +405,217 @@ describe("loge import", () => {
   });
 });
 
+const copies = (dir: string) => readdirSync(join(dir, "backup")).filter((n) => n.includes("before-import"));
+
+describe("the settings an import replaces", () => {
+  /** An install, and an export of another one. */
+  function two() {
+    const { dir, db } = install();
+    const { path } = exportBundle(dir);
+    db.close();
+    const other = install("version: 1\n# the other install\n");
+    other.db.close();
+    writeFileSync(join(other.dir, "secrets", "radarr.apikey"), "only here\n");
+    return { path, dir: other.dir };
+  }
+
+  it("are kept in backup/, and importing that file brings them back", () => {
+    const { path, dir } = two();
+    const before = tree(dir, ["backup", "state.json", "panel.db"]);
+    const r = importBundle(dir, path, { force: true });
+    expect(copies(dir)).toHaveLength(1);
+    expect(r.previous).toEqual({ path: join(dir, "backup", copies(dir)[0] ?? ""), skipped: ["secrets/folder"] });
+    const copy = r.previous?.path ?? "";
+    expect(mode(copy)).toBe(0o600);
+    expect(readBundle(copy).files.get("secrets/radarr.apikey")?.toString()).toBe("only here\n");
+    expect(readFileSync(join(dir, "loge.yaml"), "utf8")).toBe(YAML);
+    importBundle(dir, copy, { force: true });
+    for (const f of ["loge.yaml", "secrets/admin.pass", "secrets/radarr.apikey"])
+      expect(b64(readFileSync(join(dir, f), "utf8")), f).toBe(before[f]);
+  });
+
+  it("are not overwritten by a second import in the same minute", () => {
+    vi.useFakeTimers({ now: new Date(2026, 10, 14, 9, 5), toFake: ["Date"] });
+    try {
+      const { path, dir } = two();
+      const first = importBundle(dir, path, { force: true }).previous?.path ?? "";
+      const second = importBundle(dir, path, { force: true }).previous?.path ?? "";
+      expect(copies(dir)).toHaveLength(2);
+      expect(readBundle(first).files.has("secrets/radarr.apikey")).toBe(true);
+      expect(readBundle(second).files.has("secrets/radarr.apikey")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stay in place when they cannot be saved first", () => {
+    for (const spoil of [
+      (d: string) => writeFileSync(join(d, "panel.db"), "SQLite format 3\0 and then nothing"),
+      (d: string) => {
+        renameSync(join(d, "backup"), join(d, "elsewhere"));
+        writeFileSync(join(d, "backup"), "a file, not a folder");
+      },
+    ]) {
+      const { path, dir } = two();
+      spoil(dir);
+      const before = tree(dir);
+      expect(refusal(() => importBundle(dir, path, { force: true }))).toMatch(/could not be saved first.*nothing was/);
+      expect(tree(dir)).toEqual(before);
+      expect(existsSync(join(dir, "run.lock"))).toBe(false);
+    }
+  });
+
+  it("are named in the error when a failed import cannot put them back", () => {
+    const { path, dir } = two();
+    const rename = ((from: string, to: string) => {
+      renameSync(from, to);
+      if (!from.includes(".import-") && from.endsWith("secrets")) {
+        mkdirSync(join(dir, "loge.yaml", "x"), { recursive: true }); // in the way of the old loge.yaml
+        throw new Error("disk says no");
+      }
+    }) as typeof renameSync;
+    let message = "";
+    try {
+      importBundle(dir, path, { force: true, rename });
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(copies(dir)).toHaveLength(1);
+    expect(message).toContain(
+      `the settings from before the import are in ${join(dir, "backup", copies(dir)[0] ?? "")}`,
+    );
+  });
+
+  it("are not saved when there is no install to replace", () => {
+    const { path } = two();
+    const fresh = tmp();
+    mkdirSync(join(fresh, "secrets"));
+    writeFileSync(join(fresh, "secrets", "panel.secret"), "of the new host\n");
+    expect(importBundle(fresh, path).previous).toBeUndefined();
+    expect(existsSync(join(fresh, "backup"))).toBe(false);
+  });
+
+  it("can be damaged ones: the copy is made and the message says what is wrong with it", async () => {
+    const { path, dir } = two();
+    writeFileSync(join(dir, "state.json"), '{"panel.setupDo');
+    const lines: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((m: string) => void lines.push(m));
+    try {
+      expect(await importCommand(dir, path, { force: true })).toBe(0);
+      expect(lines.join("\n")).toMatch(/replaced are in .*before-import\.json\.gz; they were damaged.*state\.json/);
+      lines.length = 0;
+      expect(await importCommand(dir, path, { force: true })).toBe(0);
+      expect(lines.join("\n")).toMatch(/"loge import .*before-import\.json\.gz --force" brings them back/);
+    } finally {
+      log.mockRestore();
+    }
+  });
+});
+
+describe("the daily backup", () => {
+  const conf = (backup?: { keep?: number }) =>
+    parseConfig({ version: 1, storage: { media: "/m", downloads: "/m/dl" }, ...(backup ? { backup } : {}) });
+  const ctx = (dir: string, keep?: number) =>
+    ({ config: conf(keep === undefined ? undefined : { keep }), store: new Store(dir) }) as unknown as Ctx;
+  const day = (d: number) => new Date(2026, 10, d, 9, 5);
+  const at = (d: number) => `loge-auto-${versions.loge}-202611${String(d).padStart(2, "0")}-0905.json.gz`;
+  const list = (dir: string) => readdirSync(join(dir, "backup")).sort();
+  const manual = "loge-0.1.0-20260101-0000.json.gz"; // what install() puts there
+
+  it("is a bundle `loge import` takes, mode 0600; the last 7 stay", () => {
+    const { dir, db } = install(); // the panel has its database open
+    for (let d = 1; d <= 9; d++) backupJob(ctx(dir), day(d));
+    db.close();
+    expect(list(dir)).toEqual([manual, ...[3, 4, 5, 6, 7, 8, 9].map(at)]);
+    const newest = join(dir, "backup", at(9));
+    expect(mode(newest)).toBe(0o600);
+    const to = join(tmp(), "data");
+    importBundle(to, newest);
+    expect(readFileSync(join(to, "secrets", "admin.pass"), "utf8")).toBe("correct horse\n");
+  });
+
+  it("deletes only the oldest daily ones, whatever else is in the folder", () => {
+    const { dir, db } = install();
+    db.close();
+    const others = [
+      manual,
+      `loge-${versions.loge}-20260102-0000.json.gz`,
+      `loge-${versions.loge}-20260102-0000-before-import.json.gz`,
+      "loge-auto-notes.txt",
+      `my-${at(1)}`,
+      `${at(1)}.old`,
+      "loge-auto-0.1.0-20260101-0000.json.gz.enc",
+    ];
+    for (const n of others) writeFileSync(join(dir, "backup", n), "mine");
+    mkdirSync(join(dir, "backup", "loge-auto-0.1.0-20260101-0000.json.gz"));
+    // names of older versions sort after newer ones; the time decides
+    const old = ["9.9.9-20261101-0905", "0.2.0-20261104-0905", "0.10.0-20261103-0905", "0.2.0-rc.1-20261102-0905"];
+    for (const n of old) writeFileSync(join(dir, "backup", `loge-auto-${n}.json.gz`), "auto");
+    writeFileSync(join(dir, "backup", `${at(4)}.17.0a1b2c3d.tmp`), "left by a killed job");
+    const r = backupJob(ctx(dir, 2), day(5));
+    expect(list(dir)).toEqual(
+      [...others, "loge-auto-0.1.0-20260101-0000.json.gz", "loge-auto-0.2.0-20261104-0905.json.gz", at(5)].sort(),
+    );
+    expect(r).toEqual({ status: "ok", detail: `kept 2 backups in ${join(dir, "backup")}, newest ${at(5)}` });
+  });
+
+  it("never deletes the one just made, also when the clock was ahead before", () => {
+    const { dir, db } = install();
+    db.close();
+    for (const y of [2031, 2032]) backupJob(ctx(dir, 3), new Date(y, 0, 1));
+    backupJob(ctx(dir, 3), day(1));
+    backupJob(ctx(dir, 3), day(2));
+    backupJob(ctx(dir, 3), day(3));
+    expect(list(dir)).toEqual([manual, at(1), at(2), at(3)]);
+    backupJob(ctx(dir, 1), day(4));
+    expect(list(dir)).toEqual([manual, at(4)]);
+  });
+
+  it("fails on damaged settings and keeps the good backups", () => {
+    const { dir, db } = install();
+    db.close();
+    backupJob(ctx(dir, 1), day(1));
+    for (const [file, text, why] of [
+      ["secrets/admin.pass", "", /admin\.pass is empty/],
+      ["state.json", '{"sonarr.login": "hash of', /state\.json .* not a JSON object/],
+      ["panel.db", "SQLite format 3\0 cut short", /panel\.db could not be copied/],
+    ] as const) {
+      const c = ctx(dir, 1);
+      const good = readFileSync(join(dir, file));
+      writeFileSync(join(dir, file), text);
+      expect(() => backupJob(c, day(2)), file).toThrow(why);
+      expect(list(dir), file).toEqual([manual, at(1)]);
+      writeFileSync(join(dir, file), good);
+    }
+  });
+
+  it("runs as a job, under the job's own run lock; keep: 0 switches it off", async () => {
+    const job = (backup?: { keep?: number }) => jobs(conf(backup)).find((j) => j.id === "settings-backup");
+    expect(job({ keep: 0 })).toBeUndefined();
+    expect(job({})).toBeDefined();
+    expect(() => conf({ keep: -1 })).toThrow(/backup\.keep/);
+    const j = job();
+    if (!j) throw new Error("no job");
+    expect(j).toMatchObject({ everyMinutes: 1440, needs: [] });
+    const { dir, db } = install("version: 1\nstorage: { media: /m, downloads: /m/dl }\n");
+    db.close();
+    const store = new Store(dir);
+    const make = async () => ({ ...ctx(dir), container: () => undefined }) as unknown as Ctx;
+    expect(await runJob(dir, store, j, () => {}, make)).toMatchObject({
+      status: "ok",
+      detail: expect.stringMatching(/^kept 1 backup in /),
+    });
+    expect(list(dir)).toHaveLength(2);
+    // a disk that takes no more is a failed job
+    renameSync(join(dir, "backup"), join(dir, "elsewhere"));
+    writeFileSync(join(dir, "backup"), "");
+    expect((await runJob(dir, store, j, () => {}, make)).status).toBe("failed");
+    expect(existsSync(join(dir, "run.lock"))).toBe(false);
+  });
+});
+
 describe("loge export / import as commands", () => {
-  it("print paths and counts, never a secret, and use the exit codes of loge apply", () => {
+  it("print paths and counts, never a secret, and use the exit codes of loge apply", async () => {
     const { dir, db } = install();
     db.close();
     const lines: string[] = [];
@@ -403,27 +623,209 @@ describe("loge export / import as commands", () => {
     const err = vi.spyOn(console, "error").mockImplementation((m: string) => void lines.push(m));
     try {
       const out = join(tmp(), "b.json.gz");
-      expect(exportCommand(dir, out)).toBe(0);
+      expect(await exportCommand(dir, { out })).toBe(0);
       expect(lines[0]).toBe(`Wrote ${out} (loge.yaml, state.json, panel.db, 3 secrets).`);
       expect(lines.join("\n")).toMatch(/holds every secret/);
       const to = tmp();
-      expect(importCommand(to, out, false)).toBe(0);
+      expect(await importCommand(to, out)).toBe(0);
       expect(lines.join("\n")).toMatch(/Now start Loge .* and press Apply\./);
-      expect(importCommand(to, out, false)).toBe(2);
-      expect(importCommand(to, undefined, false)).toBe(2);
-      expect(exportCommand(tmp(), undefined)).toBe(2);
+      expect(await importCommand(to, out)).toBe(2);
+      expect(await importCommand(to, undefined)).toBe(2);
+      expect(await exportCommand(tmp())).toBe(2);
       const run = acquireRunLock(to, "panel apply");
-      expect(importCommand(to, out, true)).toBe(3);
-      expect(exportCommand(to, undefined)).toBe(3);
+      expect(await importCommand(to, out, { force: true })).toBe(3);
+      expect(await exportCommand(to)).toBe(3);
       expect(lines.at(-1)).toMatch(/^panel apply is running since \d\d:\d\d; export again when it has finished$/);
       run.release();
-      expect(importCommand(to, out, true)).toBe(0);
+      expect(await importCommand(to, out, { force: true })).toBe(0);
       const all = lines.join("\n");
       for (const secret of ["correct horse", "0123456789abcdef", "aiostreams.uuid"]) expect(all).not.toContain(secret);
     } finally {
       log.mockRestore();
       err.mockRestore();
     }
+  });
+});
+
+describe("an encrypted backup", () => {
+  const PASS = "three grey herons";
+  const made = () => {
+    const { dir, db } = install();
+    db.close();
+    return { dir, ...exportBundle(dir, undefined, new Date(2026, 10, 14, 9, 5), { passphrase: PASS }) };
+  };
+
+  it("shows nothing of what it holds, and gives the same files back with the passphrase", () => {
+    const { dir, path } = made();
+    expect(path).toBe(join(dir, "backup", `loge-${versions.loge}-20261114-0905.json.gz.enc`));
+    expect(mode(path)).toBe(0o600);
+    const raw = readFileSync(path);
+    expect(raw.subarray(0, 10).toString()).toBe("LOGE-ENC1\n");
+    expect(() => gunzipSync(raw.subarray(54))).toThrow();
+    const plain = readBundle(exportBundle(dir).path).files;
+    const { files } = readBundle(path, undefined, PASS);
+    expect([...files.keys()]).toEqual([...plain.keys()]);
+    for (const f of ["loge.yaml", "state.json", "secrets/admin.pass", "secrets/panel.secret"])
+      expect(files.get(f)?.equals(plain.get(f) as Buffer), f).toBe(true);
+    // the same settings and passphrase never give the same file
+    expect(
+      readFileSync(exportBundle(dir, undefined, undefined, { passphrase: PASS }).path).subarray(10, 38),
+    ).not.toEqual(raw.subarray(10, 38));
+  });
+
+  it("refuses a wrong or missing passphrase and any damage, and changes nothing", () => {
+    const { path } = made();
+    const other = install("version: 1\n# the other install\n");
+    other.db.close();
+    const before = tree(other.dir);
+    const raw = readFileSync(path);
+    const no = (from: string | Buffer, passphrase?: string) =>
+      refusal(() => importBundle(other.dir, from, { force: true, passphrase }));
+    expect(no(path)).toMatch(/is encrypted; give its passphrase with --passphrase-file/);
+    expect(no(path, "three grey heroes")).toMatch(/^wrong passphrase, or .* is damaged$/);
+    // salt, nonce, tag, the first and the last byte of the data
+    for (const at of [10, 26, 38, 54, raw.length - 1]) {
+      const bad = Buffer.from(raw);
+      bad[at] = (bad[at] ?? 0) ^ 1;
+      expect(no(bad, PASS), `byte ${at}`).toMatch(/wrong passphrase, or the input is damaged/);
+    }
+    expect(no(raw.subarray(0, -1), PASS)).toMatch(/damaged/);
+    expect(no(raw.subarray(0, 40), PASS)).toMatch(/cut short/);
+    expect(no(Buffer.concat([Buffer.from("LOGE-ENC2\n"), raw.subarray(10)]), PASS)).toMatch(/use a newer Loge/);
+    expect(no(exportBundle(made().dir).path, PASS)).toMatch(/not an encrypted export/);
+    expect(tree(other.dir)).toEqual(before);
+    importBundle(other.dir, path, { force: true, passphrase: PASS });
+    expect(readFileSync(join(other.dir, "loge.yaml"), "utf8")).toBe(YAML);
+  });
+
+  it("can still be read: a file of version 1 as it was first written", () => {
+    // scrypt N=2^16 r=8 p=2 and AES-256-GCM, made without src/backup-crypt.ts
+    const salt = Buffer.alloc(16, 7);
+    const nonce = Buffer.alloc(12, 9);
+    const key = scryptSync(PASS, salt, 32, { N: 65536, r: 8, p: 2, maxmem: 2 ** 27 });
+    const c = createCipheriv("aes-256-gcm", key, nonce).setAAD(Buffer.from("LOGE-ENC1\n"));
+    const sealed = Buffer.concat([c.update(readFileSync(craft())), c.final()]);
+    const file = Buffer.concat([Buffer.from("LOGE-ENC1\n"), salt, nonce, c.getAuthTag(), sealed]);
+    expect(readBundle(file, undefined, PASS).files.get("loge.yaml")?.toString()).toBe(YAML);
+  });
+
+  it("wants a passphrase of 12 characters or more, from a file with one line", () => {
+    const { dir, db } = install();
+    db.close();
+    const before = tree(dir);
+    expect(refusal(() => exportBundle(dir, undefined, undefined, { passphrase: "elevenchars" }))).toMatch(
+      /at least 12/,
+    );
+    expect(refusal(() => exportBundle(dir, undefined, undefined, { passphrase: "" }))).toMatch(/at least 12/);
+    expect(tree(dir)).toEqual(before);
+    const file = join(tmp(), "pass");
+    const read = (b: string | Buffer) => {
+      writeFileSync(file, b);
+      return readPassphrase(file);
+    };
+    expect(read(`${PASS}\n`)).toBe(PASS);
+    expect(read(`\ufeff${PASS}\r\n`)).toBe(PASS);
+    expect(read("zwo\u0308lf Störche")).toBe("zwölf Störche");
+    for (const [b, why] of [
+      ["", /is empty/],
+      [" \n", /is empty/],
+      ["my secret line\nanother\n", /one line/],
+      ["x".repeat(2000), /one line/],
+      [Buffer.from([0x1f, 0x8b, 0x08, 0xff]), /not text/],
+    ] as const) {
+      const msg = refusal(() => read(b));
+      expect(msg).toMatch(why);
+      expect(msg).not.toContain("my secret");
+    }
+    expect(refusal(() => readPassphrase(join(file, "none")))).toMatch(/cannot read the passphrase file .*ENOTDIR/);
+  });
+});
+
+describe("the whole way through the command line", () => {
+  const main = new URL("../src/main.ts", import.meta.url).pathname;
+  const loge = (args: string[], input: Buffer | string = "") => {
+    const r = spawnSync(process.execPath, [main, ...args], { input });
+    return { code: r.status, out: r.stdout, text: r.stdout.toString(), err: r.stderr.toString() };
+  };
+  const same = (a: string, b: string) => {
+    for (const f of ["loge.yaml", "secrets/admin.pass", "secrets/sonarr.apikey", "secrets/panel.secret"])
+      expect(readFileSync(join(b, f)).equals(readFileSync(join(a, f))), f).toBe(true);
+  };
+
+  it("export to stdout, import from stdin: only the bundle is on stdout", () => {
+    const { dir, db } = install();
+    db.close();
+    const e = loge(["export", "--out", "-", "--data", dir]);
+    expect(e.code).toBe(0);
+    expect((JSON.parse(gunzipSync(e.out).toString()) as Bundle).format).toBe(1);
+    expect(e.err).toMatch(/Wrote the backup to stdout \(loge\.yaml, state\.json, panel\.db, 3 secrets\)/);
+    expect(e.err).toMatch(/holds every secret/);
+    expect(readdirSync(join(dir, "backup"))).toEqual(["loge-0.1.0-20260101-0000.json.gz"]);
+    const to = join(tmp(), "data");
+    expect(loge(["import", "-", "--data", to], e.out).code).toBe(0);
+    same(dir, to);
+    // a download that broke off, and none at all
+    const other = join(tmp(), "data");
+    const cut = loge(["import", "-", "--data", other], e.out.subarray(0, 300));
+    expect([cut.code, cut.err]).toEqual([
+      2,
+      expect.stringMatching(/the input is not a Loge export, or not a whole one/),
+    ]);
+    const none = loge(["import", "-", "--data", other]);
+    expect([none.code, none.err]).toEqual([2, expect.stringMatching(/no bundle on stdin.*docker run -i/)]);
+    expect(existsSync(other)).toBe(false);
+    // nothing to export: nothing on stdout either
+    const empty = loge(["export", "--out", "-", "--data", tmp()]);
+    expect([empty.code, empty.text]).toEqual([2, ""]);
+  });
+
+  it("the same encrypted, and with the wrong passphrase", () => {
+    const { dir, db } = install();
+    db.close();
+    const pass = join(tmp(), "pass");
+    writeFileSync(pass, "three grey herons\n");
+    const wrong = join(tmp(), "wrong");
+    writeFileSync(wrong, "three grey heroes\n");
+    const e = loge(["export", "--out", "-", "--passphrase-file", pass, "--data", dir]);
+    expect(e.code).toBe(0);
+    expect(e.out.subarray(0, 10).toString()).toBe("LOGE-ENC1\n");
+    expect(e.err).toMatch(/is encrypted/);
+    const to = join(tmp(), "data");
+    const no = loge(["import", "-", "--passphrase-file", wrong, "--data", to], e.out);
+    expect([no.code, no.text, no.err]).toEqual([2, "", expect.stringMatching(/^wrong passphrase/)]);
+    expect(existsSync(to)).toBe(false);
+    const yes = loge(["import", "-", "--passphrase-file", pass, "--data", to], e.out);
+    expect(yes.code).toBe(0);
+    same(dir, to);
+    for (const t of [e.err, no.err, yes.text, yes.err]) expect(t).not.toMatch(/three grey|correct horse/);
+  });
+
+  it("refuses more on stdin than a bundle may hold", async () => {
+    const parts = async function* () {
+      for (let i = 0; i < 3; i++) yield Buffer.alloc(10);
+    };
+    expect(await readAll(parts(), 30)).toHaveLength(30);
+    await expect(readAll(parts(), 29)).rejects.toThrow(BackupError);
+  });
+
+  it("writes no bundle to a terminal and waits for none from one", async () => {
+    const { dir, db } = install();
+    db.close();
+    const lines: string[] = [];
+    const err = vi.spyOn(console, "error").mockImplementation((m: string) => void lines.push(m));
+    const was = [process.stdout.isTTY, process.stdin.isTTY] as const;
+    try {
+      process.stdout.isTTY = process.stdin.isTTY = true;
+      expect(await exportCommand(dir, { out: "-" })).toBe(2);
+      expect(await importCommand(tmp(), "-")).toBe(2);
+    } finally {
+      [process.stdout.isTTY, process.stdin.isTTY] = was;
+      err.mockRestore();
+    }
+    expect(lines).toEqual([
+      expect.stringMatching(/^stdout is a terminal/),
+      expect.stringMatching(/^no bundle on stdin/),
+    ]);
   });
 });
 

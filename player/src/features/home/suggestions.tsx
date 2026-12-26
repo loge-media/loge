@@ -71,7 +71,19 @@ function useSearchAhead(kind: string, tmdb: number | null) {
 
 const WIDTH = "w-[clamp(118px,13vw,176px)] shrink-0 snap-start";
 
-function SuggestionCard({ item }: { item: Suggestion }) {
+export function SuggestionCard({
+  item,
+  className = WIDTH,
+  sub,
+  requested = false,
+}: {
+  item: Suggestion;
+  className?: string;
+  /** the line below the name, in place of the year */
+  sub?: string | undefined;
+  /** someone asked for it already */
+  requested?: boolean;
+}) {
   const { t } = useT();
   const kind = item.kind === "Series" ? "series" : "film";
   const ahead = useSearchAhead(kind, item.tmdbId);
@@ -83,11 +95,11 @@ function SuggestionCard({ item }: { item: Suggestion }) {
       year: item.year,
       overview: null,
       poster: item.poster,
-      availability: "unknown" as const,
+      availability: requested ? ("pending" as const) : ("unknown" as const),
       libraryId: null,
     };
     return (
-      <CatalogPoster title={title} className={WIDTH}>
+      <CatalogPoster title={title} className={className} sub={sub}>
         <div>
           <RequestButton title={title} />
         </div>
@@ -110,12 +122,14 @@ function SuggestionCard({ item }: { item: Suggestion }) {
         />
       </div>
       <p className="mt-2 truncate text-sm font-semibold">{item.name}</p>
-      <p className="truncate text-xs text-ink-3">{item.year ?? (item.kind === "Series" ? t("meta.series") : "")}</p>
+      <p className="truncate text-xs text-ink-3">
+        {sub || (item.year ?? (item.kind === "Series" ? t("meta.series") : ""))}
+      </p>
     </>
   );
   const look = "group block rounded-lg outline-offset-4";
   return (
-    <li className={WIDTH}>
+    <li className={className}>
       {item.id !== null ? (
         <Link
           to="/item/$id"

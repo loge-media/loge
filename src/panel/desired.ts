@@ -6,7 +6,7 @@ import { type Config, newHostProblems, parseConfig, saveConfig, timeZoneProblem 
 import { writeDurable } from "../fsutil.ts";
 import type { Store } from "../secrets.ts";
 
-/** Sections the panel may change; `admin` and `version` only through setup. */
+/** Sections the panel may change; `admin` and `version` only through setup, `backup` only by hand in loge.yaml. */
 export const SECTIONS = [
   "storage",
   "access",

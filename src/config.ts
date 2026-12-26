@@ -240,6 +240,17 @@ export const configSchema = z.object({
     )
     .max(20)
     .optional(),
+  /**
+   * Where a message goes when a job stays red or works again (src/notify.ts); none without it. The address often holds a
+   * topic or a token, so nothing prints it.
+   */
+  notify: z
+    .object({
+      url: z.string().refine((u) => /^https?:$/.test(URL.canParse(u) ? new URL(u).protocol : ""), {
+        message: "must be an address that starts with http:// or https://",
+      }),
+    })
+    .optional(),
   /** B2.3, the player */
   player: z
     .object({
@@ -268,6 +279,8 @@ export const configSchema = z.object({
       downloadsGb: z.number().int().min(0).max(10_000).optional(),
     })
     .optional(),
+  /** the daily backup of the settings in /data/backup (src/backup.ts): how many stay, 7 when unset; 0 switches it off */
+  backup: z.object({ keep: z.number().int().min(0).max(365).optional() }).optional(),
 });
 
 export type Config = z.infer<typeof configSchema>;

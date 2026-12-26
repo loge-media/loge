@@ -34,6 +34,24 @@ export const titleQuery = (kind: string, tmdb: string) =>
     retry: false,
   });
 
+export const personQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["person", id] as const,
+    queryFn: ({ signal }) => api.person(id, { signal }),
+    staleTime: 60_000,
+    gcTime: 30 * 60_000,
+  });
+
+/** Below `requests`: a title that was asked for says so when the page is seen again. */
+export const personMoreQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["requests", "person", id] as const,
+    queryFn: ({ signal }) => api.personMore(id, { signal, timeoutMs: 30_000 }),
+    staleTime: 10 * 60_000,
+    gcTime: 30 * 60_000,
+    retry: false,
+  });
+
 const ASK_AGAIN_MS = 2_000;
 
 /** "More like this". A question of its own, so the page does not wait for it. */
