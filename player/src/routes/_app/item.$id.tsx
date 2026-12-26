@@ -19,7 +19,7 @@ import { useWarmStream } from "../../features/item/use-warm-stream.ts";
 import { usePrefer } from "../../features/player/audio-preference.ts";
 import { chooseVersion } from "../../features/player/choose-version.ts";
 import { languageRank, resolvePrefer, versionLanguages } from "../../features/player/language.ts";
-import { lineSpeed } from "../../features/player/measure.ts";
+import { timeWhenQuiet } from "../../features/player/measure.ts";
 import { probeCaps } from "../../features/player/probe.ts";
 import { useCap, useQuality } from "../../features/player/quality.ts";
 import { SeasonPicker } from "../../features/requests/request-actions.tsx";
@@ -76,9 +76,7 @@ function Detail({ item }: { item: ItemDetail }) {
   const [caps] = useState(probeCaps);
   // "Play" chooses by what the line carries, so it is timed while the page is read.
   const auto = useQuality((s) => s.quality === "auto");
-  useEffect(() => {
-    if (auto) void lineSpeed();
-  }, [auto]);
+  useEffect(() => (auto ? timeWhenQuiet() : undefined), [auto]);
   const maxBitrate = useCap();
   const choose = (x: ItemDetail) =>
     chooseVersion(x.versions, {
