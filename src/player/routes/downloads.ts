@@ -6,7 +6,7 @@ import { type FileHandle, open, readFile } from "node:fs/promises";
 import { type Context, Hono } from "hono";
 import { jellyfinFail, whoOf } from "../as-user.ts";
 import { type Download, DownloadRequestSchema, type Ok } from "../contracts.ts";
-import { look, type Refused, wanted } from "../download-look.ts";
+import { look, type Refused, STEPS, wanted } from "../download-look.ts";
 import type { Entry } from "../downloads.ts";
 import { addressFor } from "../household.ts";
 import { fail, readJson, UpstreamError } from "../http.ts";
@@ -49,7 +49,9 @@ export function downloadRoutes(s: Services): Hono<AppEnv> {
       if ("code" in found) return refused(c, found);
       const { options } = found;
       const known = !options.pending;
-      if (!options.choices.some((x) => x.maxBitrate === r.maxBitrate))
+      // The film may have arrived since the sizes were guessed, and be smaller than that.
+      const guessed = found.convert && options.remote && STEPS.some((x) => x === r.maxBitrate);
+      if (!guessed && !options.choices.some((x) => x.maxBitrate === r.maxBitrate))
         return fail(c, "bad-request", { detail: "maxBitrate" });
       if (known && r.audioIndex != null && !options.audio.some((t) => t.index === r.audioIndex))
         return fail(c, "bad-request", { detail: "audioIndex" });

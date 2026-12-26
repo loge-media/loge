@@ -295,16 +295,12 @@ export class Downloads {
   async add(userId: string, want: NewDownload): Promise<Entry | Refusal> {
     // before the checks, so that nothing waits between them and the new entry
     const free = await this.#free();
-    const same = this.list(userId).find(
-      (e) =>
-        e.item.id === want.item.id &&
-        (e.sourceId === want.sourceId || !!sameFile(want.sourceName, [{ Name: e.sourceName }])) &&
-        e.maxBitrate === want.maxBitrate &&
-        e.burnIn === want.burnIn &&
-        (e.subtitle?.index ?? -1) === (want.subtitle?.index ?? -1) &&
-        (want.maxBitrate === null || e.audioIndex === want.audioIndex),
-    );
-    if (same && same.state !== "failed") return same;
+    const same = this.list(userId).find((e) => isSame(e, want));
+    if (same && same.state !== "failed") {
+      // somebody has just seen the film there
+      if (same.fetching?.at && !want.missing) same.fetching.at = this.#o.now();
+      return same;
+    }
     if (same) this.#drop(same);
     const { missing, ...rest } = want;
     const original = want.maxBitrate === null;
@@ -312,7 +308,9 @@ export class Downloads {
       const waiting = this.list(userId).filter((e) => e.state === "queued").length;
       if (waiting >= MAX_WAITING) return { code: "queue-full" };
     }
-    if (!original) {
+    // One that waits for the service takes no room yet, and nothing is deleted for it: it may never come.
+    if (!original && missing && want.estimate > this.#o.maxBytes()) return { code: "no-space", detail: "limit" };
+    if (!original && !missing) {
       const no = this.#makeRoom(want.estimate, free);
       if (no) return { code: "no-space", detail: no };
     }
@@ -619,6 +617,13 @@ export class Downloads {
     else if (film === null || film === "error") this.#later(e, film === null);
     else {
       const { missing: _, ...found } = film;
+      const no = film.maxBitrate === null ? null : this.#makeRoom(film.estimate, await this.#free());
+      if (!this.#entries.has(e.id)) return;
+      if (no) {
+        this.#fail(e, "storage");
+        this.#save();
+        return;
+      }
       Object.assign(e, found);
       e.fetching.at = null;
       this.#trouble.delete(e.id);
@@ -647,6 +652,11 @@ export class Downloads {
     const end = f.since + GIVE_UP_MS;
     if (sure && now >= end) {
       this.#fail(e, "source", "given-up");
+      return;
+    }
+    // Every look has failed in some other way, for a day more.
+    if (now >= end + DAY) {
+      this.#fail(e, "source");
       return;
     }
     const next = now + lookIn(f.looks);
@@ -993,9 +1003,33 @@ const said = (err: unknown): string => {
   return syscall ? `${code} ${syscall}` : message;
 };
 
-const promised = (e: Entry): number => Math.max(e.estimate, e.end);
+/** What a queued one takes in the end; nothing while it waits for the debrid service. */
+const promised = (e: Entry): number => (e.fetching?.at ? e.end : Math.max(e.estimate, e.end));
 
 const lookIn = (looks: number): number => (LOOK_AGAIN[looks] ?? LOOK_AGAIN.at(-1) ?? 0) * MINUTE;
+
+/** The same film in the same form. As long as nobody knows the tracks, the language that was wished for stands for them. */
+function isSame(e: Entry, want: NewDownload): boolean {
+  const { missing } = want;
+  const subtitle = (x: Pick<Entry, "subtitle">, wished: number | undefined) => x.subtitle?.index ?? wished ?? -1;
+  if (
+    e.item.id !== want.item.id ||
+    e.maxBitrate !== want.maxBitrate ||
+    e.burnIn !== want.burnIn ||
+    subtitle(e, e.fetching?.subtitleIndex) !== subtitle(want, missing?.subtitleIndex) ||
+    (e.sourceId !== want.sourceId && !sameFile(want.sourceName, [{ Name: e.sourceName }]))
+  )
+    return false;
+  if (want.maxBitrate === null) return true;
+  if (!missing) {
+    const wished = e.audio || !e.fetching ? undefined : e.fetching.language;
+    if (wished === undefined) return e.audioIndex === want.audioIndex;
+    return wished === null || wished === want.audio?.language;
+  }
+  const { language } = missing;
+  if (!e.audio) return (e.fetching?.language ?? null) === language;
+  return language === null || language === "original" || e.audio.language === language;
+}
 
 function startOver(e: Entry): void {
   e.pieces = 0;

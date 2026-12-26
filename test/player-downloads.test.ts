@@ -2,7 +2,7 @@
 // whose they are, and loading the file with `Range`.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   type Download,
   type DownloadOptions,
@@ -221,7 +221,7 @@ describe("a source that gives a clip instead of the film", () => {
     expect(d).toMatchObject({ state: "queued", waiting: "retry", detail: "not-ready", progress: 0, secondsLeft: null });
     expect(d).toMatchObject({ audio: null, url: null, error: null });
     // asked for twice is one
-    expect((await asked(h, cookie, STREAM)).id).toBe(d.id);
+    expect((await asked(h, cookie, { ...STREAM, audioLanguage: "en" })).id).toBe(d.id);
     await downloads(h).idle();
     expect(conversions(h)).toEqual([]);
     expect(files(h)).toEqual([]);
@@ -248,6 +248,84 @@ describe("a source that gives a clip instead of the film", () => {
     });
     expect(await shown(h, cookie, original.id)).toMatchObject({ state: "ready", exact: true });
     expect((await load(h, cookie, original.id)).status).toBe(200);
+  });
+
+  it("one in another language is another one, and one that has arrived stays the same", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    h.jf.state.source = CLIP;
+    h.jf.state.original.data = CLIP_BYTES;
+    const wish = (audioLanguage: string) => asked(h, cookie, { ...STREAM, audioLanguage });
+    const [en, de] = [await wish("en"), await wish("de")];
+    expect(de.id).not.toBe(en.id);
+    expect((await wish("en")).id).toBe(en.id);
+    h.jf.state.source = {};
+    await later(h, MINUTE);
+    expect(await shown(h, cookie, en.id)).toMatchObject({ state: "ready", audio: { language: "en" } });
+    // the service has thrown it away since
+    h.jf.state.source = CLIP;
+    expect((await wish("en")).id).toBe(en.id);
+  });
+
+  it("takes a guessed size when the film has arrived since, and is smaller than that", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    h.jf.state.source = { RunTimeTicks: 90 * TICKS, Bitrate: 1_500_000 };
+    const o = DownloadOptionsSchema.parse(await (await h.get(`/api/items/${IDS.streamFilm}/downloads`, cookie)).json());
+    const d = await ask(h, cookie, { ...STREAM, maxBitrate: 8_000_000, audioLanguage: "en" });
+    expect(d.status, JSON.stringify(o.choices)).toBe(200);
+    h.jf.state.policy = { EnableVideoPlaybackTranscoding: false };
+    expect((await ask(h, cookie, { ...STREAM, maxBitrate: 2_000_000 })).status).toBe(400);
+  });
+
+  it("takes no room until it is there, and says when there is none left then", async () => {
+    // room for one and a half
+    const h = harness({ downloads: { maxBytes: 1_000_000_000 } });
+    const cookie = await h.login();
+    h.jf.state.source = CLIP;
+    h.jf.state.original.data = CLIP_BYTES;
+    const d = await asked(h, cookie, STREAM);
+    h.jf.state.source = {};
+    const { there, go } = holdAt(h, 0);
+    const other = await asked(h, cookie);
+    await there;
+    h.advance(MINUTE);
+    downloads(h).tick();
+    await vi.waitFor(async () =>
+      expect(await shown(h, cookie, d.id)).toMatchObject({ state: "failed", error: "storage" }),
+    );
+    go();
+    await downloads(h).idle();
+    expect((await shown(h, cookie, other.id)).state).toBe("ready");
+  });
+
+  it("ends some day, too, when Jellyfin only has errors for it", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    h.jf.state.source = CLIP;
+    h.jf.state.original.data = CLIP_BYTES;
+    const d = await asked(h, cookie, STREAM);
+    const look = vi.spyOn(h.jf.app, "fetch").mockImplementation(async () => new Response("no", { status: 500 }));
+    await later(h, 2 * DAY);
+    expect(downloads(h).get(USERS.ada.id, d.id)).toMatchObject({ state: "queued" });
+    await later(h, DAY);
+    expect(downloads(h).get(USERS.ada.id, d.id)).toMatchObject({ state: "failed", error: "source", detail: null });
+    look.mockRestore();
+  });
+
+  it("removed while the server looks, it stays away", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    h.jf.state.source = CLIP;
+    h.jf.state.original.data = CLIP_BYTES;
+    const d = await asked(h, cookie, STREAM);
+    h.jf.state.source = {};
+    h.advance(MINUTE);
+    downloads(h).tick();
+    downloads(h).remove(USERS.ada.id, d.id);
+    await downloads(h).idle();
+    expect(await listed(h, cookie)).toEqual([]);
+    expect(files(h)).toEqual([]);
   });
 
   it("finds the version again when it has a new id", async () => {

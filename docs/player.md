@@ -1155,7 +1155,8 @@ Jellyfin is not told that anything was played. In a stream the server converts i
 2, 4, 8, 15 and 30 minutes, then every 30. Every look makes the service do something, and some allow only 60 such requests
 an hour, so there is one at a time and two minutes between any two, however many downloads wait. When the film is there,
 the download gets its tracks, its size and maybe a new id, and takes its place in the queue; an original is `ready` right
-away. After two days it fails with `given-up`. It can be called off at any time. After a restart it goes on with the next
+away. After two days it fails with `given-up`. It can be called off at any time.
+It takes no room until then; when there is none left on arrival, it fails with `storage`. After a restart it goes on with the next
 request of its user, like every download, because the look is made as them. One that turns out to be a clip only while it is
 converted, or when the file is finished, goes back to waiting too, and the two days count from the first time.
 

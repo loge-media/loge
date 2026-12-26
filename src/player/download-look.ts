@@ -31,7 +31,7 @@ const REAL_BYTES = 1_000_000;
 const OVERHEAD = 1.02;
 
 /** Nothing above 1080p · 8: who wants that takes the original. */
-const STEPS = QUALITY_STEPS.filter((s) => s <= 8_000_000);
+export const STEPS = QUALITY_STEPS.filter((s) => s <= 8_000_000);
 
 /** What a version can be loaded as. */
 export function choicesOf(o: {
@@ -67,6 +67,8 @@ export interface Look {
   item: Dto;
   src: MediaSource;
   options: DownloadOptions;
+  /** whether this user may have it converted */
+  convert: boolean;
 }
 export interface Refused {
   code: ErrorCode;
@@ -126,7 +128,8 @@ export async function look(s: Services, who: Who, settings: PlayerSettings, wish
   const opened = await open(sourceId);
   if (!opened) return { code: "version-unavailable" };
   const named = await filmOf(s, who, item, opened, open, wish.doubt);
-  if (named === "not-ready") return { item, src: opened, options: later(item, opened, may.convert) };
+  if (named === "not-ready")
+    return { item, src: opened, options: later(item, opened, may.convert), convert: may.convert };
   const src = { ...named, Size: (named.Size ?? 0) >= REAL_BYTES ? named.Size : null };
   const version = toVersions({ ...item, MediaSources: [src] })[0];
   if (!version) return { code: "version-unavailable" };
@@ -135,6 +138,7 @@ export async function look(s: Services, who: Who, settings: PlayerSettings, wish
   return {
     item,
     src,
+    convert: may.convert,
     options: {
       mediaSourceId: version.id,
       choices: choicesOf({
@@ -204,7 +208,7 @@ export async function wanted(s: Services, who: Who, found: Look, r: Tracks): Pro
   if (original && !pending && bytes === null) return { code: "version-unavailable" };
   // Jellyfin has seen the film there, but by now the service has thrown it away.
   if (options.remote && bytes !== null && isLessThan(bytes, src))
-    return wanted(s, who, { ...found, options: later(item, src, true) }, r);
+    return wanted(s, who, { ...found, options: later(item, src, found.convert) }, r);
   const card = toCard(item);
   return {
     item: {
