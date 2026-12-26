@@ -138,6 +138,15 @@ say "loge.yaml: Jellyfin only, local storage in $ROOT"
 config ""
 pass "config written to the data volume"
 
+# ------------------------------------------------------------------ licences
+
+# looked at in the finished image, by the check that its build also runs (scripts/licences/image.ts)
+say "the licences of everything in the image"
+docker run --rm -v "$HERE:/build/scripts:ro" --entrypoint node "$IMAGE" /build/scripts/licences/image.ts check >"$OUT" 2>&1 ||
+  { cat "$OUT"; fail "the image lacks a licence or notice"; }
+cat "$OUT"
+pass "Loge's licence, and those of every Debian and npm package and of both web apps, are in the image"
+
 # ------------------------------------------------------------------ first apply, and the run lock
 
 say "first apply (pulls images), and a second one while it runs"

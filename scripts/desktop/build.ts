@@ -42,6 +42,7 @@ import { parseArgs } from "node:util";
 import { signinFiles } from "../../src/desktop/open.ts";
 import { publicKey } from "../../src/desktop/update/minisign.ts";
 import { type Source, safeUrl } from "../../src/desktop/update/release.ts";
+import { installedIn, noticeProblems, noticeText } from "../licences/notices.ts";
 import {
   archiveName,
   COPYLEFT,
@@ -54,6 +55,8 @@ import {
   type Source as Pin,
 } from "../release/sources.ts";
 import { download } from "./download.ts";
+import { type LibraryNotices, libraryMarkdown, textsFor } from "./library-notices.ts";
+import { licenceProblems } from "./licences.ts";
 import { withoutAbsent } from "./lockfile.ts";
 import { buildName, packageVersion } from "./names.ts";
 
@@ -435,6 +438,7 @@ function updateSource(text: string): string {
 const npmSources = JSON.parse(readFileSync(join(root, "scripts/desktop/npm-sources.json"), "utf8")) as NpmSources;
 const noticePath = join(root, "scripts/desktop/notices", `jellyfin-${components.jellyfin.version}.json`);
 const notice = existsSync(noticePath) ? (JSON.parse(readFileSync(noticePath, "utf8")) as NoticeFile) : undefined;
+const ffmpegNoticePath = join(root, "scripts/desktop/notices", `ffmpeg-${components.ffmpeg.version}.json`);
 const releaseFile = (file: string) => `https://github.com/loge-media/loge/releases/download/v${loge}/${file}`;
 
 async function licenses(to: string, nodeDist: string, names: Name[]): Promise<void> {
@@ -468,6 +472,33 @@ async function licenses(to: string, nodeDist: string, names: Name[]): Promise<vo
       texts,
     ),
   );
+  if (!existsSync(ffmpegNoticePath))
+    throw new Error(`${ffmpegNoticePath} is missing: node scripts/desktop/ffmpeg-notices.ts`);
+  const libraries = JSON.parse(readFileSync(ffmpegNoticePath, "utf8")) as LibraryNotices;
+  const libraryTexts: Record<string, string> = {};
+  for (const h of textsFor(libraries, target))
+    libraryTexts[h] = readFileSync(await fetched({ url: libraries.texts[h] ?? "", sha256: h }), "utf8");
+  writeFileSync(
+    join(to, "ffmpeg-libraries.md"),
+    libraryMarkdown(libraries, target, libraryTexts, archiveName("ffmpeg", components.ffmpeg.version)),
+  );
+  // what the browser gets: written by the two web builds from what is in them
+  for (const [ui, name] of [
+    ["web", "panel"],
+    ["player", "player"],
+  ] as const)
+    cpSync(join(to, "..", "app", ui, "dist", "licenses.txt"), join(to, `web-${name}.txt`));
+  const npmPackages = installedIn(join(to, "..", "app"));
+  const npmBad = noticeProblems(npmPackages);
+  if (npmBad.length) throw new Error(`npm packages of the app:\n  ${npmBad.join("\n  ")}`);
+  writeFileSync(
+    join(to, "npm-packages.txt"),
+    noticeText(
+      "Loge Desktop: the npm packages in app/node_modules",
+      "Each under its own licence. Written by the build from what is installed there.",
+      npmPackages,
+    ),
+  );
   cpSync(join(root, "LICENSE"), join(to, "loge.txt"));
   cpSync(join(nodeDist, "LICENSE"), join(to, "node.txt"));
   const rows: string[] = [];
@@ -477,6 +508,9 @@ async function licenses(to: string, nodeDist: string, names: Name[]): Promise<vo
     // in the package itself
     if (n === "webview2")
       sh("unzip", ["-qjo", await fetched(c), "LICENSE.txt", "NOTICE.txt", "-d", join(to, "webview2")]);
+    if (n === "better-sqlite3")
+      cpSync(join(packageIn(join(to, "..", "runtime", "aiostreams"), n), "LICENSE"), join(to, `${n}.txt`));
+    if (n === "icu") writeFileSync(join(to, "icu.txt"), execFileSync("unzip", ["-p", await fetched(c), "LICENSE"]));
     const archive = COPYLEFT.test(c.license) ? archiveName(n, c.version) : "";
     rows.push(`| ${n} | ${c.version} | ${c.license} | ${c.source}${archive ? `; all of it: ${archive}` : ""} |`);
   }
@@ -490,8 +524,15 @@ async function licenses(to: string, nodeDist: string, names: Name[]): Promise<vo
 Loge itself is AGPL-3.0-only (loge.txt), source: https://github.com/loge-media/loge
 It starts the programs below as separate processes. They are unmodified, except that a sign-in page
 (loge-signin.html, loge-signin.js) lies next to Jellyfin's web files. The npm packages of Loge and AIOStreams carry
-their licences in their own folders (app/node_modules, runtime/aiostreams/node_modules). Jellyfin's NuGet packages,
-with their licences and notices: jellyfin-nuget.md.
+their licences in their own folders (app/node_modules, runtime/aiostreams/node_modules).
+
+| Part | Licences and notices |
+|---|---|
+| Loge's web pages: libraries and fonts | web-panel.txt, web-player.txt |
+| Loge's npm packages | npm-packages.txt |
+| Jellyfin's NuGet packages | jellyfin-nuget.md |
+| The libraries inside ffmpeg | ffmpeg-libraries.md |
+| Each component below | the file of its name here; AIOStreams: runtime/aiostreams/LICENSE |
 
 | Component | Version | Licence | Source |
 |---|---|---|---|
@@ -793,6 +834,8 @@ async function main(): Promise<void> {
     writeFileSync(join(dir, "version"), `${loge}\n`);
   }
   await licenses(join(dir, "licenses"), nodeDist, names);
+  const unlicensed = licenceProblems(dir, names, npmSources);
+  if (unlicensed.length) throw new Error(`licences of the package:\n  ${unlicensed.join("\n  ")}`);
   // for every user of the computer to read, whatever the umask of the build was
   sh("chmod", ["-R", "u+rwX,go+rX,go-w", dir]);
 

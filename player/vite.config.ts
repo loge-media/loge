@@ -3,6 +3,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
+import { licences } from "../scripts/licences/vite.ts";
 
 // The player's SPA (docs/player.md §2.9): a second Vite root next to web/. `pnpm dev:player` proxies the API and the
 // media prefix to a running `loge player` (LOGE_PLAYER_URL, default the public listener on 8090).
@@ -20,6 +21,7 @@ export default defineConfig({
     }),
     react(),
     tailwindcss(),
+    licences("Loge player"),
   ],
   build: {
     outDir: `${root}dist`,

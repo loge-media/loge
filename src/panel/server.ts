@@ -266,6 +266,8 @@ export async function createApp(
     serveStatic({ root: DIST, onFound: (_p, c) => c.header("Cache-Control", "public, max-age=31536000, immutable") }),
   );
   app.get("/favicon.svg", serveStatic({ root: DIST }));
+  // the licences of what is in the built UI (scripts/licences/vite.ts)
+  app.get("/licenses.txt", serveStatic({ root: DIST }));
   return { app, auth, runner, store, native };
 }
 

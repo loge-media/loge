@@ -339,7 +339,8 @@ This is a list of facts, not legal advice.
 | ICU 72.1.0.3 (Microsoft's build) | Unicode/ICU | libraries for .NET on Linux; the user's system may have none |
 | WebView2 SDK 1.0.4402.50 | BSD-3-Clause (Microsoft) | Windows: two .NET libraries and the loader next to `Loge.exe`; the engine is the system's |
 
-The bundle has the licence texts and a component list with sources in `licenses/`. Before anything is published:
+The bundle has the licence texts and a component list with sources in `licenses/`. The build and the smoke test check that
+none is missing ([docs/release.md](release.md#notices)). Before anything is published:
 
 1. **Gelato inside Jellyfin** (settled 2026-12-22). Gelato is GPL-3.0 and runs in Jellyfin's process. Jellyfin's
    repository says GPL-2.0, but its maintainers treat the code as GPL without a fixed version and its binaries as
@@ -352,13 +353,38 @@ The bundle has the licence texts and a component list with sources in `licenses/
 2. **Source offer** (done 2026-12-25). Each release attaches the source of every GPL, AGPL, LGPL and MPL component
    of the packages, of exactly the pinned version and with what its build linked in, one archive per component
    ([docs/release.md](release.md#sources)); `licenses/README.md` names them.
-3. **npm and NuGet notices** (done 2026-12-25). The npm packages carry their licence files; the one MPL-2.0 package
-   (lightningcss) has its source in the release. Jellyfin's NuGet packages are listed with their licences and texts in
+3. **Notices** (done 2026-12-26). The npm packages of Loge are listed with their texts in `licenses/npm-packages.txt`, the
+   libraries and fonts of its web pages in `licenses/web-panel.txt` and `web-player.txt`, the libraries inside ffmpeg in
+   `licenses/ffmpeg-libraries.md`; the one MPL-2.0 npm package (lightningcss) has its source in the release. Jellyfin's NuGet packages are listed with their licences and texts in
    `licenses/jellyfin-nuget.md`; five of them are LGPL or MPL, and their source is in the release's Jellyfin archive.
-4. **Codecs.** The GPL ffmpeg includes H.264, HEVC and AAC encoders; patents are a question per country.
-5. **Names.** "Jellyfin" is used to say what is inside, not as the product's name.
+4. **fdk-aac inside ffmpeg** (open, needs legal advice). See below.
+5. **Codecs.** The GPL ffmpeg includes H.264, HEVC and AAC encoders; patents are a question per country.
+6. **Names.** "Jellyfin" is used to say what is inside, not as the product's name.
 
 As with the server edition, Loge names and ships no content sources.
+
+### fdk-aac: what there is to choose from
+
+The facts:
+
+- The ffmpeg for Linux and Windows is built with `--enable-gpl --enable-version3 --enable-libfdk-aac` and links
+  `fdk-aac-stripped`, a version of Fraunhofer's AAC library without the HE-AAC parts. The Mac's build has no fdk-aac.
+- Its licence (`licenses/ffmpeg-libraries.md`) allows passing it on in source and binary form under conditions of its own,
+  and says that it gives no patent licence.
+- FFmpeg's `LICENSE.md` calls that licence incompatible with the GPL, versions 2 and 3, and says that a build with both may
+  not be passed on. Its `configure` therefore lists `libfdk_aac` as "nonfree".
+- jellyfin-ffmpeg takes it off that list with a patch of its own (`0026-remove-fdk-aac-from-nonfree.patch`) and publishes
+  such builds. Whoever ships one of them relies on that reading.
+- The server edition does not pass on an ffmpeg: Docker pulls Jellyfin's own image from its makers.
+
+The ways, none of them taken yet:
+
+| Way | What it means | What it costs |
+|---|---|---|
+| Keep it as it is | Loge relies on jellyfin-ffmpeg's reading, against FFmpeg's | nothing; the question stays open |
+| Build ffmpeg without fdk-aac for Linux and Windows | the same source and recipes with that one library left out; Jellyfin then uses ffmpeg's own AAC encoder, as it can on the Mac | two builds of our own to make, test and keep up to date; AAC sound comes from another encoder |
+| Ask jellyfin-ffmpeg for a build without it | as above, made by them | depends on them |
+| Do not ship ffmpeg; fetch jellyfin-ffmpeg from its makers' release on the first start | Loge no longer passes it on; the hash stays pinned | the first start needs the network and more time; whether this settles the question is itself a legal one |
 
 ## Checks
 
