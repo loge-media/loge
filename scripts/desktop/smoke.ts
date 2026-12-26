@@ -676,8 +676,11 @@ async function main(): Promise<void> {
     await early;
     await loge("start", "--no-browser");
     const leaving = (await status()).pid;
+    // the start must come after Loge has heard the stop: on a slow computer that takes the command longer than a fixed wait
+    const stops = () => readFileSync(join(data, "logs", "loge.log"), "utf8").split(/ stopping\r?\n/).length;
+    const heard = stops();
     const stopping = loge("stop");
-    await sleep(300);
+    await until("the stop has arrived", async () => stops() > heard, 10_000);
     const next = await loge("start", "--no-browser");
     await stopping;
     check(next.code === 0 && (await status()).pid !== leaving, "start during the stop waits and starts anew", next.out);
