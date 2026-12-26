@@ -58,6 +58,18 @@ export const core: Plugin = {
       : []),
     { service: "jellyfin", id: "startupWizard", step: "startup wizard", needs: J, run: jf.wizard },
     { service: "jellyfin", id: "apiKey", step: "api key", needs: J, run: jf.apiKeyStep },
+    // an adopted Jellyfin's server settings are the user's
+    ...(c.adopt?.jellyfin
+      ? []
+      : [
+          {
+            service: "jellyfin",
+            id: "metadataLocale" as const,
+            step: "metadata language",
+            needs: J,
+            run: jf.metadataLocale,
+          },
+        ]),
     // Loge's own Jellyfin: its first user has the services' password (an adopted one: "user for Loge" below)
     ...(c.adopt?.jellyfin
       ? []
