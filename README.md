@@ -173,6 +173,10 @@ are replaced in it. The command's output leaves out keys and passwords only, not
 
 The image has a Docker health check (`GET /api/health` of the panel every 30 s), so `docker ps`, Portainer or an Uptime
 Kuma Docker monitor show the Loge container as `healthy` or `unhealthy`; one-shot runs such as `doctor` or `export` pass it.
+That check is about the panel only. To hear when any part of Loge is down, add an HTTP monitor (Uptime Kuma, Gatus) for
+`http://<host>:8080/api/health/stack`: it answers `200` while every container Loge runs or uses is up and no regular job has
+failed, else `503`. It needs no sign-in and tells nothing but `{"ok":true}` or `{"ok":false}`; the panel says what is wrong. The
+answer can be 30 seconds old, and while an Apply or an update is at work it stays as it was.
 
 ## On one laptop, without Docker
 

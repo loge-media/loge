@@ -29,6 +29,7 @@ import { type Check, Runner } from "./runner.ts";
 import { setupRoutes } from "./setupRoutes.ts";
 import { sourceRoutes } from "./sourceRoutes.ts";
 import { hostnameOf } from "./sso.ts";
+import { stackHealth } from "./stack.ts";
 
 export type { Deps } from "./routes.ts";
 
@@ -208,6 +209,15 @@ export function buildApi(d: Deps) {
     }
   };
 
+  const stack = stackHealth({
+    dataDir,
+    store,
+    docker: d.docker,
+    desired,
+    busy: () => runner.running || swapping(),
+    pending: () => (runner.lastApply()?.rev ?? configRev()) !== configRev(),
+  });
+
   const routes = { ...d, desired, runner, requireUser, need, ctxFor, notLocked };
 
   return (
@@ -221,6 +231,12 @@ export function buildApi(d: Deps) {
       // ---------------------------------------------------------------- health (the image's HEALTHCHECK)
       // No session, no Docker, no state.json: a slow Docker daemon or a broken file must not make the panel "unhealthy".
       .get("/health", (c) => c.json({ ok: true, version: versions.loge }))
+      // for an uptime monitor: is everything Loge runs up? No session, so it says yes or no and nothing else
+      .get("/health/stack", async (c) => {
+        const ok = await stack();
+        c.header("Cache-Control", "no-store");
+        return c.json({ ok }, ok ? 200 : 503);
+      })
       // ---------------------------------------------------------------- setup + session
       .get("/state", async (c) => {
         const existing = !auth.hasAdmin() && desired.exists() ? desired.current() : undefined;
