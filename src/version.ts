@@ -5,6 +5,11 @@
 export const VERSION_TEXT = /^\d+(\.\d+)*(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
 
 const numeric = (s: string) => /^\d+$/.test(s);
+/** Two numbers of any length, as text: no rounding beyond 2^53, and "01" is 1. */
+const byNumber = (m: string, n: string) => {
+  const [x, y] = [m.replace(/^0+(?=\d)/, ""), n.replace(/^0+(?=\d)/, "")];
+  return x.length - y.length || (x < y ? -1 : x > y ? 1 : 0);
+};
 
 export function cmpVersion(a: string, b: string): number {
   const [ca = "", ra] = split(a);
@@ -23,7 +28,11 @@ export function cmpVersion(a: string, b: string): number {
     // more identifiers, all the others equal: the later one
     if (m === undefined || n === undefined) return m === undefined ? -1 : 1;
     if (m === n) continue;
-    if (numeric(m) && numeric(n)) return Number(m) - Number(n);
+    if (numeric(m) && numeric(n)) {
+      const d = byNumber(m, n);
+      if (d) return d;
+      continue;
+    }
     // numbers come before words
     if (numeric(m) !== numeric(n)) return numeric(m) ? -1 : 1;
     return m < n ? -1 : 1;

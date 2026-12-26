@@ -342,6 +342,13 @@ describe("helpers", () => {
     expect([...sorted].reverse().sort(cmpVersion)).toEqual(sorted);
     expect(cmpVersion("0.3.0+build.5", "0.3.0")).toBe(0);
     expect(cmpVersion("0.3.0-rc.1+build.5", "0.3.0-rc.1")).toBe(0);
+    // a number with leading zeros is that number, and what follows it still counts
+    expect(cmpVersion("0.3.0-rc.01.9", "0.3.0-rc.1.2")).toBeGreaterThan(0);
+    expect(cmpVersion("0.3.0-rc.1.2", "0.3.0-rc.01.9")).toBeLessThan(0);
+    expect(cmpVersion("0.3.0-rc.01", "0.3.0-rc.1")).toBe(0);
+    // numbers beyond 2^53 are not rounded
+    expect(cmpVersion("1.0.0-rc.9007199254740993", "1.0.0-rc.9007199254740992")).toBeGreaterThan(0);
+    expect(cmpVersion("1.0.0-rc.9007199254740992", "1.0.0-rc.9007199254740993")).toBeLessThan(0);
     // Jellyfin's plugins: four parts, no pre-release
     expect(cmpVersion("0.26.30.2", "0.26.30.10")).toBeLessThan(0);
   });
