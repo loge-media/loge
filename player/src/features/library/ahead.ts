@@ -1,4 +1,4 @@
-// The library before somebody opens it (docs/player.md §2.7j): the first page of each list with the covers one sees first.
+// The library before somebody opens it (docs/player.md §2.7k): the first page of each list with the covers one sees first.
 // Always after the page on the screen is complete, one list after the other, and never while something else is open: whoever
 // leaves for a film takes the line with them.
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";

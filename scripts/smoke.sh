@@ -197,6 +197,13 @@ done
 docker exec loge-jellyfin sh -c 'command -v find awk tr sed df' >/dev/null || fail "Jellyfin's image has lost a tool that src/stream-space.ts needs"
 pass "Jellyfin keeps its conversions small, and Loge can watch them"
 
+# ------------------------------------------------------------------ compose
+
+say "the containers as a Compose file"
+loge compose >"$WORK/compose.yaml" || fail "loge compose"
+docker compose -f "$WORK/compose.yaml" config --services >"$OUT" || fail "docker compose does not accept the file"
+said "jellyfin" "docker compose reads the file and finds Jellyfin in it"
+
 # ------------------------------------------------------------------ doctor
 
 say "doctor"
@@ -771,6 +778,10 @@ EOF
   said ":8090, https://loge-test.tail1234.ts.net:7443" "the run names the addresses for the apps"
   expect 0 "apply in mode tailscale with the player again" loge apply
   said "all green, 0 changed" "the second apply changes nothing, the addresses included"
+  # The first of the two recreated Caddy, and the second, with nothing to change, does not wait for it: both checks
+  # below need it listening on 8090 again (without it the first would pass and the app would find nobody).
+  for _ in $(seq 30); do curl -fs -o /dev/null "http://$addr:8090/api/health" && break; sleep 1; done
+  curl -fs "http://$addr:8090/api/health" >/dev/null || fail "the player does not answer through Caddy after the apply"
   curl -fs http://127.0.0.1:8090/api/health | grep -q 'ts\.net' && fail "the tailnet name is in the public health"
   app || fail "the app does not get from home into the tailnet"
   jq -e 'any(.[]; .kind == "tailnet" and .url == "https://loge-test.tail1234.ts.net:7443")' "$WORK/list.json" >/dev/null ||
@@ -909,7 +920,7 @@ said "all green, 0 changed" "the second apply changes nothing"
 pass "the foreign containers have the same id, start time and restart count as before Loge"
 EXTRA=(--network loge)
 expect 0 "doctor with the adopted stack" loge doctor
-said "Adopted radarr" "doctor lists the adopted containers"
+said "Film downloads (Radarr), your own" "doctor lists the adopted containers"
 EXTRA=()
 
 # ------------------------------------------------------------------ their own Seerr and Bazarr too (UX5.1)
@@ -1048,8 +1059,8 @@ said "all green, 0 changed" "the second apply changes nothing"
 pass "all five have the same id, start time and restart count as before"
 EXTRA=(--network loge)
 expect 0 "doctor with all five adopted" loge doctor
-said "Adopted seerr" "doctor lists the adopted Seerr"
-said "Adopted bazarr" "doctor lists the adopted Bazarr"
+said "Requests (Seerr), your own" "doctor lists the adopted Seerr"
+said "Subtitles (Bazarr), your own" "doctor lists the adopted Bazarr"
 EXTRA=()
 
 # ------------------------------------------------------------------ UX5.1 follow-ups (0.2.2)

@@ -12,6 +12,7 @@ import { EmptyState } from "../../ui/empty-state.tsx";
 import { episodeLine, metaLine, PosterCard, Row, RowSkeleton, WideCard } from "../../ui/media.tsx";
 import { PosterWall } from "../../ui/poster-wall.tsx";
 import { greetingKey } from "../auth/session.ts";
+import { cardTarget, useCanMark, WatchedButton } from "../item/watched-button.tsx";
 import { useLibraryAhead } from "../library/ahead.ts";
 import { DEFAULT_SORT } from "../library/queries.ts";
 import { useConfig } from "../shell/config.ts";
@@ -20,6 +21,7 @@ import { SuggestionRow, useSuggestions } from "./suggestions.tsx";
 export function StartPage({ me }: { me: Me }) {
   const tr = useT();
   const { t } = tr;
+  const canMark = useCanMark();
   const [now] = useState(() => new Date());
   const home = useQuery({ queryKey: ["home"], queryFn: ({ signal }) => api.home({ signal }), staleTime: 60_000 });
   const suggestions = useSuggestions();
@@ -93,14 +95,24 @@ export function StartPage({ me }: { me: Me }) {
         {data && data.resume.length > 0 && (
           <Row title={t("start.continue")}>
             {data.resume.map((item) => (
-              <WideCard key={item.id} item={item} play />
+              <WideCard
+                key={item.id}
+                item={item}
+                play
+                action={canMark && <WatchedButton small target={cardTarget(item, tr)} />}
+              />
             ))}
           </Row>
         )}
         {data && data.nextUp.length > 0 && (
           <Row title={t("start.nextUp")}>
             {data.nextUp.map((item) => (
-              <WideCard key={item.id} item={item} play />
+              <WideCard
+                key={item.id}
+                item={item}
+                play
+                action={canMark && <WatchedButton small target={cardTarget(item, tr)} />}
+              />
             ))}
           </Row>
         )}

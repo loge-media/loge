@@ -121,10 +121,12 @@ export function WideCard({
   item: MediaCard;
   play?: boolean;
   inSeries?: boolean;
-  /** a round button beside the title */
-  action?: ReactNode;
+  /** round buttons beside the title */
+  action?: ReactNode | ReactNode[];
 }) {
   const tr = useT();
+  const actions = [action].flat().filter(Boolean).length;
+  const room = actions > 1 ? "pr-24" : actions === 1 && "pr-12";
   const image = item.thumb ?? item.backdrop;
   const isEpisode = item.kind === "Episode";
   const title = isEpisode && !inSeries ? (item.seriesName ?? item.name) : item.name;
@@ -151,8 +153,8 @@ export function WideCard({
         )}
         <Progress value={item.progress} />
       </div>
-      <p className={cn("mt-2 truncate text-sm font-semibold", Boolean(action) && "pr-12")}>{title}</p>
-      <p className={cn("truncate text-xs text-ink-3", Boolean(action) && "pr-12")}>{sub}</p>
+      <p className={cn("mt-2 truncate text-sm font-semibold", room)}>{title}</p>
+      <p className={cn("truncate text-xs text-ink-3", room)}>{sub}</p>
     </>
   );
   return (
@@ -171,7 +173,7 @@ export function WideCard({
           {inner}
         </Link>
       )}
-      {action && <div className="absolute right-0 -bottom-1">{action}</div>}
+      {actions > 0 && <div className="absolute right-0 -bottom-1 flex">{action}</div>}
     </li>
   );
 }

@@ -75,6 +75,7 @@ const answers = (): Record<string, unknown> => ({
   ],
   "GET /api/apps-login": { user: "admin", password: "fixture" },
   "GET /api/run": { running: null, id: null, last: last(1) },
+  "GET /api/run/logs": [],
   "GET /api/hardware": { gpus: [], nvidia: {}, options: ["vaapi"], notes: [] },
   "GET /api/browse": { path: "/srv/media", exists: true, dirs: ["Movies"] },
   "GET /api/storage/host": { synology: false },
@@ -221,6 +222,9 @@ it("opens a service's log under its own row and keeps the navigation on screen",
   await page.goto(`${url}/services`);
   await page.locator("#svc-radarr .logs-btn").click();
   await page.locator("#svc-radarr + .logs #logtext").waitFor();
+  // the role first, the project's name after it (#75)
+  expect(await page.locator("#svc-radarr .name b").textContent()).toBe("Film downloads (Radarr)");
+  expect(await page.locator("#svc-stats").textContent()).toContain("Download search (Prowlarr)");
   expect(await overflow(page)).toBe(0);
   await page.getByText("Exited (1) 4 minutes ago").waitFor();
   await page.evaluate("scrollTo(0, 600)");
@@ -228,6 +232,35 @@ it("opens a service's log under its own row and keeps the navigation on screen",
   expect(nav && nav.y >= 0 && nav.y < 20).toBe(true);
   await page.locator("#svc-radarr .logs-btn").click();
   expect(await page.locator(".logs").count()).toBe(0);
+  await page.close();
+});
+
+it("saves a service's log and the logs of the last runs as files", async () => {
+  const { page, api } = await open(390);
+  const name = "2026-01-02T03-04-05-000Z-apply.log";
+  api["GET /api/run"] = { running: null, id: null, last: { ...last(1), log: name } };
+  api["GET /api/run/logs"] = [
+    { name, kind: "apply", at, size: 10 },
+    { name: "2026-01-01T03-04-05-000Z-test.log", kind: "test", at, size: 10 },
+  ];
+  api[`GET /api/run/logs/${name}`] = "[   0s] apply started";
+  const saved = async (button: string) => {
+    const [file] = await Promise.all([page.waitForEvent("download"), page.locator(button).click()]);
+    return file.suggestedFilename();
+  };
+  await page.goto(`${url}/services`);
+  await page.locator("#svc-radarr .logs-btn").click();
+  expect(await saved("#log-download")).toMatch(/^loge-radarr-\d{4}-\d\d-\d\d-\d{4}\.log$/);
+  expect(await page.locator("#log-copy").count()).toBe(1); // 127.0.0.1 counts as secure
+  expect(await overflow(page)).toBe(0);
+  await page.goto(`${url}/apply`);
+  expect(await saved("#run-log")).toBe(`loge-${name}`);
+  await page.locator("#older-logs summary").click();
+  expect(await page.locator("#older-logs li").count()).toBe(1);
+  // one that is gone says so
+  await page.locator("#older-logs li button").click();
+  await page.getByText("no fixture for").waitFor();
+  expect(await overflow(page)).toBe(0);
   await page.close();
 });
 
@@ -1073,8 +1106,8 @@ it("names a run's steps in words", async () => {
   // the groups without a failure are folded: their rows are on the page, not on screen
   await rows.first().waitFor({ state: "attached" });
   const text = (await rows.allTextContents()).join("\n");
-  expect(text).toMatch(/radarr\s*starts and answers\s*failed\s*did not answer in time \(refused\)/);
-  expect(text).toMatch(/jellyfin\s*container\s*changed\s*created/);
+  expect(text).toMatch(/Film downloads \(Radarr\)\s*starts and answers\s*failed\s*did not answer in time \(refused\)/);
+  expect(text).toMatch(/Media server \(Jellyfin\)\s*container\s*changed\s*created/);
   expect(text).not.toMatch(/health/);
   await page.close();
 });
@@ -1148,6 +1181,66 @@ it("lists every published site with its real port, and saves the host names", as
   // the name of a site that is not on the page (Requests is off) stays as it was
   expect((await saved).postDataJSON().access.hosts).toEqual({ ...hosts, audiobooks: "listen" });
   await page.close();
+});
+
+it("tells the player about the user's own proxy, and keeps its other settings (#57)", async () => {
+  for (const width of [320, 1280]) {
+    const { page, api } = await open(width);
+    const cfg = api["GET /api/config"] as { config: { plugins: string[] } & Record<string, unknown> };
+    cfg.config = {
+      ...cfg.config,
+      plugins: [...cfg.config.plugins, "player"],
+      access: { mode: "proxy", hosts: {} },
+      player: { newRequesters: "admin", downloadsGb: 7 },
+    };
+    api["GET /api/access/front"] = { taken: [], proxy: null, lan: "192.168.1.20", gateway: null };
+    await page.goto(`${url}/access`);
+    const box = page.locator("#trusted-proxies");
+    await page.locator("#proxy-untrusted").waitFor();
+    expect(await box.inputValue()).toBe("");
+    // before the first Apply Loge does not know the address of its own network
+    await page.getByText("come back here after the first Apply").waitFor();
+    expect(await page.locator("#proxy-here").count()).toBe(0);
+
+    api["GET /api/access/front"] = { taken: [], proxy: null, lan: "192.168.1.20", gateway: "172.18.0.1" };
+    await page.reload();
+    await page.locator("#proxy-here").click();
+    expect(await box.inputValue()).toBe("172.18.0.1, 192.168.1.20");
+    expect(await page.locator("#proxy-untrusted").count()).toBe(0);
+    expect(await page.locator("#proxy-here").count()).toBe(0);
+    expect(await page.locator("#proxy-wide").count()).toBe(0);
+    await box.fill("192.168.20.0/24");
+    await page.locator("#proxy-wide").filter({ hasText: "192.168.20.0/24" }).waitFor();
+    await box.fill("192.168.20.10 172.18.0.1");
+    await page.getByText("My proxy does not say").click();
+    await page.locator("#cookies-always").check();
+    expect(await overflow(page)).toBe(0);
+    const put = () => page.waitForRequest((r) => r.method() === "PUT" && r.url().endsWith("/api/config"));
+    let saved = put();
+    await page.locator("#save").click();
+    expect((await saved).postDataJSON().player).toEqual({
+      newRequesters: "admin",
+      downloadsGb: 7,
+      trustedProxies: ["192.168.20.10", "172.18.0.1"],
+      cookies: "always",
+    });
+    // another way in: the settings stay as they are, and count for nothing there
+    await page.locator('input[name="mode"][value="lan"]').check();
+    expect(await page.locator("#player-proxy").count()).toBe(0);
+    saved = put();
+    await page.locator("#save").click();
+    expect((await saved).postDataJSON().player).toBeUndefined();
+    // what the server refuses is said, and what was typed stays
+    await page.locator('input[name="mode"][value="proxy"]').check();
+    await box.fill("0.0.0.0/0");
+    await page.route("**/api/config", (r) =>
+      r.request().method() === "PUT" ? r.fulfill({ status: 400, json: { error: "too wide" } }) : r.fallback(),
+    );
+    await page.locator("#save").click();
+    await page.locator(".notice.error").filter({ hasText: "too wide" }).waitFor();
+    expect(await box.inputValue()).toBe("0.0.0.0/0");
+    await page.close();
+  }
 });
 
 it("says why there is no list of addresses", async () => {
@@ -1315,6 +1408,47 @@ it("starts with a profile for the owner, and says where profiles open without si
   await page.locator("#save").click();
   await page.locator("#to-apply").waitFor();
   expect(sent).toMatchObject({ player: { newRequesters: "admin", openProfiles: "tailnet" } });
+  await page.close();
+});
+
+it("asks what the first request of someone new leads to, and leaves the player's other settings alone", async () => {
+  const api = answers();
+  const { config } = api["GET /api/config"] as { config: Record<string, unknown> };
+  // "tailnet" without Loge's own way into it shows as "at home": saving something else must not write that down
+  config.player = { newRequesters: "import", openProfiles: "tailnet", trustedProxies: ["192.168.20.10"] };
+  config.access = { mode: "lan" };
+  const { page } = await open(390, api);
+  let sent: unknown;
+  page.on("request", (r) => {
+    if (r.method() === "PUT") sent = r.postDataJSON();
+  });
+  const choice = page.getByRole("radiogroup", { name: "When someone new asks for a title" });
+  // without requests there is nobody to ask
+  config.plugins = ["core", "downloads", "player"];
+  await page.goto(`${url}/profiles`);
+  await page.getByRole("radiogroup", { name: "Open profiles without signing in" }).waitFor();
+  expect(await choice.count()).toBe(0);
+
+  config.plugins = ["core", "downloads", "requests", "player"];
+  await page.goto(`${url}/profiles`);
+  await expect.poll(() => choice.getByRole("radio", { name: /^They can ask/ }).isChecked()).toBe(true);
+  await page.getByText("a Jellyfin account that is not in the list above").waitFor();
+  await choice.getByText("is downloaded at once, without you seeing it first").waitFor();
+  await choice.getByRole("radio", { name: /^Approve everything/ }).check();
+  expect(await overflow(page)).toBe(0);
+  await page.locator("#save").click();
+  await page.locator("#to-apply").waitFor();
+  expect((sent as { player: unknown }).player).toEqual({
+    newRequesters: "auto",
+    openProfiles: "tailnet",
+    trustedProxies: ["192.168.20.10"],
+  });
+
+  // the user's own Seerr: nobody there has rights from Loge, so it is about the profiles, too
+  (api["GET /api/profiles"] as { ownSeerr: boolean }).ownSeerr = true;
+  await page.goto(`${url}/profiles`);
+  await page.getByText("everyone who has no user in your Seerr yet").waitFor();
+  await choice.getByText('People who are set to "asks first" above still ask first.').waitFor();
   await page.close();
 });
 

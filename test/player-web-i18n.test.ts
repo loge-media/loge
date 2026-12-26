@@ -24,9 +24,13 @@ describe("catalogues", () => {
     for (const state of RequestStateSchema.options) expect(en).toHaveProperty(`requests.state.${state}`);
   });
 
-  it("name no service the household might not have set up outside the About texts that are feature-gated", () => {
+  it("name no service the household might not have set up outside the About texts that are feature-gated, and what a debrid service itself causes", () => {
     const always = (Object.keys(en) as MessageKey[]).filter(
-      (k) => !k.startsWith("about.stream") && !k.startsWith("about.requests") && !k.startsWith("about.keep"),
+      (k) =>
+        !k.startsWith("about.stream") &&
+        k !== "version.fetching" &&
+        !k.startsWith("about.requests") &&
+        !k.startsWith("about.keep"),
     );
     for (const k of always) expect(en[k], k).not.toMatch(/debrid|seerr|radarr|sonarr|aiostreams|gelato/i);
   });

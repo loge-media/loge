@@ -121,7 +121,7 @@ it.concurrent.each([320, 390, 1280])("shows the checks by area without sideways 
   expect(await page.locator("#area-storage").getAttribute("open")).not.toBeNull();
   expect(await page.locator("#area-accounts").getAttribute("open")).toBeNull();
   // failed first within an area
-  expect(await page.locator("#area-services [data-check] b").first().textContent()).toBe("Service prowlarr");
+  expect(await page.locator("#area-services [data-check] b").first().textContent()).toBe("Download search (Prowlarr)");
   await page.locator("#report summary").click();
   expect(await overflow(page)).toBe(0);
   expect(errors).toEqual([]);
@@ -132,7 +132,7 @@ it("runs a fix only after it is picked and confirmed, then checks again", async 
   const { page, api, seen } = await open(390);
   await page.goto(`${url}/doctor`);
   await row(page, "Service prowlarr").locator("button.fix").click();
-  await page.getByText("Loge restarts its container prowlarr.").waitFor();
+  await page.getByText("Loge restarts Download search (Prowlarr).").waitFor();
   // cancelled: nothing ran
   await page.getByRole("button", { name: "Cancel" }).click();
   expect(posts(seen)).toEqual([]);
@@ -142,7 +142,7 @@ it("runs a fix only after it is picked and confirmed, then checks again", async 
   api["GET /api/doctor"] = diagnosis(true);
   const asked = seen.filter((s) => s === "GET /api/doctor").length;
   await page.locator("#fix-run").click();
-  await page.getByText("prowlarr was restarted.").waitFor();
+  await page.getByText("Download search (Prowlarr) was restarted.").waitFor();
   expect(posts(seen)).toEqual(["POST /api/services/prowlarr/restart"]);
   // after a moment for the service to come up, the checks run again
   await expect.poll(() => seen.filter((s) => s === "GET /api/doctor").length, { timeout: 8000 }).toBeGreaterThan(asked);
@@ -187,7 +187,7 @@ it("opens the confirmation of one row only, also when two rows share a name", as
   // another fix picked: the first confirmation closes
   await row(page, "Service prowlarr").locator("button.fix").click();
   expect(await page.locator(".confirm").count()).toBe(1);
-  await page.getByText("Loge restarts its container prowlarr.").waitFor();
+  await page.getByText("Loge restarts Download search (Prowlarr).").waitFor();
   expect(posts(seen)).toEqual([]);
   await page.context().close();
 });
@@ -212,7 +212,7 @@ it("says when the checks or a fix fail, and works on the second try", async () =
   await page.getByText("The fix did not run: a run is in progress").waitFor();
   restartFails = false;
   await page.locator("#fix-run").click();
-  await page.getByText("prowlarr was restarted.").waitFor();
+  await page.getByText("Download search (Prowlarr) was restarted.").waitFor();
   expect(await page.getByText("The fix did not run").count()).toBe(0);
   await page.context().close();
 });

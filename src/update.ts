@@ -23,6 +23,7 @@ import {
   type ImageConfig,
   type Inspect,
   likeSpec,
+  mountsWithData,
   parseRef,
   repoOf,
   self,
@@ -64,6 +65,10 @@ export interface Plan {
   done?: string;
   /** the planned release took over; also when bringing the services along then failed */
   swapped?: true;
+  /** Loge's image was changed outside the panel (src/external-update.ts): copies are made, but there is no "Roll back" */
+  external?: true;
+  /** external: how often Loge started while the services were following */
+  starts?: number;
   /** containers a rollback stopped to restore their volumes; started again when it is undone */
   stopped?: string[];
   result?: { changed: number; failed: number };
@@ -96,8 +101,27 @@ function readJsonOrSetAside<T>(path: string, what: string, valid: (v: unknown) =
   return undefined;
 }
 
+const isPlan = (v: unknown) => typeof v === "object" && v !== null && typeof (v as Plan).status === "string";
+
+/** The plan for `loge doctor`, which only looks: `broken` names the files that cannot be read, and they stay in place. */
+export function peekPlan(dataDir: string): { plan?: Plan; broken: string[] } {
+  const broken: string[] = [];
+  const peek = (name: string, valid: (v: unknown) => boolean): unknown => {
+    const path = join(updDir(dataDir), name);
+    if (!existsSync(path)) return undefined;
+    try {
+      const v: unknown = JSON.parse(readFileSync(path, "utf8"));
+      if (valid(v)) return v;
+    } catch {}
+    broken.push(path);
+    return undefined;
+  };
+  const plan = peek("plan.json", isPlan) as Plan | undefined;
+  peek("history.json", Array.isArray);
+  return { plan, broken };
+}
+
 export function readPlan(dataDir: string): Plan | undefined {
-  const isPlan = (v: unknown) => typeof v === "object" && v !== null && typeof (v as Plan).status === "string";
   return readJsonOrSetAside<Plan>(join(updDir(dataDir), "plan.json"), "update plan", isPlan);
 }
 
@@ -137,7 +161,7 @@ const writeHistory = (dataDir: string, all: HistoryEntry[]) =>
 /** After any full Apply: an update or rollback whose steps had failed is done once one Apply went through. */
 export function settlePlan(dataDir: string, res: { changed: number; failed: number }): void {
   const plan = readPlan(dataDir);
-  if (plan?.status !== "failed" || !plan.swapped || plan.to !== versions.loge) return;
+  if (plan?.status !== "failed" || !(plan.swapped || plan.external) || plan.to !== versions.loge) return;
   plan.result = { changed: res.changed, failed: res.failed };
   plan.detail = res.failed ? stepsFailed(plan, res.failed) : undefined;
   if (!res.failed) plan.status = "done";
@@ -170,11 +194,19 @@ export interface RollbackTarget {
  * A backup without a manifest is none: nothing shows that it is complete.
  */
 export function rollbackTarget(dataDir: string): RollbackTarget | undefined {
-  const last = history(dataDir).find(installed);
-  if (last?.kind !== "update" || last.to !== versions.loge) return undefined;
-  if (!hasManifest(join(updDir(dataDir), last.backup))) return undefined;
+  const last = lastUpdate(dataDir);
+  if (!last || last.external) return undefined;
   return { version: last.from, image: last.fromImage, since: last.done ?? last.at, backup: last.backup };
 }
+
+/** The update that brought this release in, while its copies exist. */
+function lastUpdate(dataDir: string): HistoryEntry | undefined {
+  const last = history(dataDir).find((h) => installed(h) || h.external);
+  if (last?.kind !== "update" || last.to !== versions.loge) return undefined;
+  return hasManifest(join(updDir(dataDir), last.backup)) ? last : undefined;
+}
+
+export const backupName = (from: string) => `${from}-${new Date().toISOString().replace(/[-:]/g, "").slice(0, 15)}`;
 
 /** Where a rollback keeps the settings and volumes it replaces, until the older release answers. */
 const NOW = "now";
@@ -183,7 +215,7 @@ const HELPER_OWNER = "update helper";
 /** Who holds the run lock during a swap: first the controller, then the helper that stopped it. */
 const SWAP_OWNERS = ["panel update", "panel rollback", HELPER_OWNER];
 
-const nowDir = (dataDir: string) => join(updDir(dataDir), NOW);
+export const nowDir = (dataDir: string) => join(updDir(dataDir), NOW);
 
 /** A rollback this release was leaving by, cut short, with what it replaced not back in place yet. */
 const halfRolledBack = (dataDir: string, plan: Plan | undefined): plan is Plan =>
@@ -231,15 +263,12 @@ export async function startSwap(
   if (kind === "update" && me.compose)
     throw new Error(
       `Loge runs under Compose (project ${me.compose.project}, service ${me.compose.service}). Set the image to ` +
-        `${to.image} in your Compose file, bring the project up again, then press Apply in the panel`,
+        `${to.image} in your Compose file, then bring the project up again. The services follow by themselves`,
     );
   const cur = readPlan(dataDir);
   if (swapping() || (cur && (cur.status === "swapping" || cur.status === "applying")))
     throw new Error("an update is already in progress");
-  const backup =
-    kind === "update"
-      ? `${versions.loge}-${new Date().toISOString().replace(/[-:]/g, "").slice(0, 15)}`
-      : (to.backup ?? "");
+  const backup = kind === "update" ? backupName(versions.loge) : (to.backup ?? "");
   const unfinished = halfRolledBack(dataDir, cur);
   if (kind === "update" && unfinished)
     throw new Error("a rollback was cut short; restart Loge or roll back again first");
@@ -296,8 +325,7 @@ export async function startSwap(
         Env: me.raw.Config.Env ?? [],
         Labels: { "loge.helper": "true" },
         HostConfig: {
-          Binds: me.raw.HostConfig.Binds ?? null,
-          Mounts: me.raw.HostConfig.Mounts ?? null,
+          ...mountsWithData(me.raw, dataDir),
           NetworkMode: NETWORK,
           AutoRemove: true,
         },
@@ -348,7 +376,7 @@ async function helperRuns(docker: Docker, plan: Plan): Promise<boolean> {
 // ------------------------------------------------------------------ helper side: `loge swap`
 
 /** Older backups go when a new update starts; only the newest one is kept. */
-async function dropOldBackups(dataDir: string, keep: string): Promise<void> {
+export async function dropOldBackups(dataDir: string, keep: string): Promise<void> {
   for (const e of await fs.readdir(updDir(dataDir), { withFileTypes: true }))
     if (e.isDirectory() && e.name !== keep)
       await fs.rm(join(updDir(dataDir), e.name), { recursive: true, force: true });
@@ -531,11 +559,12 @@ export async function swap(
   try {
     await docker.rename(old.Id, `${plan.container}-previous`);
     renamed = true;
+    const like = { ...old, HostConfig: { ...old.HostConfig, ...mountsWithData(old, dataDir) } };
     id = (
       await docker.call<{ Id: string }>(
         "POST",
         `/containers/create?name=${encodeURIComponent(plan.container)}`,
-        likeSpec(old, oldImage, plan.toImage),
+        likeSpec(like, oldImage, plan.toImage),
       )
     ).Id;
     // before the start: its panel must be reachable by the same names and addresses from the first moment on
@@ -717,8 +746,13 @@ export async function updateSnapshot(
 ): Promise<ReturnType<typeof snapshotter> | undefined> {
   const plan = readPlan(dataDir);
   const going = plan?.status === "applying" && plan.kind === "update" && plan.to === versions.loge;
-  if (going) await sealCopy(dataDir, join(updDir(dataDir), plan.backup));
-  const backup = going ? plan.backup : rollbackTarget(dataDir)?.backup;
+  // not finished: without its copy (a full disk, a run lock that was taken) no service may get another image
+  const external = plan?.external && plan.to === versions.loge && plan.status !== "done";
+  if (external) {
+    const copy = join(updDir(dataDir), plan.backup);
+    if (!hasManifest(copy)) await backupData(dataDir, copy);
+  } else if (going) await sealCopy(dataDir, join(updDir(dataDir), plan.backup));
+  const backup = going || external ? plan.backup : lastUpdate(dataDir)?.backup;
   if (!backup) return undefined;
   const source = (await whoami(docker, dataDir))?.dataSource;
   if (source) return snapshotter(docker, source, dataDir, backup, log);
@@ -821,7 +855,7 @@ export async function pendingPlan(docker: Docker, dataDir: string, everyMs = 200
         return undefined;
       }
       plan.swapped = true; // a helper of an older release does not say so
-      if (plan.kind === "update")
+      if (plan.kind === "update" && !plan.external)
         await sealCopy(dataDir, join(updDir(dataDir), plan.backup)).catch((e: Error) =>
           console.error(`update: no way back: ${e.message}`),
         );
