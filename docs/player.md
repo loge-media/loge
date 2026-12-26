@@ -301,8 +301,8 @@ With a one-time code from the panel it is `POST /api/auth/handoff` and
 { "token": "loge_app_…", "device": { "id": "…", "name": "Mia's phone", "createdAt": 1766650000000, "lastUsedAt": 1766650000000, "current": true }, "me": { "userId": "…", "name": "Mia", "…": "as GET /api/auth/me" } }
 ```
 
-Name and password go only to an address the person has confirmed (2.4.4). No cookie is set. The app keeps the token in the
-system's key store. These two requests must carry neither `Origin` nor `Sec-Fetch-Site`: that is how the player tells an app from a
+Name, password, PIN and one-time code go only to an address the person has confirmed (2.4.4). No cookie is set. The app
+keeps the token in the system's key store. These two requests must carry neither `Origin` nor `Sec-Fetch-Site`: that is how the player tells an app from a
 web page, which it holds to its own origin (D7). A token sent along counts for nothing here.
 
 **3. Every other request**, pictures below `/jf/` included, carries `Authorization: Bearer loge_app_…`. Never put the
@@ -523,7 +523,7 @@ where such a proxy is set up.
    dropped: an older look never replaces a newer choice.
 3. *Then* ask `GET /api/addresses` and replace the saved list, also when it got shorter.
 4. *None is good*: keep the token and the list, say so ("Not at home? Switch on Tailscale."), look again as in 1.
-5. A redirect is not followed with a token, nor with a name and password. `403 home-only` after a change means what it says
+5. A redirect is not followed with a token, nor with a sign-in. `403 home-only` after a change means what it says
    in 2.4.1.
 
 **A film that is running** keeps its address as long as that one answers. Coming home does not interrupt it: the app
@@ -556,13 +556,15 @@ http://192.168.1.10:8090/#loge=1&id=<serverId>&at=https://loge-test.tail1234.ts.
   the addresses and the person confirms (below), and **a code never moves a token**: also when `id` is the known server's, its
   addresses get the token only by the rules in 2.4.3 (from the server's own list, or with the proof).
 
-**Which address gets the name and the password.** Only one that the person has seen in full, with `http://` or `https://`,
-host and port, and has confirmed. It does not matter how the app came to know it: search, code, name, typing or the server's
-own list.
+**Which address gets the sign-in.** Name and password, a profile's PIN and the one-time code for `/api/auth/handoff` go only
+to an address that the person has seen in full, with `http://` or `https://`, host and port, and has confirmed. It does not
+matter how the app came to know it: search, code, name, typing or the server's own list.
 
 - After a code, the confirmation shows every address the app may sign in at. One that is not shown there is not used for it.
 - When the app wants to sign in at another address than the confirmed ones, for example at an https address from the list, it
-  shows that one before the person types the password, and asks. Without a yes it does not change over.
+  shows that one before the person types the password or the PIN, or before it sends the one-time code, and asks. Without a
+  yes it does not change over.
+- When the network changes between the check of the `serverId` and the sending of the sign-in, the app stops and asks again.
 - The same holds for signing in again. The proof in 2.4.3 and a known `serverId` decide about the token only, and do not
   replace the confirmation.
 
@@ -596,9 +598,10 @@ token; the pages, the network of a proof and looks that overlap are not in it.
 5. **Films**: stay, or `play` again at the same place, as above. A film handed on to a television needs an address the
    television reaches: `home`, or `domain`.
 6. **The connect page**: the search, the code (camera permission only when the person taps "Scan code"), the name `loge`,
-   and typing. All four lead to the same confirmation, which shows in full every address the app may sign in at. Name and
-   password go only to an address confirmed there. To sign in at another one, also at an https address of the same list, show
-   it before the password is typed and ask; without a yes, stay. Profiles need the address at home.
+   and typing. All four lead to the same confirmation, which shows in full every address the app may sign in at. Name,
+   password, PIN and one-time code go only to an address confirmed there. To sign in at another one, also at an https address
+   of the same list, show it before anything is typed or sent and ask; without a yes, stay. When the network changes between
+   the check of the `serverId` and the sending, stop and ask again. Profiles need the address at home.
 7. **Replace** the older rule "the token stays when `serverId` is the same": the id alone no longer moves it.
 8. **Test** with a stranger: a server at the known address with the same `serverId`, which makes up a proof, answers 404 or
    401, or passes the question on. It must see `/api/health` and `/api/auth/proof` and nothing else, and the app must still
