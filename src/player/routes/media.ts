@@ -402,6 +402,7 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
         fps: sourceFps(src),
         remote: src.Protocol === "Http" || src.IsRemote === true,
       };
+      s.playing.opened(info.PlaySessionId, { encoded: videoTranscode, remote: body.remote });
       s.lastPlayed.opened(info.PlaySessionId, src);
       s.logger.info("play.start", { user: session.name, playMethod: method, transcodeReasons: transcodeReasons(src) });
       return c.json(body);
@@ -451,6 +452,15 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
     const app = c.get("app");
     if (app) s.tickets[p.event === "stop" ? "stop" : "keep"](app.id, p.playSessionId);
     const api = jf(c);
+    if (p.at === undefined) s.playing.reported(p.playSessionId, p);
+    else {
+      try {
+        const { UserData } = DtoSchema.parse(await api.get(`/Items/${id}`));
+        if (Date.parse(UserData?.LastPlayedDate ?? "") > p.at) return c.json({ ok: true } satisfies Ok);
+      } catch (err) {
+        return upstream(c, err, "progress");
+      }
+    }
     const report = {
       ItemId: id,
       MediaSourceId: p.mediaSourceId,

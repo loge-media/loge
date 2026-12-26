@@ -29,11 +29,15 @@ export const ERROR_STATUS = {
   /** a request for something Seerr already has, or that the user may not ask for */
   "request-refused": 422,
   "rate-limited": 429,
+  /** as many downloads of this user are waiting as may (docs/player.md §2.4.6) */
+  "queue-full": 429,
   internal: 500,
   "upstream-error": 502,
   /** an upstream is down, a feature is off, or the player has no settings yet */
   unavailable: 503,
   "upstream-timeout": 504,
+  /** no room for a download: `limit` is the household's setting, `disk` the server's disk */
+  "no-space": 507,
 } as const satisfies Record<string, number>;
 export type ErrorCode = keyof typeof ERROR_STATUS;
 export const ERROR_CODES = Object.keys(ERROR_STATUS) as [ErrorCode, ...ErrorCode[]];
@@ -132,6 +136,8 @@ export const PlayerSettingsSchema = z.object({
    * every new Loge password: sessions made with an older one end.
    */
   loge: z.object({ url: z.url(), epoch: z.number().int().nonnegative() }).nullable().default(null),
+  /** the most that converted downloads may take on the server's disk; 0 = no downloads (docs/player.md §2.4.6) */
+  downloads: z.object({ maxBytes: z.number().int().nonnegative() }).default({ maxBytes: 20_000_000_000 }),
   /** the ways to this server that Loge has set up (src/addresses.ts), for the apps that are signed in */
   addresses: z.array(AddressSchema).max(MAX_ADDRESSES).default([]),
   /** link for administrators in the user menu ("Loge settings"); null when there is none to give */
@@ -182,6 +188,8 @@ export const PublicConfigSchema = z.object({
   features: z.array(FeatureSchema),
   nav: z.array(z.object({ id: z.string(), order: z.number().int() })),
   language: z.object({ audio: z.array(z.string()), ui: UiLanguageSchema, country: z.string() }),
+  /** films can be loaded to watch without a connection; absent on an older server */
+  downloads: z.boolean().optional(),
 });
 export type PublicConfig = z.infer<typeof PublicConfigSchema>;
 
@@ -552,8 +560,100 @@ export const ProgressRequestSchema = z.object({
    * another length would erase the title's position.
    */
   silent: z.boolean().optional(),
+  /**
+   * When this was, in ms, for a film that was watched without a connection and is reported afterwards (docs/player.md
+   * §2.4.6). Dropped when the title was played somewhere else since.
+   */
+  at: z.number().int().positive().optional(),
 });
 export type ProgressRequest = z.infer<typeof ProgressRequestSchema>;
+
+// ------------------------------------------------------------------ downloads (docs/player.md §2.4.6)
+
+/** One size a title can be loaded in. */
+export const DownloadChoiceSchema = z.object({
+  /** one of the steps of the player's quality menu; null = the file as it is */
+  maxBitrate: z.number().int().nullable(),
+  height: z.number().int().nullable(),
+  /** the size; at most this where `exact` is false; null when nobody knows */
+  bytes: z.number().int().nullable(),
+  exact: z.boolean(),
+  container: z.string(),
+});
+export type DownloadChoice = z.infer<typeof DownloadChoiceSchema>;
+
+/** `GET /api/items/<id>/downloads`. */
+export const DownloadOptionsSchema = z.object({
+  mediaSourceId: z.string(),
+  choices: z.array(DownloadChoiceSchema),
+  audio: z.array(TrackSchema),
+  subtitles: z.array(TrackSchema),
+  /** what the household's languages lead to; null = the file's default */
+  audioIndex: z.number().int().nullable(),
+  /** a download has no subtitles unless asked for; this is the one to offer first then, null when there is none */
+  suggestedSubtitle: z.number().int().nullable(),
+  /** the film comes from the internet: for a text subtitle the server has to fetch all of it first */
+  remote: z.boolean(),
+});
+export type DownloadOptions = z.infer<typeof DownloadOptionsSchema>;
+
+/** `POST /api/downloads`. */
+export const DownloadRequestSchema = z.object({
+  itemId: z.string().regex(/^[0-9a-f]{32}$/),
+  mediaSourceId: z.string().min(1).max(64),
+  maxBitrate: z.number().int().positive().max(200_000_000).nullable(),
+  audioIndex: z.number().int().min(0).max(999).nullish(),
+  subtitleIndex: z.number().int().min(-1).max(999).default(-1),
+  /** the subtitle becomes part of the picture instead of a file of its own */
+  burnIn: z.boolean().default(false),
+});
+export type DownloadRequest = z.input<typeof DownloadRequestSchema>;
+
+export const DownloadStateSchema = z.enum(["queued", "converting", "ready", "failed"]);
+export const DownloadWaitingSchema = z.enum(["queue", "playback", "sign-in", "retry"]);
+export const DownloadErrorSchema = z.enum(["source", "storage", "gone"]);
+
+export const DownloadSchema = z.object({
+  id: z.string(),
+  state: DownloadStateSchema,
+  /** what a queued one waits for */
+  waiting: DownloadWaitingSchema.nullable(),
+  /** why it failed */
+  error: DownloadErrorSchema.nullable(),
+  item: z.object({
+    id: z.string(),
+    kind: ItemKindSchema,
+    name: z.string(),
+    year: z.number().int().nullable(),
+    seriesName: z.string().nullable(),
+    season: z.number().int().nullable(),
+    episode: z.number().int().nullable(),
+    poster: z.string().nullable(),
+    runtimeTicks: z.number().int().nullable(),
+  }),
+  mediaSourceId: z.string(),
+  maxBitrate: z.number().int().nullable(),
+  height: z.number().int().nullable(),
+  audio: TrackSchema.nullable(),
+  subtitle: TrackSchema.nullable(),
+  burnedIn: z.boolean(),
+  /** 0 to 1, of the conversion */
+  progress: z.number().min(0).max(1),
+  secondsLeft: z.number().int().nullable(),
+  bytes: z.number().int().nullable(),
+  exact: z.boolean(),
+  fileName: z.string(),
+  contentType: z.string(),
+  /** once it is ready; for an app with a ticket */
+  url: z.string().nullable(),
+  /** once it is ready, unless the subtitle is part of the picture, or could not be had */
+  subtitleUrl: z.string().nullable(),
+  /** ms */
+  createdAt: z.number().int(),
+  expiresAt: z.number().int().nullable(),
+});
+export type Download = z.infer<typeof DownloadSchema>;
+export const DownloadsSchema = z.object({ downloads: z.array(DownloadSchema) });
 
 // ------------------------------------------------------------------ requests (feature `requests`, Seerr)
 

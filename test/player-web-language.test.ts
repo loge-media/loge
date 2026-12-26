@@ -6,6 +6,7 @@ import {
   resolvePrefer,
   withDeviceChoice,
 } from "../player/src/features/player/language.ts";
+import { suggestSubtitle } from "../src/player/track-choice.ts";
 import { track, version } from "./player-web-fixtures.ts";
 
 // A local file with English (original, default) and German audio, and subtitles in both plus forced English.
@@ -23,6 +24,17 @@ const japanese = version("j1", {
   origin: "local",
   audio: [track(1, "ja", { isDefault: true, isText: false })],
   subtitles: [track(2, "de"), track(3, "en"), track(4, "ja", { isForced: true })],
+});
+
+describe("the subtitle a download offers first", () => {
+  it("is the household's language, a text one before an image, never a forced one before a whole one", () => {
+    const image = track(6, "de", { isText: false });
+    expect(suggestSubtitle([track(3, "en"), image, track(4, "de")], ["original", "de"])).toBe(4);
+    expect(suggestSubtitle([track(3, "en"), image], ["original", "de"])).toBe(6);
+    expect(suggestSubtitle([track(5, "de", { isForced: true }), track(3, "fr")], ["de"])).toBe(3);
+    expect(suggestSubtitle([track(5, "de", { isForced: true })], ["de"])).toBe(5);
+    expect(suggestSubtitle([], ["de"])).toBeNull();
+  });
 });
 
 describe("audio language", () => {

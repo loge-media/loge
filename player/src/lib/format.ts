@@ -45,6 +45,12 @@ export function formatMbit(bps: number, { t }: Translator): string {
   return t("unit.mbit", { n: formatNumber(bps / 1_000_000, bps < 10_000_000 ? 1 : 0) });
 }
 
+/** A file's size: "74 MB", "1.4 GB". */
+export function formatBytes(bytes: number, { t }: Translator): string {
+  if (bytes < 999_500_000) return t("unit.mb", { n: formatNumber(Math.max(1, bytes / 1_000_000)) });
+  return t("version.size", { size: formatNumber(bytes / 1_000_000_000, 1) });
+}
+
 /** A language code as its name in the app's language: "de" → "German" / "Deutsch". */
 export function languageName(code: string, lang: string): string {
   try {

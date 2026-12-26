@@ -5,11 +5,11 @@ import { z } from "zod";
 import { downloadsAdopted } from "../config.ts";
 import { checkDebrid } from "../debrid.ts";
 import { DEBRID_SERVICES, debridService } from "../debridServices.ts";
-import { http } from "../http.ts";
 import { indexerFits, sourceLanguages } from "../sources.ts";
 import { catalog as aioCatalog } from "../wire/aiostreams.ts";
 import { arrClient } from "../wire/arr.ts";
 import type { Known } from "../wire/indexers.ts";
+import { fetchPreset } from "./importUrl.ts";
 import { type Env, type Routes, S, v } from "./routes.ts";
 
 interface IndexerDef {
@@ -182,15 +182,7 @@ export function sourceRoutes({ need, ctxFor, store, desired, requireUser, native
         v("json", z.object({ url: z.url().optional(), text: z.string().max(1_000_000).optional() })),
         async (c) => {
           const b = c.req.valid("json");
-          let text = b.text ?? "";
-          if (b.url) {
-            const u = new URL(b.url);
-            if (u.protocol !== "https:" && u.protocol !== "http:")
-              throw new HTTPException(400, { message: "http(s) URLs only" });
-            const res = await http(u.toString(), { timeoutMs: 10_000, headers: { Accept: "*/*" } });
-            if (res.status !== 200) throw new HTTPException(502, { message: `${u.host} answered ${res.status}` });
-            text = res.text.slice(0, 1_000_000);
-          }
+          const text = b.url ? await fetchPreset(b.url) : (b.text ?? "");
           let raw: unknown;
           try {
             raw = parse(text);
