@@ -44,6 +44,8 @@ const HEALTH: Record<ServiceId, string> = {
   aiostreams: "/api/v1/status",
   player: "/api/health/live",
 };
+/** For a service that is slow but gets on: AIOStreams' data sets, a Jellyfin that says it is still starting. */
+const PATIENT_MS = 10 * 60_000;
 const PLUGIN: Record<ServiceId, PluginId> = { jellyfin: "core", aiostreams: "streaming", player: "player" };
 
 export function createHost(o: {
@@ -141,10 +143,23 @@ export function createHost(o: {
               // its data sets are 100 MB, and its own downloads give up after a while
               const slow = id === "aiostreams" && config.content.includes("anime");
               if (slow) log("aiostreams loads its anime data at the first start; that can take some minutes");
-              await supervisor.ready(id, slow ? 10 * 60_000 : undefined);
+              await supervisor.ready(id, slow ? PATIENT_MS : undefined, {
+                patientMs: PATIENT_MS,
+                busy: () => log(`${id} says it is still starting; waiting for it up to ${PATIENT_MS / 60_000} minutes`),
+              });
               // Two at once would get in each other's way; if it failed, the wizard step says why. Only once Jellyfin
               // answers: the account's attempts wait for it up to five times, which made a stuck Jellyfin cost 12 minutes.
-              if (id === "jellyfin") await claiming?.catch(() => {});
+              // They end late, too, when its API does not follow; then the next Apply waits for them again.
+              if (id === "jellyfin" && claiming) {
+                const settled = claiming.then(
+                  () => true,
+                  () => true,
+                );
+                if (!(await Promise.race([settled, sleep(Math.max(0, t0 + PATIENT_MS - Date.now()))])))
+                  throw new Error(
+                    `jellyfin answers, but its account could not be created; its log: ${join(dirs.logs, "jellyfin.log")}`,
+                  );
+              }
               left(id, "answers");
               return { service: id, step: "health", status: "ok" };
             } catch (e) {
