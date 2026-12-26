@@ -31,6 +31,7 @@ import {
   proves,
   record,
   takeTurn,
+  toolComes,
   waitingFor,
 } from "../src/desktop/update/handover.ts";
 import {
@@ -47,7 +48,7 @@ import { publicKey, verifySignature } from "../src/desktop/update/minisign.ts";
 import { type Install, NotAllowed, swapBack, swapIn, unchanged } from "../src/desktop/update/program.ts";
 import { channelOf, compare, type Package, readRelease } from "../src/desktop/update/release.ts";
 import { restoreSnapshot, takeSnapshot } from "../src/desktop/update/snapshot.ts";
-import { type Parts, perform } from "../src/desktop/update/tool.ts";
+import { type Parts, perform, SAY_MS } from "../src/desktop/update/tool.ts";
 import { createUpdater, type Updater } from "../src/desktop/update/updater.ts";
 import { minisign, releaseServer, testKey, testRelease } from "./fakes/release.ts";
 
@@ -694,12 +695,82 @@ describe("an update", () => {
     onStart = (v) => v === NEW && trial("failed", "jellyfin does not run with it");
     await expect(go(refused)).rejects.toThrow("macOS said no.");
     expect(read<Journal>(files(data).journal)).toMatchObject({ phase: "reverting" });
-    // opened again without allowing it
+    const told = `Loge ${NEW} does not work here. macOS said no. Then open Loge again.`;
+    expect(said).toEqual([told]);
+    // the tool has ended without a result: a start right after it does not wait for it (#70)
+    expect(read<Journal>(files(data).journal)?.left).toBeDefined();
+    const from = Date.now();
+    expect(toolComes(files(data))).toBe(false);
+    expect(Date.now() - from).toBeLessThan(1000);
+    // opened again without allowing it, while that dialog may still be open: no second one on top of it (#70)
     await expect(go(refused)).rejects.toThrow("macOS said no.");
-    expect(said).toEqual(Array(2).fill(`Loge ${NEW} does not work here. macOS said no. Then open Loge again.`));
+    expect(said).toEqual([told]);
+    // once it has gone by itself, the next refusal says it again
+    const f = files(data).said;
+    write(f, { ...(read<{ at: number }>(f) as { at: number }), at: Date.now() - SAY_MS - 1 });
+    await expect(go(refused)).rejects.toThrow("macOS said no.");
+    expect(said).toEqual([told, told]);
     expect(await go({ say: (m) => said.push(m) })).toMatchObject({ phase: "reverted" });
     expect(versionOf(program)).toBe(OLD);
     expect(said).toHaveLength(2);
+  });
+
+  it("says so when a failed swap may not be undone either, and undoes it once it may (#71)", async () => {
+    const before = contents();
+    await agreed();
+    const j = read<Journal>(files(data).journal) as Journal;
+    write(files(data).journal, { ...j, mode: "window" });
+    const said: string[] = [];
+    await expect(
+      go({
+        swapIn: () => {
+          throw new Error("the copy broke off");
+        },
+        swapBack: () => {
+          throw new NotAllowed("macOS said no.");
+        },
+        say: (m) => said.push(m),
+      }),
+    ).rejects.toThrow("macOS said no.");
+    expect(said).toEqual([
+      `Loge ${NEW} could not be installed, and Loge ${OLD} could not be put back yet. macOS said no. Then open Loge again.`,
+    ]);
+    expect(read<Journal>(files(data).journal)).toMatchObject({ phase: "swapping" });
+    // opened again, still not allowed: the same refusal, in other words now ("does not work here"), is not said twice
+    await expect(
+      go({
+        swapBack: () => {
+          throw new NotAllowed("macOS said no.");
+        },
+        say: (m) => said.push(m),
+      }),
+    ).rejects.toThrow("macOS said no.");
+    expect(said).toHaveLength(1);
+    expect(await go({ say: (m) => said.push(m) })).toMatchObject({ phase: "reverted" });
+    expect(versionOf(program)).toBe(OLD);
+    expect(contents()).toEqual(before);
+    expect(said).toHaveLength(1);
+  });
+
+  it("a dialog that could not be shown is shown at the next start (#70)", async () => {
+    await agreed();
+    const j = read<Journal>(files(data).journal) as Journal;
+    write(files(data).journal, { ...j, mode: "window" });
+    onStart = (v) => v === NEW && trial("failed", "jellyfin does not run with it");
+    const no = () => {
+      throw new NotAllowed("macOS said no.");
+    };
+    await expect(
+      go({
+        swapBack: no,
+        say: () => {
+          throw new Error("osascript is not there");
+        },
+      }),
+    ).rejects.toThrow("osascript is not there");
+    const said: string[] = [];
+    await expect(go({ swapBack: no, say: (m) => said.push(m) })).rejects.toThrow("macOS said no.");
+    expect(said).toHaveLength(1);
   });
 
   it("waits for a window that seems to stay only once, also when the way back is refused (#87)", async () => {
@@ -1169,6 +1240,26 @@ describe("an update", () => {
       expect(takeTurn(here())).toBeUndefined();
       expect(read<Journal>(files(data).journal)).toMatchObject({ phase: "aborted" });
       expect(existsSync(files(data).approved)).toBe(false);
+    });
+
+    it("an end of an earlier tool that lies ahead, after the clock went back, is no end of the one starting now", async () => {
+      await agreed();
+      const f = files(data);
+      const now = Date.now();
+      write(f.journal, {
+        ...(read<Journal>(f.journal) as Journal),
+        launched: new Date(now).toISOString(),
+        left: new Date(now + 3_600_000).toISOString(),
+      });
+      const control = resolve("src/desktop/control.ts");
+      const tool = spawn(process.execPath, [
+        "--input-type=module",
+        "-e",
+        `const { acquireInstance } = await import(${JSON.stringify(control)});
+         setTimeout(() => { acquireInstance(${JSON.stringify(f.dir)}); setInterval(() => {}, 1000); }, 700);`,
+      ]);
+      expect(toolComes(f)).toBe(true);
+      tool.kill();
     });
 
     it("opened twice, it waits for the tool that is just starting instead of giving the update up", async () => {
