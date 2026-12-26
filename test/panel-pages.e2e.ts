@@ -1288,7 +1288,7 @@ it("offers a host name for every service that has one, and shows why one was ref
   await page.goto(`${url}/access`);
   expect(await page.getByLabel("Host name for Audiobooks").inputValue()).toBe("watch");
   expect(await page.getByLabel("Host name for Loge player").inputValue()).toBe("play");
-  await page.getByRole("button", { name: /check/i }).last().click();
+  await page.locator("#check").click();
   await page.getByText(why).waitFor();
   await page.close();
 });
