@@ -140,12 +140,15 @@ export function fakeJellyfin() {
     noInit: false,
     /** what Jellyfin knows of a file other than usual: its length, its bitrate, a stream's row and name */
     source: {} as {
+      Id?: string;
       RunTimeTicks?: number | null;
       Bitrate?: number | null;
       ETag?: string;
       Name?: string;
       Path?: string;
     },
+    /** the streamed film's versions, when they are not the usual one */
+    versions: null as Record<string, unknown>[] | null,
     /** how long the converted film is */
     seconds: 5400,
     /** what lies behind an original's address: its content, its date, a refusal, or a range nobody asked for */
@@ -332,6 +335,8 @@ export function fakeJellyfin() {
       state.catalogue.find((x) => x.Id === c.req.param("id")) ??
       (c.req.param("id") === IDS.episode ? episode : undefined);
     if (!item) return c.body(null, 404);
+    if (state.versions && c.req.param("id") === IDS.streamFilm)
+      return c.json({ ...item, MediaSources: state.versions });
     const { lastPlayed: LastPlayedDate } = state;
     return c.json(LastPlayedDate ? { ...item, UserData: { ...(item.UserData as object), LastPlayedDate } } : item);
   });

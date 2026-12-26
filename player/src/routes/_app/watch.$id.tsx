@@ -180,21 +180,26 @@ async function openVersion(
   cap: number | null,
   input: StartInput,
   caps: Caps,
+  /** version → the id the server has for it now: a stream gets a new one when its film has just arrived */
+  ids: Map<string, string>,
 ): Promise<PlayResponse> {
   const maxBitrate = cap ?? MAX_BITRATE;
   const encodeHeight = cap !== null && readiness(v, caps, cap) === 2 ? heightFor(cap) : undefined;
   const profile = buildProfile(caps, maxBitrate, encodeHeight) as unknown as Record<string, unknown>;
   const audioIndex = opts.audioIndex ?? startAudio(v.audio, input) ?? undefined;
   const subtitleIndex = opts.subtitleIndex ?? startSubtitle(v, audioIndex ?? null, input);
-  const ask = (audio: number | undefined, subtitle: number) =>
-    api.play(item.id, {
-      mediaSourceId: v.id,
+  const ask = async (audio: number | undefined, subtitle: number) => {
+    const play = await api.play(item.id, {
+      mediaSourceId: ids.get(v.id) ?? v.id,
       ...(audio !== undefined ? { audioIndex: audio } : {}),
       subtitleIndex: subtitle,
       startTicks: Math.round(at * TICKS),
       profile,
       maxBitrate,
     });
+    ids.set(v.id, play.mediaSourceId);
+    return play;
+  };
   let play = await ask(audioIndex, subtitleIndex);
   const wanted = audioIndex === undefined ? startAudio(play.audio, input) : null;
   if (wanted !== null && wanted !== play.audioIndex) {
@@ -287,6 +292,8 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
     return r?.pos ?? 0;
   }, []);
 
+  const ids = useRef(new Map<string, string>());
+
   /**
    * Opens a version where it should start: where `from` is (the running version, else the resume point) if the two are
    * about as long. The file's length is only certain once it is open, so that can take a second try.
@@ -297,7 +304,7 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       const secondsIn = (runtimeTicks: number | null) =>
         secondsFor({ versionId: v.id, runtimeTicks }, from, left.current);
       const input = languages(opts.keep);
-      const open = (at: number) => openVersion(item, v, opts, at, cap, input, caps.current);
+      const open = (at: number) => openVersion(item, v, opts, at, cap, input, caps.current, ids.current);
       const before = left.current.findLast((s) => s.versionId === v.id);
       const guess = secondsIn(v.runtimeTicks ?? before?.runtimeTicks ?? null);
       let play = await open(guess);

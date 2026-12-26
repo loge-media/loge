@@ -107,13 +107,13 @@ export function downloadRoutes(s: Services): Hono<AppEnv> {
     if (!sourceId || !SOURCE_ID.test(sourceId)) return fail(c, wanted ? "not-found" : "version-unavailable");
     // Jellyfin looks into a stream now, if it has not yet: only then the tracks and the length are known. No subtitle
     // is asked for, so none is taken out of the file.
-    const open = async () => {
+    const open = async (id: string) => {
       const info = PlaybackInfoSchema.parse(
         await s.jellyfin.call("POST", `/Items/${plainId(item.Id)}/PlaybackInfo`, auth, {
           query: { userId: session.userId },
           body: {
             UserId: session.userId,
-            MediaSourceId: sourceId,
+            MediaSourceId: id,
             SubtitleStreamIndex: -1,
             DeviceProfile: { DirectPlayProfiles: [{ Type: "Video" }], TranscodingProfiles: [] },
             EnableDirectPlay: true,
@@ -122,10 +122,10 @@ export function downloadRoutes(s: Services): Hono<AppEnv> {
           timeoutMs: 60_000,
         }),
       );
-      const named = info.MediaSources.find((m) => plainId(m.Id) === plainId(sourceId));
+      const named = info.MediaSources.find((m) => plainId(m.Id) === plainId(id));
       return info.ErrorCode || !named?.MediaStreams?.some((m) => m.Type === "Video") ? undefined : named;
     };
-    const opened = await open();
+    const opened = await open(sourceId);
     if (!opened) return fail(c, "version-unavailable");
     const named = await filmOf(s, c, item, opened, open);
     if (typeof named === "string") return fail(c, "version-unavailable", { detail: named });

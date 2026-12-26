@@ -120,6 +120,28 @@ describe("playing", () => {
     expect(await res.json()).toMatchObject({ mediaSourceId: IDS.streamSource });
   });
 
+  it("finds the version again when Jellyfin has a new id for it, and says so", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const name = (mark: string) => `🚀 FHD\n🎬 Quiet Harbor (2003)\n📦 5 GB\n${mark} 🔍Some add-on`;
+    h.jf.state.source = { ...CLIP, Name: name("❌ Not Ready") };
+    h.jf.state.original.data = "f".repeat(40_000_000);
+    const asked = internal(h, "/internal/clips?wait=30");
+    const playing = play(h, cookie);
+    await asked;
+    const Id = hex(0xe7b);
+    h.jf.state.versions = [
+      { Id: hex(0xe7c), Name: "Another one", MediaStreams: [] },
+      { Id, Name: name("⚡Ready"), MediaStreams: [] },
+    ];
+    h.jf.state.source = { Id, Name: name("⚡Ready") };
+    await internal(h, "/internal/clips", { rowId: ROW, ok: true });
+    const res = await playing;
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ mediaSourceId: Id });
+    expect(h.jf.state.playbackBodies.at(-1)).toMatchObject({ MediaSourceId: Id });
+  });
+
   it("does not wait for a controller that is not there, or could not do it", async () => {
     const h = harness();
     const cookie = await h.login();

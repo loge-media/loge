@@ -338,13 +338,13 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
       const running = warm.get(warmKey(c, id, r.mediaSourceId));
       if (running?.running) await patiently(running.done, WARM_PATIENCE_MS);
       // MediaSourceId always goes with the stream indexes: without it Jellyfin ignores AudioStreamIndex (spike 3d).
-      const ask = async () => {
+      const ask = async (sourceId = r.mediaSourceId) => {
         const raw = await api.post(`/Items/${id}/PlaybackInfo`, {
           UserId: api.userId,
           DeviceProfile: r.profile,
           MaxStreamingBitrate: r.maxBitrate,
           StartTimeTicks: r.startTicks ?? 0,
-          MediaSourceId: r.mediaSourceId,
+          MediaSourceId: sourceId,
           AudioStreamIndex: r.audioIndex,
           SubtitleStreamIndex: r.subtitleIndex,
           EnableDirectPlay: true,
@@ -357,7 +357,7 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
         const info = PlaybackInfoSchema.parse(raw);
         // The version asked for and no other: Jellyfin answers an id it does not know with whatever source it has, and
         // playing that instead would show a version the user did not pick.
-        const wanted = plainId(r.mediaSourceId);
+        const wanted = plainId(sourceId);
         const src = info.MediaSources.find((m) => plainId(m.Id) === wanted);
         const hasVideo = src?.MediaStreams?.some((m) => m.Type === "Video");
         // Dead or placeholder stream rows come back without an error.
@@ -370,8 +370,8 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
       if (isBrief(src.RunTimeTicks) || isMarked(src)) {
         const item = DtoSchema.parse(await api.get(`/Items/${id}`));
         let last = src;
-        const film = await filmOf(s, c, item, src, async () => {
-          const next = await ask();
+        const film = await filmOf(s, c, item, src, async (sourceId) => {
+          const next = await ask(sourceId);
           if (next) last = next;
           return next;
         });

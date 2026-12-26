@@ -1133,8 +1133,9 @@ when the film has long been there, and the other way round when the service has 
 - far more than the clip has: the film is there. Jellyfin has to forget the clip, which takes an administrator's rights the
   player does not have. The controller does it: it keeps a question open at `GET /internal/clips`, deletes the stream's row
   as Gelato's own (never the title, never a file; favourites and the resume point stay) and has the title's streams
-  asked for anew. The same version then plays, about a second later. When the controller does not answer, the version
-  stays "not ready".
+  asked for anew. The same version then plays, about a second later. It may have a new id by then, because AIOStreams
+  encrypts part of the address anew each time: it is found again by its name (`sameFile`), and the answer's
+  `mediaSourceId` is the one to use from there on. When the controller does not answer, the version stays "not ready".
 - as little as before: `422 version-unavailable` with the detail `not-ready`. Everybody can ask again at any time.
 
 **The stream's name** says "⚡Ready" or "❌ Not Ready", as AIOStreams knew it when Jellyfin last asked, up to an hour ago

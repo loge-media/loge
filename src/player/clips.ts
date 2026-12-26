@@ -7,10 +7,10 @@ import { asUser } from "./as-user.ts";
 import type { Clip } from "./contracts.ts";
 import { addressFor } from "./household.ts";
 import { plainId } from "./jellyfin.ts";
-import { type Dto, type MediaSource, sourceOrigin } from "./jellyfin-map.ts";
+import { type Dto, DtoSchema, type MediaSource, sourceOrigin } from "./jellyfin-map.ts";
 import { isPlaceholder } from "./runtime.ts";
 import type { AppEnv, Services } from "./services.ts";
-import { parseStreamName } from "./stream-names.ts";
+import { parseStreamName, sameFile } from "./stream-names.ts";
 
 /** The controller asks again right after each answer; after this long without a question there is none that would help. */
 const LISTENS_MS = 90_000;
@@ -103,7 +103,7 @@ export async function filmOf(
   c: Context<AppEnv>,
   item: Dto,
   src: MediaSource,
-  again: () => Promise<MediaSource | undefined>,
+  again: (sourceId: string) => Promise<MediaSource | undefined>,
 ): Promise<MediaSource | NoFilm> {
   const clip = (x: MediaSource) => isPlaceholder(x.RunTimeTicks, item.RunTimeTicks, item.Type);
   // a file of the user's own is what they made it
@@ -119,8 +119,10 @@ export async function filmOf(
   // the title itself is never what is to be forgotten
   if (!HEX.test(rowId) || rowId === itemId || !(await s.clips.forget({ itemId, rowId }))) return "not-ready";
   // looked at, the title gets its list of versions back
-  await asUser(s, c).get(`/Items/${itemId}`, { Fields: "MediaSources" }, 30_000);
-  const now = await again();
+  const fresh = DtoSchema.parse(await asUser(s, c).get(`/Items/${itemId}`, { Fields: "MediaSources" }, 30_000));
+  const list = fresh.MediaSources ?? [];
+  const next = list.find((x) => plainId(x.Id) === plainId(src.Id)) ?? sameFile(src.Name, list);
+  const now = next && (await again(next.Id));
   s.logger.info("clip.forgotten", { detail: now && !clip(now) ? "film" : "still a clip" });
   return now && !clip(now) ? now : "not-ready";
 }
