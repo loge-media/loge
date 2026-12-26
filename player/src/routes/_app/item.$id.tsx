@@ -20,6 +20,7 @@ import { PreviewPage } from "../../features/item/preview-page.tsx";
 import { itemQuery, similarQuery } from "../../features/item/queries.ts";
 import { TrackPicker } from "../../features/item/track-picker.tsx";
 import { useStays, useWarmStream } from "../../features/item/use-warm-stream.ts";
+import { WatchedButton } from "../../features/item/watched-button.tsx";
 import { usePrefer } from "../../features/player/audio-preference.ts";
 import { type ChoiceInput, chooseVersion } from "../../features/player/choose-version.ts";
 import { languageRank, resolvePrefer, versionLanguages } from "../../features/player/language.ts";
@@ -267,6 +268,7 @@ function Detail({ item }: { item: ItemDetail }) {
               />
             )}
             {item.kind !== "Episode" && <HeartButton item={item} keep={keep} />}
+            <WatchedButton target={{ ...item, title: item.name }} />
             {isSeries && config.features.includes("requests") && item.tmdbId != null && (
               <>
                 <button type="button" className="lg-btn lg-btn-glass lg-glass" onClick={() => setRequestOpen(true)}>
@@ -296,7 +298,7 @@ function Detail({ item }: { item: ItemDetail }) {
       </section>
 
       <div className="grid grid-cols-1 gap-(--lg-row-gap) pb-12">
-        {isSeries && item.seasons.length > 0 && <Seasons seriesId={item.id} seasons={item.seasons} />}
+        {isSeries && item.seasons.length > 0 && <Seasons series={item} seasons={item.seasons} />}
         {item.people.length > 0 && (
           <Row title={t("item.cast")}>
             {item.people.map((p) => (
@@ -419,8 +421,9 @@ function HeartButton({ item, keep }: { item: ItemDetail; keep: boolean }) {
   );
 }
 
-function Seasons({ seriesId, seasons }: { seriesId: string; seasons: Season[] }) {
+function Seasons({ series, seasons }: { series: ItemDetail; seasons: Season[] }) {
   const { t } = useT();
+  const seriesId = series.id;
   const canDownload = useCanDownload();
   const [seasonId, setSeasonId] = useState(seasons[0]?.id ?? "");
   const episodes = useQuery({
@@ -429,6 +432,8 @@ function Seasons({ seriesId, seasons }: { seriesId: string; seasons: Season[] })
     enabled: Boolean(seasonId),
     staleTime: 30_000,
   });
+  const nameOf = (s: Season) => (s.index != null ? t("meta.season", { n: s.index }) : s.name);
+  const season = seasons.find((s) => s.id === seasonId);
   return (
     <section aria-label={t("item.episodes")} className="min-w-0">
       <fieldset className="mb-3 flex flex-wrap gap-2 pr-(--lg-gutter-r) pl-(--lg-gutter-l)">
@@ -441,9 +446,21 @@ function Seasons({ seriesId, seasons }: { seriesId: string; seasons: Season[] })
             onClick={() => setSeasonId(s.id)}
             className={cn("lg-btn lg-btn-sm", s.id === seasonId ? "lg-btn-primary" : "lg-btn-glass lg-glass")}
           >
-            {s.index != null ? t("meta.season", { n: s.index }) : s.name}
+            {nameOf(s)}
           </button>
         ))}
+        {season && (
+          <WatchedButton
+            key={season.id}
+            target={{
+              id: season.id,
+              kind: "Season",
+              seriesId,
+              title: t("watched.season", { series: series.name, season: nameOf(season) }),
+              played: season.played,
+            }}
+          />
+        )}
       </fieldset>
       <ul className="lg-row flex snap-x scroll-pr-(--lg-gutter-r) scroll-pl-(--lg-gutter-l) gap-3 overflow-x-auto pr-(--lg-gutter-r) pb-2 pl-(--lg-gutter-l)">
         {episodes.data?.episodes.map((e) => (
@@ -452,7 +469,10 @@ function Seasons({ seriesId, seasons }: { seriesId: string; seasons: Season[] })
             item={e}
             play
             inSeries
-            action={canDownload && <DownloadButton small target={{ itemId: e.id, title: e.name }} />}
+            action={[
+              canDownload && <DownloadButton key="load" small target={{ itemId: e.id, title: e.name }} />,
+              <WatchedButton key="watched" small target={{ ...e, title: e.name }} />,
+            ]}
           />
         ))}
       </ul>

@@ -19,7 +19,7 @@ import {
 } from "../src/player/jellyfin-map.ts";
 import { cleanQuery, matchMedia, mediaUrl, stripPlaylist, stripToken } from "../src/player/media-paths.ts";
 import { streamExt } from "../src/player/routes/media.ts";
-import { harness, hex, IDS, LOCAL_PATH, SECRET_PATH } from "./fakes/jellyfin.ts";
+import { harness, hex, IDS, LOCAL_PATH, SECRET_PATH, USERS } from "./fakes/jellyfin.ts";
 
 /** Every string anywhere in a JSON value. */
 function strings(v: unknown, out: string[] = []): string[] {
@@ -108,7 +108,7 @@ describe("browse", () => {
     });
 
     const sh = ItemDetailSchema.parse(show);
-    expect(sh.seasons).toEqual([{ id: IDS.season, name: "Season 1", index: 1 }]);
+    expect(sh.seasons).toEqual([{ id: IDS.season, name: "Season 1", index: 1, played: false }]);
     expect(sh.playTarget).toMatchObject({ id: IDS.episode, season: 1, episode: 1 });
     expect(sh.versions).toEqual([]);
 
@@ -636,6 +636,64 @@ describe("play", () => {
     expect(h.jf.state.favorite.has(IDS.film)).toBe(true);
     expect((await h.post(`/api/items/${IDS.film}/favorite`, { on: false }, cookie)).status).toBe(200);
     expect(h.jf.state.favorite.has(IDS.film)).toBe(false);
+  });
+
+  it("marks a film, an episode, a season and a series as watched and back, for whoever asks and without a playback", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const marks = () =>
+      h.jf.calls.filter((c) => c.path.startsWith("/UserPlayedItems/")).map((c) => `${c.method} ${c.path}`);
+    for (const id of [IDS.film, IDS.episode, IDS.season, IDS.series]) {
+      const before = marks().length;
+      expect((await h.post(`/api/items/${id}/played`, { on: true }, cookie)).status).toBe(200);
+      expect((await h.post(`/api/items/${id}/played`, { on: false }, cookie)).status).toBe(200);
+      expect(marks().slice(before)).toEqual([`POST /UserPlayedItems/${id}`, `DELETE /UserPlayedItems/${id}`]);
+    }
+    for (const c of h.jf.calls.filter((x) => x.path.startsWith("/UserPlayedItems/")))
+      expect(c.query.get("userId")).toBe(USERS.ada.id);
+    // the watch history lists playbacks, and this was none
+    expect(h.jf.calls.filter((c) => c.path.startsWith("/Sessions/Playing"))).toEqual([]);
+  });
+
+  it("says of each season whether it is watched", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const seasons = async () =>
+      ItemDetailSchema.parse(await (await h.get(`/api/items/${IDS.series}`, cookie)).json()).seasons;
+    expect(await seasons()).toEqual([{ id: IDS.season, name: "Season 1", index: 1, played: false }]);
+    await h.post(`/api/items/${IDS.season}/played`, { on: true }, cookie);
+    expect(await seasons()).toEqual([{ id: IDS.season, name: "Season 1", index: 1, played: true }]);
+  });
+
+  it("marks nothing else, nothing hidden, and ends a session Jellyfin no longer knows", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const boxset = hex(0x901);
+    h.jf.state.library.push({ Id: boxset, Name: "Invented Collection", Type: "BoxSet" });
+    h.jf.state.hidden.add(`ada:${IDS.streamFilm}`);
+    for (const id of [boxset, IDS.streamFilm, hex(0x999), "nonsense"])
+      expect((await h.post(`/api/items/${id}/played`, { on: true }, cookie)).status, id).toBe(404);
+    expect((await h.post(`/api/items/${IDS.film}/played`, { on: "yes" }, cookie)).status).toBe(400);
+    expect(h.jf.state.marked.size).toBe(0);
+    h.jf.tokens.clear();
+    expect((await h.post(`/api/items/${IDS.film}/played`, { on: true }, cookie)).status).toBe(401);
+    expect((await h.get("/api/auth/me", cookie)).status).toBe(401);
+  });
+
+  it("keeps the other titles in 'Recently watched' when a whole series was marked", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const seen = (n: number, day: number, extra: object) => ({
+      Id: hex(0x5000 + n),
+      Name: `Invented ${n}`,
+      Type: "Episode",
+      UserData: { Played: true, LastPlayedDate: new Date(Date.UTC(2026, 11, day)).toISOString() },
+      ...extra,
+    });
+    const marked = Array.from({ length: 40 }, (_, n) => seen(n, 20, { SeriesId: hex(0x801), SeriesName: "Long" }));
+    h.jf.state.history = [...marked, seen(50, 19, { Type: "Movie" }), seen(51, 18, { Type: "Movie" })];
+    const home = HomeSchema.parse(await (await h.get("/api/home", cookie)).json());
+    expect(home.recent.map((x) => x.name)).toEqual(["Invented 0", "Invented 50", "Invented 51"]);
   });
 });
 

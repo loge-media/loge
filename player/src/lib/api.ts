@@ -227,6 +227,9 @@ export const api = {
   forgetSearch: (id: string) => request("DELETE", `/api/search/history/${enc(id)}`, SearchHistorySchema, {}),
   forgetSearches: () => request("DELETE", "/api/search/history", SearchHistorySchema, {}),
   favorite: (id: string, on: boolean) => request("POST", `/api/items/${enc(id)}/favorite`, OkSchema, { on }),
+  /** A long series takes Jellyfin a while. */
+  played: (id: string, on: boolean) =>
+    request("POST", `/api/items/${enc(id)}/played`, OkSchema, { on }, { timeoutMs: 45_000 }),
 
   play: (id: string, body: PlayRequest) => request("POST", `/api/items/${enc(id)}/play`, PlayResponseSchema, body),
   warm: (id: string, mediaSourceId: string) =>

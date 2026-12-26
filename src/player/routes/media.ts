@@ -12,6 +12,7 @@ import {
   LibrarySortSchema,
   MEDIA_PREFIX,
   type Ok,
+  PlayedRequestSchema,
   type PlayHealth,
   PlayRequestSchema,
   type PlayResponse,
@@ -220,6 +221,7 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
           id: x.Id.replace(/-/g, "").toLowerCase(),
           name: x.Name ?? "",
           index: x.IndexNumber ?? null,
+          played: x.UserData?.Played === true,
         })),
         resumeTicks: d.UserData?.PlaybackPositionTicks || null,
         lastVersion: isSeries ? null : s.lastPlayed.of(c.get("session").userId, d),
@@ -517,6 +519,26 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
       return c.json({ ok: true } satisfies Ok);
     } catch (err) {
       return upstream(c, err, "favorite");
+    }
+  });
+
+  // Watched or not, for this user. Jellyfin does it for every episode of a season or series, forgets the resume points
+  // and tells its other apps. It is no playback: nothing is reported as played.
+  routes.post("/items/:id/played", async (c) => {
+    const id = idParam(c);
+    if (!id) return fail(c, "not-found");
+    const parsed = await readJson(c, PlayedRequestSchema);
+    if (!parsed.ok) return parsed.res;
+    const api = jf(c);
+    try {
+      const { Type } = DtoSchema.parse(await api.get(`/Items/${id}`));
+      if (!isKind(Type) && Type !== "Season") return fail(c, "not-found");
+      if (parsed.data.on) await api.post(`/UserPlayedItems/${id}`);
+      // as long as `post` waits: a long series is many episodes
+      else await api.del(`/UserPlayedItems/${id}`, { userId: api.userId }, 30_000);
+      return c.json({ ok: true } satisfies Ok);
+    } catch (err) {
+      return upstream(c, err, "played");
     }
   });
 

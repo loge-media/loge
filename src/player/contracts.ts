@@ -489,7 +489,13 @@ export const PersonSchema = z.object({
 });
 export type Person = z.infer<typeof PersonSchema>;
 
-export const SeasonSchema = z.object({ id: z.string(), name: z.string(), index: z.number().int().nullable() });
+export const SeasonSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  index: z.number().int().nullable(),
+  /** every episode of it */
+  played: z.boolean(),
+});
 export type Season = z.infer<typeof SeasonSchema>;
 
 export const EpisodeSchema = MediaCardSchema;
@@ -544,6 +550,9 @@ export const SearchHistorySchema = z.object({ searches: z.array(z.object({ id: z
 export type SearchHistory = z.infer<typeof SearchHistorySchema>;
 
 export const FavoriteRequestSchema = z.object({ on: z.boolean() });
+
+/** `POST /api/items/<id>/played` for a film, an episode, or a season or series with all its episodes. */
+export const PlayedRequestSchema = z.object({ on: z.boolean() });
 
 // ------------------------------------------------------------------ play
 
