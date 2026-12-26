@@ -553,6 +553,7 @@ export function testSettings(over: Partial<PlayerSettings> = {}): PlayerSettings
     trustedProxies: [],
     allowedHosts: [],
     cookies: { secure: "auto" },
+    hsts: true,
     features: ["films", "series", "streaming", "requests", "keep"],
     nav: [],
     language: { audio: ["original", "en"], ui: "en", country: "US" },

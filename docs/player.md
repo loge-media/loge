@@ -73,8 +73,14 @@ formatter), 4 (Seerr 3.5.0 user lookup and import), 7 (plain-HTTP behaviour in F
   the panel's `better-auth.*`, as today) on the way to every other service, but only while the player is on, so the
   Caddyfile of an install without the player stays byte for byte the same. The player's tailnet listener sends
   `X-Forwarded-Proto: https` (Serve terminates TLS). In access mode "existing proxy" `player.trustedProxies` (IPs,
-  CIDR ranges or names) and `player.cookies: always` in `loge.yaml` tell the player about the user's own proxy. The
-  device id is the one sealed in the session.
+  CIDR ranges or names) and `player.cookies: always` tell the player about the user's own proxy, on the Access page or
+  in `loge.yaml`. Nobody is trusted by default. The panel saves no entry with strangers' addresses in it (`0.0.0.0/0`),
+  and Doctor names one from an older file (`proxyProblem` in `src/config.ts`). A proxy on the same host reaches the
+  player from the loge network's gateway (in a container, or pointed at localhost) or from the host's LAN address (on
+  the host itself); the Access page offers both. Over IPv6 Docker gives strangers the gateway's address, too, so with a
+  trusted proxy the player's port is on IPv4 only (unless an IPv6 address is among them: then Docker has IPv6). HSTS is Loge's to set only behind its own Caddy: the rule covers all
+  ports of a name, and behind the user's proxy the panel may be on that name over plain http. The device id is the one
+  sealed in the session.
 - **D7 CSRF.** Writes need `Content-Type: application/json` and either `Sec-Fetch-Site: same-origin`, or no
   `Sec-Fetch-Site` and an `Origin` equal to `<proto>://<Host>`. `Origin: null` and a missing `Origin` are refused.
   Loge's apps are no web pages and have a rule of their own (2.4.1).
@@ -235,7 +241,7 @@ too.
   Serve, which keeps `Host`.
 - The client address for the rate limits comes from `X-Forwarded-For` only when the peer is Loge's Caddy. The panel
   asks Docker for Caddy's addresses; the player has no socket, so it resolves the name `caddy` on the loge network. In
-  access mode "existing proxy" the socket address counts.
+  access mode "existing proxy" the socket address counts, unless the user has named their proxy (D6).
 
 **"Open" in the panel** signs the admin in without typing, in the way UX4 does for Seerr:
 
@@ -1187,6 +1193,11 @@ Jellyfin is not told that anything was played. In a stream the server converts i
   it for films and series, so for an episode the server asks for the series. Where Jellyfin is older or knows none, or the
   library's files are only dubbed, it is the language of the file's default track, or of the first one when none is
   flagged. `DefaultAudioStreamIndex` never decides: that is the track this user picked last.
+- **Jellyfin's own apps** know nothing of the preset, so Apply puts its first language into the accounts Loge made: its
+  own user and the profiles (`src/wire/audio-language.ts`). It becomes the preferred audio and subtitle language, and
+  "Play default audio track regardless of language" goes off, because with it Jellyfin does not look at languages. With
+  "original" first nothing is set, or Jellyfin's defaults come back. What somebody chose in Jellyfin stays from then on,
+  and an account Loge did not make is never touched. Jellyfin knows one language only, not the whole list.
 - **Before the start** a title's page shows beside "Play" the audio and the subtitles it starts with, and lets both be
   picked. "Play" asks for them right away, so nothing is switched afterwards; so do "Resume", the start page and the next
   episode. Switching the audio of a running film takes seconds, because the server has to begin a new stream.

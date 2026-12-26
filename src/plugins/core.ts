@@ -4,6 +4,7 @@ import { storageLayout } from "../config.ts";
 import type { Ctx } from "../ctx.ts";
 import { debridJob, debridStep } from "../debrid.ts";
 import { fronted } from "../front.ts";
+import { audioLanguage } from "../wire/audio-language.ts";
 import * as household from "../wire/household.ts";
 import * as jf from "../wire/jellyfin.ts";
 import { META } from "./meta.ts";
@@ -106,6 +107,10 @@ export const core: Plugin = {
             run: household.profiles,
           },
         ]
+      : []),
+    // after the profiles, whose accounts it is for, too
+    ...(!c.adopt?.jellyfin || c.profiles || (c.plugins.includes("requests") && !c.adopt.seerr)
+      ? [{ service: "jellyfin", id: "audioLanguage" as const, step: "audio language", needs: J, run: audioLanguage }]
       : []),
     { service: "jellyfin", id: "disablePluginUpdates", step: "plugin updates off", needs: J, run: jf.pluginUpdatesOff },
     { service: "jellyfin", id: "libraries", step: "libraries", needs: J, run: jf.libraries },

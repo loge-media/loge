@@ -238,7 +238,7 @@ export function createPlayer(opts: PlayerOptions): Player {
   const app = new Hono<AppEnv>();
   app.use("*", netMiddleware(services));
   app.use("*", hostGuard(services));
-  app.use("*", securityHeaders());
+  app.use("*", securityHeaders(services));
   // The internal API is never on the public listener, whatever proxy is in front.
   app.all("/internal", (c) => fail(c, "not-found"));
   app.all("/internal/*", (c) => fail(c, "not-found"));

@@ -8,6 +8,7 @@ import { refreshHome } from "../addresses.ts";
 import { type Service, vol } from "../catalog.ts";
 import type { Ctx } from "../ctx.ts";
 import { DISCOVERY, hostProblem } from "../discovery.ts";
+import { lanPort } from "../front.ts";
 import { ownImage } from "../own-image.ts";
 import { API_VERSION, PLAYER_PORT } from "../player/contracts.ts";
 import { serverId } from "../player/server-id.ts";
@@ -59,18 +60,25 @@ export const player: Plugin = {
     const image = ownImage();
     // no image (development without LOGE_PLAYER_IMAGE): no container; the run says so (src/engine.ts)
     if (!image) return [];
+    // Over IPv6 Docker puts an address of its own in place of the visitor's, the same one a proxy on this host has. A
+    // stranger who gets at the port that way must not pass for the proxy the user trusts, so it is on IPv4 only then.
+    // Who names an IPv6 address has given Docker IPv6, where every visitor keeps their own address.
+    const named = (c.access.mode === "proxy" && c.player?.trustedProxies) || [];
+    const v4 = named.length > 0 && !named.some((p) => p.includes(":"));
+    const ports = {
+      ...(v4 ? { [lanPort(PLAYER_PORT)]: `${PLAYER_PORT}/tcp` } : {}),
+      // A controller outside a container (development) reaches the internal listener on the host's loopback only.
+      ...(existsSync("/.dockerenv") ? {} : { [`127.0.0.1:${PLAYER_INTERNAL_PORT}`]: `${PLAYER_INTERNAL_PORT}/tcp` }),
+    };
     return [
       {
         id: "player",
         plugin: "player",
         port: PLAYER_PORT,
-        hostPort: PLAYER_PORT,
+        ...(v4 ? { lanPort: PLAYER_PORT } : { hostPort: PLAYER_PORT }),
         health: "/api/health/live",
         ownVolumes: IDS,
-        // A controller outside a container (development) reaches the internal listener on the host's loopback only.
-        ...(existsSync("/.dockerenv")
-          ? {}
-          : { ports: { [`127.0.0.1:${PLAYER_INTERNAL_PORT}`]: `${PLAYER_INTERNAL_PORT}/tcp` } }),
+        ...(Object.keys(ports).length ? { ports } : {}),
         spec: {
           image,
           cmd: ["player"],
