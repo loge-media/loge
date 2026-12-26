@@ -14,7 +14,8 @@ import { Term } from "../../ui/term.tsx";
 export const Route = createFileRoute("/_app/access")({ component: AccessPage });
 
 type Access = NonNullable<ConfigPatch["access"]>;
-type Hosts = { jellyfin: string; seerr: string; panel: string; player?: string };
+type Hosts = { jellyfin: string; seerr: string; panel: string; audiobooks: string; player: string };
+const HOSTS: Hosts = { jellyfin: "watch", seerr: "requests", panel: "loge", audiobooks: "books", player: "play" };
 type Mode = "lan" | "domain" | "proxy" | "tailscale";
 // the player's port is optional (docs/player.md D5): unset, it is 7443, and Jellyfin keeps 443
 type TsPorts = { jellyfin: number; seerr: number; panel: number; audiobooks: number; player?: number };
@@ -40,7 +41,7 @@ function AccessPage() {
   const tsFound = !!ts.data?.found || init?.mode === "tailscale";
   const [domain, setDomain] = useState(init?.domain ?? "");
   const [email, setEmail] = useState(init?.email ?? "");
-  const [hosts, setHosts] = useState<Hosts>(init?.hosts ?? { jellyfin: "watch", seerr: "requests", panel: "loge" });
+  const [hosts, setHosts] = useState<Hosts>({ ...HOSTS, ...init?.hosts });
   const initCa = init?.acme?.ca;
   const [caKind, setCaKind] = useState<"le" | "staging" | "custom">(
     !initCa ? "le" : initCa === STAGING ? "staging" : "custom",
@@ -58,6 +59,7 @@ function AccessPage() {
     .filter(Boolean);
   const requests = page.cfg.config.plugins?.includes("requests") ?? true;
   const player = page.cfg.config.plugins?.includes("player") ?? false;
+  const audiobooks = page.cfg.config.plugins?.includes("audiobooks") ?? false;
   // What stands at this host's front door already, and the host's address on the LAN: on the server itself the
   // browser's "127.0.0.1" is no address a TV could use.
   const front = useQuery(frontQuery);
@@ -124,6 +126,7 @@ function AccessPage() {
   const names = [
     { what: "Jellyfin", key: "jellyfin" as const, port: 8096 },
     ...(requests ? [{ what: "Requests (Seerr)", key: "seerr" as const, port: 5055 }] : []),
+    ...(audiobooks ? [{ what: "Audiobooks", key: "audiobooks" as const, port: 13378 }] : []),
     ...(player ? [{ what: "Loge player", key: "player" as const, port: 8090 }] : []),
     { what: "This panel", key: "panel" as const, port: 8080 },
   ];
@@ -347,7 +350,7 @@ function AccessPage() {
                     <Text
                       className="short"
                       label={`Host name for ${n.what}`}
-                      value={hosts[n.key] ?? "play"}
+                      value={hosts[n.key]}
                       onChange={(v) => setHosts({ ...hosts, [n.key]: v })}
                     />
                     <code>.{domain || "example.com"}</code>

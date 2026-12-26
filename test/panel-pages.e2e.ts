@@ -1277,3 +1277,18 @@ it("keeps the household's profiles: adds people, sets a PIN and signs a TV in", 
   });
   await page.close();
 });
+
+it("offers a host name for every service that has one, and shows why one was refused", async () => {
+  const { page, api } = await open(1280);
+  const { config } = api["GET /api/config"] as { config: Record<string, unknown> };
+  config.plugins = ["core", "requests", "audiobooks", "player"];
+  config.access = { mode: "domain", domain: "example.org", hosts: { jellyfin: "watch", audiobooks: "watch" } };
+  const why = 'access.hosts: jellyfin and audiobooks both use "watch"; each needs its own name';
+  await page.route("**/api/access/check", (r) => r.fulfill({ status: 400, json: { error: why } }));
+  await page.goto(`${url}/access`);
+  expect(await page.getByLabel("Host name for Audiobooks").inputValue()).toBe("watch");
+  expect(await page.getByLabel("Host name for Loge player").inputValue()).toBe("play");
+  await page.getByRole("button", { name: /check/i }).last().click();
+  await page.getByText(why).waitFor();
+  await page.close();
+});

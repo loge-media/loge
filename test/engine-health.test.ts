@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { versions } from "../src/catalog.ts";
 import { parseConfig } from "../src/config.ts";
+import { Docker } from "../src/docker.ts";
 import { run } from "../src/engine.ts";
 import { lockHolder } from "../src/lock.ts";
 import { PROBE_MAX_MS } from "../src/storage.ts";
@@ -232,6 +233,32 @@ it("keeps in its result what a run did before its lock was taken over, and leave
     fake.takeoverIn = undefined;
     fake.takeoverAt = "ensureNetwork";
     vi.unstubAllGlobals();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("names host names from an older loge.yaml that cannot be used, and goes on", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "loge-engine-"));
+  // the storage test fails, so the run ends before it would start services
+  const storage = vi.spyOn(Docker.prototype, "runOnce").mockResolvedValue({ code: 1, output: "" });
+  try {
+    const cfg = parseConfig({
+      version: 1,
+      storage: { media: "/srv/media", downloads: "/srv/media/dl" },
+      access: { mode: "domain", domain: "example.org", hosts: { jellyfin: "tv", panel: "tv" } },
+    });
+    const { results } = await run(dir, cfg, () => {});
+    expect(results).toContainEqual({
+      service: "loge",
+      step: "host names",
+      status: "ok",
+      detail: expect.stringMatching(
+        /^warning: access\.hosts: jellyfin and panel both use "tv"; each needs its own name/,
+      ),
+    });
+    expect(results).toContainEqual(expect.objectContaining({ service: "storage", status: "failed" }));
+  } finally {
+    storage.mockRestore();
     rmSync(dir, { recursive: true, force: true });
   }
 });

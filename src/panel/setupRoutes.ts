@@ -5,7 +5,7 @@ import { dnsCheck, frontDoor, lanAddress, portCheck } from "../access.ts";
 import { known } from "../addresses.ts";
 import { adoptReport } from "../adopt.ts";
 import { versions } from "../catalog.ts";
-import { type Config, parseConfig, tailscaleSchema } from "../config.ts";
+import { type Config, hostProblems, parseConfig, tailscaleSchema } from "../config.ts";
 import { Secrets } from "../ctx.ts";
 import { discovery } from "../discovery.ts";
 import { onSynology } from "../docker.ts";
@@ -172,6 +172,8 @@ export function setupRoutes({ desired, store, docker, dataDir, requireUser }: Ro
         let cfg: Config;
         try {
           cfg = parseConfig(desired.trial({ access: b.access }, b.secrets), "access");
+          const names = hostProblems(cfg);
+          if (names.length) throw new Error(names.join("; "));
         } catch (e) {
           throw new HTTPException(400, { message: (e as Error).message });
         }

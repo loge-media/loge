@@ -8,7 +8,15 @@ import { join } from "node:path";
 import { parse } from "yaml";
 import { adoptedHealth, endpoints, kindOf, TITLES } from "./adopt.ts";
 import { NETWORK, type Service, specHash, versions } from "./catalog.ts";
-import { type Config, loadConfig, RUNS_IN_UTC, redactMountError, timeZoneProblem } from "./config.ts";
+import {
+  type Config,
+  hostProblems,
+  LEFT_OUT,
+  loadConfig,
+  RUNS_IN_UTC,
+  redactMountError,
+  timeZoneProblem,
+} from "./config.ts";
 import { Secrets } from "./ctx.ts";
 import { AREAS, type Area, type DoctorCheck, type Fix, fixLabel } from "./diagnosis.ts";
 import { lookAtHost } from "./discovery.ts";
@@ -189,6 +197,11 @@ async function collect(
       const zone = timeZoneProblem(config.timezone);
       if (zone)
         add("Time zone", false, `${zone}. ${RUNS_IN_UTC}`, "system", { fix: { kind: "page", to: "/language" } });
+      const names = hostProblems(config);
+      if (names.length)
+        add("Host names", false, `${names.join("; ")}. ${LEFT_OUT}`, "system", {
+          fix: { kind: "page", to: "/access" },
+        });
     } catch (e) {
       // a YAML syntax error quotes the offending lines after a blank line; those may hold credentials
       add("loge.yaml", false, (e as Error).message.split("\n\n")[0] ?? "", "system", {

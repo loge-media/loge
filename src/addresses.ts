@@ -2,6 +2,7 @@
 // name Tailscale Serve publishes and the own domain. What the last Apply found is in state.json; the player gets it with
 // its settings (src/wire/player.ts) and tells an app that is signed in. Never what loge.yaml merely asks for.
 import { lanAddress } from "./access.ts";
+import { publicHost } from "./config.ts";
 import { type Ctx, done, type Outcome, ok, type StepResult } from "./ctx.ts";
 import { discovery, hostProblem } from "./discovery.ts";
 import { HOME_IPV4 } from "./player/app-link.ts";
@@ -41,13 +42,12 @@ const isHome = (a: Address) => a.kind === "home";
 /** The addresses in the order an app tries them: at home without a detour, then the ones that also work elsewhere. */
 export async function findAddresses(ctx: Look & Pick<Ctx, "store">, lan = lanAddress): Promise<Address[]> {
   const { access } = ctx.config;
+  const host = publicHost(ctx.config, "player");
   const tailnet = tailnetUrls(ctx.config, PLAYER_HOST, ctx.store.get<Owned>(OWNED_KEY)).player;
   return [
     ...((await atHome(ctx, lan)) ?? known(ctx.store).filter(isHome)),
     ...(tailnet ? [{ kind: "tailnet" as const, url: tailnet }] : []),
-    ...(access.mode === "domain" && access.domain
-      ? [{ kind: "domain" as const, url: `https://${access.hosts.player}.${access.domain}` }]
-      : []),
+    ...(access.mode === "domain" && host ? [{ kind: "domain" as const, url: `https://${host}` }] : []),
   ];
 }
 
