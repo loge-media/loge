@@ -20,6 +20,11 @@ export interface JobState {
   detail?: string;
 }
 
+/** What `runJob` answers. `locked`: another run holds the run lock, so nothing ran and nothing was stored. */
+export interface JobResult extends JobState {
+  locked?: true;
+}
+
 const KEY = "jobs";
 
 /** Every request a job makes has a timeout of its own, so a job that is still going after this long hangs. */
@@ -37,7 +42,7 @@ export async function runJob(
   job: Job,
   log: (m: string) => void,
   ctxOf: MakeCtx = makeCtx,
-): Promise<JobState> {
+): Promise<JobResult> {
   if (busy.has(job.id)) return { at: new Date().toISOString(), status: "skipped", detail: "already running" };
   busy.add(job.id);
   let hung: Promise<unknown> | undefined;
@@ -59,13 +64,14 @@ async function runOnce(
   log: (m: string) => void,
   ctxOf: MakeCtx,
   onHang: (work: Promise<unknown>) => void,
-): Promise<JobState> {
+): Promise<JobResult> {
   let lock: RunLock;
   try {
     lock = acquireRunLock(dataDir, `job ${job.id}`, log);
   } catch (e) {
     // not stored: the next tick tries again
-    if (e instanceof LockedError) return { at: new Date().toISOString(), status: "skipped", detail: e.message };
+    if (e instanceof LockedError)
+      return { at: new Date().toISOString(), status: "skipped", detail: e.message, locked: true };
     throw e;
   }
   try {
@@ -126,6 +132,16 @@ async function runLocked(
 
 export const jobStates = (store: Store) => store.get<Record<string, JobState>>(KEY) ?? {};
 
+/**
+ * Whether a time Loge saved lies in the future: the host's clock was ahead then and has been put right since (a restored
+ * snapshot, a board without a clock of its own, NTP). A minute off is an ordinary correction.
+ */
+export const fromTheFuture = (at: string, now: number): boolean => Date.parse(at) - now > 60_000;
+
+/** A job is due once its interval has passed; one that seems to have run in the future would otherwise wait for that day. */
+const isDue = (job: Job, last: JobState | undefined, now: number): boolean =>
+  !last || fromTheFuture(last.at, now) || !(now - Date.parse(last.at) < job.everyMinutes * 60_000);
+
 /** Check every minute which jobs are due. Returns a stop function. */
 export function startJobs(
   dataDir: string,
@@ -141,8 +157,7 @@ export function startJobs(
     try {
       const states = jobStates(store);
       for (const job of jobs(loadConfig(path))) {
-        const last = states[job.id];
-        if (last && Date.now() - Date.parse(last.at) < job.everyMinutes * 60_000) continue;
+        if (!isDue(job, states[job.id], Date.now())) continue;
         // runJob records failures itself; one job's trouble must not hold up the others.
         const s = await runJob(dataDir, store, job, () => {}, ctxOf).catch(
           (e: Error): JobState => ({ at: new Date().toISOString(), status: "failed", detail: e.message }),

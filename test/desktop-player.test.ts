@@ -140,6 +140,8 @@ describe("Loge Desktop's player", () => {
     // nothing here for requests, and one account only
     expect(s).toMatchObject({ seerr: null, profiles: [], trustedProxies: [] });
     expect(s.features).not.toContain("requests");
+    // the film is on this computer already
+    expect(s.downloads.maxBytes).toBe(0);
     expect(await connect(c)).toMatchObject({ status: "done" });
     expect(await connect(await ctx())).toMatchObject({ status: "ok" });
   });

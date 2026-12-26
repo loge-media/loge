@@ -39,6 +39,8 @@ describe("a folder on this host that does not exist", () => {
       const m = missingFolder(e);
       expect(m).toMatch(/^The folder \/srv\/media does not exist on this host\. Create it first/);
       expect(m).not.toMatch(/POST \/containers/);
+      expect(m).not.toMatch(/Synology|File Station/);
+      expect(missingFolder(e, true)).toMatch(/Create it first in File Station, inside a shared folder/);
     }
     expect(missingFolder("port is already allocated")).toBeUndefined();
   });
@@ -58,6 +60,9 @@ describe("a folder on this host that does not exist", () => {
     });
     const r = await checkStorage(docker, c);
     expect(r.ok).toBe(false);
+    expect(r.error).not.toMatch(/File Station/); // this Docker does not say what it runs on
+    Object.assign(docker, { info: async () => ({ OperatingSystem: "Synology NAS" }) });
+    expect((await checkStorage(docker, c)).error).toMatch(/File Station/);
     expect(r.error).toMatch(/^The folder \/srv\/media does not exist on this host/);
     expect(r.error).not.toMatch(/containers\/3f2a/);
   });

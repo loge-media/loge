@@ -586,6 +586,136 @@ The job for Android and iOS, with the rules above. `test/fakes/app-client.ts` is
    be signed in afterwards. Then: home → mobile with Tailscale → home, in the middle of a film; Tailscale off; the server
    with a new address at home.
 
+### 2.4.6 Downloads: a film for the way
+
+For somebody whose line is too slow to watch, but good enough to load a film beforehand: Loge makes a small file of a film
+or an episode, the device loads it, however long that takes, and plays it without a connection. What follows is the
+contract for Loge's apps; the web player uses the same requests. `GET /api/config` has `"downloads": true` where the server
+offers it (absent on an older one). Loge Desktop does not.
+
+**1. What can I have?** `GET /api/items/<id>/downloads` for a film or an episode. `?mediaSourceId=` names a version from
+`GET /api/items/<id>`; without it the server takes the first one that is surely this title. `?audio=de` puts this device's
+own first language in front of the household's.
+
+```json
+{
+  "mediaSourceId": "…",
+  "choices": [
+    { "maxBitrate": null, "height": 1080, "bytes": 8400000000, "exact": true, "container": "mkv" },
+    { "maxBitrate": 2000000, "height": 720, "bytes": 1800000000, "exact": false, "container": "mp4" },
+    { "maxBitrate": 1000000, "height": 480, "bytes": 900000000, "exact": false, "container": "mp4" }
+  ],
+  "audio": [{ "index": 1, "language": "en", "…": "as in play" }],
+  "subtitles": [{ "index": 3, "language": "de", "isText": true, "…": "" }],
+  "audioIndex": 2,
+  "suggestedSubtitle": 3,
+  "remote": false
+}
+```
+
+`maxBitrate: null` is the file as it is, with all its tracks. The others are steps of 2.7e, the smallest one of each picture
+(1080p · 8, 720p · 2, 480p · 1 Mbit/s), as far as they are smaller than the file. `bytes` is an upper limit where `exact` is
+false: quiet films come out smaller. `audioIndex` is what the household's languages lead to (2.8); null is the file's own
+default.
+
+**A download has no subtitles unless somebody asks for them** (decided on 2026-12-25): the page has a box "With subtitles",
+which is off. Only when it is ticked does the choice appear, and `suggestedSubtitle` is what it starts with: the
+household's first language that the file has, else its first subtitle; null when there is none, and then there is no box.
+There is none for the original either, which has all its tracks. Until then the server does not touch a subtitle, also not
+to answer this question. They cost hardly any time, with one exception: to get at a text subtitle of a film from the
+internet (`"remote": true`) Jellyfin reads the whole film once before anything else. The page says so.
+
+**2. Ask for it.**
+
+```
+POST /api/downloads
+{ "itemId": "…", "mediaSourceId": "…", "maxBitrate": 1000000, "audioIndex": 2 }
+```
+
+With subtitles there is `"subtitleIndex": 3` too, and maybe `"burnIn": true`; left out it is -1, none. The answer is the
+download as in step 3. Asking for the same again gives the one that is there; if it had failed, it starts anew.
+A text subtitle comes as a file of its own (`subtitleUrl`, there with `ready`; null then means that it could not be had),
+which the app shows itself. With `burnIn: true` it becomes part of
+the picture; that is what the web player asks for, and what always happens to an image subtitle (`isText: false`).
+With `maxBitrate: null` nothing is burnt in, and `audioIndex` changes nothing.
+
+**3. How far is it?** `GET /api/downloads/<id>`, or `GET /api/downloads` for `{ "downloads": […] }`, newest first. Every 3 to
+5 seconds is often enough while somebody looks, once a minute in the background.
+
+```json
+{
+  "id": "…", "state": "converting", "waiting": null, "error": null,
+  "item": { "id": "…", "kind": "Movie", "name": "The Paper Harbor", "year": 2021, "seriesName": null, "season": null, "episode": null, "poster": "/jf/Items/…", "runtimeTicks": 72000000000 },
+  "mediaSourceId": "…", "maxBitrate": 1000000, "height": 480,
+  "audio": { "index": 2, "…": "" }, "subtitle": null, "burnedIn": false,
+  "progress": 0.42, "secondsLeft": 540, "bytes": 900000000, "exact": false,
+  "fileName": "The Paper Harbor (2021) 480p.mp4", "contentType": "video/mp4",
+  "url": null, "subtitleUrl": null, "createdAt": 1766650000000, "expiresAt": null
+}
+```
+
+| `state` | |
+|---|---|
+| `queued` | not started or interrupted; `waiting` says for what: `queue` (others are first), `playback` (somebody is watching, see below), `sign-in` (the server was restarted: it goes on with the next request of this user), `retry` (Jellyfin or the source does not answer; tried again by itself) |
+| `converting` | `progress` 0 to 1, `secondsLeft` once it can be told |
+| `ready` | `url` is there, and `subtitleUrl` if there is one; `bytes` is exact |
+| `failed` | `error`: `source` (this version cannot be converted), `storage` (the server's disk is full), `gone` (the title is no longer there for this user) |
+
+An original has nothing to wait for and is `ready` at once.
+
+**4. Load it.** `GET <url>` answers with the whole file, or with `Range` with a part of it, and has a `Content-Length` and an
+`ETag`. When the line breaks, the app goes on with `Range: bytes=<what it has>-` and `If-Range: <ETag>`: 206 is the rest, 200
+is another file, which starts from the beginning. (A `HEAD` for an original has no `ETag`: only Jellyfin knows whether the
+file is still the same, and that is not asked for it.) `url` and `subtitleUrl` carry a ticket of their own kind, so an app hands
+them to the phone's download service as they are. It opens this one download and nothing else, does not run out while the
+download exists and the device is signed in, and is still the same after a restart of the server. Only one request with the
+app's token has to come first then; until it does, the answer is 401. The app that gets one asks `GET /api/downloads/<id>` and
+tries again. The address without a ticket, `/api/downloads/<id>/file` (and `/subtitle.vtt`), with the app's token works as well.
+What 401 and 403 mean is in 2.4.1, step 4: a profile without a real password loads at home only.
+
+Like every ticket it belongs to the server and not to an address: when the app changes over (2.4.3), it goes on with the same
+path and `Range` at the new one. For it the same gate holds as for the token (2.4.5): over plain HTTP a download stops when
+the network changes, and goes on after the proof.
+
+**5. Done.** `DELETE /api/downloads/<id>` (`{}` as the body) once the file is safe on the device. That makes room on the server.
+It also calls off one that is not ready. The file on the device is the app's, and plays without asking anybody: a
+sign-out or a title that is taken away does not reach it. What was watched on the way can be reported afterwards with
+`POST /api/items/<id>/progress`, `"event": "stop"`, any `playSessionId` and `"at"`, the time it was watched (ms). When the
+title was played somewhere else after that, the report is dropped, and the answer is the same.
+
+| Status, `error` | `detail` | |
+|---|---|---|
+| 403 `forbidden` | `downloads` | this account may not download (Jellyfin's "Allow media downloads"), or not convert; also for a file that is ready |
+| 404 `not-found` | | no such title or download for this user; somebody else's looks the same |
+| 422 `version-unavailable` | | the version does not open right now |
+| 429 `queue-full` | | 20 of this user are waiting already |
+| 503 `unavailable` | `downloads` | switched off on this server |
+| 507 `no-space` | `limit`, `disk` | the room for downloads is used up, or the server's disk is nearly full: a smaller quality, or delete one |
+
+**How it is made** (`src/player/downloads.ts`, `src/player/mp4.ts`). Jellyfin converts, as for playing: the player asks for HLS
+with an H.264 picture and stereo AAC, and loads piece after piece as the user. It appends them to one file and
+in the end writes the index of a normal MP4 behind them, which converts and copies nothing. Jellyfin's own ways did not do:
+`/Items/<id>/Download` only has the original, and a conversion in one go (`stream.mp4`) cannot be paused, starts over after
+every break, has no length and no `Range`, and lies on the disk twice.
+
+- **One at a time**, first come, first served, with half of the processor's cores.
+- **Playing comes first.** While Loge's player shows a film the server converts, nothing else is converted, and nothing from the
+  internet while a film from there is playing. The encoder is stopped at once and goes on at the same piece two
+  minutes after the last sign of life. The player only knows of its own films: one in Jellyfin's apps does not pause it.
+- **After a break** (server restarted, Jellyfin gone, source gone) it goes on after the last piece that is safe on the disk. The
+  Jellyfin token of a download is only in memory, so after a restart its user has to come by once.
+- **Jellyfin's conversion may end at any time**, for example when Loge makes room (2.7f): Jellyfin then starts another by
+  itself. Every 15 seconds, and at the end, the player asks for the header of the pieces again. Only what came before a header
+  that is still the same counts as safe; when it differs, the download starts over instead of mixing two encodings.
+- **Room.** Downloads have a volume of their own, `loge-player-cache`, which no update and no backup copies. They take at most
+  `player.downloadsGb` in `loge.yaml` (20; 0 switches downloads off), reckoned with the full size before anything
+  starts, and 5 GB of the disk stay free, also while it runs. Jellyfin's own pieces are thrown away after every
+  gigabyte. When room is needed, files that were loaded completely go first.
+- **Cleaning up.** A ready file goes 24 hours after it was loaded to its end, otherwise 3 days after its last use; loading
+  it slowly is use. One that failed goes after a day, one whose user never came back after 7 days, one that was called off at
+  once, and with the next start whatever else of Loge's lies in the folder.
+- **Online sources** take the same way as when they play, and need the source the whole time.
+
 ### 2.5 How the player gets URLs and keys
 
 Not through the environment. Loge learns Jellyfin's and Seerr's API keys only during wiring, after the containers are
@@ -819,8 +949,11 @@ A file of another film that is not too short still marks the title as watched wh
 The player used to ask for 120 Mbit/s and find out by hanging. Now it knows the line before it starts.
 
 **The line.** `GET /api/speed?bytes=…` (signed in, 2 MiB at most) answers with random bytes, and the app times them: 64 KB
-first, more only when that was too quick to tell. A slow line is known after the first answer, a fast one after 2.6 MB.
-It happens while a title's page is open, "Play" waits 2.5 s at most, and without a number nothing is limited. The number
+first, more only when that was too quick to tell. A slow line is known after 200 KB, a fast one after 2.6 MB.
+It happens while a title's page is open, "Play" waits 2.5 s at most, and without a number nothing is limited. The page's
+pictures share the line and made 5 Mbit/s look like 1.3, so it is timed when they are through, and again when one came in
+between (`timeWhenQuiet`). "Play" before that stops the pictures and times the line at once. WebKit, so every iPhone, goes
+on loading them: such a number can be too small, so it counts for this film only. Every other number
 stays in memory for ten minutes and goes when the device changes networks or was away for more than 30 s. A stall
 measures again, for the next film too.
 

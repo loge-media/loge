@@ -29,12 +29,21 @@ export function pickApiVersion(server: { ApiVersion: string; MinAPIVersion?: str
 const synologyDocker = (i: { OperatingSystem?: string; DockerRootDir?: string }): boolean =>
   /synology/i.test(i.OperatingSystem ?? "") || /^\/volume\d+\/@docker/.test(i.DockerRootDir ?? "");
 
+/** Whether Loge runs on a Synology itself. Docker not answering counts as no: this only picks which advice is shown. */
+export async function onSynology(docker: Pick<Docker, "info">): Promise<boolean> {
+  try {
+    return synologyDocker(await docker.info());
+  } catch {
+    return false;
+  }
+}
+
 /**
  * What an Engine older than 28 means for Loge (undefined for 28 and newer, or a version that cannot be read). Before
  * Docker 28 a device on the same LAN could add a route to Docker's network and reach a container by its own address:
  * always on the ports that are published (also those published on 127.0.0.1 only), and on every other port too where the
- * host's firewall forwards by default (`iptables -P FORWARD ACCEPT`). So Loge's Caddy was not
- * the only way in. Tried on 24.0.2 with both policies. Release notes, 28.0.0, "Networking" (moby#48724, moby#49325):
+ * host's firewall forwards by default (`iptables -P FORWARD ACCEPT`). So Loge's Caddy was not the only way in.
+ * Tried on 24.0.2 with both policies. Release notes, 28.0.0, "Networking" (moby#48724, moby#49325):
  * https://docs.docker.com/engine/release-notes/28/#2800
  * The services keep their own login behind Caddy, so such a visitor meets that login. FlareSolverr has none to ask for.
  *
@@ -65,6 +74,12 @@ function timeoutFromEnv(v: string | undefined): number {
   const n = Number(v);
   return v && Number.isFinite(n) && n > 0 ? n : DEFAULT_TIMEOUT_MS;
 }
+
+/**
+ * How Loge's containers log, written out: the daemon's default may be a driver nothing can be read back from (none,
+ * syslog), and Loge reads the log of a service and the output of a helper.
+ */
+export const LOG_CONFIG = { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } };
 
 export class DockerError extends Error {
   readonly status: number;
@@ -382,7 +397,7 @@ export class Docker {
         ...(spec.capDrop?.length ? { CapDrop: spec.capDrop } : {}),
         ...(spec.noNewPrivileges ? { SecurityOpt: ["no-new-privileges"] } : {}),
         ...(spec.tmpfs && Object.keys(spec.tmpfs).length ? { Tmpfs: spec.tmpfs } : {}),
-        LogConfig: { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } },
+        LogConfig: LOG_CONFIG,
       },
       // the host's own network has no names in it
       ...(spec.network === "host"
@@ -472,14 +487,13 @@ export class Docker {
       Cmd: cmd,
       ...(user ? { User: user } : {}),
       Labels: helperLabels(timeoutMs),
-      HostConfig: { Binds: mounts, ...(network ? { NetworkMode: network } : {}) },
+      HostConfig: { Binds: mounts, LogConfig: LOG_CONFIG, ...(network ? { NetworkMode: network } : {}) },
     });
     try {
       await this.start(res.Id);
       const timer = setTimeout(() => void this.raw("POST", `/containers/${res.Id}/kill`).catch(() => {}), timeoutMs);
       const wait = await this.wait(res.Id, timeoutMs).finally(() => clearTimeout(timer));
-      const logs = await this.raw("GET", `/containers/${res.Id}/logs?stdout=1&stderr=1`);
-      return { code: wait.StatusCode, output: demux(logs.body) };
+      return { code: wait.StatusCode, output: await this.helperOutput(res.Id) };
     } finally {
       await this.remove(res.Id);
     }
@@ -488,6 +502,20 @@ export class Docker {
   /** Block until a container exits; allowed to stay silent for the helper's own timeout plus a margin. */
   wait(id: string, helperTimeoutMs: number): Promise<{ StatusCode: number }> {
     return this.call("POST", `/containers/${id}/wait`, undefined, [200], helperTimeoutMs + WAIT_MARGIN_MS);
+  }
+
+  /** What a finished helper wrote. Throws when Docker cannot hand it out, so no error text passes for its output. */
+  async helperOutput(id: string, streams: ("stdout" | "stderr")[] = ["stdout", "stderr"]): Promise<string> {
+    const res = await this.raw("GET", `/containers/${id}/logs?${streams.map((s) => `${s}=1`).join("&")}`);
+    if (res.status === 200) return demux(res.body);
+    let why = res.body.toString("utf8");
+    try {
+      why = (JSON.parse(why) as { message?: string }).message ?? why;
+    } catch {}
+    throw new DockerError(
+      res.status,
+      `cannot read the output of a helper container (log driver ${LOG_CONFIG.Type}): ${res.status} ${why.trim()}`,
+    );
   }
 
   async logs(id: string, tail = 50, timestamps = false): Promise<string> {

@@ -80,9 +80,11 @@ export const player: Plugin = {
           env: {
             TZ: c.timezone,
             LOGE_PLAYER_DATA: "/data",
+            LOGE_PLAYER_DOWNLOADS: "/downloads",
             LOGE_PLAYER_TOKEN: s.get(wire.TOKEN, () => hex(32)),
           },
-          mounts: [`${vol("player", "data")}:/data`],
+          // `cache`: gigabytes nobody misses, so no update copies them (src/update.ts)
+          mounts: [`${vol("player", "data")}:/data`, `${vol("player", "cache")}:/downloads`],
         },
       },
       ...(c.access.discovery && !hostProblem() ? [announcer(image, serverId(s.get(wire.SESSION, () => hex(32))))] : []),

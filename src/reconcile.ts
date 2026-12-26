@@ -5,7 +5,7 @@ import { PANEL_ALIAS } from "./access.ts";
 import { containerSpec, NETWORK, type Service, specHash, versions, volumesOf } from "./catalog.ts";
 import { type Ctx, type StepResult, WARNING } from "./ctx.ts";
 import { DISCOVERY } from "./discovery.ts";
-import type { ContainerSummary } from "./docker.ts";
+import { type ContainerSummary, onSynology } from "./docker.ts";
 import { http, StopWaiting, until } from "./http.ts";
 import { LockLostError } from "./lock.ts";
 import { hasNoted, keepNetworks, startOnNetworks } from "./networks.ts";
@@ -173,7 +173,8 @@ export async function reconcile(
       if (e instanceof LockLostError) throw e;
       const msg = (e as Error).message;
       const hint = portConflict(msg) ? portHint(msg, await ctx.docker.listContainers().catch(() => [])) : "";
-      results.push(problem(svc, missingFolder(msg) ?? hint + msg));
+      const synology = !!missingFolder(msg) && (await onSynology(ctx.docker));
+      results.push(problem(svc, missingFolder(msg, synology) ?? hint + msg));
     }
   }
 

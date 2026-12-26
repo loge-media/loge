@@ -4,6 +4,8 @@ import { createFileRoute, Link, Navigate } from "@tanstack/react-router";
 import { Check, ChevronDown, HardDrive, Heart, Inbox, Play, Star } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ItemDetail, Person, Season, Version } from "../../../../src/player/contracts.ts";
+import { DownloadButton } from "../../features/downloads/download-button.tsx";
+import { useCanDownload } from "../../features/downloads/store.ts";
 import { SuggestionRow } from "../../features/home/suggestions.tsx";
 import {
   groupVersions,
@@ -19,7 +21,7 @@ import { useWarmStream } from "../../features/item/use-warm-stream.ts";
 import { usePrefer } from "../../features/player/audio-preference.ts";
 import { chooseVersion } from "../../features/player/choose-version.ts";
 import { languageRank, resolvePrefer, versionLanguages } from "../../features/player/language.ts";
-import { lineSpeed } from "../../features/player/measure.ts";
+import { timeWhenQuiet } from "../../features/player/measure.ts";
 import { probeCaps } from "../../features/player/probe.ts";
 import { useCap, useQuality } from "../../features/player/quality.ts";
 import { SeasonPicker } from "../../features/requests/request-actions.tsx";
@@ -76,9 +78,7 @@ function Detail({ item }: { item: ItemDetail }) {
   const [caps] = useState(probeCaps);
   // "Play" chooses by what the line carries, so it is timed while the page is read.
   const auto = useQuality((s) => s.quality === "auto");
-  useEffect(() => {
-    if (auto) void lineSpeed();
-  }, [auto]);
+  useEffect(() => (auto ? timeWhenQuiet() : undefined), [auto]);
   const maxBitrate = useCap();
   const choose = (x: ItemDetail) =>
     chooseVersion(x.versions, {
@@ -181,6 +181,16 @@ function Detail({ item }: { item: ItemDetail }) {
                 onChange={setPicked}
                 prefer={prefer}
                 originalLanguage={item.originalLanguage}
+              />
+            )}
+            {!isSeries && version && (
+              <DownloadButton
+                target={{
+                  itemId: item.id,
+                  title: item.name,
+                  mediaSourceId: version.id,
+                  version: item.versions.length > 1 ? versionShort(version, tr) : undefined,
+                }}
               />
             )}
             {item.kind !== "Episode" && <HeartButton item={item} keep={keep} />}
@@ -358,6 +368,7 @@ function HeartButton({ item, keep }: { item: ItemDetail; keep: boolean }) {
 
 function Seasons({ seriesId, seasons }: { seriesId: string; seasons: Season[] }) {
   const { t } = useT();
+  const canDownload = useCanDownload();
   const [seasonId, setSeasonId] = useState(seasons[0]?.id ?? "");
   const episodes = useQuery({
     queryKey: ["episodes", seriesId, seasonId],
@@ -383,7 +394,13 @@ function Seasons({ seriesId, seasons }: { seriesId: string; seasons: Season[] })
       </fieldset>
       <ul className="lg-row flex snap-x scroll-pr-(--lg-gutter-r) scroll-pl-(--lg-gutter-l) gap-3 overflow-x-auto pr-(--lg-gutter-r) pb-2 pl-(--lg-gutter-l)">
         {episodes.data?.episodes.map((e) => (
-          <WideCard key={e.id} item={e} play inSeries />
+          <WideCard
+            key={e.id}
+            item={e}
+            play
+            inSeries
+            action={canDownload && <DownloadButton small target={{ itemId: e.id, title: e.name }} />}
+          />
         ))}
       </ul>
     </section>

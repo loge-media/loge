@@ -275,24 +275,44 @@ const MANAGED = PERMISSION.REQUEST | AUTO_APPROVE_BITS;
 export const requestBits = (how: Household["newTitles"]) =>
   how === "none" ? 0 : how === "ask" ? PERMISSION.REQUEST : PERMISSION.REQUEST | PERMISSION.AUTO_APPROVE;
 
-/** The wiring step on Loge's own Seerr: everyone is a user there, with the rights their profile says. */
+/**
+ * The wiring step on Loge's own Seerr: everyone is a user there, with the rights their profile says. Whoever left
+ * loge.yaml keeps the user and loses those rights; they come back with the profile.
+ */
 export async function requesters(ctx: Ctx): Promise<Outcome> {
-  const wanted = (ctx.config.profiles ?? []).flatMap((p) => {
-    const a = accountsOf(ctx.store)[p.id];
+  const accounts = accountsOf(ctx.store);
+  const people = ctx.config.profiles ?? [];
+  const wanted = people.flatMap((p) => {
+    const a = accounts[p.id];
     return a?.userId ? [{ ...p, userId: a.userId }] : [];
   });
-  if (!wanted.length) return ok("none");
+  // by loge.yaml, not by `off`: the step on Jellyfin, which sets that, may have failed
+  const former = Object.entries(accounts).flatMap(([id, a]) =>
+    a.userId && !people.some((p) => p.id === id) ? [a.userId] : [],
+  );
+  if (!wanted.length && !former.length) return ok("none");
   const S = `${ctx.url("seerr")}/api/v1`;
   const headers = { "X-Api-Key": ctx.secrets.get("seerr.apikey") };
   interface Seerr {
     id: number;
     permissions: number;
     jellyfinUserId?: string | null;
+    jellyfinUsername?: string | null;
+    displayName?: string | null;
   }
   const plain = (x?: string | null) => (x ?? "").replaceAll("-", "").toLowerCase();
   const list = async () => (await json<{ results: Seerr[] }>(`${S}/user?take=1000`, { headers })).results;
   const did: string[] = [];
+  const setRights = (u: Seerr, permissions: number) =>
+    json(`${S}/user/${u.id}/settings/permissions`, { headers, body: { permissions } });
   let have = await list();
+  // first, so that trouble with somebody else's user does not keep these rights alive
+  for (const u of have.filter((x) => former.some((id) => plain(id) === plain(x.jellyfinUserId)))) {
+    const want = u.permissions & ~MANAGED;
+    if (want === u.permissions) continue;
+    await setRights(u, want);
+    did.push(`${u.jellyfinUsername || u.displayName || "a former profile"}: no requests (left the household)`);
+  }
   const missing = wanted.filter((p) => !have.some((u) => plain(u.jellyfinUserId) === plain(p.userId)));
   if (missing.length) {
     await json(`${S}/user/import-from-jellyfin`, { headers, body: { jellyfinUserIds: missing.map((p) => p.userId) } });
@@ -305,10 +325,10 @@ export async function requesters(ctx: Ctx): Promise<Outcome> {
     // other rights (4K, managing requests) an admin gave in Seerr stay
     const want = (u.permissions & ~MANAGED) | requestBits(p.newTitles);
     if (want === u.permissions) continue;
-    await json(`${S}/user/${u.id}/settings/permissions`, { headers, body: { permissions: want } });
+    await setRights(u, want);
     did.push(
       `${p.name}: ${p.newTitles === "none" ? "no requests" : p.newTitles === "ask" ? "asks first" : "gets titles at once"}`,
     );
   }
-  return did.length ? done(did.join(", ")) : ok(wanted.map((p) => p.name).join(", "));
+  return did.length ? done(did.join(", ")) : ok(wanted.map((p) => p.name).join(", ") || "none");
 }

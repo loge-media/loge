@@ -33,7 +33,7 @@ async function media() {
   const users: FakeUser[] = [
     { Id: "0".repeat(32), Name: "admin", password: "x", Policy: { IsAdministrator: true }, Configuration: {} },
   ];
-  const seerr = [{ id: 1, permissions: 2, jellyfinUserId: "0".repeat(32) }];
+  const seerr = [{ id: 1, permissions: 2, jellyfinUserId: "0".repeat(32), jellyfinUsername: "admin" }];
   const writes: string[] = [];
   const fail = new Set<string>();
   const server = createServer((req, res) => {
@@ -89,7 +89,12 @@ async function media() {
       if (path === "/api/v1/user") return send(200, { results: seerr });
       if (path === "/api/v1/user/import-from-jellyfin") {
         for (const id of body.jellyfinUserIds)
-          seerr.push({ id: seerr.length + 1, permissions: 32, jellyfinUserId: id });
+          seerr.push({
+            id: seerr.length + 1,
+            permissions: 32,
+            jellyfinUserId: id,
+            jellyfinUsername: users.find((x) => x.Id === id)?.Name ?? "",
+          });
         return send(201, []);
       }
       const m = /^\/api\/v1\/user\/(\d+)\/settings\/permissions$/.exec(path);
@@ -138,6 +143,11 @@ describe("the config", () => {
     expect(ids(conf([mia], { plugins: ["core", "downloads", "requests"], mode: "download" }))).toContain(
       "householdRequests",
     );
+    const requests = { plugins: ["core", "downloads", "requests"], mode: "download" };
+    expect(ids(conf(undefined, requests))).not.toContain("householdRequests");
+    expect(ids(conf([], requests))).toContain("householdRequests"); // the last one was removed: its rights go
+    const adopted = { ...requests, adopt: { jellyfin: { container: "jf" }, seerr: { container: "requests" } } };
+    expect(ids(conf([], adopted))).not.toContain("householdRequests");
   });
 });
 
@@ -299,6 +309,14 @@ describe("Jellyfin accounts", () => {
     expect(settingsFor(back).awayAddresses).toEqual([]);
   });
 
+  it("films to take along get 20 GB unless loge.yaml says something else", async () => {
+    const m = await media();
+    const room = (player?: object) => settingsFor(m.ctx(conf([mia], player ? { player } : {}))).downloads.maxBytes;
+    expect(room()).toBe(20_000_000_000);
+    expect(room({ downloadsGb: 50 })).toBe(50_000_000_000);
+    expect(room({ downloadsGb: 0 })).toBe(0);
+  });
+
   it("sign a TV in by its code", async () => {
     const m = await media();
     const ctx = m.ctx(conf([mia]));
@@ -324,6 +342,60 @@ describe("what a profile may add", () => {
     if (s) s.permissions = 32 | 1024;
     await hh.requesters(m.ctx(conf([{ ...mia, newTitles: "auto" }, tom])));
     expect(m.seerr[1]?.permissions).toBe(160 | 1024);
+  });
+
+  it("goes with the profile and comes back with it", async () => {
+    const m = await media();
+    const auto = { ...mia, newTitles: "auto" };
+    const apply = async (profiles: unknown[]) => {
+      const ctx = m.ctx(conf(profiles));
+      await hh.profiles(ctx);
+      return hh.requesters(ctx);
+    };
+    await apply([auto, tom]);
+    const s = m.seerr[1] as (typeof m.seerr)[number];
+    s.permissions |= 1024;
+    // a failure is made up for by the next Apply
+    m.fail.add("/settings/permissions");
+    await expect(apply([tom])).rejects.toThrow();
+    m.fail.clear();
+    expect(await apply([tom])).toMatchObject({ status: "done", detail: "Mia: no requests (left the household)" });
+    expect(m.seerr.map((x) => x.permissions)).toEqual([2, 1024, 160]);
+    m.writes.length = 0;
+    expect(await apply([tom])).toMatchObject({ status: "ok", detail: "Tom" });
+    expect(m.writes).toEqual([]);
+    // added again in the panel: a new profile id, the same name
+    expect(await apply([{ ...auto, id: "newnewnew" }, tom])).toMatchObject({ status: "done" });
+    expect(s.permissions).toBe(160 | 1024);
+    // the last ones leave
+    expect(await apply([])).toMatchObject({ status: "done" });
+    expect(m.seerr.map((x) => x.permissions)).toEqual([2, 1024, 0]);
+    expect(await apply([])).toMatchObject({ status: "ok", detail: "none" });
+  });
+
+  it("goes even when Jellyfin or another person's user makes trouble", async () => {
+    const m = await media();
+    const before = m.ctx(conf([tom]));
+    await hh.profiles(before);
+    await hh.requesters(before);
+    const after = m.ctx(conf([mia]));
+    await hh.profiles(after);
+    // as if the step on Jellyfin had not got to Tom
+    const accounts = hh.accountsOf(m.store);
+    m.store.set(hh.ACCOUNTS_KEY, { ...accounts, [tom.id]: { ...accounts[tom.id], off: undefined } });
+    m.fail.add("import-from-jellyfin");
+    await expect(hh.requesters(after)).rejects.toThrow();
+    expect(m.seerr[1]?.permissions).toBe(0);
+  });
+
+  it("needs nothing from Seerr for somebody who never was a user there", async () => {
+    const m = await media();
+    await hh.profiles(m.ctx(conf([mia])));
+    const none = m.ctx(conf([]));
+    await hh.profiles(none);
+    m.writes.length = 0;
+    expect(await hh.requesters(none)).toMatchObject({ status: "ok", detail: "none" });
+    expect(m.writes).toEqual([]);
   });
 
   it("decides whose favourites are downloaded", async () => {

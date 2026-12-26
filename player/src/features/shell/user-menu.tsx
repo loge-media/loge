@@ -1,6 +1,6 @@
 import { Menu } from "@base-ui/react/menu";
 import { useQuery } from "@tanstack/react-query";
-import { Check, Info, LogOut, Settings, SlidersHorizontal, Smartphone, Users } from "lucide-react";
+import { Check, Download, Info, LogOut, Settings, SlidersHorizontal, Smartphone, Users } from "lucide-react";
 import { type Me, UI_LANGUAGES } from "../../../../src/player/contracts.ts";
 import { desktop } from "../../../../web/src/lib/edition.ts";
 import { useLanguage, useT } from "../../i18n/index.ts";
@@ -8,6 +8,7 @@ import { cn } from "../../lib/cn.ts";
 import { languageName } from "../../lib/format.ts";
 import { initialOf } from "../auth/session.ts";
 import { useLogout } from "../auth/use-logout.ts";
+import { downloadsQuery, useCanDownload, useDownloads } from "../downloads/store.ts";
 import { audioChoices, useAudioPreference } from "../player/audio-preference.ts";
 import { useAboutDialog } from "./about-store.ts";
 import { useConfig } from "./config.ts";
@@ -43,6 +44,9 @@ export function UserMenu({ me }: { me: Me }) {
   const openDevices = useDevicesDialog((s) => s.setOpen);
   // only somebody who uses the app needs to hear of its devices
   const devices = useQuery({ ...devicesQuery, enabled: !desktop });
+  const canDownload = useCanDownload();
+  const showDownloads = useDownloads((s) => s.showList);
+  const downloads = useQuery({ ...downloadsQuery(false), enabled: canDownload });
   const logout = useLogout();
   const override = useLanguage((s) => s.override);
   const setOverride = useLanguage((s) => s.setOverride);
@@ -130,6 +134,12 @@ export function UserMenu({ me }: { me: Me }) {
                   <Settings aria-hidden="true" strokeWidth={1.8} />
                   {t("user.settings")}
                 </Menu.LinkItem>
+              )}
+              {canDownload && !!downloads.data?.downloads.length && (
+                <Menu.Item className="lg-menu-item" onClick={() => showDownloads(true)}>
+                  <Download aria-hidden="true" strokeWidth={1.8} />
+                  {t("download.list")}
+                </Menu.Item>
               )}
               {!!devices.data?.devices.length && (
                 <Menu.Item className="lg-menu-item" onClick={() => openDevices(true)}>

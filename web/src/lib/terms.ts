@@ -71,7 +71,11 @@ export const TERMS = {
   },
   uidgid: {
     title: "UID and GID",
-    text: "The user and group number the services write files as (PUID/PGID in other guides). Use the owner of your media folder; on a Synology the first user is often 1026, group 100.",
+    text: "The user and group number the services write files as (PUID/PGID in other guides). Use the owner of your media folder.",
+  },
+  uidgidSynology: {
+    title: "UID and GID",
+    text: "The user and group number the services write files as (PUID/PGID in other guides). Use a DSM user with Read/Write on the shared folder; the first user is often 1026, group 100.",
   },
   hardlink: {
     title: "Hardlink",

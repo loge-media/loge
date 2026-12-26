@@ -2,6 +2,9 @@ import { useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useEffect } from "react";
 import type { Me } from "../../../../src/player/contracts.ts";
 import { useT } from "../../i18n/index.ts";
+import { DownloadDialog } from "../downloads/download-dialog.tsx";
+import { DownloadsList } from "../downloads/downloads-list.tsx";
+import { useCanDownload } from "../downloads/store.ts";
 import { AboutDialog } from "./about-dialog.tsx";
 import { DevicesDialog } from "./devices-dialog.tsx";
 import { TabBar } from "./tab-bar.tsx";
@@ -10,6 +13,7 @@ import { TopBar } from "./top-bar.tsx";
 export function AppShell({ me, children }: { me: Me; children: ReactNode }) {
   const { t } = useT();
   useSearchShortcut();
+  const canDownload = useCanDownload();
   return (
     <div className="relative isolate min-h-dvh overflow-x-clip">
       <a
@@ -29,6 +33,12 @@ export function AppShell({ me, children }: { me: Me; children: ReactNode }) {
       <TabBar />
       <AboutDialog />
       <DevicesDialog />
+      {canDownload && (
+        <>
+          <DownloadDialog />
+          <DownloadsList />
+        </>
+      )}
     </div>
   );
 }

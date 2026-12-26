@@ -466,6 +466,21 @@ describe("loge doctor", () => {
     });
   });
 
+  it("names the clock for a job that seems to have run in the future (#62)", async () => {
+    const s = setup();
+    const at = (ms: number) =>
+      s.store.set("jobs", { favourites: { at: new Date(NOW + ms).toISOString(), status: "ok" } });
+    at(3 * 60 * MIN);
+    expect(find(await run(s.dir, s.containers), "Job favourites")).toEqual({
+      name: "Job favourites",
+      ok: false,
+      detail:
+        "ok 3 h from now. That is in the future, so this server's clock was moved back since. The job runs again within a minute or two while the panel runs.",
+    });
+    at(MIN / 4); // an ordinary correction of the clock
+    expect(find(await run(s.dir, s.containers), "Job favourites")).toMatchObject({ ok: true, detail: "ok just now" });
+  });
+
   it("reports leftover helpers by the cleanup's rule and removes nothing", async () => {
     const s = setup();
     const helper = (name: string, state: string, agoMs: number, labels: Record<string, string>): ContainerSummary => ({
