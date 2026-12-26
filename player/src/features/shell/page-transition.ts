@@ -108,10 +108,18 @@ async function fadeIn(change: () => Promise<void>): Promise<void> {
   document.getElementById("main")?.animate({ opacity: [0, 1] }, { duration: FADE_MS, easing: "ease-out" });
 }
 
+/** The browser has shown the way back already, under the finger that swiped. */
+let shown = false;
+
+/** Before there is a router: its own listener starts to change the page, and at a window they come in their order. */
+export function watchSwipes(): void {
+  window.addEventListener("popstate", (e) => {
+    shown = "hasUAVisualTransition" in e && e.hasUAVisualTransition === true;
+  });
+}
+
 export function installPageTransitions(router: AppRouter): void {
   let tap: Tap | null = null;
-  // The browser has shown the way back already, under the finger that swiped.
-  let shown = false;
   /** by the entry of the history a title was opened from */
   const opened = new Map<string, { href: string; was: { x: number; y: number } }>();
 
@@ -125,27 +133,16 @@ export function installPageTransitions(router: AppRouter): void {
     },
     true,
   );
-  // Before the router's own, which starts to change the page.
-  window.addEventListener(
-    "popstate",
-    (e) => {
-      shown = "hasUAVisualTransition" in e && e.hasUAVisualTransition === true;
-    },
-    true,
-  );
 
   router.startViewTransition = (change) => {
     const from = router.state.resolvedLocation;
     const to = router.latestLocation;
     const tapped = tap && performance.now() - tap.at < TAP_MS ? tap : null;
-    const swiped = shown;
     tap = null;
-    shown = false;
     if (!from || from.pathname === to.pathname || still()) return change();
     // A suggested title has been found and moves on to its own page, which would take the picture away on its way. That
     // page's details are being asked for already.
-    if (turning && !tapped && !swiped && to.state.__TSR_index === from.state.__TSR_index)
-      return turning.over.then(change);
+    if (turning && !tapped && to.state.__TSR_index === from.state.__TSR_index) return turning.over.then(change);
     const run = (old: Element | null, next: () => Element | null) =>
       typeof document.startViewTransition === "function" ? turn(change, old, next) : fadeIn(change);
 
@@ -153,7 +150,7 @@ export function installPageTransitions(router: AppRouter): void {
     const { __TSR_index: now = 0, __TSR_key: target = "" } = to.state;
     if (now < before) {
       const card = opened.get(target);
-      if (swiped || !card || !TITLE.test(from.pathname)) return change();
+      if (shown || !card || !TITLE.test(from.pathname)) return change();
       return run(titlePicture(), () => cardOf(card.href, card.was));
     }
     if (TITLE.test(to.pathname) && tapped?.href === to.href) {

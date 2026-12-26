@@ -2,7 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
 import { markSignedOut, meQueryKey } from "./features/auth/session.ts";
 import { clearPreviews } from "./features/item/preview.ts";
-import { installPageTransitions } from "./features/shell/page-transition.ts";
+import { installPageTransitions, watchSwipes } from "./features/shell/page-transition.ts";
 import { setSessionLostHandler } from "./lib/api.ts";
 import { logClientError } from "./lib/client-log.ts";
 import { createQueryClient } from "./lib/query-client.ts";
@@ -43,6 +43,7 @@ export function createApp(): { queryClient: QueryClient; router: AppRouter } {
   const queryClient = createQueryClient({
     onServerError: (err) => logClientError("warn", `api ${err.status} ${err.code}`),
   });
+  watchSwipes();
   const router = createAppRouter(queryClient);
   setSessionLostHandler(() => {
     const location = router.state.location;

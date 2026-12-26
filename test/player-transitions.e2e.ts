@@ -118,13 +118,14 @@ for (const engine of [chromium, webkit]) {
     async function signIn(options: BrowserContextOptions = {}, script = WATCH, password: string = USERS.ada.password) {
       if (!browser) throw new Error("no browser");
       const context = await browser.newContext({ locale: "en-US", ...PHONE, ...options });
-      context.setDefaultTimeout(10_000);
+      context.setDefaultTimeout(15_000);
       const page = await context.newPage();
       await page.addInitScript(script);
       await page.goto(`${base}/login`);
       await page.locator('input[name="username"]').fill(USERS.ada.name);
       await page.locator('input[name="password"]').fill(password);
-      await page.locator('button[type="submit"]').click();
+      // Not by a click: that waits until the page stands still, which a slow machine's does late.
+      await page.locator('input[name="password"]').press("Enter");
       return page;
     }
     const curtain = (page: Page) => page.locator(".lg-curtain").count();
@@ -136,6 +137,8 @@ for (const engine of [chromium, webkit]) {
     }
     const card = (page: Page) =>
       page.getByRole("region", { name: "New films" }).getByRole("link", { name: /Invented Film/ });
+    // By the keyboard, for the same reason as the sign-in; for the page it is a click.
+    const openCard = (page: Page) => card(page).press("Enter");
     const turns = (page: Page) => page.evaluate("window.turns") as Promise<Turn[]>;
     const over = async (page: Page, n: number) => {
       await soon(async () => (await turns(page)).filter((t) => t.over).length).toBe(n);
@@ -153,7 +156,7 @@ for (const engine of [chromium, webkit]) {
     ])("leaves the picture and the name where they are when the details come, %s (2026-12-26)", async (_, options) => {
       const release = hold("details");
       const page = await start(options);
-      await card(page).click();
+      await openCard(page);
       await page.getByRole("status").getByText("Loading").waitFor({ state: "attached" });
       await over(page, 1);
       const before = await boxes(page);
@@ -168,7 +171,7 @@ for (const engine of [chromium, webkit]) {
     it("turns the card's picture into the page's, and back, also while the details come", async () => {
       const release = hold("details");
       const page = await start();
-      await card(page).click();
+      await openCard(page);
       await soon(async () => (await turns(page))[0]?.parts.length).toBeGreaterThan(0);
       release();
       const [there] = await over(page, 1);
@@ -186,7 +189,7 @@ for (const engine of [chromium, webkit]) {
 
     it("turns round when somebody goes back on the way, and keeps out of a swipe the browser has shown", async () => {
       const page = await start();
-      await card(page).click();
+      await openCard(page);
       await soon(async () => (await turns(page))[0]?.parts.length).toBeGreaterThan(0);
       await page.evaluate("history.back()");
       await card(page).waitFor();
@@ -194,7 +197,7 @@ for (const engine of [chromium, webkit]) {
       expect(back?.parts).toContain("title-picture");
       expect(await page.locator('[data-turning], [style*="view-transition-name"]').count()).toBe(0);
 
-      await card(page).click();
+      await openCard(page);
       await over(page, 3);
       await page.evaluate("window.swiped = true; history.back()");
       await card(page).waitFor();
@@ -203,7 +206,7 @@ for (const engine of [chromium, webkit]) {
 
     it("takes a tap while it moves", async () => {
       const page = await start();
-      await card(page).click();
+      await openCard(page);
       await soon(async () => (await turns(page))[0]?.parts.length).toBeGreaterThan(0);
       const at = await page.getByRole("button", { name: "Back" }).boundingBox();
       if (!at) throw new Error("no button");
@@ -221,7 +224,7 @@ for (const engine of [chromium, webkit]) {
       const calm = await signIn({ reducedMotion: "reduce" });
       await calm.waitForURL(`${base}/`);
       expect(await curtain(calm)).toBe(0);
-      await card(calm).click();
+      await openCard(calm);
       await calm.getByRole("link", { name: /^Resume/ }).waitFor();
       expect(await turns(calm)).toEqual([]);
     });
@@ -233,7 +236,7 @@ for (const engine of [chromium, webkit]) {
         window.faded = [];
         Element.prototype.animate = function (...a) { window.faded.push(this.id); return animate.apply(this, a); };
       })()`);
-      await card(page).click();
+      await openCard(page);
       await page.getByRole("link", { name: /^Resume/ }).waitFor();
       await page.getByRole("button", { name: "Back" }).click();
       await card(page).waitFor();
