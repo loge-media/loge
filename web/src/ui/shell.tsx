@@ -2,6 +2,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useEffect } from "react";
+// the player has it: the apps take its folder as it is, and not this one
+import { SOURCE_URL } from "../../../player/src/lib/source.ts";
 import { apiToken, stateQuery } from "../lib/api.ts";
 import { authClient } from "../lib/auth.ts";
 import { desktop } from "../lib/edition.ts";
@@ -99,6 +101,11 @@ export function Shell(p: { children: ReactNode; top?: ReactNode; nav?: ReactNode
         {p.nav}
         {p.children}
       </main>
+      <footer>
+        <a href={SOURCE_URL} target="_blank" rel="noreferrer">
+          Source code of this version (AGPL-3.0)
+        </a>
+      </footer>
     </>
   );
 }

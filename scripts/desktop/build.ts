@@ -59,6 +59,7 @@ import { type LibraryNotices, libraryMarkdown, textsFor } from "./library-notice
 import { licenceProblems } from "./licences.ts";
 import { withoutAbsent } from "./lockfile.ts";
 import { buildName, packageVersion } from "./names.ts";
+import { sourceAddress } from "./source.ts";
 
 interface Download {
   url: string;
@@ -806,7 +807,12 @@ async function main(): Promise<void> {
 
   say("app: panel, player and server");
   const env = { PATH: `${join(hostNode, "bin")}:${process.env.PATH}`, COREPACK_ENABLE_DOWNLOAD_PROMPT: "0", CI: "1" };
-  for (const s of ["build:web", "build:player"]) sh("corepack", ["pnpm", "run", s], root, env);
+  const source = sourceAddress(process.env, (...args) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" }).trim(),
+  );
+  say(source ? `the pages link to ${source}` : "the pages link to the repository: this is in no published commit");
+  for (const s of ["build:web", "build:player"])
+    sh("corepack", ["pnpm", "run", s], root, { ...env, VITE_LOGE_SOURCE: source });
   const app = join(dir, "app");
   for (const ui of ["web", "player"]) mkdirSync(join(app, ui), { recursive: true });
   for (const f of ["package.json", "pnpm-lock.yaml", "versions.json", "src"])

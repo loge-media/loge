@@ -4,15 +4,18 @@ import { useQuery } from "@tanstack/react-query";
 import { Clapperboard, Cloud, Code, HardDrive, Heart, Inbox, type LucideIcon, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { desktop } from "../../../../web/src/lib/edition.ts";
+import tmdbLogo from "../../assets/tmdb.svg";
 import { useT } from "../../i18n/index.ts";
 import { api } from "../../lib/api.ts";
 import { cn } from "../../lib/cn.ts";
+import { SOURCE_URL } from "../../lib/source.ts";
 import { BrandMark } from "../../ui/brand-mark.tsx";
 import { useAboutDialog } from "./about-store.ts";
 import { useConfig } from "./config.ts";
 
-/** AGPL-3.0 §13: users of the player over a network can get its source. */
-const SOURCE_URL = "https://github.com/loge-media/loge";
+/** TMDB's own words, which its API terms (§3, read 2026-12-26) ask for: not translated. */
+const TMDB_NOTICE =
+  "This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.";
 
 type Tone = "ok" | "down" | "pending";
 
@@ -131,7 +134,18 @@ export function AboutDialog() {
                       {t("about.source")}
                     </a>
                   </p>
-                  <p className="mt-2 text-pretty">{t("about.tmdb")}</p>
+                  {/* the logo as TMDB publishes it: same colours and proportions, smaller than Loge's own mark */}
+                  <a
+                    href="https://www.themoviedb.org"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-5 inline-block"
+                  >
+                    <img src={tmdbLogo} alt="TMDB" width={92} height={12} className="h-3 w-auto" />
+                  </a>
+                  <p className="mt-1.5 text-pretty" lang="en">
+                    {TMDB_NOTICE}
+                  </p>
                 </section>
               </ScrollArea.Content>
             </ScrollArea.Viewport>

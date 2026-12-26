@@ -311,6 +311,30 @@ describe("the Loge player in a browser", () => {
     }
   });
 
+  it("names the source of this version and TMDB, in TMDB's own words, in every language", async () => {
+    await configure({ features: ALL });
+    for (const [locale, account, about, source] of [
+      ["en-US", "Account of ada", "About Loge", "Source code of this version (AGPL-3.0)"],
+      ["de-DE", "Konto von ada", "Über Loge", "Quellcode dieser Version (AGPL-3.0)"],
+    ] as const) {
+      const { page } = await signedIn("ada", { locale });
+      await page.getByRole("button", { name: account }).click();
+      await page.getByRole("menuitem", { name: about }).click();
+      const link = page.getByRole("link", { name: source });
+      expect(await link.getAttribute("href")).toMatch(
+        /^https:\/\/github\.com\/loge-media\/loge(\/tree\/[0-9a-f]{40})?$/,
+      );
+      const notice =
+        "This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.";
+      await page.getByText(notice, { exact: true }).scrollIntoViewIfNeeded();
+      // the picture is really there: neither missing nor held back by the CSP
+      const logo = page.getByRole("img", { name: "TMDB" });
+      const width = () => logo.evaluate((i) => (i as unknown as { naturalWidth: number }).naturalWidth);
+      await expect.poll(width).toBeGreaterThan(0);
+      await closeAll();
+    }
+  });
+
   it("lists the devices signed in to the app, and signs one out", async () => {
     await configure({ features: ALL });
     const { page } = await signedIn();

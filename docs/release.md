@@ -273,6 +273,15 @@ The draft lists what is still open under "Open before this is published" (`BLOCK
 [docs/desktop.md](desktop.md#licences) are done as below. A dry run on this computer (`pnpm release:dry`) fetches no
 sources and says so there.
 
+### The link to the running version's source
+
+AGPL-3.0 §13: whoever uses Loge over a network can get the source of the version that runs. The panel links to it at the foot of
+every page, the player under "About Loge". The address is `github.com/<repository>/tree/<commit>` of the repository that builds, so a
+fork's CI names the fork: `ci.yml` passes it to the image build (`LOGE_SOURCE`), `scripts/desktop/build.ts` finds it out. A build
+from files that are in no published commit links to Loge's repository. Whoever builds a changed Loge by hand says where its
+source is: `docker build --build-arg LOGE_SOURCE=https://…`, and `VITE_LOGE_SOURCE=https://…` for `desktop:build`, the
+web builds and an app around the player (`player/src/lib/source.ts`).
+
 ### Sources
 
 GPL-2.0 §3, GPL-3.0 §6 and AGPL-3.0 §6 let a program be passed on in executable form only with its complete

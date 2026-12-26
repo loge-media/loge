@@ -15,7 +15,9 @@ COPY src ./src
 # the licences of what the two bundles contain (licenses.txt in each)
 COPY scripts/licences ./scripts/licences
 COPY scripts/release/sources.ts ./scripts/release/sources.ts
-RUN pnpm build:web && pnpm build:player
+# where the source of this build is, for the link in the panel and the player (player/src/lib/source.ts)
+ARG LOGE_SOURCE=""
+RUN VITE_LOGE_SOURCE="$LOGE_SOURCE" sh -c "pnpm build:web && pnpm build:player"
 
 FROM base AS deps
 RUN pnpm install --prod --frozen-lockfile
