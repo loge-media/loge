@@ -1113,9 +1113,9 @@ Jellyfin tells people apart by name only: two with the same name share one page.
 
 ### 2.7i The library without waiting
 
-Most of the wait was not Loge's. With some thousand titles Jellyfin takes a quarter of a second for one page of a list,
-in every order, because it sorts all of them each time. A cover asked for the first time has to be made smaller first, which
-takes a few seconds for one screen of them on two cores. And a phone needs a while to draw sixty cards. So:
+Most of the wait was not Loge's. Jellyfin sorts all titles again for every page of a list, so each order takes longer the
+bigger the library is. A cover asked for the first time has to be made smaller first: for one screen of them that takes about
+ten times as long as the list. And a phone needs a while to draw sixty cards. So:
 
 - **Ahead of time** (`player/src/features/library/ahead.ts`): once the start page and the pictures on the screen are there,
   the first page of "Films" and of "Series" and the covers of their first screen, with low priority, one list after the
