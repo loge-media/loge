@@ -422,6 +422,82 @@ describe("Loge Doctor in the panel", () => {
     expect(d.report).toMatch(/## Services\n/);
   });
 
+  const household = (detail: string) =>
+    lastRun({ failed: 1, results: [{ service: "jellyfin", step: "household profiles", status: "failed", detail }] });
+
+  it("replaces the profiles and the private folders", async () => {
+    const s = setup({
+      storage: { media: "/srv/dora/media", downloads: "/mnt/smith-family/downloads" },
+      profiles: [
+        { id: "miamiamia", name: "Mia" },
+        { id: "jojojojo", name: "Jo" },
+        { id: "annannann", name: "An" },
+        { id: "xxxxxxxx", name: "X" },
+      ],
+    });
+    s.store.set("panel.lastRun", household("Mia added, Jo added; no answer from /srv/dora/media/movies, an error"));
+    const d = await diagnose(s.dir, opts(s.containers));
+    expect(d.report).toContain("<profile> added, <profile> added; no answer from /srv/<folder>/media/movies, an error");
+    expect(d.report).toContain("media /srv/<folder>/media, downloads /mnt/<folder>/downloads, as uid 1000:1000");
+    expect(d.report).toContain("media /srv/<folder>/media, downloads /mnt/<folder>/downloads, written as");
+    expect(d.report).toMatch(/profiles, private folders.* are replaced by placeholders\.$/);
+    expect(d.report).toContain("root dir /var/lib/docker");
+    for (const name of [/\bMia\b/, /\bJo\b/, /dora/, /smith/]) expect(d.report).not.toMatch(name);
+    // the page itself, for the admin, keeps the names
+    expect(find(d.checks, "Last run: jellyfin / household profiles")?.detail).toContain("Mia added");
+  });
+
+  it("keeps common folders readable", async () => {
+    for (const [media, want] of [
+      ["/data/media", "/data/media"],
+      ["/volume1/Media", "/volume1/Media"],
+      ["/var/loge/media", "/var/loge/media"],
+      ["/home/dora/kids films", "/home/<user>/<folder>"],
+      ["/srv/media/dora", "/srv/media/<folder>"],
+    ] as const) {
+      const s = setup({ storage: { media, downloads: "/data/downloads" } });
+      const { report } = await diagnose(s.dir, opts(s.containers));
+      expect(report, media).toContain(`: media ${want}, downloads /data/downloads, as uid`);
+    }
+  });
+
+  it("knows names and folders of a run from before loge.yaml changed, and of a loge.yaml that is not valid", async () => {
+    const s = setup({ profiles: [{ id: "miamiamia", name: "Emilia" }] });
+    s.store.set(
+      "panel.lastRun",
+      household("Jellyfin already has a user li that Loge did not make: pick another name for Li"),
+    );
+    expect((await diagnose(s.dir, opts(s.containers))).report).toContain(
+      "already has a user <profile> that Loge did not make: pick another name for <profile>",
+    );
+    s.store.set("panel.lastRun", household("Seerr did not take Mia over from Jellyfin"));
+    expect((await diagnose(s.dir, opts(s.containers))).report).toContain("Seerr did not take <profile> over");
+    s.store.set(
+      "panel.lastRun",
+      lastRun({
+        failed: 1,
+        results: [
+          {
+            service: "storage",
+            step: "folders",
+            status: "failed",
+            detail: "The folder /srv/dora/media does not exist (inside a shared folder such as /volume1/Media)",
+          },
+        ],
+      }),
+    );
+    expect((await diagnose(s.dir, opts(s.containers))).report).toContain(
+      "The folder /srv/<folder>/media does not exist (inside a shared folder such as /volume1/Media)",
+    );
+
+    const yaml = { ...s.config, profiles: ["miamiamia", "miamiami2"].map((id) => ({ id, name: "Mia" })) };
+    writeFileSync(join(s.dir, "loge.yaml"), stringify(yaml));
+    const d = await diagnose(s.dir, opts(s.containers));
+    expect(find(d.checks, "loge.yaml")?.detail).toContain("Mia is there twice");
+    expect(d.report).toContain("<profile> is there twice");
+    expect(d.report).not.toContain("Mia");
+  });
+
   it("keeps loopback addresses, times, versions and image tags in sanitized text", () => {
     const kept =
       "http://127.0.0.1:8096 at 12:00:30, image lscr.io/x/radarr:5.1, jellyfin:10.10.3.1, ::1, 0.0.0.0, sha256:ab12";

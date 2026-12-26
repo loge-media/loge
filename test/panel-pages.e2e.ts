@@ -170,6 +170,40 @@ it.concurrent.each([320, 390, 1280])(
   },
 );
 
+it("keeps the current settings tab in view when the font arrives late, but not against the user", async () => {
+  // how far the current tab is from where it belongs: the middle, or as near as the strip scrolls
+  const off = `(() => {
+    const strip = document.querySelector(".tabs"), at = strip.querySelector(".on");
+    const middle = at.offsetLeft - (strip.clientWidth - at.offsetWidth) / 2;
+    return Math.abs(strip.scrollLeft - Math.max(0, Math.min(middle, strip.scrollWidth - strip.clientWidth)));
+  })()`;
+  for (const [path, moved] of [
+    ["language", false],
+    ["test", false],
+    ["test", true],
+  ] as const) {
+    const { page } = await open(320);
+    let deliver = () => {};
+    const font = new Promise<void>((r) => {
+      deliver = r;
+    });
+    await page.route("**/*.woff2", async (route) => {
+      await font;
+      await route.continue();
+    });
+    await page.goto(`${url}/${path}`);
+    await page.locator(".tabs a.on").waitFor();
+    expect(await page.evaluate("document.fonts.status"), path).toBe("loading");
+    if (moved) await page.evaluate("document.querySelector('.tabs').scrollLeft = 40");
+    deliver();
+    await page.evaluate("document.fonts.ready.then(() => undefined)");
+    await page.evaluate("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
+    if (moved) expect(await page.evaluate("document.querySelector('.tabs').scrollLeft")).toBe(40);
+    else expect(await page.evaluate<number>(off), path).toBeLessThanOrEqual(1);
+    await page.close();
+  }
+});
+
 it("opens a service's log under its own row and keeps the navigation on screen", async () => {
   const { page } = await open(390);
   await page.goto(`${url}/services`);
