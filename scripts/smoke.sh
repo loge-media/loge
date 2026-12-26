@@ -771,6 +771,10 @@ EOF
   said ":8090, https://loge-test.tail1234.ts.net:7443" "the run names the addresses for the apps"
   expect 0 "apply in mode tailscale with the player again" loge apply
   said "all green, 0 changed" "the second apply changes nothing, the addresses included"
+  # The first of the two recreated Caddy, and the second, with nothing to change, does not wait for it: both checks
+  # below need it listening on 8090 again (without it the first would pass and the app would find nobody).
+  for _ in $(seq 30); do curl -fs -o /dev/null "http://$addr:8090/api/health" && break; sleep 1; done
+  curl -fs "http://$addr:8090/api/health" >/dev/null || fail "the player does not answer through Caddy after the apply"
   curl -fs http://127.0.0.1:8090/api/health | grep -q 'ts\.net' && fail "the tailnet name is in the public health"
   app || fail "the app does not get from home into the tailnet"
   jq -e 'any(.[]; .kind == "tailnet" and .url == "https://loge-test.tail1234.ts.net:7443")' "$WORK/list.json" >/dev/null ||
