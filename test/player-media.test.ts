@@ -1,11 +1,13 @@
 // Browse, detail, search and play through the player, and the `/jf/` pass-through: nothing Jellyfin keeps to itself
 // (paths, tokens, its own address) may reach the browser, and only the allowlisted media paths reach Jellyfin.
 import { describe, expect, it, vi } from "vitest";
+import { api } from "../player/src/lib/api.ts";
 import {
   HomeSchema,
   ItemDetailSchema,
   LibraryPageSchema,
   PlayResponseSchema,
+  PublicConfigSchema,
   SearchSchema,
 } from "../src/player/contracts.ts";
 import {
@@ -663,6 +665,20 @@ describe("play", () => {
     expect(await seasons()).toEqual([{ id: IDS.season, name: "Season 1", index: 1, played: false }]);
     await h.post(`/api/items/${IDS.season}/played`, { on: true }, cookie);
     expect(await seasons()).toEqual([{ id: IDS.season, name: "Season 1", index: 1, played: true }]);
+  });
+
+  it("tells apps that it can, and their player still reads a series from a server that cannot", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    expect(PublicConfigSchema.parse(await (await h.get("/api/config")).json()).watched).toBe(true);
+    const now = ItemDetailSchema.parse(await (await h.get(`/api/items/${IDS.series}`, cookie)).json());
+    const older = { ...now, seasons: now.seasons.map(({ played, ...x }) => x) };
+    vi.stubGlobal("fetch", async () => Response.json(older));
+    try {
+      expect((await api.item(IDS.series)).seasons).toEqual([{ id: IDS.season, name: "Season 1", index: 1 }]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("marks nothing else, nothing hidden, and ends a session Jellyfin no longer knows", async () => {

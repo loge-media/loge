@@ -192,6 +192,8 @@ export const PublicConfigSchema = z.object({
   downloads: z.boolean().optional(),
   /** `/api/people` is there; absent on an older server */
   people: z.boolean().optional(),
+  /** titles can be marked as watched (`/api/items/<id>/played`); absent on an older server */
+  watched: z.boolean().optional(),
 });
 export type PublicConfig = z.infer<typeof PublicConfigSchema>;
 
@@ -493,8 +495,8 @@ export const SeasonSchema = z.object({
   id: z.string(),
   name: z.string(),
   index: z.number().int().nullable(),
-  /** every episode of it */
-  played: z.boolean(),
+  /** every episode of it; absent on an older server */
+  played: z.boolean().optional(),
 });
 export type Season = z.infer<typeof SeasonSchema>;
 

@@ -8,7 +8,11 @@ import type { Translator } from "../../i18n/translate.ts";
 import { api } from "../../lib/api.ts";
 import { cn } from "../../lib/cn.ts";
 import { episodeLine } from "../../ui/media.tsx";
+import { useConfig } from "../shell/config.ts";
 import { toast } from "../shell/toast-store.ts";
+
+/** An app brings its own player, and the server may be older than that: then there is no button. */
+export const useCanMark = (): boolean => useConfig().watched === true;
 
 export interface WatchedTarget {
   id: string;

@@ -974,7 +974,8 @@ series; anything else is a 404. It changes only the account that asks, in Jellyf
 - It is no playback: nothing is reported to Jellyfin, whose log does not have it. But Jellyfin gives a title that was never
   played the date of the marking (seen on 12.2), so it shows in "Recently watched" and leads to suggestions. That row looks
   further back when one series fills it.
-- **Apps:** an older server answers 404, and its seasons have no `played`: leave the button out there.
+- **Apps:** a server that can do this says `"watched": true` in `GET /api/config`. An older one does not, answers 404, and its
+  seasons have no `played`: there the page is as before, without the buttons.
 
 ### 2.7e Slow lines, and the quality
 

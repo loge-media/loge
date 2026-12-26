@@ -20,7 +20,7 @@ import { PreviewPage } from "../../features/item/preview-page.tsx";
 import { itemQuery, similarQuery } from "../../features/item/queries.ts";
 import { TrackPicker } from "../../features/item/track-picker.tsx";
 import { useStays, useWarmStream } from "../../features/item/use-warm-stream.ts";
-import { WatchedButton } from "../../features/item/watched-button.tsx";
+import { useCanMark, WatchedButton } from "../../features/item/watched-button.tsx";
 import { usePrefer } from "../../features/player/audio-preference.ts";
 import { type ChoiceInput, chooseVersion } from "../../features/player/choose-version.ts";
 import { languageRank, resolvePrefer, versionLanguages } from "../../features/player/language.ts";
@@ -103,6 +103,7 @@ function Detail({ item }: { item: ItemDetail }) {
   const tr = useT();
   const { t } = tr;
   const config = useConfig();
+  const canMark = useCanMark();
   const household = usePrefer(config.language.audio);
   const title = titleOf(item);
   const canPick = useRouter().routesById["/_app/watch/$id"].options.staticData?.startsAsPicked === true;
@@ -268,7 +269,7 @@ function Detail({ item }: { item: ItemDetail }) {
               />
             )}
             {item.kind !== "Episode" && <HeartButton item={item} keep={keep} />}
-            <WatchedButton target={{ ...item, title: item.name }} />
+            {canMark && <WatchedButton target={{ ...item, title: item.name }} />}
             {isSeries && config.features.includes("requests") && item.tmdbId != null && (
               <>
                 <button type="button" className="lg-btn lg-btn-glass lg-glass" onClick={() => setRequestOpen(true)}>
@@ -425,6 +426,7 @@ function Seasons({ series, seasons }: { series: ItemDetail; seasons: Season[] })
   const { t } = useT();
   const seriesId = series.id;
   const canDownload = useCanDownload();
+  const canMark = useCanMark();
   const [seasonId, setSeasonId] = useState(seasons[0]?.id ?? "");
   const episodes = useQuery({
     queryKey: ["episodes", seriesId, seasonId],
@@ -449,7 +451,7 @@ function Seasons({ series, seasons }: { series: ItemDetail; seasons: Season[] })
             {nameOf(s)}
           </button>
         ))}
-        {season && (
+        {canMark && season?.played !== undefined && (
           <WatchedButton
             key={season.id}
             target={{
@@ -471,7 +473,7 @@ function Seasons({ series, seasons }: { series: ItemDetail; seasons: Season[] })
             inSeries
             action={[
               canDownload && <DownloadButton key="load" small target={{ itemId: e.id, title: e.name }} />,
-              <WatchedButton key="watched" small target={{ ...e, title: e.name }} />,
+              canMark && <WatchedButton key="watched" small target={{ ...e, title: e.name }} />,
             ]}
           />
         ))}

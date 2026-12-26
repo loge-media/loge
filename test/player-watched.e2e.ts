@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve } from "@hono/node-server";
-import { type Browser, type BrowserContextOptions, chromium, type Page } from "playwright";
+import { type Browser, type BrowserContext, type BrowserContextOptions, chromium, type Page } from "playwright";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { createPlayer, DEFAULT_DIST } from "../src/player/server.ts";
 import { fakeJellyfin, IDS, TOKEN, testSettings, USERS } from "./fakes/jellyfin.ts";
@@ -54,8 +54,9 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-async function open(path: string, options: BrowserContextOptions = {}): Promise<Page> {
-  const context = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 800 }, ...options });
+async function open(path: string, options: BrowserContextOptions = {}, given?: BrowserContext): Promise<Page> {
+  const context =
+    given ?? (await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 800 }, ...options }));
   const page = await context.newPage();
   page.setDefaultTimeout(8_000);
   await page.goto(`${base}/login?redirect=${encodeURIComponent(path)}`);
@@ -132,6 +133,28 @@ it("asks before it marks a series or a season, and not for an episode; with the 
   expect(jf.calls.findLast((c) => c.method === "POST" && c.path.startsWith("/UserPlayed"))?.path).toBe(
     `/UserPlayedItems/${IDS.episode}`,
   );
+});
+
+it("leaves the buttons out on an older server, and the pages work as before", async () => {
+  // what a server from before this answers: no `watched`, no `played` of a season
+  const context = await browser.newContext({ locale: "en-US" });
+  await context.route(/\/api\/(config|items\/[0-9a-f]+)$/, async (r) => {
+    const res = await r.fetch();
+    const { watched, ...body } = await res.json();
+    if (body.seasons) body.seasons = body.seasons.map(({ played, ...s }: { played: boolean }) => s);
+    await r.fulfill({ response: res, json: body });
+  });
+  const page = await open("/", {}, context);
+  const none = async () => expect(await page.getByRole("button", { name: /watched/i }).count()).toBe(0);
+  await page.getByRole("region", { name: "Next up" }).waitFor();
+  await none();
+  await page.goto(`${base}/item/${IDS.film}`);
+  await page.getByRole("link", { name: /^Resume/ }).waitFor();
+  await none();
+  await page.goto(`${base}/item/${IDS.series}`);
+  await page.getByRole("region", { name: "Episodes" }).getByText("Pilot").first().waitFor();
+  await button(page, "Season 1").waitFor();
+  await none();
 });
 
 it("works with a finger on a phone, in German, and says when it could not be saved", async () => {
