@@ -6,7 +6,7 @@ write it.
 
 ## Set up
 
-Node 24 or newer, and the pnpm version from `package.json` (`corepack enable` brings it).
+Node 24 or newer, and the pnpm version from `package.json` (with Node 24, `corepack enable` brings it).
 
 ```sh
 pnpm install --frozen-lockfile
@@ -14,7 +14,8 @@ LOGE_DATA=./data node src/main.ts serve   # the panel on :8080, against your loc
 pnpm dev:web                              # its pages with hot reload on :5173
 ```
 
-"Apply" in that panel creates real containers on your Docker.
+**Not on a computer that already runs Loge.** "Apply" in that panel works on your real Docker, and a data folder of its own
+separates nothing there: the containers and volumes have the same names, so it would rebuild or stop the ones you use.
 
 ## Before a pull request
 

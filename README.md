@@ -284,6 +284,7 @@ want to come back, [make a backup](#backup-and-moving) first; it holds the setti
 
    ```sh
    docker rm -f loge
+   docker rm -f loge-previous          # only there after an update that was cut off
    docker ps -aq --filter label=loge.managed=true | xargs -r docker rm -f -v    # the services
    docker ps -aq --filter label=loge.helper=true | xargs -r docker rm -f -v     # helpers, if one was left behind
    docker volume ls -q --filter label=loge.managed=true | xargs -r docker volume rm
@@ -295,7 +296,8 @@ want to come back, [make a backup](#backup-and-moving) first; it holds the setti
    you remove them (`docker image ls`, `docker image rm`).
 
 Loge Desktop is removed like any other program of your system. The Windows uninstaller asks about its data; on Linux and macOS the
-data stays in the folder that holds [`logs`](docs/desktop.md#logs) until you delete it.
+data stays in the folder that holds [`logs`](docs/desktop.md#logs) until you delete it, and so does the cache (`~/.cache/loge-desktop`,
+`~/Library/Caches/Loge`).
 
 ## Development
 
@@ -307,7 +309,7 @@ pnpm typecheck && pnpm lint && pnpm test
 pnpm exec playwright install --only-shell chromium  # once for the browser tests
 pnpm test:e2e           # build the panel and run the Chromium wizard tests
 pnpm check:sources      # fails if any tracked file names an indexer or stream add-on (hashed denylist)
-LOGE_DATA=./data node src/main.ts serve   # panel on :8080 against the local Docker socket
+LOGE_DATA=./data node src/main.ts serve   # panel on :8080 against the local Docker socket; not on a host that runs Loge
 pnpm dev:web                              # UI with hot reload on :5173, /api proxied to :8080
 LOGE_DATA=./data node src/main.ts apply   # one reconcile run of ./data/loge.yaml
 LOGE_DATA=./data node src/main.ts job favourites   # run one plugin job now
