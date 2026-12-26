@@ -84,6 +84,10 @@ export const DtoSchema = z.object({
   ParentLogoImageTag: Str,
   ProviderIds: z.record(z.string(), z.string().nullable()).nullish(),
   RecursiveItemCount: Num,
+  /** of a person: birth, death and birthplace */
+  PremiereDate: Str,
+  EndDate: Str,
+  ProductionLocations: z.array(z.string()).nullish(),
   UserData: z
     .object({
       PlayedPercentage: Num,

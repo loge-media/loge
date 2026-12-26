@@ -338,7 +338,7 @@ after `stop`. It is not stored: when it is over, for example after a long pause,
 | 403 `forbidden` | `origin` | the app sent `Origin`, or left out `client` |
 | 429 `rate-limited` | none or `loge-login-unavailable` | too many tries: wait `retryAfter` seconds |
 | 422 `version-unavailable` | none | `play`: this version does not open right now, another one may |
-| 422 `version-unavailable` | `not-ready` | `play`: the debrid service does not have this version yet and sends a clip in its place (2.7i). Say that it is usually being fetched, which can take minutes or hours, and offer the other versions |
+| 422 `version-unavailable` | `not-ready` | `play`: the debrid service does not have this version yet and sends a clip in its place (2.7j). Say that it is usually being fetched, which can take minutes or hours, and offer the other versions |
 | 502, 503, 504 | | something behind the player is down: keep the token, try again |
 
 Only a 401 from `/api/` with this JSON body ends a sign-in. Anything else that says 401 may be a proxy, a hotel's Wi-Fi or
@@ -711,7 +711,7 @@ title was played somewhere else after that, the report is dropped, and the answe
 | 403 `forbidden` | `downloads` | this account may not download (Jellyfin's "Allow media downloads"), or not convert; also for a file that is ready |
 | 404 `not-found` | | no such title or download for this user; somebody else's looks the same |
 | 422 `version-unavailable` | none | the version does not open right now |
-| 422 `version-unavailable` | `not-ready` | the debrid service does not have this version yet (2.7i): offer another one, or try later |
+| 422 `version-unavailable` | `not-ready` | the debrid service does not have this version yet (2.7j): offer another one, or try later |
 | 422 `version-unavailable` | `clip` | the file is only a clip, not the film: another version |
 | 429 `queue-full` | | 20 of this user are waiting already |
 | 503 `unavailable` | `downloads` | switched off on this server |
@@ -949,7 +949,7 @@ then the length is unknown, unless the add-on puts it in the stream's text.
 - **Too short:** the version goes behind the others in its language, but only once another one is known to have the right
   length; the title's own length may be off. A longer file is mostly a longer cut and loses nothing.
 - **Under 10 minutes and less than half the title:** a sample, or a clip a service plays instead of the film. A stream like
-  that mostly does not play at all (2.7i). Where it does, and for a file of the user's own, Jellyfin is not told that it
+  that mostly does not play at all (2.7j). Where it does, and for a file of the user's own, Jellyfin is not told that it
   was played, or it would mark the title as watched. Longer files are always reported, because an episode's length in
   Jellyfin can be wrong. Such a file also goes behind all others, in whatever language.
 - **"Resume" takes the version played last,** on every device. Jellyfin keeps the position but not the file, and with
@@ -1097,7 +1097,25 @@ a moment. A newer question ends the older one, all the way to the service behind
 - **Apps:** an older server answers 404 to all of this. The page then has no suggestions and no last searches, and searches
   as before. An older app never asks.
 
-### 2.7i What a debrid service does not have yet
+### 2.7h A person's page
+
+A card under "Cast & crew" leads to `/person/<id>` (`src/player/people.ts`), also for a title outside the library, whose
+page has its cast from Jellyfin as well. Two questions, so that the library does not wait for the rest:
+
+- **`GET /api/people/<id>`:** photo, dates, birthplace and biography, as far as Jellyfin has them, and the titles of the
+  library, the newest first. All of it is asked as the user, so age limits, tags and libraries that are not shared hold.
+  Guests are only named by the episode; their series is in the list too.
+- **`GET /api/people/<id>/more`:** other titles, only for who may play or ask for them (2.7a, "Who sees what"). With
+  `streaming` from Gelato, by popularity; it names no roles. Without it from Seerr (`combined_credits`), by the number
+  of votes, with "Request". What Seerr calls available but the library does not credit to the person is read title by
+  title as the user: Jellyfin's `Ids` filter ignores which libraries are shared.
+- **Appearances** as themselves, talk shows, news and reality come last in the library and are left out of the rest.
+- **Older servers** lack `people` in `GET /api/config`; an app then shows the cards without a link.
+- **Back** returns to the same place, with the focus on the card that led there, for a television's remote.
+
+Jellyfin tells people apart by name only: two with the same name share one page.
+
+### 2.7j What a debrid service does not have yet
 
 A version the debrid service does not have comes as a clip of a few seconds ("not available, try again in a few minutes"),
 with a normal answer and as a normal film file. Asking for it is what makes the service fetch the film, which takes minutes
