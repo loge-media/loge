@@ -1,5 +1,5 @@
 // UX2 storage dialogs: SMB share listing, NFS exports over RPC, the mount probe, and the saved-password rule.
-import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -282,6 +282,71 @@ describe("overlapping probes", () => {
     const removed = f.log.filter((x) => x.startsWith("remove")).map((x) => x.slice(7));
     expect(removed).toEqual(seen.map((s) => s.volume)); // each by its own request, after its listing
     expect(f.volumes.size).toBe(0);
+  });
+
+  /** A mount that never answers: neither does the removal of its container and volume. */
+  const hanging = () => {
+    const f = fakeDocker(() => undefined);
+    const tried: string[] = [];
+    Object.assign(f.docker, {
+      runOnce: (_img: string, _cmd: string[], mounts: string[]) => {
+        tried.push(f.volumes.get(mounts[0]?.split(":")[0] ?? "")?.o?.match(/vers=([\d.]+)/)?.[1] ?? "?");
+        return new Promise(() => {});
+      },
+    });
+    return { ...f, tried };
+  };
+
+  it("give each version its time, the mount included, and an identical listing the same answer (#66)", async () => {
+    const f = hanging();
+    const t0 = Date.now();
+    const first = listNas(f.docker, smbCfg(), "/", SMB_VERSIONS, 100);
+    const again = listNas(f.docker, smbCfg(), "/", SMB_VERSIONS, 100);
+    const errors = await Promise.all([first, again].map((p) => p.catch((e: Error) => e.message)));
+    const ms = Date.now() - t0;
+    const want = "SMB 3.1.1, 3.0, 2.1, 2.0 did not mount. The NAS did not answer within 0.1 s.";
+    expect(errors).toEqual([want, want]);
+    expect(f.tried).toEqual(SMB_VERSIONS); // once, not once per listing
+    expect(ms).toBeGreaterThanOrEqual(390);
+    expect(ms).toBeLessThan(790); // two rounds would take 800
+    // it is not remembered: asked again later, Loge looks again
+    await expect(listNas(f.docker, smbCfg(), "/", ["3.0"], 20)).rejects.toThrow("did not answer");
+    expect(f.tried).toHaveLength(5);
+  });
+
+  it("keep listings with another password apart (#66)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "loge-nas-"));
+    const cfg = (pw: string) => {
+      writeFileSync(join(dir, pw), pw);
+      return smbCfg("nas", join(dir, pw));
+    };
+    const f = hanging();
+    await Promise.allSettled(["one", "two"].map((pw) => listNas(f.docker, cfg(pw), "/", ["3.0"], 20)));
+    expect(f.tried).toHaveLength(2);
+  });
+
+  it("do not hold up the folders an Apply makes, which have a limit of their own (#66)", async () => {
+    const { createNasFolders } = await import("../src/storage.ts");
+    const f = hanging();
+    const c = smbCfg();
+    const folders = { ...c, storage: { ...c.storage, media: "/Media", downloads: "/Media/dl" } } as Config;
+    let listed = false;
+    const listing = listNas(f.docker, c, "/", ["3.0"], 300)
+      .catch(() => {})
+      .finally(() => (listed = true));
+    // the same share, answering again
+    const g = fakeDocker(() => undefined);
+    expect(await createNasFolders(g.docker, folders)).toEqual(["/Media", "/Media/dl"]);
+    expect(g.volumes.size).toBe(0);
+    await expect(createNasFolders(f.docker, folders, 20)).rejects.toThrow("The NAS did not answer within 0.02 s.");
+    expect(listed).toBe(false);
+    await listing;
+  });
+
+  it("do not wait for a leftover volume that cannot be removed (#66)", async () => {
+    const f = fakeDocker(() => undefined);
+    Object.assign(f.docker, { listVolumes: async () => Promise.reject(new Error("Docker is busy")) });
+    expect((await listNas(f.docker, smbCfg(), "/", ["3.0"])).exists).toBe(true);
   });
 
   it("leave a young probe volume of another process alone and drop old leftovers", async () => {
