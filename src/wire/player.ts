@@ -5,7 +5,7 @@
 import { PANEL } from "../access.ts";
 import { peer } from "../adopt.ts";
 import { versions } from "../catalog.ts";
-import type { Config } from "../config.ts";
+import { type Config, publicHost } from "../config.ts";
 import { type Ctx, done, type Outcome, ok } from "../ctx.ts";
 import { fronted } from "../front.ts";
 import { http } from "../http.ts";
@@ -64,6 +64,7 @@ export function settingsFor(
 ): PlayerSettings {
   const c = ctx.config;
   const features = playerFeatures(c);
+  const panelHost = publicHost(c, "panel");
   const seerrKey = ctx.secrets.has("seerr.apikey") ? ctx.secrets.get("seerr.apikey") : undefined;
   const seerr =
     features.includes("requests") && seerrKey ? { url: fromPlayer(ctx, "seerr", 5055), apiKey: seerrKey } : null;
@@ -116,8 +117,7 @@ export function settingsFor(
     loge: ctx.native ? null : { url: `http://${PANEL}`, epoch: ctx.store.get<number>(PASSWORD_EPOCH) ?? 0 },
     // on the desktop the film is on this computer already
     downloads: { maxBytes: ctx.native ? 0 : (c.player?.downloadsGb ?? DOWNLOADS_GB) * 1_000_000_000 },
-    panelUrl:
-      c.access.domain && c.access.mode === "domain" ? `https://${c.access.hosts.panel}.${c.access.domain}` : null,
+    panelUrl: c.access.mode === "domain" && panelHost ? `https://${panelHost}` : null,
     // Loge Desktop answers on its own computer only
     addresses: ctx.native ? [] : (ctx.store.get(ADDRESSES) ?? []),
   });

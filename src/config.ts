@@ -53,13 +53,15 @@ export const DEFAULT_HOSTS = {
   player: "play",
 };
 
+const hostName = () => z.string().trim().toLowerCase();
+/** Any text loads: older releases took it, and such an install must keep running after an update (hostProblems). */
 const hostsSchema = z
   .object({
-    jellyfin: z.string().default(DEFAULT_HOSTS.jellyfin),
-    seerr: z.string().default(DEFAULT_HOSTS.seerr),
-    panel: z.string().default(DEFAULT_HOSTS.panel),
-    audiobooks: z.string().default(DEFAULT_HOSTS.audiobooks),
-    player: z.string().default(DEFAULT_HOSTS.player),
+    jellyfin: hostName().default(DEFAULT_HOSTS.jellyfin),
+    seerr: hostName().default(DEFAULT_HOSTS.seerr),
+    panel: hostName().default(DEFAULT_HOSTS.panel),
+    audiobooks: hostName().default(DEFAULT_HOSTS.audiobooks),
+    player: hostName().default(DEFAULT_HOSTS.player),
   })
   .default(DEFAULT_HOSTS);
 
@@ -342,6 +344,69 @@ export const RUNS_IN_UTC = "Until then the services run in UTC.";
 export function timeZoneProblem(name: string): string | undefined {
   if (timeZone(name)) return undefined;
   return `"${name}" is not a time zone; use a name like Europe/Zurich or Etc/UTC`;
+}
+
+export type HostKey = keyof Config["access"]["hosts"];
+
+/** The names of access.hosts that are in use: the switched-on services without an adopted Seerr, and the panel. */
+export function usedHosts(c: Pick<Config, "plugins" | "adopt">): HostKey[] {
+  const on = (p: Config["plugins"][number]) => c.plugins.includes(p);
+  return [
+    "jellyfin",
+    ...(on("requests") && !isAdopted(c, "seerr") ? ["seerr" as const] : []),
+    ...(on("audiobooks") ? ["audiobooks" as const] : []),
+    ...(on("player") ? ["player" as const] : []),
+    "panel",
+  ];
+}
+
+/** What a name in access.hosts that cannot be used means until somebody fixes it. */
+export const LEFT_OUT = "Until then Loge's Caddy leaves these names out; the addresses on the LAN keep working.";
+
+/** The names in access.hosts that cannot be used, and why. One of them in the Caddyfile would keep Caddy from starting. */
+function badHosts(c: Pick<Config, "access" | "plugins" | "adopt">): { keys: HostKey[]; why: string }[] {
+  const { hosts, domain } = c.access;
+  const out: { keys: HostKey[]; why: string }[] = [];
+  const byName = new Map<string, HostKey[]>();
+  for (const key of usedHosts(c)) {
+    const name = hosts[key];
+    // several labels ("tv.home") have always worked
+    if (!HOST_NAME.test(name))
+      out.push({
+        keys: [key],
+        why: `access.hosts.${key}: "${name}" is not a host name; use a name like "watch" (letters, digits, dashes)`,
+      });
+    else if (domain && `.${name}`.endsWith(`.${domain.toLowerCase()}`))
+      out.push({
+        keys: [key],
+        why: `access.hosts.${key}: "${name}" already has the domain in it; use only the part before it, like "watch"`,
+      });
+    else byName.set(name, [...(byName.get(name) ?? []), key]);
+  }
+  for (const [name, keys] of byName)
+    if (keys.length > 1)
+      out.push({
+        keys,
+        why: `access.hosts: ${keys.slice(0, -1).join(", ")} and ${keys.at(-1)} ${keys.length > 2 ? "all" : "both"} use "${name}"; each needs its own name`,
+      });
+  return out;
+}
+
+/** Why names in access.hosts cannot be used; empty when all can, or when no own domain uses them. */
+export const hostProblems = (c: Pick<Config, "access" | "plugins" | "adopt">): string[] =>
+  c.access.mode === "domain" ? badHosts(c).map((b) => b.why) : [];
+
+/** The problems a save would bring in: those of `now` with a service that had none `before`. */
+export function newHostProblems(now: Config, before?: Config): string[] {
+  if (now.access.mode !== "domain") return [];
+  const had = new Set(before?.access.mode === "domain" ? badHosts(before).flatMap((b) => b.keys) : []);
+  return badHosts(now).flatMap((b) => (b.keys.every((k) => had.has(k)) ? [] : [b.why]));
+}
+
+/** A service's host name below the user's domain; undefined without a domain or while the name cannot be used. */
+export function publicHost(c: Pick<Config, "access" | "plugins" | "adopt">, key: HostKey): string | undefined {
+  const { hosts, domain } = c.access;
+  return domain && !badHosts(c).some((b) => b.keys.includes(key)) ? `${hosts[key]}.${domain}` : undefined;
 }
 
 /**

@@ -15,7 +15,7 @@ export const AREAS = [
 export type Area = (typeof AREAS)[number]["id"];
 
 /** Panel pages a fix can open. Opening a page changes nothing. */
-export type FixPage = "/start" | "/storage" | "/sources" | "/language" | "/adopt" | "/services";
+export type FixPage = "/start" | "/storage" | "/access" | "/sources" | "/language" | "/adopt" | "/services";
 
 /**
  * An existing panel action that may fix a check. The panel only offers it: nothing runs before the person picks it and
@@ -42,6 +42,7 @@ export interface DoctorCheck {
 const PAGE_TITLES: Record<FixPage, string> = {
   "/start": "Settings",
   "/storage": "Storage",
+  "/access": "Access",
   "/sources": "Sources",
   "/language": "Language and region",
   "/adopt": "Existing stack",

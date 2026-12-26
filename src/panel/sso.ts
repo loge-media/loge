@@ -22,7 +22,7 @@
 import { randomBytes } from "node:crypto";
 import { type Context, Hono } from "hono";
 import { versions } from "../catalog.ts";
-import type { Config } from "../config.ts";
+import { type Config, publicHost } from "../config.ts";
 import { type Ctx, Secrets } from "../ctx.ts";
 import { makeCtx } from "../engine.ts";
 import { fronted, opens, SIGNIN_PREFIX } from "../front.ts";
@@ -145,8 +145,8 @@ export function buildSso(d: SsoDeps) {
   /** The panel's address as seen from this host name: its domain host with an own domain, else the same host name. */
   const panelBase = async (cfg: Config | undefined, hostname: string): Promise<string> => {
     const domain = cfg?.access.mode === "domain" ? cfg.access.domain : undefined;
-    if (cfg && domain && (hostname === domain || hostname.endsWith(`.${domain}`)))
-      return `https://${cfg.access.hosts.panel}.${domain}`;
+    const panel = cfg && publicHost(cfg, "panel");
+    if (domain && panel && (hostname === domain || hostname.endsWith(`.${domain}`))) return `https://${panel}`;
     return `http://${hostname}:${await d.panelPort()}`;
   };
   const loginUrl = async (cfg: Config | undefined, hostname: string, service: string, path = "/") =>

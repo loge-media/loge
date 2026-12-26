@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { Resolver } from "node:dns/promises";
 import { readFileSync } from "node:fs";
 import { versions } from "./catalog.ts";
-import type { Config } from "./config.ts";
+import { type Config, type HostKey, publicHost } from "./config.ts";
 import type { Docker } from "./docker.ts";
 import { FRONT, type Gate, type LanSite, SIGNIN_PREFIX, type TailnetSite } from "./front.ts";
 import { HELPER_LABEL, helperLabels } from "./helpers.ts";
@@ -20,18 +20,16 @@ export const PANEL_PORT = Number(process.env.LOGE_PORT ?? 8080);
  */
 export const GATEWAY_ENV = "LOGE_GATEWAY";
 
-/** The sites Caddy serves: each plugin's hosts (in plugin order), then the panel. */
+/** The sites Caddy serves: each plugin's hosts (in plugin order), then the panel. Without names that cannot be used. */
 export function hostnames(
   c: Config,
-  hosts: { service: string; key: keyof Config["access"]["hosts"]; target: string }[],
+  hosts: { service: string; key: HostKey; target: string }[],
 ): { service: string; host: string; target: string }[] {
-  const d = c.access.domain;
-  if (!d) return [];
-  const h = c.access.hosts;
-  return [
-    ...hosts.map((x) => ({ service: x.service, host: `${h[x.key]}.${d}`, target: x.target })),
-    { service: "panel", host: `${h.panel}.${d}`, target: `${PANEL_ALIAS}:${PANEL_PORT}` },
-  ];
+  const panel = { service: "panel", key: "panel" as const, target: `${PANEL_ALIAS}:${PANEL_PORT}` };
+  return [...hosts, panel].flatMap(({ service, key, target }) => {
+    const host = publicHost(c, key);
+    return host ? [{ service, host, target }] : [];
+  });
 }
 
 /**

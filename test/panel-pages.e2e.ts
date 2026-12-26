@@ -1346,3 +1346,24 @@ it("keeps the household's profiles: adds people, sets a PIN and signs a TV in", 
   });
   await page.close();
 });
+
+it("offers a host name for every service that has one, and shows why one was refused", async () => {
+  const { page, api } = await open(1280);
+  const { config } = api["GET /api/config"] as { config: Record<string, unknown> };
+  config.plugins = ["core", "requests", "audiobooks", "player"];
+  config.access = { mode: "domain", domain: "example.org", hosts: { jellyfin: "watch", audiobooks: "watch" } };
+  api["GET /api/access/targets"] = [
+    { key: "jellyfin", title: "Jellyfin", port: 8096, host: "watch" },
+    { key: "audiobooks", title: "Audiobookshelf", port: 13378, host: "books" },
+    { key: "player", title: "Loge player", port: 8090, host: "play" },
+    { key: "panel", title: "Loge panel", port: 8080, host: "loge" },
+  ];
+  const why = 'access.hosts: jellyfin and audiobooks both use "watch"; each needs its own name';
+  await page.route("**/api/access/check", (r) => r.fulfill({ status: 400, json: { error: why } }));
+  await page.goto(`${url}/access`);
+  expect(await page.getByLabel("Host name for Audiobookshelf").inputValue()).toBe("watch");
+  expect(await page.getByLabel("Host name for Loge player").inputValue()).toBe("play");
+  await page.locator("#check").click();
+  await page.getByText(why).waitFor();
+  await page.close();
+});
