@@ -110,11 +110,15 @@ export function fakeJellyfin() {
   let down = false;
   const state = {
     favorite: new Set<string>(),
+    /** marked by hand: a film, an episode, or all of a season or series */
+    marked: new Map<string, boolean>(),
     playbackBodies: [] as unknown[],
     hidden: new Set<string>(),
     /** what a user watched: `name` → item ids, last first; films among `begun` only have a resume point */
     watched: new Map<string, string[]>(),
     begun: new Set<string>(),
+    /** what `SortBy=DatePlayed` lists, last first */
+    history: null as Record<string, unknown>[] | null,
     policy: {} as Record<string, unknown>,
     /** titles outside the library, found by their name or their director as with the streaming plugin */
     catalogue: [] as Record<string, unknown>[],
@@ -142,6 +146,19 @@ export function fakeJellyfin() {
     piece: null as Promise<void> | null,
     /** how far the encoder is each time somebody asks, for a film that has not begun to play */
     reached: null as (() => number | null) | null,
+    /** what Jellyfin knows of a file other than usual: its length, its bitrate, a stream's row and name */
+    source: {} as {
+      Id?: string;
+      RunTimeTicks?: number | null;
+      Bitrate?: number | null;
+      ETag?: string;
+      Name?: string;
+      Path?: string;
+    },
+    /** the streamed film's versions, when they are not the usual one */
+    versions: null as Record<string, unknown>[] | null,
+    /** how long the converted film is */
+    seconds: 5400,
     /** what lies behind an original's address: its content, its date, a refusal, or a range nobody asked for */
     original: {} as { data?: string; date?: string; status?: number; shift?: number },
     /** called for every piece before it is answered; a number is the status of a refusal */
@@ -259,10 +276,19 @@ export function fakeJellyfin() {
     UserData: { LastPlayedDate: "2026-12-01T00:00:00Z" },
   };
 
+  const season = { Id: IDS.season, Name: "Season 1", Type: "Season", IndexNumber: 1 };
   const list = (xs: unknown[]) => ({ Items: xs, TotalRecordCount: xs.length, StartIndex: 0 });
+  /** as Jellyfin says it once somebody marked it */
+  const seen = <T extends Record<string, unknown>>(x: T): T => {
+    const Played = state.marked.get(String(x.Id));
+    if (Played === undefined) return x;
+    return { ...x, UserData: { ...(x.UserData as object), Played, PlaybackPositionTicks: 0, PlayedPercentage: 0 } };
+  };
 
-  authed.get("/UserItems/Resume", (c) => c.json(list(state.empty ? [] : [items[IDS.film]])));
-  authed.get("/Shows/NextUp", (c) => c.json(list(state.empty ? [] : [episode])));
+  authed.get("/UserItems/Resume", (c) =>
+    c.json(list(state.empty || state.marked.has(IDS.film) ? [] : [items[IDS.film]])),
+  );
+  authed.get("/Shows/NextUp", (c) => c.json(list(state.empty || state.marked.get(IDS.episode) ? [] : [episode])));
   authed.get("/Items/Latest", (c) => c.json(state.empty ? [] : [items[IDS.film], items[IDS.streamFilm]]));
   authed.get("/Items", (c) => {
     const q = new URL(c.req.url).searchParams;
@@ -302,6 +328,10 @@ export function fakeJellyfin() {
         ),
       );
     }
+    if (state.history && q.get("SortBy") === "DatePlayed") {
+      const from = Number(q.get("StartIndex") ?? 0);
+      return c.json(list(state.history.slice(from, from + Number(q.get("Limit")))));
+    }
     if (state.empty && term === null) return c.json(list([]));
     if (term !== null && !term.startsWith("local:")) {
       const hits = state.catalogue.filter((x) => types.includes(String(x.Type)) && x.Name === term);
@@ -320,20 +350,21 @@ export function fakeJellyfin() {
     const person = state.persons[c.req.param("id")];
     if (person && state.personDown) return c.text("down", 503);
     if (person) return c.json({ Id: c.req.param("id"), Type: "Person", ...person });
-    const item =
+    const found: Record<string, unknown> | undefined =
       items[c.req.param("id")] ??
       state.library.find((x) => x.Id === c.req.param("id")) ??
       state.catalogue.find((x) => x.Id === c.req.param("id")) ??
-      (c.req.param("id") === IDS.episode ? episode : undefined);
-    if (!item) return c.body(null, 404);
+      [episode, season].find((x) => x.Id === c.req.param("id"));
+    if (!found) return c.body(null, 404);
+    const item = seen(found);
+    if (state.versions && c.req.param("id") === IDS.streamFilm)
+      return c.json({ ...item, MediaSources: state.versions });
     const { lastPlayed: LastPlayedDate } = state;
     return c.json(LastPlayedDate ? { ...item, UserData: { ...(item.UserData as object), LastPlayedDate } } : item);
   });
   authed.get("/Items/:id/Similar", (c) => c.json(list([items[IDS.streamFilm]])));
-  authed.get("/Shows/:id/Seasons", (c) =>
-    c.json(list([{ Id: IDS.season, Name: "Season 1", Type: "Season", IndexNumber: 1 }])),
-  );
-  authed.get("/Shows/:id/Episodes", (c) => c.json(list([episode])));
+  authed.get("/Shows/:id/Seasons", (c) => c.json(list([seen(season)])));
+  authed.get("/Shows/:id/Episodes", (c) => c.json(list([seen(episode)])));
 
   authed.post("/Items/:id/PlaybackInfo", async (c) => {
     const id = c.req.param("id");
@@ -343,11 +374,12 @@ export function fakeJellyfin() {
     const token = tokenOf(c.req.raw.headers) ?? "";
     const playSessionId = "c".repeat(32);
     if (body.DeviceProfile?.Name === "Loge download") {
-      const source = id === IDS.streamFilm ? streamSource : localSource;
+      const source = { ...(id === IDS.streamFilm ? streamSource : localSource), ...state.source };
       const TranscodingUrl = `/videos/${id}/master.m3u8?DeviceId=dev&MediaSourceId=${source.Id}&VideoCodec=h264&VideoBitrate=1&ApiKey=${token}`;
       return c.json({ MediaSources: [{ ...source, TranscodingUrl }], PlaySessionId: hex(0xd000 + nextPlay++) });
     }
-    if (id === IDS.film) return c.json({ MediaSources: [localSource], PlaySessionId: playSessionId });
+    if (id === IDS.film)
+      return c.json({ MediaSources: [{ ...localSource, ...state.source }], PlaySessionId: playSessionId });
     if (id === IDS.streamFilm) {
       return c.json({
         MediaSources: [
@@ -357,6 +389,7 @@ export function fakeJellyfin() {
               { Type: "Video", Index: 0, Codec: "hevc", Width: 3840, Height: 2160, VideoRangeType: "DOVI" },
               { Type: "Audio", Index: 1, Codec: "eac3", Language: "eng", Channels: 6, IsDefault: true },
             ],
+            ...state.source,
             SupportsDirectPlay: false,
             TranscodingUrl: transcodingUrl(id, token),
             TranscodingSubProtocol: "hls",
@@ -408,6 +441,15 @@ export function fakeJellyfin() {
     state.favorite.delete(c.req.param("id"));
     return c.json({ IsFavorite: false });
   });
+
+  const mark = (id: string, on: boolean) => {
+    const tree = [IDS.series, IDS.season, IDS.episode] as string[];
+    // the invented series has one season with one episode: all of them say the same
+    for (const x of tree.includes(id) ? tree : [id]) state.marked.set(x, on);
+    return { Played: on };
+  };
+  authed.post("/UserPlayedItems/:id", (c) => c.json(mark(c.req.param("id"), true)));
+  authed.delete("/UserPlayedItems/:id", (c) => c.json(mark(c.req.param("id"), false)));
 
   // Media paths: Jellyfin checks nothing on images, static streams and subtitles (spike 3); HLS needs a token.
   const media = new Hono();
@@ -508,7 +550,7 @@ export function fakeJellyfin() {
     const refused = await state.onPiece?.(n);
     if (refused) return c.body(null, refused as 500);
     state.given.push(n);
-    return c.body(new Uint8Array(piece(n, 5400 / state.pieces)));
+    return c.body(new Uint8Array(piece(n, state.seconds / state.pieces)));
   });
   media.get("/Videos/:id/:source/Subtitles/:n/Stream.vtt", (c) =>
     state.noSubtitles
@@ -547,6 +589,7 @@ export function testSettings(over: Partial<PlayerSettings> = {}): PlayerSettings
     trustedProxies: [],
     allowedHosts: [],
     cookies: { secure: "auto" },
+    hsts: true,
     features: ["films", "series", "streaming", "requests", "keep"],
     nav: [],
     language: { audio: ["original", "en"], ui: "en", country: "US" },

@@ -243,6 +243,10 @@ export const de: Catalog = {
   "version.audio": "Ton: {list}",
   "version.subs": "Untertitel: {list}",
   "version.size": "{size} GB",
+  "version.notReady": "noch nicht bereit",
+  "version.other": "Andere Version wählen",
+  "version.fetching":
+    "Der Debrid-Dienst hat diese Version noch nicht bereit. Meist holt er sie gerade erst, das kann Minuten, aber auch Stunden dauern. Versuche es später nochmals oder wähle eine andere Version.",
   "version.atStart": "Details beim Start",
   "version.groupPreferred": "In deinen Sprachen",
   "version.groupOther": "Andere Sprachen",
@@ -267,6 +271,22 @@ export const de: Catalog = {
   "item.favourite": "Favorit",
   "item.favouriteTitle": "Als Favorit markieren",
   "item.favouriteOnTitle": "Ein Favorit. Nochmals drücken, um ihn zu entfernen.",
+  "watched.mark": "Als gesehen markieren",
+  "watched.on": "Gesehen",
+  "watched.onTitle": "Gesehen. Nochmals drücken, um als ungesehen zu markieren.",
+  "watched.markSeason": "Staffel als gesehen markieren",
+  "watched.seasonOn": "Staffel gesehen",
+  "watched.markOne": "„{title}“ als gesehen markieren",
+  "watched.unmarkOne": "„{title}“ als ungesehen markieren",
+  "watched.season": "{series}, {season}",
+  "watched.askOn": "Alle Folgen als gesehen markieren?",
+  "watched.askOff": "Alle Folgen als ungesehen markieren?",
+  "watched.askOnLead":
+    "{title}: Jede Folge gilt als gesehen, und wo du darin aufgehört hast, wird vergessen. Das ändert nur dein eigenes Konto.",
+  "watched.askOffLead":
+    "{title}: Jede Folge gilt als ungesehen, und welche du schon gesehen hattest, wird vergessen. Das ändert nur dein eigenes Konto.",
+  "watched.confirmOn": "Als gesehen markieren",
+  "watched.confirmOff": "Als ungesehen markieren",
   "item.saveFailed": "Das konnte nicht gespeichert werden. Bitte nochmals versuchen.",
   "item.unsureOnly":
     "Loge startet hier nichts von selbst: Die Namen der gefundenen Dateien belegen nicht, dass es dieser Film ist. Unter «Version» kannst du eine auswählen.",
@@ -324,7 +344,7 @@ export const de: Catalog = {
   "download.waiting.playback": "Pausiert, solange jemand schaut",
   "download.waiting.sign-in": "Geht gleich weiter",
   "download.waiting.retry": "Unterbrochen; geht bald von selbst weiter",
-  "download.failed.source": "Der Film ließ sich nicht umwandeln.",
+  "download.failed.source": "Der Film ließ sich nicht umwandeln. Vielleicht klappt es mit einer anderen Version.",
   "download.failed.storage": "Auf dem Server ging der Platz aus.",
   "download.failed.gone": "Den Film gibt es nicht mehr.",
 

@@ -2,6 +2,7 @@
 // limiters. Settings can change at run time (`PUT /internal/config`), so everything reads them per request.
 import type { AppDevices } from "./app-devices.ts";
 import type { Catalogue } from "./catalogue.ts";
+import type { ClipsToForget } from "./clips.ts";
 import type { PlayerSettings } from "./contracts.ts";
 import type { Downloads } from "./downloads.ts";
 import type { HandoffStore } from "./handoff.ts";
@@ -58,6 +59,8 @@ export interface Services {
   access: ItemAccess;
   /** the films that are playing, which downloads make way for */
   playing: Playing;
+  /** streams that Jellyfin remembers as a clip */
+  clips: ClipsToForget;
   /** films to take along (docs/player.md §2.4.6) */
   downloads: Downloads;
   logins: LoginLimiter;

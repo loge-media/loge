@@ -46,14 +46,23 @@ export const repoOf = (r: ImageRef) =>
  * Tags of an image repository, with the anonymous token most registries hand out for public images. Registries page
  * the list (ghcr.io: 100 per page, `Link: <…>; rel="next"`), so the pages are followed.
  */
-export async function listTags(r: ImageRef, insecure: boolean): Promise<string[]> {
+export async function listTags(
+  r: ImageRef,
+  insecure: boolean,
+  onClock: (offsetMs: number) => void = () => {},
+): Promise<string[]> {
   const host = r.registry === "docker.io" ? "registry-1.docker.io" : r.registry;
   const origin = `${insecure ? "http" : "https"}://${host}`;
   let url: string | undefined = `${origin}/v2/${r.name}/tags/list?n=1000`;
   let auth: Record<string, string> = {};
   const tags: string[] = [];
   for (let page = 0; url && page < 100; page++) {
+    const sent = Date.now();
     let res = await http(url, { timeoutMs: 20_000, headers: auth });
+    if (page === 0) {
+      const offset = clockOffset(res.headers, sent, Date.now());
+      if (offset !== undefined) onClock(offset);
+    }
     if (res.status === 401 && !auth.Authorization) {
       auth = { Authorization: `Bearer ${await bearer(res.headers.get("www-authenticate") ?? "", r.name)}` };
       res = await http(url, { timeoutMs: 20_000, headers: auth });
@@ -67,6 +76,13 @@ export async function listTags(r: ImageRef, insecure: boolean): Promise<string[]
     url = next ? new URL(next, origin).toString() : undefined;
   }
   return tags;
+}
+
+/** How far the clock of whoever answered is ahead of this one, to the second. A cache's answer has an old date. */
+function clockOffset(headers: Headers, sent: number, got: number): number | undefined {
+  const theirs = Date.parse(headers.get("date") ?? "");
+  if (Number.isNaN(theirs) || headers.has("age")) return undefined;
+  return Math.round((theirs - (sent + got) / 2) / 1000) * 1000;
 }
 
 async function bearer(challenge: string, name: string): Promise<string> {
@@ -175,6 +191,30 @@ export async function self(docker: Docker, dataDir: string): Promise<Me | undefi
   };
 }
 
+/**
+ * What `c` was told to mount, with the volume at `dataDir` named. A Loge started without `-v loge-data:/data` was told
+ * nothing about it (Docker made a volume because the image declares one), and with `-v /data` no name: another container
+ * made from the same settings would get an empty volume of its own there.
+ */
+export function mountsWithData(
+  c: Pick<Inspect, "HostConfig" | "Mounts">,
+  dataDir: string,
+): { Binds: string[] | null; Mounts: unknown[] | null } {
+  const trim = (p?: string) => (p ?? "").replace(/\/+$/, "");
+  const here = (p?: string) => trim(p) === trim(dataDir);
+  const { Binds, Mounts } = c.HostConfig;
+  const asked = { Binds: Binds ?? null, Mounts: Mounts ?? null };
+  const data = c.Mounts.find((m) => here(m.Destination));
+  if (data?.Type !== "volume" || !data.Name) return asked;
+  const mounts = (Mounts ?? []) as { Source?: string; Target?: string }[];
+  if (Binds?.some((b) => here(b.split(":")[1])) || mounts.some((m) => here(m.Target) && m.Source)) return asked;
+  const others = mounts.filter((m) => !here(m.Target));
+  return {
+    Binds: [...(Binds ?? []).filter((b) => !here(b)), `${data.Name}:${data.Destination}`],
+    Mounts: others.length ? others : null,
+  };
+}
+
 /** The network a container without `--network` is created on. */
 const onDefault = (mode: string) => ["", "default", "bridge"].includes(mode);
 const empty = (v?: object | null) => !v || Object.keys(v).length === 0;
@@ -256,6 +296,8 @@ export interface CheckResult {
   repo?: string;
   latest?: Release;
   error?: string;
+  /** the registry's clock minus this server's; missing when no answer had a date */
+  clockOffsetMs?: number;
 }
 
 /** What changes between two versions.json: images (by tag when the repository stays) and Jellyfin plugins. */
@@ -327,6 +369,7 @@ async function runCheck(docker: Docker, dataDir: string, store: Store, log: (m: 
   const at = new Date().toISOString();
   let prev: CheckResult | undefined;
   let r: CheckResult;
+  let clockOffsetMs: number | undefined;
   try {
     prev = store.get<CheckResult>(CHECK_KEY);
     const me = await self(docker, dataDir);
@@ -335,7 +378,10 @@ async function runCheck(docker: Docker, dataDir: string, store: Store, log: (m: 
     if (name.startsWith("sha256:")) throw new Error("Loge runs from an image without a name; set LOGE_IMAGE");
     const ref = parseRef(name);
     const repo = repoOf(ref);
-    const tags = (await listTags(ref, await insecure(docker, ref.registry))).filter((t) => RELEASE.test(t));
+    const all = await listTags(ref, await insecure(docker, ref.registry), (ms) => {
+      clockOffsetMs = ms;
+    });
+    const tags = all.filter((t) => RELEASE.test(t));
     const newest = tags.sort(cmpVersion).pop();
     let latest: Release | undefined;
     if (newest && cmpVersion(newest, versions.loge) > 0) {
@@ -354,8 +400,12 @@ async function runCheck(docker: Docker, dataDir: string, store: Store, log: (m: 
   } catch (e) {
     // keep what an earlier check found (the image is pulled already)
     const keep = prev?.latest && cmpVersion(prev.latest.version, versions.loge) > 0 ? prev.latest : undefined;
-    r = { at, repo: prev?.repo, latest: keep, error: (e as Error).message };
+    // fetch() itself only says "fetch failed"; the reason (no such host, a certificate) is in its cause
+    const { message, cause } = e as Error;
+    const why = cause instanceof Error && cause.message ? `${message} (${cause.message})` : message;
+    r = { at, repo: prev?.repo, latest: keep, error: why };
   }
+  if (clockOffsetMs !== undefined) r.clockOffsetMs = clockOffsetMs;
   try {
     store.set(CHECK_KEY, r);
   } catch (e) {

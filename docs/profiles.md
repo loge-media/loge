@@ -13,6 +13,8 @@ profiles:
 - **Accounts.** The step "household profiles" on Jellyfin (`src/wire/household.ts`) makes missing accounts, never as
   administrators, and follows renames. A profile taken out is switched off, not deleted; adding the same name again
   brings the account back. Users Loge did not make are never touched, and a name one of them has is refused.
+- **Language.** Jellyfin's apps start in the household's first language (`presets.language.prefer`) until the person picks
+  another one in Jellyfin ([player.md 2.8](player.md#28-language-and-text)).
 - **PIN and password** are set on the page Settings → Profiles, work at once and are not in `loge.yaml`:
 
   | Password | At home | Away |

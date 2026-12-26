@@ -238,6 +238,10 @@ export const en = {
   "version.audio": "Audio: {list}",
   "version.subs": "Subtitles: {list}",
   "version.size": "{size} GB",
+  "version.notReady": "not ready yet",
+  "version.other": "Choose another version",
+  "version.fetching":
+    "The debrid service doesn't have this version ready yet. Usually it has only just started to fetch it, which can take minutes, but also hours. Try again later or choose another version.",
   "version.atStart": "Details when it starts",
   "version.groupPreferred": "In your languages",
   "version.groupOther": "Other languages",
@@ -262,6 +266,22 @@ export const en = {
   "item.favourite": "Favourite",
   "item.favouriteTitle": "Mark as favourite",
   "item.favouriteOnTitle": "A favourite. Press again to remove it.",
+  "watched.mark": "Mark as watched",
+  "watched.on": "Watched",
+  "watched.onTitle": "Watched. Press again to mark as unwatched.",
+  "watched.markSeason": "Mark season as watched",
+  "watched.seasonOn": "Season watched",
+  "watched.markOne": "Mark “{title}” as watched",
+  "watched.unmarkOne": "Mark “{title}” as unwatched",
+  "watched.season": "{series}, {season}",
+  "watched.askOn": "Mark every episode as watched?",
+  "watched.askOff": "Mark every episode as unwatched?",
+  "watched.askOnLead":
+    "{title}: every episode counts as watched, and where you stopped in them is forgotten. This only changes your own account.",
+  "watched.askOffLead":
+    "{title}: every episode counts as unwatched, and which ones you had already watched is forgotten. This only changes your own account.",
+  "watched.confirmOn": "Mark as watched",
+  "watched.confirmOff": "Mark as unwatched",
   "item.saveFailed": "Couldn't save that. Please try again.",
   "item.unsureOnly":
     "Loge doesn’t start anything here by itself: the names of the files found don’t prove that they are this film. You can pick one under “Version”.",
@@ -318,7 +338,7 @@ export const en = {
   "download.waiting.playback": "Paused while somebody is watching",
   "download.waiting.sign-in": "Goes on in a moment",
   "download.waiting.retry": "Interrupted; goes on by itself shortly",
-  "download.failed.source": "The film couldn't be converted.",
+  "download.failed.source": "The film couldn't be converted. Another version may work.",
   "download.failed.storage": "The server ran out of room.",
   "download.failed.gone": "The film isn't there any more.",
 

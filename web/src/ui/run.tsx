@@ -1,10 +1,11 @@
 // Starting an engine run and following it over SSE; the result table.
-import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { goOnWithout, META } from "../../../src/plugins/meta.ts";
+import { goOnWithout, META, serviceName } from "../../../src/plugins/meta.ts";
 import { ApiError, api, apiToken, call, configQuery, errText, type RunSummary, TOKEN_HEADER } from "../lib/api.ts";
 import { detailText, statusText, stepText } from "../lib/runText.ts";
+import { saveText } from "../lib/save.ts";
 import { Checks, Notice, Spinner } from "./form.tsx";
 import { PageHead } from "./page.tsx";
 
@@ -79,7 +80,7 @@ function Rows(p: { rows: Row[] }) {
       <tbody>
         {p.rows.map((r) => (
           <tr key={`${r.service}/${r.step}`} className={r.status}>
-            <td>{r.service}</td>
+            <td>{serviceName(r.service)}</td>
             <td>{stepText(r.step)}</td>
             <td>
               <span className={`badge ${r.status}`}>{statusText(r.status)}</span>
@@ -132,6 +133,47 @@ export function Results({ summary: s }: { summary: RunSummary }) {
           <Checks lines={s.checks.map((x) => ({ ok: x.ok, text: `${x.name}${x.detail ? `: ${x.detail}` : ""}` }))} />
         </Group>
       ) : null}
+    </div>
+  );
+}
+
+async function saveRunLog(name: string): Promise<void> {
+  const res = await api.run.logs[":name"].$get({ param: { name } });
+  // the log is text, an error is JSON like everywhere
+  if (!res.ok) throw new Error(((await res.json()) as unknown as { error?: string }).error ?? `${res.status}`);
+  saveText(`loge-${name}`, await res.text());
+}
+
+/** The log of the run on screen as a file, and those of the runs before it. */
+function RunLogs(p: { log?: string }) {
+  const list = useQuery({ queryKey: ["run-logs", p.log], queryFn: () => call(api.run.logs.$get()) });
+  const save = useMutation({ mutationFn: saveRunLog });
+  const older = list.data?.filter((f) => f.name !== p.log) ?? [];
+  if (!p.log && !older.length) return null;
+  return (
+    <div className="runlogs">
+      {p.log ? (
+        <button type="button" className="ghost" id="run-log" onClick={() => p.log && save.mutate(p.log)}>
+          Download log
+        </button>
+      ) : null}
+      {older.length ? (
+        <details className="advanced" id="older-logs">
+          <summary>Logs of earlier runs</summary>
+          <ul className="log-rows">
+            {older.map((f) => (
+              <li key={f.name}>
+                <time dateTime={f.at}>{new Date(f.at).toLocaleString()}</time>
+                <span className="grow">{f.kind}</span>
+                <button type="button" className="ghost" onClick={() => save.mutate(f.name)}>
+                  Download
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+      {save.error ? <Notice kind="error">{errText(save.error)}</Notice> : null}
     </div>
   );
 }
@@ -433,6 +475,7 @@ export function RunPanel(p: {
           </Notice>
         ) : null}
         {phase === "done" && summary ? <Results summary={summary} /> : null}
+        {phase === "done" && summary ? <RunLogs log={summary.log} /> : null}
         {err ? <Notice kind="error">{err}</Notice> : null}
         <div className="actions">
           {(phase === "idle" || phase === "done") && p.back ? (

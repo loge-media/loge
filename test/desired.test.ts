@@ -64,3 +64,39 @@ it("saves no unknown time zone, but an old one in loge.yaml does not block the o
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("saves what the first request of someone new leads to, next to the player's other settings", () => {
+  const { dir, desired } = fixture();
+  try {
+    desired.save({ storage: { media: "/m", downloads: "/m/dl" }, access: { mode: "proxy" } });
+    const player = { newRequesters: "admin", trustedProxies: ["192.168.20.10"], cookies: "always" };
+    expect(desired.save({ profiles: [{ id: "doradora", name: "Dora" }], player }).valid).toBe(true);
+    expect(desired.current()?.player).toEqual(player);
+    expect(() => desired.save({ player: { ...player, newRequesters: "everyone" } })).toThrow(/newRequesters/);
+    expect(desired.current()?.player).toEqual(player);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("saves no proxy that would let strangers in, but an old one in loge.yaml does not block the page", () => {
+  const { dir, desired } = fixture();
+  const player = (...trustedProxies: string[]) => ({ player: { newRequesters: "auto", trustedProxies } });
+  try {
+    expect(() => desired.save(player("0.0.0.0/0"))).toThrow(/"0\.0\.0\.0\/0" is too wide/);
+    expect(desired.raw()).toEqual({ version: 1 });
+
+    writeFileSync(
+      desired.path,
+      'version: 1\nstorage: { media: /m, downloads: /m/dl }\nplayer: { trustedProxies: ["0.0.0.0/0"] }\n',
+    );
+    expect(desired.save({ mode: "download" }).valid).toBe(true);
+    expect(desired.save(player("0.0.0.0/0", "192.168.20.10")).valid).toBe(true);
+    expect(() => desired.save(player("0.0.0.0/0", "::/0"))).toThrow(/"::\/0" is too wide/);
+    expect(desired.save(player("192.168.20.10")).valid).toBe(true);
+    expect(() => desired.save(player("0.0.0.0/0"))).toThrow(/too wide/);
+    expect(desired.current()?.player).toMatchObject({ newRequesters: "auto", trustedProxies: ["192.168.20.10"] });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

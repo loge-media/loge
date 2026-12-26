@@ -12,7 +12,7 @@ import {
   maxHeight,
   QUALITY_STEPS,
 } from "../../../../src/player/device-profile.ts";
-import { isClip, sameLength } from "../../../../src/player/runtime.ts";
+import { isClip, isPlaceholder, sameLength } from "../../../../src/player/runtime.ts";
 import { resolutionLabel, versionShort } from "../../features/item/labels.ts";
 import { itemQuery } from "../../features/item/queries.ts";
 import { usePrefer } from "../../features/player/audio-preference.ts";
@@ -23,7 +23,7 @@ import {
   readiness,
   smallerVersion,
 } from "../../features/player/choose-version.ts";
-import { PlayerControls } from "../../features/player/controls.tsx";
+import { PlayerControls, VersionMenu } from "../../features/player/controls.tsx";
 import type { Diagnosis } from "../../features/player/diagnose.ts";
 import { Retries } from "../../features/player/headway.ts";
 import { pieceFirst } from "../../features/player/hls-loader.ts";
@@ -61,7 +61,7 @@ import { toast } from "../../features/shell/toast-store.ts";
 import { useT } from "../../i18n/index.ts";
 import { ApiError, api } from "../../lib/api.ts";
 import { logClientError } from "../../lib/client-log.ts";
-import { errorText } from "../../lib/errors.ts";
+import { errorText, isNotReady } from "../../lib/errors.ts";
 import { formatMbit } from "../../lib/format.ts";
 import { useDocumentTitle } from "../../lib/use-document-title.ts";
 import { episodeLabel } from "../../ui/media.tsx";
@@ -181,21 +181,26 @@ async function openVersion(
   cap: number | null,
   input: StartInput,
   caps: Caps,
+  /** version → the id the server has for it now: a stream gets a new one when its film has just arrived */
+  ids: Map<string, string>,
 ): Promise<PlayResponse> {
   const maxBitrate = cap ?? MAX_BITRATE;
   const encodeHeight = cap !== null && readiness(v, caps, cap) === 2 ? heightFor(cap) : undefined;
   const profile = buildProfile(caps, maxBitrate, encodeHeight) as unknown as Record<string, unknown>;
   const audioIndex = opts.audioIndex ?? startAudio(v.audio, input) ?? undefined;
   const subtitleIndex = opts.subtitleIndex ?? startSubtitle(v, audioIndex ?? null, input);
-  const ask = (audio: number | undefined, subtitle: number) =>
-    api.play(item.id, {
-      mediaSourceId: v.id,
+  const ask = async (audio: number | undefined, subtitle: number) => {
+    const play = await api.play(item.id, {
+      mediaSourceId: ids.get(v.id) ?? v.id,
       ...(audio !== undefined ? { audioIndex: audio } : {}),
       subtitleIndex: subtitle,
       startTicks: Math.round(at * TICKS),
       profile,
       maxBitrate,
     });
+    ids.set(v.id, play.mediaSourceId);
+    return play;
+  };
   let play = await ask(audioIndex, subtitleIndex);
   const wanted = audioIndex === undefined ? startAudio(play.audio, input) : null;
   if (wanted !== null && wanted !== play.audioIndex) {
@@ -228,6 +233,8 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
   const [subtitleIndex, setSubtitleIndex] = useState(-1);
   const subtitleRef = useRef(-1);
   const [error, setError] = useState<string | null>(null);
+  // The version is what is wrong, so another one may well play.
+  const [offerVersions, setOfferVersions] = useState(false);
   const [preparing, setPreparing] = useState(t("player.preparing"));
   const [switching, setSwitching] = useState(false);
   const quality = useQuality((s) => s.quality);
@@ -286,6 +293,8 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
     return r?.pos ?? 0;
   }, []);
 
+  const ids = useRef(new Map<string, string>());
+
   /**
    * Opens a version where it should start: where `from` is (the running version, else the resume point) if the two are
    * about as long. The file's length is only certain once it is open, so that can take a second try.
@@ -296,7 +305,7 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       const secondsIn = (runtimeTicks: number | null) =>
         secondsFor({ versionId: v.id, runtimeTicks }, from, left.current);
       const input = languages(opts.keep);
-      const open = (at: number) => openVersion(item, v, opts, at, cap, input, caps.current);
+      const open = (at: number) => openVersion(item, v, opts, at, cap, input, caps.current, ids.current);
       const before = left.current.findLast((s) => s.versionId === v.id);
       const guess = secondsIn(v.runtimeTicks ?? before?.runtimeTicks ?? null);
       let play = await open(guess);
@@ -346,6 +355,7 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       const mine = ++generation.current;
       lastStart.current = opts;
       setError(null);
+      setOfferVersions(false);
       const { t } = trRef.current;
       const cap = opts.cap !== undefined ? opts.cap : await capNow(lowered.current);
       if (mine !== generation.current) return;
@@ -356,6 +366,7 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
         void router.navigate({ to: "/item/$id", params: { id: item.id }, replace: true });
         return;
       }
+      let notReady: unknown;
       for (const [i, v] of list.entries()) {
         setPreparing(i === 0 ? t("player.preparing") : t("player.nextVersion"));
         try {
@@ -365,12 +376,18 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
           return;
         } catch (err) {
           if (mine !== generation.current) return;
-          if (!opts.explicit && err instanceof ApiError && err.code === "version-unavailable") continue;
+          const unavailable = err instanceof ApiError && err.code === "version-unavailable";
+          if (isNotReady(err)) notReady ??= err;
+          // One picked by hand that the debrid service is still fetching: the user decides what to watch instead.
+          if (!opts.explicit && unavailable && !(isNotReady(err) && v.id === want)) continue;
           setError(errorText(err, trRef.current));
+          setOfferVersions(unavailable);
           return;
         }
       }
-      if (mine === generation.current) setError(t("player.noVersion"));
+      if (mine !== generation.current) return;
+      setError(notReady ? errorText(notReady, trRef.current) : t("player.noVersion"));
+      setOfferVersions(true);
     },
     [item, wantVersion, openAt, show, router, choice],
   );
@@ -389,6 +406,9 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
     const { play, startSeconds } = session;
     const c = caps.current;
     let cancelled = false;
+    // Jellyfin remembers a film there, but this is what the debrid service sends in its place by now.
+    let placeholder = false;
+    const fromStream = item.versions.some((v) => v.id === session.versionId && v.origin === "stream");
     const r = { started: false, stopped: false, last: 0, pos: startSeconds };
     live.current = r;
 
@@ -398,7 +418,7 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       // Read before the stream is torn down (that resets currentTime to 0); the cleanup below reports first.
       if (el.readyState > 0) r.pos = el.currentTime;
       if (event === "stop") r.stopped = true;
-      const silent = isClip(play.runtimeTicks, item.runtimeTicks) || begun();
+      const silent = placeholder || isClip(play.runtimeTicks, item.runtimeTicks) || begun();
       const body = progressBody(event, play, r.pos, el.paused, subtitleRef.current, silent);
       // keepalive: the last report outlives the page.
       if (leaving) return api.progressOnLeave(item.id, body);
@@ -447,8 +467,17 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
         if (cancelled) return;
         logClientError("warn", "player media error", `${play.method} ${el.error?.code ?? "?"}`);
         setError(trRef.current.t("player.failed"));
+        setOfferVersions(true);
       };
       const onMeta = () => {
+        if (fromStream && !play.hls && isPlaceholder(el.duration * TICKS, item.runtimeTicks, item.kind)) {
+          placeholder = true;
+          logClientError("warn", "player placeholder", `${Math.round(el.duration)} s`);
+          setSession(null);
+          setError(trRef.current.t("version.fetching"));
+          setOfferVersions(true);
+          return;
+        }
         // Direct play starts at 0; a native HLS stream from Jellyfin starts at `startTicks` already, so only a
         // stream that reports a position before it needs the jump.
         if (startSeconds > 0 && (!play.hls || el.currentTime + 1 < startSeconds)) el.currentTime = startSeconds;
@@ -504,7 +533,7 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       el.removeAttribute("src");
       el.load();
     };
-  }, [session, item.id, item.runtimeTicks, qc]);
+  }, [session, item, qc]);
 
   // Text subtitles are <track>s; only the chosen one shows. Switching them needs no new stream.
   useEffect(() => {
@@ -758,11 +787,23 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       {((!session && !error) || switching) && <Status text={preparing} />}
       {error && (
         <div className="pointer-events-none absolute inset-0 grid place-items-center p-6 text-center">
-          <div role="alert" className="pointer-events-auto rounded-xl bg-black/70 px-6 py-5">
+          <div role="alert" className="pointer-events-auto max-w-xl rounded-xl bg-black/70 px-6 py-5">
             <p className="text-lg font-semibold">{error}</p>
-            <button type="button" className="lg-btn lg-btn-glass lg-glass mt-4" onClick={retry}>
-              {t("common.retry")}
-            </button>
+            <div data-remote-row className="mt-4 flex flex-wrap justify-center gap-3">
+              {offerVersions && item.versions.length > 1 && (
+                <VersionMenu
+                  words={t("version.other")}
+                  versions={item.versions}
+                  versionId={null}
+                  prefer={prefer}
+                  originalLanguage={item.originalLanguage}
+                  onVersion={chooseVersion}
+                />
+              )}
+              <button type="button" className="lg-btn lg-btn-glass lg-glass" onClick={retry}>
+                {t("common.retry")}
+              </button>
+            </div>
           </div>
         </div>
       )}
