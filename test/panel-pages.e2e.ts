@@ -222,6 +222,9 @@ it("opens a service's log under its own row and keeps the navigation on screen",
   await page.goto(`${url}/services`);
   await page.locator("#svc-radarr .logs-btn").click();
   await page.locator("#svc-radarr + .logs #logtext").waitFor();
+  // the role first, the project's name after it (#75)
+  expect(await page.locator("#svc-radarr .name b").textContent()).toBe("Film downloads (Radarr)");
+  expect(await page.locator("#svc-stats").textContent()).toContain("Download search (Prowlarr)");
   expect(await overflow(page)).toBe(0);
   await page.getByText("Exited (1) 4 minutes ago").waitFor();
   await page.evaluate("scrollTo(0, 600)");
@@ -1103,8 +1106,8 @@ it("names a run's steps in words", async () => {
   // the groups without a failure are folded: their rows are on the page, not on screen
   await rows.first().waitFor({ state: "attached" });
   const text = (await rows.allTextContents()).join("\n");
-  expect(text).toMatch(/radarr\s*starts and answers\s*failed\s*did not answer in time \(refused\)/);
-  expect(text).toMatch(/jellyfin\s*container\s*changed\s*created/);
+  expect(text).toMatch(/Film downloads \(Radarr\)\s*starts and answers\s*failed\s*did not answer in time \(refused\)/);
+  expect(text).toMatch(/Media server \(Jellyfin\)\s*container\s*changed\s*created/);
   expect(text).not.toMatch(/health/);
   await page.close();
 });

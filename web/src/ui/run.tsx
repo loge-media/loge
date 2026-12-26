@@ -2,7 +2,7 @@
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { goOnWithout, META } from "../../../src/plugins/meta.ts";
+import { goOnWithout, META, serviceName } from "../../../src/plugins/meta.ts";
 import { ApiError, api, apiToken, call, configQuery, errText, type RunSummary, TOKEN_HEADER } from "../lib/api.ts";
 import { detailText, statusText, stepText } from "../lib/runText.ts";
 import { saveText } from "../lib/save.ts";
@@ -80,7 +80,7 @@ function Rows(p: { rows: Row[] }) {
       <tbody>
         {p.rows.map((r) => (
           <tr key={`${r.service}/${r.step}`} className={r.status}>
-            <td>{r.service}</td>
+            <td>{serviceName(r.service)}</td>
             <td>{stepText(r.step)}</td>
             <td>
               <span className={`badge ${r.status}`}>{statusText(r.status)}</span>

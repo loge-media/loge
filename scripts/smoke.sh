@@ -920,7 +920,7 @@ said "all green, 0 changed" "the second apply changes nothing"
 pass "the foreign containers have the same id, start time and restart count as before Loge"
 EXTRA=(--network loge)
 expect 0 "doctor with the adopted stack" loge doctor
-said "Adopted radarr" "doctor lists the adopted containers"
+said "Film downloads (Radarr), your own" "doctor lists the adopted containers"
 EXTRA=()
 
 # ------------------------------------------------------------------ their own Seerr and Bazarr too (UX5.1)
@@ -1059,8 +1059,8 @@ said "all green, 0 changed" "the second apply changes nothing"
 pass "all five have the same id, start time and restart count as before"
 EXTRA=(--network loge)
 expect 0 "doctor with all five adopted" loge doctor
-said "Adopted seerr" "doctor lists the adopted Seerr"
-said "Adopted bazarr" "doctor lists the adopted Bazarr"
+said "Requests (Seerr), your own" "doctor lists the adopted Seerr"
+said "Subtitles (Bazarr), your own" "doctor lists the adopted Bazarr"
 EXTRA=()
 
 # ------------------------------------------------------------------ UX5.1 follow-ups (0.2.2)

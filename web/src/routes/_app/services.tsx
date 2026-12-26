@@ -2,7 +2,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Fragment, useEffect, useRef, useState } from "react";
-import { META, type PluginId } from "../../../../src/plugins/meta.ts";
+import { serviceName } from "../../../../src/plugins/meta.ts";
 import { api, apiToken, call, errText, TOKEN_HEADER } from "../../lib/api.ts";
 import { authClient } from "../../lib/auth.ts";
 import { desktop, inWindow } from "../../lib/edition.ts";
@@ -31,7 +31,7 @@ function Logs(p: { id: string; onClose: () => void }) {
   return (
     <div className="logs">
       <div className="row">
-        <b>Log of {p.id}</b>
+        <b>Log of {serviceName(p.id)}</b>
         <span className="grow" />
         <label className="check">
           <input type="checkbox" checked={follow} onChange={() => setFollow(!follow)} /> follow
@@ -75,9 +75,6 @@ function Logs(p: { id: string; onClose: () => void }) {
     </div>
   );
 }
-
-const pluginTitle = (p: string) =>
-  p === "access" ? "Front door" : p === "adopted" ? "your own container, adopted" : (META[p as PluginId]?.title ?? p);
 
 function Jobs() {
   const jobs = useQuery({ queryKey: ["jobs"], queryFn: () => call(api.jobs.$get()), refetchInterval: 15000 });
@@ -330,7 +327,7 @@ function ServicesPage() {
                 <span className={`dot ${down.some((s) => s.state !== "running") ? "bad" : "warn"}`} />
                 {down.length} not well
               </b>
-              <small>{down.map((s) => s.id).join(", ")}</small>
+              <small>{down.map((s) => serviceName(s.id)).join(", ")}</small>
             </div>
           ) : null}
         </div>
@@ -345,12 +342,11 @@ function ServicesPage() {
                 <div className={`svc${dot === "warn" || dot === "bad" ? " unwell" : ""}`} id={`svc-${s.id}`}>
                   <span className="glyph">{s.id.slice(0, 1)}</span>
                   <div className="name">
-                    <b>{s.id}</b>
+                    <b>{serviceName(s.id)}</b>
                     <small>
-                      {pluginTitle(s.plugin)}
-                      {s.wanted ? "" : " · switched off, data kept"}
-                      {s.link?.hint && s.state === "running" ? ` · ${s.link.hint}` : ""}
-                      {" · "}
+                      {s.adopted ? "your own container, adopted · " : ""}
+                      {s.wanted ? "" : "switched off, data kept · "}
+                      {s.link?.hint && s.state === "running" ? `${s.link.hint} · ` : ""}
                       <span className="mono">{s.image.split("/").pop()}</span>
                     </small>
                   </div>
@@ -397,7 +393,7 @@ function ServicesPage() {
                         <button
                           type="button"
                           className="ghost restart-btn"
-                          onClick={() => confirm(`Restart ${s.id}?`) && restart.mutate(s.id)}
+                          onClick={() => confirm(`Restart ${serviceName(s.id)}?`) && restart.mutate(s.id)}
                           disabled={busy || s.state === "missing"}
                         >
                           {busy ? <Spinner /> : "Restart"}
