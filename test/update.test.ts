@@ -16,8 +16,10 @@ import {
   endpointsOf,
   finishPlan,
   history,
+  type Inspect,
   likeSpec,
   listTags,
+  mountsWithData,
   type Plan,
   parseRef,
   readPlan,
@@ -139,6 +141,36 @@ describe("the new controller container", () => {
     expect(spec.Labels).toEqual({ mine: "1" });
     expect(spec.HostConfig).toBe(old.HostConfig);
     expect(likeSpec({ ...old, Config: { ...old.Config, Cmd: ["apply"] } }, image, "x").Cmd).toEqual(["apply"]);
+  });
+});
+
+describe("what is mounted at /data, for the next container", () => {
+  const NAME = "4f".repeat(32);
+  const SOCK = "/var/run/docker.sock:/var/run/docker.sock";
+  const at = (HostConfig: Inspect["HostConfig"], Name = NAME, Type = "volume") =>
+    mountsWithData({ HostConfig, Mounts: [{ Type, Name, Source: "/x", Destination: "/data" }] }, "/data/");
+
+  it("names the volume Docker made by itself", () => {
+    const named = { Binds: [SOCK, `${NAME}:/data`], Mounts: null };
+    expect(at({ Binds: [SOCK] })).toEqual(named);
+    expect(at({ Binds: [SOCK, "/data"], Mounts: [] })).toEqual(named);
+    const cache = { Type: "volume", Source: "c", Target: "/cache" };
+    expect(at({ Binds: [SOCK], Mounts: [{ Type: "volume", Target: "/data" }, cache] })).toEqual({
+      ...named,
+      Mounts: [cache],
+    });
+    expect(at({})).toEqual({ Binds: [`${NAME}:/data`], Mounts: null });
+  });
+
+  it("leaves a mount with a name, and a folder, as they were written", () => {
+    for (const HostConfig of [
+      { Binds: [SOCK, "loge-data:/data:rw"], Mounts: null },
+      { Binds: null, Mounts: [{ Type: "volume", Source: "loge-data", Target: "/data" }] },
+    ])
+      expect(at(HostConfig, "loge-data")).toEqual(HostConfig);
+    const folder = { Binds: ["/srv/loge:/data"], Mounts: null };
+    expect(at(folder, undefined, "bind")).toEqual(folder);
+    expect(mountsWithData({ HostConfig: {}, Mounts: [] }, "/data")).toEqual({ Binds: null, Mounts: null });
   });
 });
 

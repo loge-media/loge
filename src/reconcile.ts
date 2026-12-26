@@ -7,6 +7,7 @@ import { type Ctx, type StepResult, WARNING } from "./ctx.ts";
 import { DISCOVERY } from "./discovery.ts";
 import { type ContainerSummary, onSynology } from "./docker.ts";
 import { http, StopWaiting, until } from "./http.ts";
+import { pullOwn } from "./images.ts";
 import { LockLostError } from "./lock.ts";
 import { hasNoted, keepNetworks, startOnNetworks } from "./networks.ts";
 import { busyPort, outgoing } from "./ports.ts";
@@ -142,7 +143,9 @@ export async function reconcile(
   await ctx.docker.ensureNetwork(NETWORK, LABELS);
 
   // Pull in parallel, everything else in order.
-  const pulls = await Promise.allSettled(wanted.map((s) => ensureImage(ctx, s.spec.image)));
+  const pulls = await Promise.allSettled(
+    wanted.map((s) => pullOwn(ctx.docker, ctx.store.dataDir, s.spec.image, ctx.log)),
+  );
   const existing = await ctx.docker.listContainers("loge.managed=true");
 
   for (const [i, svc] of wanted.entries()) {

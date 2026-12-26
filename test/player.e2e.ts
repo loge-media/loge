@@ -525,6 +525,13 @@ describe("the Loge player in a browser", () => {
   });
 
   it("browses films (with a sort change), a film's versions and heart, and a series' seasons and episodes", async () => {
+    const sortedByName = () =>
+      jf.calls.filter(
+        (c) =>
+          c.path === "/Items" && c.query.get("SortBy") === "SortName" && c.query.get("IncludeItemTypes") === "Movie",
+      ).length;
+    // Counted from here: the open list may fetch the other orders ahead, and a tap right after that asks nothing again.
+    const before = sortedByName();
     const { page } = await signedIn();
     await mainNav(page).getByRole("link", { name: "Films" }).click();
     await page.getByRole("heading", { name: "Films", level: 1 }).waitFor();
@@ -532,11 +539,9 @@ describe("the Loge player in a browser", () => {
       .getByRole("link", { name: /Invented Film/ })
       .first()
       .waitFor();
-    const sortedByName = () =>
-      jf.calls.filter((c) => c.path === "/Items" && c.query.get("SortBy") === "SortName").length;
-    const before = sortedByName();
     await page.getByRole("button", { name: "A–Z" }).click();
     await expect.poll(() => page.getByRole("button", { name: "A–Z" }).getAttribute("aria-pressed")).toBe("true");
+    await expect.poll(() => new URL(page.url()).search).toBe("?sort=name");
     await expect.poll(sortedByName).toBeGreaterThan(before);
 
     await page

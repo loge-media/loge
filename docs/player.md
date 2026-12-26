@@ -108,8 +108,11 @@ formatter), 4 (Seerr 3.5.0 user lookup and import), 7 (plain-HTTP behaviour in F
   the Seerr key on the server).
 - **D11 Requests.** As in 2.7, plus: `X-API-User` is always set by the server from the mapped Seerr user and never
   taken from the client; deleting a request checks ownership and state first. What happens to a household member
-  without a Seerr user is the setting `player.newRequesters` (`import`, the default; `auto`; `admin`), in `loge.yaml`
-  for now; its control in the panel comes later.
+  without a Seerr user is the setting `player.newRequesters`: `import` (default) makes the user in Seerr, `auto` also
+  approves everything they ask for, `admin` refuses until somebody imports them there. Settings → Profiles, "When someone
+  new asks for a title". Profiles have a Seerr user already, with the rights of `newTitles`; only in an adopted Seerr the
+  setting is about them, too, and one with `newTitles: ask` is never approved automatically. It counts once, when the user
+  is made: a later change leaves the rights of existing users alone.
 - **D12 Container.** `ContainerSpec` gains `readOnly`, `capDrop` and `tmpfs` (in the spec hash only when set). The
   player container overrides the image's panel health check. Loge's own image id is looked up once before planning
   (`LOGE_PLAYER_IMAGE` outside a container); without one the player service is skipped with a line in the run.
@@ -988,6 +991,17 @@ then the length is unknown, unless the add-on puts it in the stream's text.
 
 A file of another film that is not too short still marks the title as watched when it is played to its end.
 
+**Marking by hand:** `POST /api/items/<id>/played` with `{ "on": true }` or `false`, for a film, an episode, a season or a
+series; anything else is a 404. It changes only the account that asks, in Jellyfin itself, so its other apps see it too.
+- A season or series marks each of its episodes, and `seasons[].played` in `GET /api/items/<id>` says whether that is so.
+  The page asks first, because nobody can undo it: which episodes were watched before is forgotten.
+- Both ways the resume point is gone, and the title leaves "Continue watching".
+- It is no playback: nothing is reported to Jellyfin, whose log does not have it. But Jellyfin gives a title that was never
+  played the date of the marking (seen on 12.2), so it shows in "Recently watched" and leads to suggestions. That row looks
+  further back when one series fills it.
+- **Apps:** a server that can do this says `"watched": true` in `GET /api/config`. An older one does not, answers 404, and its
+  seasons have no `played`: there the page is as before, without the buttons.
+
 ### 2.7e Slow lines, and the quality
 
 The player used to ask for 120 Mbit/s and find out by hanging. Now it knows the line before it starts.
@@ -1032,6 +1046,19 @@ the piece has come (`hls-loader.ts`). An app that plays HLS itself should do the
 position in it, then open the stream. Safari on an iPhone picks its own order. The pieces are not made shorter than
 Jellyfin's 6 seconds: it can only cut a copied film at a keyframe but lists pieces of equal length, so with 3 seconds and a
 keyframe every 5 it would list 100 pieces where there are 60, and the film would hang near its end.
+
+**The first piece may take long.** A slow server, or one with two films at once, can need a minute until it has a piece.
+Jellyfin says in `GET /Sessions` how far its encoder is in the film. While that number changes, the player server goes on
+waiting for the piece, 5 minutes at most. When it has not changed for 30 s the request ends with 504, as it does when
+Jellyfin does not answer at all (`whileItWorks`). Before the first picture there is no number, and a slow start looks like
+a hang: those 30 s hold for it, too.
+
+- `GET /api/items/:id/play-health` has the number as `reached` (percent; null or missing: not known), also before the
+  playback was reported.
+- The browser's player says "The server is preparing the film …" as long as `reached` moves and nothing of the film is
+  there. Where it used to give up after a few failed requests, it asks `reached` first and tries on, 10 minutes at most
+  since the first one that failed. Asking again does not make Jellyfin start over: the encoder goes on where it is.
+- An app has limits of its own. It should wait 60 s or more for a piece, and look at `reached` before it gives up.
 
 **When it hangs** the player says who is slow. The line is timed while the film waits, because an empty buffer alone does not
 tell a slow line from a slow source. "Lower quality" is there when the line or the server is too slow, for a stream from
@@ -1205,6 +1232,28 @@ away. It takes no room until then; when there is none left on arrival, it fails 
 `given-up`. It can be called off at any time, and the wait ends with the last device that wants it.
 After a restart it goes on with the next request of its user, like every download, because the look is made as them. One that turns out to be a clip only while it is converted, or when the file is
 finished, goes back to waiting too, and the two days count from the first time.
+
+### 2.7k The library without waiting
+
+Most of the wait was not Loge's. Jellyfin sorts all titles again for every page of a list, so each order takes longer the
+bigger the library is. A cover asked for the first time has to be made smaller first: for one screen of them that takes about
+ten times as long as the list. And a phone needs a while to draw sixty cards. So:
+
+- **Ahead of time** (`player/src/features/library/ahead.ts`): once the start page and the pictures on the screen are there,
+  the first page of "Films" and of "Series" and the covers of their first screen, with low priority, one list after the
+  other, two covers at a time. On an open list the first page of the other orders follows, then their covers. Leaving
+  the page ends it, so a film has the line and the server to itself.
+- **Holding back** (`thrift.ts`): nothing with "save data" or on 2G; the lists without covers on 3G, on mobile data, on a line
+  timed below 4 Mbit/s (2.7e), or when a list itself took over a second.
+- **Another order** leaves the list on the screen until the next one is there; the button turns at once. The order is in the
+  address (`/films?sort=name`), so going back finds it, and the place in the list with it.
+- **A list that was kept** is shown at once and asked for again behind that if it is older than five seconds. One of more than
+  five minutes ago holds its place with empty cards until the server has confirmed it: a title may be gone, or above an age
+  limit by now. It is kept for four hours, for the way back from a long film.
+- **Whose it is**: the account's id is part of every list's key, and a list never stands in for another account's. When a
+  different account has signed in from another tab, everything the last one was shown is forgotten.
+- **Covers** are asked for in the size a phone shows them (360 instead of 480 pixels wide), and the first cards are drawn
+  before the ones below the screen.
 
 ### 2.8 Language and text
 

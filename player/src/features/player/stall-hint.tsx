@@ -11,6 +11,7 @@ import { cn } from "../../lib/cn.ts";
 import { formatMbit, formatNumber } from "../../lib/format.ts";
 import { resolutionLabel } from "../item/labels.ts";
 import { type Diagnosis, diagnose, type StallFacts, wholeLine } from "./diagnose.ts";
+import { Headway } from "./headway.ts";
 import { measure, noteLine } from "./measure.ts";
 import { isTv } from "./remote.ts";
 
@@ -38,6 +39,14 @@ function bufferedEnd(el: HTMLVideoElement): number {
   return t;
 }
 
+/** Nothing of the film was here yet: it has just begun, or was moved. A film that ran dry has its end of the buffer here. */
+function nothingHere(el: HTMLVideoElement): boolean {
+  const t = el.currentTime;
+  for (let i = 0; i < el.buffered.length; i += 1)
+    if (el.buffered.start(i) <= t + 0.5 && el.buffered.end(i) >= t - 1) return false;
+  return true;
+}
+
 /** The sentence for a diagnosis, from the catalogue. */
 export function stallText(d: Diagnosis, tr: Translator, offers: Offers = {}): { title: string; detail: string } {
   const { t } = tr;
@@ -49,7 +58,8 @@ export function stallText(d: Diagnosis, tr: Translator, offers: Offers = {}): { 
   if (d.reason === "server-slow" && offers.smaller) key = "stall.detail.server-slow-ready";
   else if (d.reason === "server-slow" && !offers.lower) key = "stall.detail.server-slow-end";
   if (d.reason === "device-fill" && d.bitrate === null) key = "stall.detail.device-fill-unknown";
-  return { title: t(`stall.${d.cause}.title`), detail: t(key, { speed, need, have }) };
+  const title = d.reason === "server-first" ? "stall.first.title" : (`stall.${d.cause}.title` as const);
+  return { title: t(title), detail: t(key, { speed, need, have }) };
 }
 
 /** A remote has no pointer: OK takes the first way out, unless the focus is somewhere already. */
@@ -99,6 +109,7 @@ export function StallHint({
     let lastTime = el.currentTime;
     let line: number | null = null;
     let lineAt = 0;
+    const headway = new Headway();
 
     const check = async () => {
       if (!since) return;
@@ -123,6 +134,7 @@ export function StallHint({
         again && navigator.onLine ? measure() : null,
       ]);
       if (since !== stall) return;
+      headway.note(server?.reached, Date.now());
       if (again) {
         lineAt = Date.now();
         line = wholeLine(timed, fillRate, p.bitrate);
@@ -137,6 +149,7 @@ export function StallHint({
         bandwidth: line ?? (typeof bw === "number" && Number.isFinite(bw) && bw > 0 ? bw : null),
         fillRate,
         remote: p.remote,
+        first: nothingHere(el) && headway.works(Date.now()),
         server,
       });
       setWhy(d);

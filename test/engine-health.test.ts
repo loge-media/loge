@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -91,9 +91,14 @@ it("counts an adopted service that fails health after discovery as a failed run"
       adopt: { jellyfin: { container: "box" } },
       timezone: "Europe/Zurch",
     });
-    const pending = run(dir, cfg, () => {});
+    // an image Loge pulled earlier: this fake cannot list images, so an attempt to clean up would say so in the log
+    mkdirSync(join(dir, "update"));
+    writeFileSync(join(dir, "update/images.json"), JSON.stringify({ "example/app:1": "sha256:1" }));
+    const lines: string[] = [];
+    const pending = run(dir, cfg, (m) => lines.push(m));
     await vi.advanceTimersByTimeAsync(32000);
     const result = await pending;
+    expect(lines.join("\n")).not.toContain("old image"); // not after a failed run
     expect(result.results).toContainEqual(
       expect.objectContaining({ service: "jellyfin", step: "health", status: "failed" }),
     );

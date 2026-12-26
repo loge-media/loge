@@ -1,7 +1,7 @@
 // Films and series through Jellyfin with the signed-in user's own token: browse, detail, search, play, progress and
 // favourites. Answers are the small objects of contracts.ts; every id is checked before it goes into a Jellyfin path.
 import { type Context, Hono } from "hono";
-import { z } from "zod";
+import type { z } from "zod";
 import { asUser, CARD_FIELDS, has, jellyfinFail, kinds, whoOf, withSeriesLanguage } from "../as-user.ts";
 import { filmOf, isMarked } from "../clips.ts";
 import {
@@ -13,6 +13,7 @@ import {
   LibrarySortSchema,
   MEDIA_PREFIX,
   type Ok,
+  PlayedRequestSchema,
   type PlayHealth,
   PlayRequestSchema,
   type PlayResponse,
@@ -20,6 +21,7 @@ import {
   type SearchResult,
   WarmRequestSchema,
 } from "../contracts.ts";
+import { encoderOf } from "../encoder.ts";
 import { titleOf } from "../history.ts";
 import { homeLists } from "../home.ts";
 import { fail, type Query, readJson } from "../http.ts";
@@ -103,25 +105,6 @@ export function streamExt(container: string | null | undefined): string | null {
   for (const p of parts) if (CONTAINER_EXT[p]) return CONTAINER_EXT[p] ?? null;
   return null;
 }
-
-/**
- * `GET /Sessions`, only the fields play-health reads. Jellyfin 12.2's `PlayState` has `MediaSourceId` and `PlayMethod`
- * but no `PlaySessionId` (seen on a real 12.2), so a session is known by its device and the item it plays.
- */
-const SessionsSchema = z.array(
-  z.object({
-    DeviceId: z.string().nullish(),
-    NowPlayingItem: z.object({ Id: z.string().nullish() }).nullish(),
-    PlayState: z.object({ PlaySessionId: z.string().nullish(), MediaSourceId: z.string().nullish() }).nullish(),
-    TranscodingInfo: z
-      .object({
-        Framerate: z.number().nullish(),
-        IsVideoDirect: z.boolean().nullish(),
-        HardwareAccelerationType: z.string().nullish(),
-      })
-      .nullish(),
-  }),
-);
 
 export function mediaRoutes(s: Services): Hono<AppEnv> {
   const routes = new Hono<AppEnv>();
@@ -223,6 +206,7 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
           id: x.Id.replace(/-/g, "").toLowerCase(),
           name: x.Name ?? "",
           index: x.IndexNumber ?? null,
+          played: x.UserData?.Played === true,
         })),
         resumeTicks: d.UserData?.PlaybackPositionTicks || null,
         lastVersion: isSeries ? null : s.lastPlayed.of(c.get("session").userId, d),
@@ -447,21 +431,14 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
     const ps = c.req.query("ps") ?? "";
     const fps = Number(c.req.query("fps") ?? "");
     if (!PLAY_SESSION_ID.test(ps)) return fail(c, "bad-request", { detail: "ps" });
-    const session = c.get("session");
     try {
-      const raw = await jf(c).get("/Sessions", { deviceId: session.deviceId, userId: undefined }, 5_000);
-      // Only this player's device (the filter above, checked again in case Jellyfin ignores it), then the play session
-      // where Jellyfin names one, else the item this device is playing.
-      const ours = SessionsSchema.parse(raw).filter((x) => !x.DeviceId || x.DeviceId === session.deviceId);
-      const mine =
-        ours.find((x) => x.PlayState?.PlaySessionId === ps) ??
-        ours.find((x) => plainId(x.NowPlayingItem?.Id ?? "") === id);
-      const t = mine?.TranscodingInfo;
+      const t = await encoderOf(s, c, id, ps);
       if (!t) return c.json({ transcode: null } satisfies PlayHealth);
       const speed = t.Framerate && fps > 1 && fps < 300 ? Math.round((t.Framerate / fps) * 100) / 100 : null;
       return c.json({
         transcode: {
           speed,
+          reached: t.CompletionPercentage ?? null,
           videoDirect: t.IsVideoDirect === true,
           hardware: Boolean(t.HardwareAccelerationType && t.HardwareAccelerationType.toLowerCase() !== "none"),
         },
@@ -549,6 +526,26 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
       return c.json({ ok: true } satisfies Ok);
     } catch (err) {
       return upstream(c, err, "favorite");
+    }
+  });
+
+  // Watched or not, for this user. Jellyfin does it for every episode of a season or series, forgets the resume points
+  // and tells its other apps. It is no playback: nothing is reported as played.
+  routes.post("/items/:id/played", async (c) => {
+    const id = idParam(c);
+    if (!id) return fail(c, "not-found");
+    const parsed = await readJson(c, PlayedRequestSchema);
+    if (!parsed.ok) return parsed.res;
+    const api = jf(c);
+    try {
+      const { Type } = DtoSchema.parse(await api.get(`/Items/${id}`));
+      if (!isKind(Type) && Type !== "Season") return fail(c, "not-found");
+      if (parsed.data.on) await api.post(`/UserPlayedItems/${id}`);
+      // as long as `post` waits: a long series is many episodes
+      else await api.del(`/UserPlayedItems/${id}`, { userId: api.userId }, 30_000);
+      return c.json({ ok: true } satisfies Ok);
+    } catch (err) {
+      return upstream(c, err, "played");
     }
   });
 

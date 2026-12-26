@@ -266,6 +266,22 @@ export const en = {
   "item.favourite": "Favourite",
   "item.favouriteTitle": "Mark as favourite",
   "item.favouriteOnTitle": "A favourite. Press again to remove it.",
+  "watched.mark": "Mark as watched",
+  "watched.on": "Watched",
+  "watched.onTitle": "Watched. Press again to mark as unwatched.",
+  "watched.markSeason": "Mark season as watched",
+  "watched.seasonOn": "Season watched",
+  "watched.markOne": "Mark “{title}” as watched",
+  "watched.unmarkOne": "Mark “{title}” as unwatched",
+  "watched.season": "{series}, {season}",
+  "watched.askOn": "Mark every episode as watched?",
+  "watched.askOff": "Mark every episode as unwatched?",
+  "watched.askOnLead":
+    "{title}: every episode counts as watched, and where you stopped in them is forgotten. This only changes your own account.",
+  "watched.askOffLead":
+    "{title}: every episode counts as unwatched, and which ones you had already watched is forgotten. This only changes your own account.",
+  "watched.confirmOn": "Mark as watched",
+  "watched.confirmOff": "Mark as unwatched",
   "item.saveFailed": "Couldn't save that. Please try again.",
   "item.unsureOnly":
     "Loge doesn’t start anything here by itself: the names of the files found don’t prove that they are this film. You can pick one under “Version”.",
@@ -446,8 +462,11 @@ export const en = {
   "stall.offline.title": "No internet",
   "stall.source.title": "The source is too slow",
   "stall.server.title": "The server can't keep up",
+  "stall.first.title": "The server is preparing the film …",
   "stall.device.title": "Your connection is too slow",
   "stall.unknown.title": "Loading …",
+  "stall.detail.server-first":
+    "It is already converting. Until the first pictures are there it can take a minute, longer when somebody else is watching, too.",
   "stall.detail.offline": "This device has no connection right now.",
   "stall.detail.source-slow-to-server":
     "The server receives this version at only {speed} real time from its source. Another version usually helps.",

@@ -4,8 +4,10 @@
 // static streams and subtitles. The player adds the session's token as a header; the browser's cookies never go on,
 // and no token comes back: playlists are rewritten without `ApiKey`, and only a short list of headers is passed.
 import type { Context, MiddlewareHandler } from "hono";
+import { encoderOf } from "../encoder.ts";
 import { addressFor } from "../household.ts";
 import { UpstreamError } from "../http.ts";
+import { plainId } from "../jellyfin.ts";
 import { MEDIA_HEADERS, MEDIA_TYPES, type MediaMatch, matchMedia, stripPlaylist } from "../media-paths.ts";
 import { endSession, requireSession } from "../security.ts";
 import type { AppEnv, Services } from "../services.ts";
@@ -13,7 +15,8 @@ import { splitTicket, ticketFits } from "../tickets.ts";
 
 const FORWARD_REQUEST = ["range", "if-range", "if-none-match", "if-modified-since", "accept"];
 const PASS_STATUS = new Set([200, 206, 304, 404, 416]);
-const HEADER_TIMEOUT_MS = 30_000;
+/** Nobody waits longer for the next seconds of a film. */
+const PIECE_MAX_MS = 5 * 60_000;
 /** A playlist is a few kilobytes; anything far bigger is not one. */
 const MAX_PLAYLIST_BYTES = 2 * 1024 * 1024;
 
@@ -60,6 +63,7 @@ function empty(c: Context, status: 403 | 404 | 405 | 502 | 503 | 504): Response 
 /** The handler for `/jf/*`, mounted for every method so anything but GET and HEAD gets a plain 405. */
 export function passthrough(s: Services): MiddlewareHandler<AppEnv> {
   const session = requireSession(s);
+  const patience = s.mediaPatienceMs;
 
   return async (c) => {
     if (c.req.method !== "GET" && c.req.method !== "HEAD") {
@@ -85,6 +89,31 @@ export function passthrough(s: Services): MiddlewareHandler<AppEnv> {
     });
     return res ?? denied ?? empty(c, 502);
   };
+
+  /**
+   * For a piece of a film Jellyfin converts: a slow server may need longer than the usual patience until the first one is
+   * there, longer still with two films at once. As long as the encoder gets on in the film, the wait goes on.
+   */
+  function whileItWorks(c: Context<AppEnv>, match: MediaMatch) {
+    const began = Date.now();
+    let signAt = began;
+    let at: number | undefined;
+    const playSessionId = new URLSearchParams(match.query).get("PlaySessionId") ?? "";
+    const look = patience / 3;
+    return {
+      headerTimeoutMs: look,
+      more: async () => {
+        const t = await encoderOf(s, c, plainId(match.itemId), playSessionId).catch(() => null);
+        const now = Date.now();
+        const reached = t?.CompletionPercentage ?? -1;
+        // The first look only says where it is. Backwards is a new encoder, after a jump.
+        if (at !== undefined && reached !== at) signAt = now;
+        at = reached;
+        const left = Math.min(signAt + patience, began + PIECE_MAX_MS) - now;
+        return left > 0 ? Math.min(look, left) : 0;
+      },
+    };
+  }
 
   async function forward(c: Context<AppEnv>, match: MediaMatch): Promise<Response> {
     const session = c.get("session");
@@ -118,7 +147,7 @@ export function passthrough(s: Services): MiddlewareHandler<AppEnv> {
       upstream = await s.jellyfin.media(target, {
         method: c.req.method,
         headers,
-        headerTimeoutMs: HEADER_TIMEOUT_MS,
+        ...(match.kind === "segment" ? whileItWorks(c, match) : { headerTimeoutMs: patience }),
         // signing an app out also ends the film it is playing
         signals: [c.req.raw.signal, ...(app ? [app.ended] : [])],
       });
