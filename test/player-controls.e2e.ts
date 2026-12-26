@@ -607,13 +607,21 @@ for (const engine of [chromium, webkit]) {
       expect(plays[0]?.cap).toBeLessThan(4_000_000);
     });
 
-    it("'Play' before that does not wait for the pictures, and is not misled by them", async () => {
+    it("'Play' before that does not wait for the pictures, and what it times then is not kept", async () => {
       const page = await watch(DESK);
-      const { plays, loading, play } = await pictures(page, 30_000);
+      const { plays, loading, play } = await pictures(page, 6_000);
       expect(loading.size).toBeGreaterThan(0);
+      let timed = 0;
+      page.on("request", (r) => {
+        if (r.url().includes("/api/speed?bytes=65536")) timed += 1;
+      });
       await play.click();
       await expect.poll(() => plays.length, { timeout: 8_000 }).toBe(1);
-      expect(plays[0]?.cap).toBeGreaterThan(2_500_000);
+      // only Chromium stops loading the pictures of a page that was left
+      if (engine === chromium) expect(plays[0]?.cap).toBeGreaterThan(2_500_000);
+      expect(timed).toBe(1);
+      await page.goBack();
+      await expect.poll(() => timed, { timeout: 15_000 }).toBe(2);
     });
 
     it("says that the line is slow, not the source, and offers a lower quality for a stream from the internet", async () => {

@@ -57,17 +57,22 @@ export async function measure(): Promise<number | null> {
 
 let running: Promise<number | null> | null = null;
 
+/** When a page was left whose pictures were still on their way: a number timed right after that counts once only. */
+let leftPictures = Number.NEGATIVE_INFINITY;
+const COMPANY_MS = 3_000;
+
 /** The line's speed: as known, or measured now. */
 export function lineSpeed(): Promise<number | null> {
   watchNetwork();
   const { bps, at } = useLine.getState();
   if (bps !== null && Date.now() - at < KEEP_MS) return Promise.resolve(bps);
   if (running) return running;
+  const alone = performance.now() - leftPictures > COMPANY_MS;
   const mine: Promise<number | null> = measure().then((found) => {
     // null: another network in the meantime
     if (running !== mine) return found;
     running = null;
-    if (found !== null) noteLine(found);
+    if (found !== null) useLine.setState({ bps: found, at: alone ? Date.now() : 0 });
     return found;
   });
   running = mine;
@@ -76,6 +81,8 @@ export function lineSpeed(): Promise<number | null> {
 
 /** No picture has arrived for this long: the page has what it needs. */
 const QUIET_MS = 300;
+/** WebKit leaves some lazy pictures alone although they are in view, so they are not waited for longer than this. */
+const LAZY_MS = 1_000;
 const TRIES = 3;
 
 let lastPicture = 0;
@@ -91,12 +98,13 @@ function watchPictures(): void {
 
 const unfinished = () => Array.from(document.images).filter((img) => !img.complete);
 
-/** Whether a picture is on its way. One further down the page may never be asked for, so only those in view count. */
-function picturesLoading(): boolean {
+/** Whether a picture is on its way, `since` something last happened. A lazy one out of view may never be asked for. */
+function picturesLoading(since: number): boolean {
+  const lazyToo = performance.now() - since < LAZY_MS;
   return unfinished().some((img) => {
     if (img.loading !== "lazy") return true;
     const r = img.getBoundingClientRect();
-    return r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth;
+    return lazyToo && r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth;
   });
 }
 
@@ -107,8 +115,8 @@ const sleep = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
  * several times slower. A picture that came in between is a reason to time it again; the best number counts, because
  * company only ever makes it smaller. "Play" does not wait for this: it calls `lineSpeed`.
  *
- * Returns what stops it when the page is left. That also stops the page's pictures: a browser goes on loading them, and
- * then "Play" has to time the line in their company.
+ * Returns what stops it when the page is left. That also stops the page's pictures: Chromium goes on loading them, and
+ * then "Play" has to time the line in their company. WebKit cannot be stopped, so what "Play" times then is not kept.
  */
 export function timeWhenQuiet(): () => void {
   let left = false;
@@ -121,7 +129,8 @@ export function timeWhenQuiet(): () => void {
     let best = 0;
     for (let i = 0; i < TRIES; i++) {
       const began = performance.now();
-      while (picturesLoading() || performance.now() - Math.max(began, lastPicture) < QUIET_MS) {
+      const since = () => Math.max(began, lastPicture);
+      while (picturesLoading(since()) || performance.now() - since() < QUIET_MS) {
         pictures = unfinished();
         await sleep(50);
         if (left) return;
@@ -132,7 +141,7 @@ export function timeWhenQuiet(): () => void {
       if (i > 0 && bps !== null && bps > best) noteLine(bps);
       best = Math.max(best, bps ?? 0);
       await sleep(QUIET_MS);
-      if (left || (!picturesLoading() && lastPicture < from)) return;
+      if (left || lastPicture < from) return;
     }
   };
   void run();
@@ -140,6 +149,7 @@ export function timeWhenQuiet(): () => void {
     left = true;
     for (const img of pictures) {
       if (img.isConnected || img.complete) continue;
+      leftPictures = performance.now();
       img.removeAttribute("srcset");
       img.removeAttribute("src");
     }
