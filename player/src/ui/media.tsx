@@ -9,6 +9,7 @@ import { cn } from "../lib/cn.ts";
 import { formatNumber, formatRuntime } from "../lib/format.ts";
 import { sized, srcSet } from "../lib/image.ts";
 import { Artwork } from "./artwork.tsx";
+import { posterImage } from "./poster-image.ts";
 
 /** A titled horizontal row that scrolls sideways. */
 export function Row({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
@@ -88,9 +89,7 @@ export function PosterCard({
       >
         <div className="relative aspect-[2/3] overflow-hidden rounded-lg bg-surface-2 shadow-lg ring-1 ring-line-faint transition-transform duration-200 group-hover:scale-[1.03] motion-reduce:transition-none">
           <Artwork
-            src={sized(item.poster, 360)}
-            srcSet={srcSet(item.poster, [240, 360, 480])}
-            sizes="176px"
+            {...posterImage(item.poster)}
             name={item.name}
             sub={item.year ? String(item.year) : null}
             kind={item.kind === "Series" ? "series" : "film"}
@@ -198,10 +197,26 @@ export function RowSkeleton({ wide = false }: { wide?: boolean }) {
 }
 
 /** A grid of posters (library, search). */
-export function PosterGrid({ children }: { children: ReactNode }) {
+/** `busy`: something else is about to take the place of these. */
+export function PosterGrid({ children, busy = false }: { children: ReactNode; busy?: boolean }) {
   return (
-    <ul className="grid grid-cols-[repeat(auto-fill,minmax(clamp(104px,28vw,168px),1fr))] gap-x-3 gap-y-5">
+    <ul
+      aria-busy={busy || undefined}
+      className="grid grid-cols-[repeat(auto-fill,minmax(clamp(104px,28vw,168px),1fr))] gap-x-3 gap-y-5"
+    >
       {children}
     </ul>
   );
+}
+
+/** Stand-ins in a `PosterGrid`, as high as the cards that take their place. */
+export function PosterSkeletons({ count }: { count: number }) {
+  return Array.from({ length: count }, (_, i) => (
+    // biome-ignore lint/suspicious/noArrayIndexKey: static skeleton
+    <li key={`sk-${i}`} aria-hidden="true">
+      <div className="aspect-[2/3] animate-pulse rounded-lg bg-surface-2 motion-reduce:animate-none" />
+      <p className="mt-2 text-sm">&nbsp;</p>
+      <p className="text-xs">&nbsp;</p>
+    </li>
+  ));
 }

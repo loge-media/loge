@@ -1,5 +1,6 @@
-import type { QueryClient } from "@tanstack/react-query";
+import { hashKey, type QueryClient } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
+import type { Me } from "../../src/player/contracts.ts";
 import { markSignedOut, meQueryKey } from "./features/auth/session.ts";
 import { clearPreviews } from "./features/item/preview.ts";
 import { setSessionLostHandler } from "./lib/api.ts";
@@ -54,8 +55,34 @@ export function createApp(): { queryClient: QueryClient; router: AppRouter } {
       .navigate({ to: "/login", search: { redirect: location.href }, replace: true })
       .then(() => queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "config" }));
   });
+  forgetOtherAccounts(queryClient, router);
   focusMainOnNavigate(router);
   return { queryClient, router };
+}
+
+/**
+ * Somebody else signed in from another tab, which shares the cookie with this one: nothing the last account was shown
+ * stays, neither on the screen nor for later.
+ */
+function forgetOtherAccounts(queryClient: QueryClient, router: AppRouter): void {
+  let last: string | undefined;
+  queryClient.getQueryCache().subscribe((event) => {
+    if (
+      event.type !== "updated" ||
+      event.action.type !== "success" ||
+      hashKey(event.query.queryKey) !== hashKey(meQueryKey)
+    )
+      return;
+    const { userId } = event.query.state.data as Me;
+    const other = last !== undefined && last !== userId;
+    last = userId;
+    if (!other) return;
+    clearPreviews();
+    void queryClient.resetQueries({
+      predicate: (q) => !["config", "auth", "profiles"].includes(String(q.queryKey[0])),
+    });
+    void router.invalidate();
+  });
 }
 
 /**
@@ -73,8 +100,16 @@ function focusMainOnNavigate(router: AppRouter): void {
     restoring = false;
     if (!fromLocation || !pathChanged) return;
     if (restore) {
-      const links = document.querySelectorAll<HTMLAnchorElement>("#main a[href]");
-      [...links].find((a) => a.getAttribute("href") === fromLocation.href)?.focus({ preventScroll: true });
+      // A long list draws the cards below the screen a moment after the others.
+      const before = document.activeElement;
+      const find = (frames: number) => {
+        if (document.activeElement !== before) return;
+        const links = document.querySelectorAll<HTMLAnchorElement>("#main a[href]");
+        const link = [...links].find((a) => a.getAttribute("href") === fromLocation.href);
+        if (link) link.focus({ preventScroll: true });
+        else if (frames > 0) requestAnimationFrame(() => find(frames - 1));
+      };
+      find(60);
       return;
     }
     const main = document.getElementById("main");
