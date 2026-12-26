@@ -262,7 +262,10 @@ export function fakeJellyfin() {
     const filter = q.get("Filters");
     const every = [...Object.values(items), ...state.catalogue];
     const ids = q.get("Ids")?.split(",");
-    if (ids) return c.json(list(every.filter((x) => ids.includes(String(x.Id)))));
+    if (ids) {
+      const seen = [...every, episode].filter((x) => !state.hidden.has(`${user(c)?.name}:${x.Id}`));
+      return c.json(list(seen.filter((x) => ids.includes(String(x.Id)))));
+    }
     if (q.has("PersonIds")) return c.json(list(state.catalogue.filter((x) => types.includes(String(x.Type)))));
     if (filter === "IsPlayed" || filter === "IsResumable") {
       const seen = (state.watched.get(user(c)?.name ?? "") ?? []).filter(

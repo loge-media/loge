@@ -5,6 +5,7 @@ import type { Catalogue } from "./catalogue.ts";
 import type { PlayerSettings } from "./contracts.ts";
 import type { Downloads } from "./downloads.ts";
 import type { HandoffStore } from "./handoff.ts";
+import type { WatchHistory } from "./history.ts";
 import type { Fetch } from "./http.ts";
 import type { ItemAccess } from "./item-access.ts";
 import type { JellyfinClient } from "./jellyfin.ts";
@@ -34,6 +35,8 @@ export interface Services {
   catalogue: Catalogue;
   /** which version a resume point belongs to */
   lastPlayed: LastPlayed;
+  /** who watched what, and when */
+  history: WatchHistory;
   /** null before the first settings */
   sealer: () => SessionSealers | null;
   proxies: TrustedProxies;

@@ -10,6 +10,7 @@ import { AppDevices } from "./app-devices.ts";
 import { Catalogue } from "./catalogue.ts";
 import { Downloads } from "./downloads.ts";
 import { HandoffStore } from "./handoff.ts";
+import { WatchHistory } from "./history.ts";
 import { ownNetworks } from "./household.ts";
 import { fail } from "./http.ts";
 import { ItemAccess } from "./item-access.ts";
@@ -21,6 +22,7 @@ import { Playing } from "./playing.ts";
 import { LoginLimiter, WindowLimiter } from "./ratelimit.ts";
 import { authRoutes, profileRoutes } from "./routes/auth.ts";
 import { downloadRoutes, downloadTickets } from "./routes/downloads.ts";
+import { historyRoutes } from "./routes/history.ts";
 import { internalApp } from "./routes/internal.ts";
 import { mediaRoutes } from "./routes/media.ts";
 import { addressesRoute, clientLogRoutes, configRoute, healthRoutes, speedRoute } from "./routes/misc.ts";
@@ -167,6 +169,7 @@ export function createPlayer(opts: PlayerOptions): Player {
       logger,
     }),
     lastPlayed: new LastPlayed(opts.dataDir, now, (detail) => logger.warn("lastplayed.unsaved", { detail })),
+    history: new WatchHistory(opts.dataDir, now, (detail) => logger.warn("history.unsaved", { detail })),
     sealer: () => {
       const secret = settings.current()?.session.secret;
       if (!secret) return null;
@@ -215,6 +218,7 @@ export function createPlayer(opts: PlayerOptions): Player {
   api.route("/", downloadRoutes(services));
   api.get("/addresses", addressesRoute());
   api.route("/", mediaRoutes(services));
+  api.route("/history", historyRoutes(services));
   api.route("/suggestions", suggestionRoutes(services));
   api.route("/requests", requestRoutes(services));
   api.notFound((c) => fail(c, "not-found"));
