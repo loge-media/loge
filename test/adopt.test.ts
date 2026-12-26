@@ -207,6 +207,7 @@ describe("loge.yaml adopt:", () => {
       "user for Loge",
       // only for the account Loge added itself
       "subtitle mode",
+      "audio language",
       "plugin updates off",
       "libraries",
       "gelato plugin",

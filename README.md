@@ -93,7 +93,9 @@ without it:
 docker run --rm --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" apply
 ```
 
-reconciles `loge.yaml` once, prints a table and exits (non-zero if a step failed). Running it again is safe. The command
+reconciles `loge.yaml` once, prints a table and exits (non-zero if a step failed). Running it again is safe. With
+`--dry-run` after `apply` it only says what it would do to each container (create, recreate and why, start, stop) and which
+images it would pull, and changes nothing; `--json` prints that as JSON. The command
 takes the image and the folders of your Loge container (named `loge` here), running or stopped. Do not use an image
 without a version there: it can be another release, and `apply` is not a way to update. It copies nothing first, so it
 stops without changing anything when the installed release is another one. Images from before this check do not stop.
@@ -135,7 +137,9 @@ panel's sign-in); their own login stays on behind it, and the panel signs your b
 page at `/.loge/signin` on each service's port, which the panel's "Open" button uses (Jellyfin and Seerr: Jellyfin Quick
 Connect, authorised by Loge; the *arr apps and Bazarr: the panel logs in and hands over the app's own cookie). The
 apps on TVs and phones keep using the same address. With access mode "existing proxy" none of this happens: every
-service keeps its own port and login, and your proxy is in front.
+service keeps its own port and login, and your proxy is in front. With the player on, name your proxy's address under
+Access: only then does the player tell your visitors apart (for its limit on wrong passwords) and notice HTTPS (for its
+sign-in cookie).
 
 Forgot your Loge password? Nothing can show it any more, but whoever has Docker on the host can set a new one:
 `docker run --rm --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" password` prints it once and signs every browser out.
@@ -168,9 +172,18 @@ of the host because its port was taken for a moment is started again by the pane
 
 **Something wrong?** `docker run --rm --network loge --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" doctor`
 checks Docker, `/data`, every container, the last run (panel or `loge apply`; a run cut off by a restart shows as
-failed) and the jobs, and changes nothing. For an issue, take the "Support report" on the panel's Doctor page: names and addresses
+failed), the jobs, the last release check and update, and the clock, and changes nothing. A key in `loge.yaml` that Loge
+does not know, for example a typo, is named there and by `apply`; it is ignored and stops nothing. For an issue, take the "Support report" on the panel's Doctor page: names and addresses
 are replaced in it. The command's output leaves out keys and passwords only, not the names of folders, hosts and containers. Without `--network loge` it still runs, but cannot ask the services whether they answer;
 `--json` prints the same list as JSON, and the exit code is 1 when a check failed.
+The logs of the last 10 runs are in `/data/logs` and under "Download log" below a run's result, a service's own log is on the
+Services page; keys, passwords and links to files are replaced by `***` in both.
+
+**What does Loge run?** `docker run --rm --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" compose > compose.yaml`
+writes its containers as a Compose file, to read, to compare after an update, or to go on without Loge: it uses the
+same volumes. Secrets are left out; the file names each one and where its value is. Loge itself does not use the file, and it
+must not run next to Loge.
+
 `docker run --rm ghcr.io/loge-media/loge-server --help` lists every command, `version` prints Loge's version.
 
 **Messages when something breaks (off by default).** Loge's jobs look after the debrid account, the download apps and more. With an
@@ -188,6 +201,10 @@ Keep the address to yourself: whoever knows it can often read along.
 
 The image has a Docker health check (`GET /api/health` of the panel every 30 s), so `docker ps`, Portainer or an Uptime
 Kuma Docker monitor show the Loge container as `healthy` or `unhealthy`; one-shot runs such as `doctor` or `export` pass it.
+That check is about the panel only. To hear when any part of Loge is down, add an HTTP monitor (Uptime Kuma, Gatus) for
+`http://<host>:8080/api/health/stack`: it answers `200` while every container Loge runs or uses is up and no regular job has
+failed, else `503`. It needs no sign-in and tells nothing but `{"ok":true}` or `{"ok":false}`; the panel says what is wrong. The
+answer can be 30 seconds old, and while an Apply or an update is at work it stays as it was.
 
 ## On one laptop, without Docker
 

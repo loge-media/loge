@@ -180,7 +180,7 @@ describe("Loge Doctor in the panel", () => {
     expect(find(d.checks, "Service prowlarr")?.fix).toEqual({ kind: "restart", service: "prowlarr" });
     expect(find(d.checks, "Service jellyfin")?.fix).toEqual({ kind: "restart", service: "jellyfin" });
     expect(find(d.checks, "Service aiostreams")?.fix).toBeUndefined();
-    expect(d.report).toContain("panel offers: Restart prowlarr");
+    expect(d.report).toContain("panel offers: Restart Download search (Prowlarr)");
   });
 
   it("never offers to start or restart a container the user adopted", async () => {

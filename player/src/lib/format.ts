@@ -20,6 +20,11 @@ export function formatLongDate(value: Date, lang: string): string {
   return new Intl.DateTimeFormat(lang, { weekday: "long", day: "numeric", month: "long" }).format(value);
 }
 
+/** A time of day as this device writes it: "18:00", "6:00 PM". */
+export function formatTime(value: number): string {
+  return new Intl.DateTimeFormat(browserLocale(), { timeStyle: "short" }).format(value);
+}
+
 /** Runtime in minutes: 148 → "2 h 28 min". */
 export function formatRuntime(minutes: number, { t }: Translator): string {
   const total = Math.max(0, Math.round(minutes));
