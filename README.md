@@ -249,6 +249,35 @@ docker run --rm --volumes-from loge -v "$PWD":/out "$(docker inspect -f '{{.Imag
 docker run --rm -v loge-data:/data -v "$PWD":/in ghcr.io/loge-media/loge-server import /in/loge-<version>-<date>-<time>.json.gz
 ```
 
+In one line, without a file in between: `--out -` writes to stdout, and `import -` reads from stdin (`docker run` needs `-i`
+for that). Everything else `export` says goes to stderr.
+
+```sh
+# from the old host straight to the new one
+docker run --rm --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" export --out - |
+  ssh newhost docker run -i --rm -v loge-data:/data ghcr.io/loge-media/loge-server import -
+
+# into a file only you can read (made with >, it gets your shell's permissions, hence the umask)
+(umask 077; docker run --rm --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" export --out - > loge-backup.json.gz)
+```
+
+**Encrypted**, for a copy that leaves the host: put a passphrase of at least 12 characters into a file (here `./pass`) and
+give that file to both commands. The passphrase itself never goes on the command line, where others on the host could see it.
+
+```sh
+# writes ./loge-<version>-<date>-<time>.json.gz.enc
+docker run --rm --volumes-from loge -v "$PWD":/out -v "$PWD/pass":/pass:ro "$(docker inspect -f '{{.Image}}' loge)" \
+  export --out /out --passphrase-file /pass
+
+docker run --rm -v loge-data:/data -v "$PWD":/in -v "$PWD/pass":/pass:ro ghcr.io/loge-media/loge-server \
+  import /in/loge-<version>-<date>-<time>.json.gz.enc --passphrase-file /pass
+```
+
+Keep the passphrase somewhere other than on this host, for example in a password manager: **without it nobody can open the
+file**, and it cannot be recovered. A wrong passphrase or a damaged file is refused and changes nothing. Unencrypted files,
+also older ones, are imported without it. The copies Loge makes by itself are not encrypted; they lie next to the same
+secrets in `/data`.
+
 Without a shell on the host, "Download backup" on the panel's Updates page gives you the same file (it asks for your
 Loge password again and keeps no copy on the host); restoring it still goes through `import` as above.
 

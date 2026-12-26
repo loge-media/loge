@@ -20,6 +20,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { parse } from "yaml";
+import { BackupError, decrypt, encrypt, isEncrypted, readPassphrase } from "./backup-crypt.ts";
 import { versions } from "./catalog.ts";
 import { type Ctx, type Outcome, ok } from "./ctx.ts";
 import { syncDir, writeDurable, writeNew } from "./fsutil.ts";
@@ -37,8 +38,7 @@ export interface Bundle {
   files: Record<string, string>;
 }
 
-/** Something the user has to change (wrong file, existing config, newer bundle); the commands exit with code 2. */
-export class BackupError extends Error {}
+export { BackupError };
 
 const TOP = ["loge.yaml", "state.json", "panel.db"];
 const SECRET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -174,8 +174,10 @@ function save(path: string, data: Buffer): void {
   writeDurable(path, data, 0o600);
 }
 
-export interface Exported {
-  path: string;
+interface Made {
+  data: Buffer;
+  /** the file name it gets when nobody gives one */
+  name: string;
   /** paths in the bundle */
   files: string[];
   /** entries of secrets/ that were left out (folders, names Loge would not write) */
@@ -184,11 +186,12 @@ export interface Exported {
   outside: string[];
 }
 
-/**
- * Write the bundle to `out` (a file, or a folder for the default name; default <data>/backup/), mode 0600.
- * Throws LockedError while a run holds the lock.
- */
-export function exportBundle(dataDir: string, out?: string, now = new Date()): Exported {
+export interface Exported extends Omit<Made, "data" | "name"> {
+  path: string;
+}
+
+/** The settings as a bundle, encrypted with a passphrase. Throws LockedError while a run holds the lock. */
+function makeBundle(dataDir: string, now: Date, passphrase?: string): Made {
   if (!existsSync(join(dataDir, "loge.yaml")))
     throw new BackupError(
       `no config at ${join(dataDir, "loge.yaml")}, nothing to export (is the loge-data volume mounted at ${dataDir}?)`,
@@ -201,11 +204,31 @@ export function exportBundle(dataDir: string, out?: string, now = new Date()): E
     lock.release();
   }
   const { files, skipped } = from;
-  const name = `loge-${versions.loge}-${stamp(now)}.json.gz`;
+  const plain = pack(files, now);
+  return {
+    data: passphrase === undefined ? plain : encrypt(plain, passphrase),
+    name: `loge-${versions.loge}-${stamp(now)}.json.gz${passphrase === undefined ? "" : ".enc"}`,
+    files: [...files.keys()],
+    skipped,
+    outside: uncovered(dataDir, files).filter((p) => existsSync(p)),
+  };
+}
+
+/**
+ * Write the bundle to `out` (a file, or a folder for the default name; default <data>/backup/), mode 0600.
+ * Throws LockedError while a run holds the lock.
+ */
+export function exportBundle(
+  dataDir: string,
+  out?: string,
+  now = new Date(),
+  opts: { passphrase?: string } = {},
+): Exported {
+  const { data, name, ...made } = makeBundle(dataDir, now, opts.passphrase);
   let path = resolve(out ?? join(backupDir(dataDir), name));
   if (statSync(path, { throwIfNoEntry: false })?.isDirectory()) path = join(path, name);
-  save(path, pack(files, now));
-  return { path, files: [...files.keys()], skipped, outside: uncovered(dataDir, files).filter((p) => existsSync(p)) };
+  save(path, data);
+  return { path, ...made };
 }
 
 /** How many daily backups stay when loge.yaml does not say. */
@@ -269,11 +292,20 @@ function saveReplaced(dataDir: string, now = new Date()): NonNullable<Imported["
   }
 }
 
-/** Read and check a bundle completely; nothing is written before this has passed. */
-export function readBundle(file: string, running = versions.loge): Unpacked {
-  const raw = readIfThere(file);
-  if (!raw) throw new BackupError(`no file at ${file}`);
-  return unpack(raw, file, running);
+/** Read and check a bundle, a file or its bytes, completely; nothing is written before this has passed. */
+export function readBundle(from: string | Buffer, running = versions.loge, passphrase?: string): Unpacked {
+  const name = typeof from === "string" ? from : "the input";
+  const raw = typeof from === "string" ? readIfThere(from) : from;
+  if (!raw) throw new BackupError(`no file at ${name}`);
+  if (!isEncrypted(raw)) {
+    // whoever gives one counts on a file nobody else could have written
+    if (passphrase !== undefined)
+      throw new BackupError(`${name} is not an encrypted export; leave out --passphrase-file to import it anyway`);
+    return unpack(raw, name, running);
+  }
+  if (passphrase === undefined)
+    throw new BackupError(`${name} is encrypted; give its passphrase with --passphrase-file FILE`);
+  return unpack(decrypt(raw, passphrase, name), name, running);
 }
 
 interface Unpacked {
@@ -286,7 +318,9 @@ function unpack(raw: Buffer, file: string, running = versions.loge): Unpacked {
   try {
     b = JSON.parse(gunzipSync(raw, { maxOutputLength: MAX_BUNDLE }).toString("utf8")) as Partial<Bundle> | null;
   } catch {
-    throw new BackupError(`${file} is not a Loge export (expected gzip-compressed JSON written by "loge export")`);
+    throw new BackupError(
+      `${file} is not a Loge export, or not a whole one (expected gzip-compressed JSON written by "loge export")`,
+    );
   }
   if (typeof b !== "object" || b === null || Array.isArray(b)) throw new BackupError(`${file} is not a Loge export`);
   if (b.format !== FORMAT)
@@ -355,10 +389,16 @@ export interface Imported {
  */
 export function importBundle(
   dataDir: string,
-  file: string,
-  opts: { force?: boolean; running?: string; log?: (m: string) => void; rename?: typeof renameSync } = {},
+  from: string | Buffer,
+  opts: {
+    force?: boolean;
+    running?: string;
+    passphrase?: string;
+    log?: (m: string) => void;
+    rename?: typeof renameSync;
+  } = {},
 ): Imported {
-  const { bundle, files } = readBundle(file, opts.running);
+  const { bundle, files } = readBundle(from, opts.running, opts.passphrase);
   const state = files.get("state.json");
   if (state) files.set("state.json", portableState(state));
   const rename = opts.rename ?? renameSync;
@@ -438,9 +478,9 @@ const count = (files: string[]) => {
 };
 
 /** Exit code 2 for a BackupError, 3 while a run holds the lock (as `loge apply`); never prints file contents. */
-function command(what: string, body: () => void): number {
+async function command(what: string, body: () => void | Promise<void>): Promise<number> {
   try {
-    body();
+    await body();
     return 0;
   } catch (e) {
     if (e instanceof LockedError) {
@@ -453,28 +493,79 @@ function command(what: string, body: () => void): number {
   }
 }
 
-/** `loge export [--out FILE]` */
-export function exportCommand(dataDir: string, out: string | undefined): number {
-  return command("export", () => {
-    const r = exportBundle(dataDir, out);
-    console.log(`Wrote ${r.path} (${count(r.files)}).`);
-    for (const s of r.skipped) console.log(`Not in the bundle: ${s} (not a secret file Loge wrote).`);
+/** Everything `stream` holds, refused when it is more than a bundle may be. */
+export async function readAll(stream: AsyncIterable<Buffer>, max = MAX_BUNDLE): Promise<Buffer> {
+  const parts: Buffer[] = [];
+  let size = 0;
+  for await (const part of stream) {
+    size += part.length;
+    if (size > max) throw new BackupError(`the input is larger than ${max} bytes, which no Loge export is`);
+    parts.push(part);
+  }
+  return Buffer.concat(parts);
+}
+
+async function fromStdin(): Promise<Buffer> {
+  const data = process.stdin.isTTY ? undefined : await readAll(process.stdin);
+  if (!data?.length)
+    throw new BackupError("no bundle on stdin: give a file, or pipe one in (with Docker: docker run -i ...)");
+  return data;
+}
+
+/** Resolves once everything is handed over: the command ends with process.exit(). */
+const toStdout = (data: Buffer) =>
+  new Promise<void>((resolve, reject) => {
+    process.stdout.once("error", reject); // whoever reads it stopped
+    process.stdout.write(data, (e) => (e ? reject(e) : resolve()));
+  });
+
+/** `loge export [--out FILE|-] [--passphrase-file FILE]`; with `-` stdout is the bundle and nothing else. */
+export function exportCommand(dataDir: string, opts: { out?: string; passphraseFile?: string } = {}): Promise<number> {
+  const piped = opts.out === "-";
+  const say = piped ? console.error : console.log;
+  return command("export", async () => {
+    if (piped && process.stdout.isTTY)
+      throw new BackupError("stdout is a terminal: send it to a file (> loge-backup.json.gz) or into a pipe");
+    const passphrase = opts.passphraseFile === undefined ? undefined : readPassphrase(opts.passphraseFile);
+    let r: Omit<Made, "data" | "name">;
+    if (piped) {
+      const made = makeBundle(dataDir, new Date(), passphrase);
+      await toStdout(made.data);
+      r = made;
+      say(`Wrote the backup to stdout (${count(r.files)}).`);
+    } else {
+      const made = exportBundle(dataDir, opts.out, undefined, { passphrase });
+      r = made;
+      say(`Wrote ${made.path} (${count(r.files)}).`);
+    }
+    for (const s of r.skipped) say(`Not in the bundle: ${s} (not a secret file Loge wrote).`);
     for (const p of r.outside)
-      console.log(`Not in the bundle: ${p} (loge.yaml names it, but it is outside ${join(dataDir, "secrets")}).`);
-    console.log(
-      "This file holds every secret of this install (the services' password, API keys, debrid key). Keep it as safe as a password.",
+      say(`Not in the bundle: ${p} (loge.yaml names it, but it is outside ${join(dataDir, "secrets")}).`);
+    say(
+      passphrase === undefined
+        ? "This file holds every secret of this install (the services' password, API keys, debrid key). Keep it as safe as a password."
+        : "This file is encrypted. Nobody can open it without the passphrase, and nobody can recover that: keep it somewhere other than on this host.",
     );
   });
 }
 
-/** `loge import FILE [--force]` */
-export function importCommand(dataDir: string, file: string | undefined, force: boolean): number {
+/** `loge import FILE|- [--force] [--passphrase-file FILE]` */
+export async function importCommand(
+  dataDir: string,
+  file: string | undefined,
+  opts: { force?: boolean; passphraseFile?: string } = {},
+): Promise<number> {
   if (!file) {
-    console.error("usage: loge import FILE [--force] [--data DIR]");
+    console.error("usage: loge import FILE|- [--force] [--passphrase-file FILE] [--data DIR]");
     return 2;
   }
-  return command("import", () => {
-    const r = importBundle(dataDir, file, { force, log: (m) => console.log(m) });
+  return command("import", async () => {
+    const passphrase = opts.passphraseFile === undefined ? undefined : readPassphrase(opts.passphraseFile);
+    const r = importBundle(dataDir, file === "-" ? await fromStdin() : file, {
+      force: opts.force,
+      passphrase,
+      log: (m) => console.log(m),
+    });
     console.log(
       `${r.replaced ? "Replaced the settings in" : "Restored the settings to"} ${dataDir} from a Loge ${r.bundle.loge} export of ${r.bundle.created} (${count(r.files)}).`,
     );
