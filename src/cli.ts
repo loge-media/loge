@@ -3,7 +3,7 @@
 import { parseArgs } from "node:util";
 
 export const USAGE =
-  "usage: loge [serve|player|announce|apply [--dry-run]|doctor|adopt|password|job <id>|swap|export [--out FILE|-]|import FILE|- [--force]|help|version] [--data DIR] [--config FILE] [--skip-wire] [--json] [--passphrase-file FILE]";
+  "usage: loge [serve|player|announce|apply [--dry-run]|doctor|compose|adopt|password|job <id>|swap|export [--out FILE|-]|import FILE|- [--force]|help|version] [--data DIR] [--config FILE] [--skip-wire] [--json] [--passphrase-file FILE]";
 
 const COMMANDS: [string, string][] = [
   ["serve", "setup panel and controller (the default)"],
@@ -12,6 +12,7 @@ const COMMANDS: [string, string][] = [
   ["apply", "one run of loge.yaml; exit code 1 if a step failed, 3 if another run holds the lock"],
   ["apply --dry-run", "what apply would do to the containers; changes nothing (--json for a list)"],
   ["doctor", "read-only checks to paste into an issue (--json for a list)"],
+  ["compose", "the containers Loge runs, as a Compose file without secrets (changes nothing)"],
   ["adopt", "which containers on this host Loge could adopt (changes nothing)"],
   ["password", "a new password for the panel's admin (printed once, every session ends)"],
   ["job <id>", "run one plugin job now"],

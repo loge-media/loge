@@ -170,11 +170,18 @@ of the host because its port was taken for a moment is started again by the pane
 
 **Something wrong?** `docker run --rm --network loge --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" doctor`
 checks Docker, `/data`, every container, the last run (panel or `loge apply`; a run cut off by a restart shows as
-failed) and the jobs, and changes nothing. For an issue, take the "Support report" on the panel's Doctor page: names and addresses
+failed), the jobs, the last release check and update, and the clock, and changes nothing. A key in `loge.yaml` that Loge
+does not know, for example a typo, is named there and by `apply`; it is ignored and stops nothing. For an issue, take the "Support report" on the panel's Doctor page: names and addresses
 are replaced in it. The command's output leaves out keys and passwords only, not the names of folders, hosts and containers. Without `--network loge` it still runs, but cannot ask the services whether they answer;
 `--json` prints the same list as JSON, and the exit code is 1 when a check failed.
 The logs of the last 10 runs are in `/data/logs` and under "Download log" below a run's result, a service's own log is on the
 Services page; keys, passwords and links to files are replaced by `***` in both.
+
+**What does Loge run?** `docker run --rm --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" compose > compose.yaml`
+writes its containers as a Compose file, to read, to compare after an update, or to go on without Loge: it uses the
+same volumes. Secrets are left out; the file names each one and where its value is. Loge itself does not use the file, and it
+must not run next to Loge.
+
 `docker run --rm ghcr.io/loge-media/loge-server --help` lists every command, `version` prints Loge's version.
 
 **Messages when something breaks (off by default).** Loge's jobs look after the debrid account, the download apps and more. With an

@@ -13,6 +13,7 @@ import { Route as AppRouteImport } from './routes/_app'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppFilmsRouteImport } from './routes/_app/films'
+import { Route as AppHistoryRouteImport } from './routes/_app/history'
 import { Route as AppRequestsRouteImport } from './routes/_app/requests'
 import { Route as AppSearchRouteImport } from './routes/_app/search'
 import { Route as AppSeriesRouteImport } from './routes/_app/series'
@@ -39,6 +40,11 @@ const AppIndexRoute = AppIndexRouteImport.update({
 const AppFilmsRoute = AppFilmsRouteImport.update({
   id: '/films',
   path: '/films',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppHistoryRoute = AppHistoryRouteImport.update({
+  id: '/history',
+  path: '/history',
   getParentRoute: () => AppRoute,
 } as any)
 const AppRequestsRoute = AppRequestsRouteImport.update({
@@ -86,6 +92,7 @@ export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/login': typeof LoginRoute
   '/films': typeof AppFilmsRoute
+  '/history': typeof AppHistoryRoute
   '/requests': typeof AppRequestsRoute
   '/search': typeof AppSearchRoute
   '/series': typeof AppSeriesRoute
@@ -98,6 +105,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/films': typeof AppFilmsRoute
+  '/history': typeof AppHistoryRoute
   '/requests': typeof AppRequestsRoute
   '/search': typeof AppSearchRoute
   '/series': typeof AppSeriesRoute
@@ -113,6 +121,7 @@ export interface FileRoutesById {
   '/_app': typeof AppRouteWithChildren
   '/login': typeof LoginRoute
   '/_app/films': typeof AppFilmsRoute
+  '/_app/history': typeof AppHistoryRoute
   '/_app/requests': typeof AppRequestsRoute
   '/_app/search': typeof AppSearchRoute
   '/_app/series': typeof AppSeriesRoute
@@ -129,6 +138,7 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/films'
+    | '/history'
     | '/requests'
     | '/search'
     | '/series'
@@ -141,6 +151,7 @@ export interface FileRouteTypes {
   to:
     | '/login'
     | '/films'
+    | '/history'
     | '/requests'
     | '/search'
     | '/series'
@@ -155,6 +166,7 @@ export interface FileRouteTypes {
     | '/_app'
     | '/login'
     | '/_app/films'
+    | '/_app/history'
     | '/_app/requests'
     | '/_app/search'
     | '/_app/series'
@@ -200,6 +212,13 @@ declare module '@tanstack/react-router' {
       path: '/films'
       fullPath: '/films'
       preLoaderRoute: typeof AppFilmsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/history': {
+      id: '/_app/history'
+      path: '/history'
+      fullPath: '/history'
+      preLoaderRoute: typeof AppHistoryRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/requests': {
@@ -263,6 +282,7 @@ declare module '@tanstack/react-router' {
 
 interface AppRouteChildren {
   AppFilmsRoute: typeof AppFilmsRoute
+  AppHistoryRoute: typeof AppHistoryRoute
   AppRequestsRoute: typeof AppRequestsRoute
   AppSearchRoute: typeof AppSearchRoute
   AppSeriesRoute: typeof AppSeriesRoute
@@ -275,6 +295,7 @@ interface AppRouteChildren {
 
 const AppRouteChildren: AppRouteChildren = {
   AppFilmsRoute: AppFilmsRoute,
+  AppHistoryRoute: AppHistoryRoute,
   AppRequestsRoute: AppRequestsRoute,
   AppSearchRoute: AppSearchRoute,
   AppSeriesRoute: AppSeriesRoute,
