@@ -11,12 +11,15 @@
 //       For publish.yml, once a person pressed "Publish": DIR holds the release's loge-release.json and its .minisig.
 //       Checks the signature as Loge Desktop would, takes the image's digest from the manifest and writes digest=… and
 //       tags=… (:X.Y.Z, and :latest for the newest stable release).
+//   node scripts/release/image-tags.ts signed --dir DIR
+//       For publish.yml's first job: whether DIR's loge-release.json has a .minisig Loge Desktop takes; exit code 1 and
+//       the reason on stderr when not.
 //
 // An installed Loge offers every X.Y.Z tag of its image as an update (src/releases.ts): such a tag must not exist
 // before its release is published, signed and read by a person.
 
 import { spawnSync } from "node:child_process";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -196,7 +199,17 @@ async function main() {
     const existing = digestOf(`${IMAGE}:${values.tag.replace(/^v/, "")}`);
     const r = publishTags({ tag: values.tag, manifest, signature: signatureProblem(dir, keys), published, existing });
     output({ digest: r.digest, tags: r.tags.join(" ") });
-  } else throw new Error(`image-tags.ts ci|latest|publish (not "${cmd}")`);
+  } else if (cmd === "signed") {
+    const { values } = parseArgs({ args: argv, options: { dir: { type: "string" } } });
+    if (!values.dir) throw new Error("signed --dir DIR");
+    const { keys } = JSON.parse(readFileSync(join(root, "scripts", "desktop", "update.json"), "utf8")) as {
+      keys: string[];
+    };
+    const dir = resolve(values.dir);
+    const problem = existsSync(join(dir, MANIFEST)) ? signatureProblem(dir, keys) : `${MANIFEST} is missing`;
+    if (problem) throw new Error(problem);
+    console.log("ok: signed for updates");
+  } else throw new Error(`image-tags.ts ci|latest|publish|signed (not "${cmd}")`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))

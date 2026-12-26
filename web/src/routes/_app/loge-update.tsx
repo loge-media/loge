@@ -173,6 +173,13 @@ function LogeUpdatePage() {
               </Notice>
             ) : null}
             {u.problem && !busy(u) ? <Notice kind="warn">Not downloaded: {u.problem}.</Notice> : null}
+            {u.unsigned ? (
+              <Notice kind="info">
+                <span id="unsigned">
+                  Loge {u.unsigned} is out too, but without its signature, so this Loge does not take it.
+                </span>
+              </Notice>
+            ) : null}
             {!possible ? (
               <Notice kind="info">
                 {u.cannot ?? "This release has no package for this computer."} The package is on the release page;
@@ -247,6 +254,14 @@ function LogeUpdatePage() {
           <>
             <h2 id="uptodate">{u.checked ? "Loge is up to date." : "Not checked yet."}</h2>
             {u.problem ? <Notice kind="warn">The last check did not work: {u.problem}.</Notice> : null}
+            {u.unsigned ? (
+              <Notice kind="info">
+                <span id="unsigned">
+                  Loge {u.unsigned} was published without its signature. This Loge installs only signed versions, so it
+                  stays at {u.version}, with nothing to do for you: a signed version is offered here once there is one.
+                </span>
+              </Notice>
+            ) : null}
           </>
         )}
         {u.trusted ? (

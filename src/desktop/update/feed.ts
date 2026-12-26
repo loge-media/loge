@@ -20,6 +20,17 @@ const TRIES = 4;
 export interface Found extends Signed {
   bytes: Buffer;
   signature: string;
+  /** a newer release that was published without a signature, and is not offered */
+  unsigned?: string;
+}
+
+/** A release that was published without its signature: never offered, and it does not hide the signed one before it. */
+export class Unsigned extends Error {
+  readonly version: string;
+  constructor(version: string) {
+    super(`Loge ${version} was published without a signature, so it is not offered`);
+    this.version = version;
+  }
 }
 
 /** undefined for 404: no such file, which for "latest" means no release yet. */
@@ -58,7 +69,7 @@ export async function newest(
     const bytes = await get(`${base}/${MANIFEST}`, MANIFEST_MAX, o.signal, fetcher);
     if (!bytes) return undefined;
     const signature = await get(`${base}/${SIGNATURE}`, 4096, o.signal, fetcher);
-    if (!signature) throw new Error("the newest release is not signed, so it is not offered");
+    if (!signature) throw new Unsigned(version ?? named(bytes));
     const signed = readRelease(bytes, signature.toString("utf8"), source.keys);
     if (version && signed.release.version !== version)
       throw new Error(`the release ${version} has the manifest of ${signed.release.version}`);
@@ -66,28 +77,63 @@ export async function newest(
       throw new Error(`${signed.release.version} is a beta, but was given out as the newest stable release`);
     return { ...signed, bytes, signature: signature.toString("utf8") };
   };
-  if (channel === "stable") return at(`${source.releases}/latest/download`);
-
-  const list = await get(source.list, LIST_MAX, o.signal, fetcher);
-  if (!list) return undefined;
-  const all = JSON.parse(list.toString("utf8")) as { tag_name?: unknown; draft?: unknown }[];
-  const versions = (Array.isArray(all) ? all : [])
-    .filter((r) => r.draft !== true && typeof r.tag_name === "string")
-    .map((r) => (r.tag_name as string).replace(/^v/, ""))
-    .filter(isVersion)
-    .sort((a, b) => compare(b, a));
-  let problem: Error | undefined;
-  for (const v of versions.slice(0, TRIES)) {
+  if (channel === "stable") {
     try {
-      const found = await at(`${source.releases}/download/v${v}`, v);
-      if (found) return found;
+      return await at(`${source.releases}/latest/download`);
     } catch (e) {
-      if (o.signal?.aborted) throw e;
-      problem ??= e as Error;
-      // a stable release is newer than its betas: nothing older is worth asking for once one was looked at
-      if (channelOf(v) === "stable") break;
+      if (!(e instanceof Unsigned)) throw e;
+      // "latest" was published without its signature: the newest signed stable release instead, from the list
+      return await listed(e);
     }
   }
-  if (problem) throw problem;
-  return undefined;
+  return listed();
+
+  async function listed(unsigned?: Unsigned): Promise<Found | undefined> {
+    const list = await get(source.list, LIST_MAX, o.signal, fetcher).catch((e: Error) => {
+      if (unsigned && !o.signal?.aborted) throw unsigned;
+      throw e;
+    });
+    if (!list) {
+      if (unsigned) throw unsigned;
+      return undefined;
+    }
+    const all = JSON.parse(list.toString("utf8")) as { tag_name?: unknown; draft?: unknown }[];
+    const versions = (Array.isArray(all) ? all : [])
+      .filter((r) => r.draft !== true && typeof r.tag_name === "string")
+      .map((r) => (r.tag_name as string).replace(/^v/, ""))
+      .filter(isVersion)
+      .filter((v) => channel === "beta" || channelOf(v) === "stable")
+      .filter((v) => v !== unsigned?.version)
+      .sort((a, b) => compare(b, a));
+    let problem: Error | undefined;
+    let skipped = unsigned?.version;
+    for (const v of versions.slice(0, TRIES)) {
+      try {
+        const found = await at(`${source.releases}/download/v${v}`, v);
+        if (found) return skipped ? { ...found, unsigned: skipped } : found;
+      } catch (e) {
+        if (o.signal?.aborted) throw e;
+        // without its signature it says nothing about the ones before it
+        if (e instanceof Unsigned) {
+          skipped ??= e.version;
+          continue;
+        }
+        problem ??= e as Error;
+        // a stable release is newer than its betas: nothing older is worth asking for once one was looked at
+        if (channelOf(v) === "stable") break;
+      }
+    }
+    if (problem) throw problem;
+    if (skipped) throw new Unsigned(skipped);
+    return undefined;
+  }
+}
+
+/** The version a manifest names, for a message only: it is not signed. */
+function named(bytes: Buffer): string {
+  try {
+    const v = (JSON.parse(bytes.toString("utf8")) as { version?: unknown }).version;
+    if (typeof v === "string" && isVersion(v)) return v;
+  } catch {}
+  return "the newest version";
 }

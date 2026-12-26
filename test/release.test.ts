@@ -29,6 +29,7 @@ import {
   SIGNATURE,
   SUMS,
   signatureProblem,
+  unsignedTitle,
   verify,
 } from "../scripts/release/manifest.ts";
 import {
@@ -482,6 +483,20 @@ describe("assemble", () => {
     expect(signatureProblem(join(work, "dry"), [key.pub])).toMatch(/dry run/);
   });
 
+  it("publish.yml asks image-tags.ts signed whether a published release is signed for updates, with the keys in update.json", async () => {
+    const dir = join(work, "release");
+    const signed = () =>
+      spawnSync(process.execPath, ["scripts/release/image-tags.ts", "signed", "--dir", dir], { encoding: "utf8" });
+    // what gh release download leaves when the release has none of the two files
+    mkdirSync(dir, { recursive: true });
+    expect(signed()).toMatchObject({ status: 1, stderr: expect.stringMatching(/loge-release.json is missing/) });
+    await assembleRelease({ ...args(await stage()), dryRun: false });
+    expect(signed()).toMatchObject({ status: 1, stderr: expect.stringMatching(/is missing/) });
+    // a key that is not in update.json is no signature either
+    writeFileSync(join(dir, SIGNATURE), minisign(readFileSync(join(dir, MANIFEST)), testKey()));
+    expect(signed()).toMatchObject({ status: 1, stderr: expect.stringMatching(/does not know/) });
+  });
+
   it("the keys in update.json parse, and its addresses are https", () => {
     const s = JSON.parse(readFileSync("scripts/desktop/update.json", "utf8")) as Source;
     for (const k of s.keys) expect(publicKey(k).id).toMatch(/^[0-9A-F]{16}$/);
@@ -598,6 +613,7 @@ describe("workflows", () => {
           "release.yml ci": ["packages"],
           "ci.yml image": ["packages"],
           "ci.yml latest": ["packages"],
+          "publish.yml signed": ["contents"],
           "publish.yml image": ["packages"],
           "release.yml draft": ["contents", "id-token", "attestations"],
           "release.yml cleanup": ["actions"],
@@ -767,6 +783,24 @@ describe("workflows", () => {
     // no workflow names an X.Y.Z or :latest tag of its own
     for (const f of ["ci.yml", "release.yml", "publish.yml"])
       expect(raw(f), f).not.toMatch(/loge-server:(latest|\$v|\$\{)/);
+  });
+
+  it("a release published without its update signature is a draft again before any image tag moves", () => {
+    const publish = parse(raw("publish.yml")) as { jobs: Record<string, FullJob & { needs?: string; if?: string }> };
+    const signed = publish.jobs.signed;
+    expect(signed?.if).toBe("github.event_name == 'release'");
+    const run = JSON.stringify(signed?.steps);
+    expect(run).toContain("image-tags.ts signed");
+    expect(run).toContain("--draft=true");
+    expect(run).toContain("exit 1");
+    expect(publish.jobs.image?.needs).toBe("signed");
+    // by hand (workflow_dispatch) the job above is skipped, and image still runs; never after it failed
+    expect(publish.jobs.image?.if).toContain("needs.signed.result == 'success'");
+    expect(publish.jobs.image?.if).toContain("needs.signed.result == 'skipped'");
+    // until it is signed, the draft's title says not to publish it, and sign-draft.ts gives it its own name
+    const titles = [...raw("release.yml").matchAll(/--title "([^"]+)"/g)].map((m) => m[1]);
+    expect(titles).toEqual([unsignedTitle("$VERSION"), unsignedTitle("$VERSION")]);
+    expect(readFileSync("scripts/release/sign-draft.ts", "utf8")).toMatch(/"--title", `Loge \$\{m\.version\}`/);
   });
 
   it("ci.yml pushes a release image only when release.yml says so", () => {

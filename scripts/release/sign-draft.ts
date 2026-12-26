@@ -157,6 +157,8 @@ async function main() {
     if (isDraft() !== "true") throw new Error(`${tag} is no longer a draft; nothing was uploaded`);
     if (assets() !== before) throw new Error(`the draft's files changed meanwhile; nothing was uploaded, start again`);
     run("gh", ["release", "upload", tag, "-R", repo, "--clobber", join(dir, SIGNATURE)]);
+    // its own name now, without the warning release.yml gave the draft (unsignedTitle)
+    run("gh", ["release", "edit", tag, "-R", repo, "--title", `Loge ${m.version}`]);
     console.log(`uploaded. ${tag} is still a draft: read it on GitHub and press "Publish" yourself.`);
   } finally {
     gone();

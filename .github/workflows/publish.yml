@@ -21,7 +21,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # "Publish" on a draft that was not signed for updates: GitHub has no check before the button, so it is a draft again
+  # at once. Installed Loge Desktops skip such a release and keep the signed one before it (src/desktop/update/feed.ts),
+  # but every new start of a check would ask for it again, and the website would offer its packages.
+  signed:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 # zizmor: ignore[cache-poisoning] v4 caches only with cache:
+        with:
+          node-version: 24
+      - name: signed for updates, or a draft again
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          d="$RUNNER_TEMP/release"; mkdir -p "$d"
+          # a missing file is the answer here, not an error of this step
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$d" -p loge-release.json -p loge-release.json.minisig || true
+          if problem="$(node scripts/release/image-tags.ts signed --dir "$d" 2>&1)"; then echo "$problem"; exit 0; fi
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=true
+          msg="$TAG was published, but it is not signed for updates ($problem). It is a draft again; no image tag was moved. Sign it with pnpm release:sign-draft $TAG, then publish it (docs/release.md, \"Before Publish\")."
+          echo "::error title=Not signed for updates::$msg"
+          { echo "### ⛔ $TAG is a draft again"; echo; echo "$msg"; } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
   image:
+    needs: signed
+    # by hand the release was checked already when it was published; the job above runs for "Publish" only
+    if: ${{ !cancelled() && (needs.signed.result == 'success' || needs.signed.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

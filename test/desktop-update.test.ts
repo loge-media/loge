@@ -23,7 +23,7 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { acquireInstance, instanceHeld, ownLoge, type Status } from "../src/desktop/control.ts";
 import { download } from "../src/desktop/update/download.ts";
-import { newest } from "../src/desktop/update/feed.ts";
+import { newest, Unsigned } from "../src/desktop/update/feed.ts";
 import {
   type Checking,
   checking,
@@ -165,7 +165,8 @@ describe("releases", () => {
     const s = server.source([key.pub]);
     const r = release("1.0.0");
     r.signature = undefined;
-    await expect(newest(s, "stable")).rejects.toThrow(/not signed/);
+    await expect(newest(s, "stable")).rejects.toThrow(Unsigned);
+    await expect(newest(s, "stable")).rejects.toThrow(/Loge 1\.0\.0 was published without a signature/);
     release("1.0.0", {}, testKey());
     await expect(newest(s, "stable")).rejects.toThrow(/does not know/);
     const changed = release("1.0.0");
@@ -175,6 +176,30 @@ describe("releases", () => {
     release("1.1.0-beta.1");
     release("1.1.0-beta.2").signature = undefined;
     expect((await newest(s, "beta"))?.release.version).toBe("1.1.0-beta.1");
+  });
+
+  it("a release published without its signature does not hide the signed one before it", async () => {
+    const s = server.source([key.pub]);
+    release("1.0.0");
+    release("1.1.0").signature = undefined;
+    // "latest" is the unsigned one: the newest signed stable release from the list, and which one was left out
+    expect(await newest(s, "stable")).toMatchObject({ release: { version: "1.0.0" }, unsigned: "1.1.0" });
+    expect(await newest(s, "beta")).toMatchObject({ release: { version: "1.0.0" }, unsigned: "1.1.0" });
+    // a beta before the unsigned stable release is not offered on stable; on beta the newest signed one is
+    release("1.1.0-beta.1");
+    expect(await newest(s, "stable")).toMatchObject({ release: { version: "1.0.0" }, unsigned: "1.1.0" });
+    expect(await newest(s, "beta")).toMatchObject({ release: { version: "1.1.0-beta.1" }, unsigned: "1.1.0" });
+    // without the list (GitHub's API refused, say) it stays at "not signed", never at an older one by guess
+    server.hook.on = (req, res) => {
+      if (req.url !== "/list") return false;
+      res.writeHead(403).end();
+      return true;
+    };
+    await expect(newest(s, "stable")).rejects.toThrow(Unsigned);
+    server.hook.on = undefined;
+    // nothing signed in reach: "not signed", and nothing offered
+    for (const v of ["1.0.0", "1.1.0-beta.1"]) (server.releases.get(v) as { signature?: string }).signature = undefined;
+    await expect(newest(s, "stable")).rejects.toThrow(/Loge 1\.1\.0 was published without a signature/);
   });
 });
 
@@ -1304,15 +1329,49 @@ describe("in the running Loge", () => {
     expect(() => u.approve(false)).toThrow(/not ready/);
   });
 
-  it("no release yet is up to date; an unsigned one is a problem, not an offer", async () => {
+  it("no release yet is up to date; an unsigned one is no offer and no failure, and the signed one before it is offered", async () => {
     const u = make();
     await u.check();
     expect(u.info()).toMatchObject({ phase: "current" });
     expect(u.info().problem).toBeUndefined();
     release("1.1.0").signature = undefined;
     await u.check();
-    expect(u.info()).toMatchObject({ problem: expect.stringMatching(/not signed/) });
+    // the version here stays, and the page says why
+    expect(u.info()).toMatchObject({ phase: "current", unsigned: "1.1.0" });
+    expect(u.info().problem).toBeUndefined();
     expect(u.info().offer).toBeUndefined();
+    expect(existsSync(files(dir).offer)).toBe(false);
+    // a signed one between this version and the unsigned one, which stays "latest"
+    server.releases.delete("1.1.0");
+    release("1.0.5");
+    release("1.1.0").signature = undefined;
+    await u.check();
+    expect(u.info()).toMatchObject({ phase: "offered", offer: { version: "1.0.5" }, unsigned: "1.1.0" });
+    // once the unsigned one is signed after all, it is the offer
+    release("1.1.0");
+    await u.check();
+    expect(u.info()).toMatchObject({ phase: "offered", offer: { version: "1.1.0" } });
+    expect(u.info().unsigned).toBeUndefined();
+    await u.close();
+  });
+
+  it("a release published without its signature keeps an offer that was found before, and its download", async () => {
+    release("1.0.5");
+    const u = make();
+    await u.check();
+    await u.download();
+    expect(u.info()).toMatchObject({ phase: "ready", offer: { version: "1.0.5" } });
+    // the list is not there: only "latest", which is the unsigned one
+    server.hook.on = (req, res) => {
+      if (req.url !== "/list") return false;
+      res.writeHead(502).end();
+      return true;
+    };
+    release("1.1.0").signature = undefined;
+    await u.check();
+    expect(u.info()).toMatchObject({ phase: "ready", offer: { version: "1.0.5" }, unsigned: "1.1.0" });
+    expect(u.info().problem).toBeUndefined();
+    server.hook.on = undefined;
     await u.close();
   });
 
