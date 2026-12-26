@@ -374,7 +374,7 @@ export const en = {
   "tracks.auto": "Automatic",
   "tracks.none": "None",
   "tracks.forced": "{language} (forced)",
-  "tracks.subtitlesForced": "Subtitles (forced)",
+  "tracks.subtitlesForced": "Subtitles, partly",
   "tracks.forcedHint": "Only where another language is spoken",
   "tracks.audioWish": "Audio, if there",
   "tracks.subtitlesWish": "Subtitles, if there",

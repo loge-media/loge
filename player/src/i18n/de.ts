@@ -380,7 +380,7 @@ export const de: Catalog = {
   "tracks.auto": "Automatisch",
   "tracks.none": "Keine",
   "tracks.forced": "{language} (erzwungen)",
-  "tracks.subtitlesForced": "Untertitel (erzwungen)",
+  "tracks.subtitlesForced": "Untertitel, teils",
   "tracks.forcedHint": "Nur wo eine andere Sprache gesprochen wird",
   "tracks.audioWish": "Ton (Wunsch)",
   "tracks.subtitlesWish": "Untertitel (Wunsch)",

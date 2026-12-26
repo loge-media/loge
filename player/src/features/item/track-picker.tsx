@@ -1,6 +1,6 @@
 import { Menu } from "@base-ui/react/menu";
 import { Captions, Check, ChevronDown, type LucideIcon, Volume2 } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useId } from "react";
+import { type KeyboardEvent, type ReactNode, useId, useState } from "react";
 import type { Version } from "../../../../src/player/contracts.ts";
 import { useT } from "../../i18n/index.ts";
 import type { Translator } from "../../i18n/translate.ts";
@@ -183,7 +183,10 @@ function PickMenu({
       </span>
     </>
   );
-  if (fixed) return <p className="lg-btn lg-pick lg-pick-fixed">{label}</p>;
+  // Once a menu it stays one, or the focus would be lost when the server has found only one language.
+  const [menu, setMenu] = useState(!fixed);
+  if (!fixed && !menu) setMenu(true);
+  if (!menu) return <p className="lg-btn lg-pick lg-pick-fixed">{label}</p>;
   return (
     <Menu.Root>
       <Menu.Trigger className="lg-btn lg-btn-glass lg-glass lg-pick" aria-label={`${caption}: ${shown}`}>

@@ -25,7 +25,13 @@ import { languageRank, resolvePrefer, versionLanguages } from "../../features/pl
 import { timeWhenQuiet } from "../../features/player/measure.ts";
 import { probeCaps } from "../../features/player/probe.ts";
 import { useCap, useQuality } from "../../features/player/quality.ts";
-import { offerAudio, preferFor, type TitleChoice, withAudio } from "../../features/player/start-tracks.ts";
+import {
+  afterVersion,
+  offerAudio,
+  preferFor,
+  type TitleChoice,
+  withAudio,
+} from "../../features/player/start-tracks.ts";
 import { setTitleChoice, titleOf, useTitleChoice } from "../../features/player/title-choice.ts";
 import { SeasonPicker } from "../../features/requests/request-actions.tsx";
 import { BackButton } from "../../features/shell/back-button.tsx";
@@ -138,6 +144,11 @@ function Detail({ item }: { item: ItemDetail }) {
   const plays = isSeries ? episode.data : item;
   const starts = isSeries ? plays && choose(plays) : version;
   useWarmStream(plays, starts, stays, `${picked ?? ""} ${picks.audio ?? ""}`);
+  const pickVersion = (id: string) => {
+    setPicked(id);
+    const v = item.versions.find((x) => x.id === id);
+    if (v && title === item.id) setTitleChoice(title, afterVersion(kept, versionLanguages(v)));
+  };
   const pickAudioLanguage = (language: string) => {
     // One that only another version has: the picked one makes way for it.
     const stay = pickedVersion && versionLanguages(pickedVersion).includes(language) ? pickedVersion : undefined;
@@ -239,7 +250,7 @@ function Detail({ item }: { item: ItemDetail }) {
               <VersionMenu
                 versions={item.versions}
                 value={version?.id}
-                onChange={setPicked}
+                onChange={pickVersion}
                 prefer={prefer}
                 originalLanguage={item.originalLanguage}
               />

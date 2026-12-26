@@ -129,17 +129,13 @@ export interface SubtitleOffer {
 export function offerSubtitles(v: Version, input: StartInput): SubtitleOffer {
   const wish = input.choice.subtitle;
   if (sourceOf(v) !== "tracks") {
-    const languages = new Set<string | null>(readLanguages(input.prefer));
-    if (wish) languages.add(wish.language);
-    return {
-      known: false,
-      current: wish === undefined ? "auto" : wish,
-      options: [...languages].map((language) => ({
-        language,
-        isForced: wish?.language === language && wish.isForced,
-        burnIn: false,
-      })),
-    };
+    const wishes: SubtitleOption[] = readLanguages(input.prefer).map((language) => ({
+      language,
+      isForced: false,
+      burnIn: false,
+    }));
+    if (wish && !wishes.some((o) => sameWish(o, wish))) wishes.push({ ...wish, burnIn: false });
+    return { known: false, current: wish === undefined ? "auto" : wish, options: wishes };
   }
   const index = startSubtitle(v, startAudio(v.audio, input), input);
   const options: SubtitleOption[] = [];
@@ -169,6 +165,15 @@ export function withSubtitle(
 ): TitleChoice {
   if (usual !== undefined && sameWish(wish, usual)) return rest;
   return { ...rest, subtitle: wish && { language: wish.language, isForced: wish.isForced } };
+}
+
+/**
+ * The choice after somebody took another version of a film: a language it lacks is not wanted any more, or "Resume" would
+ * leave that version again. `spoken` is empty when nobody knows.
+ */
+export function afterVersion(choice: TitleChoice, spoken: readonly string[]): TitleChoice {
+  const { audio, ...rest } = choice;
+  return audio && spoken.length > 0 && !spoken.includes(audio) ? rest : choice;
 }
 
 /**

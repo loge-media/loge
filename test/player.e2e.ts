@@ -935,6 +935,13 @@ describe("the Loge player in a browser", () => {
     const asked = page.waitForRequest((r) => r.url().endsWith(`/api/items/${IDS.streamFilm}/play`));
     await page.getByRole("link", { name: /Stream · 720p$/ }).click();
     expect((await asked).postDataJSON().mediaSourceId).toBe(hex(0x3e2));
+    // Back to the other version by hand: Italian is not wanted any more.
+    await page.goto(`${base}/item/${IDS.streamFilm}`);
+    await menu(page, "Audio: Italian").waitFor();
+    await menu(page, /^Version/).click();
+    await option(page, /4K/).click();
+    await menu(page, "Audio: English").waitFor();
+    await expect.poll(() => keptPicks(page)).toEqual({});
     await closeAll();
   });
 

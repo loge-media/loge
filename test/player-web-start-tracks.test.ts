@@ -4,6 +4,7 @@ import { chooseVersion, playOrder } from "../player/src/features/player/choose-v
 import {
   afterAudioSwitch,
   afterSubtitleSwitch,
+  afterVersion,
   offerAudio,
   offerSubtitles,
   preferFor,
@@ -153,6 +154,26 @@ describe("what the page offers", () => {
     expect(offer.options.map((o) => o.language)).toEqual(["de", "en", "it"]);
   });
 
+  it("a wish for forced subtitles leaves the whole ones to pick", () => {
+    const offer = offerSubtitles(version("x"), input({ subtitle: { language: "de", isForced: true } }));
+    expect(offer.options.map((o) => [o.language, o.isForced])).toEqual([
+      ["de", false],
+      ["de", true],
+    ]);
+  });
+
+  it("a commentary makes no version one in its language", () => {
+    const talk = version("talk", {
+      audio: [audio(1, "en"), audio(2, "fr", { title: "Commentary" })],
+      languages: ["en", "fr"],
+      height: 2160,
+    });
+    const dub = version("dub", { audio: [audio(1, "fr")], languages: ["fr"], height: 720 });
+    const offer = (all: (typeof talk)[]) => offerAudio(talk, all, input({}, ["en"], null), ranking).elsewhere;
+    expect(offer([talk, dub]).map((x) => [x.language, x.version.id])).toEqual([["fr", "dub"]]);
+    expect(offer([talk])).toEqual([]);
+  });
+
   it("a pick the file has not got is not shown as if it were there", () => {
     const only = version("o", { audio: [audio(1, "de")], subtitles: [], languages: ["de"] });
     const wish = input({ audio: "en", subtitle: { language: "en", isForced: false } });
@@ -181,6 +202,12 @@ describe("keeping a pick", () => {
     expect(afterSubtitleSwitch(file, 1, 7, input({ subtitle: null }))).toEqual({});
     const two = { ...file, subtitles: [...file.subtitles, track(9, "en", { title: "SDH" })] };
     expect(afterSubtitleSwitch(two, 1, 9, input())).toEqual({});
+  });
+
+  it("gives up a language that a version taken by hand lacks, unless nobody knows its languages", () => {
+    expect(afterVersion({ audio: "en", subtitle: null }, ["de"])).toEqual({ subtitle: null });
+    expect(afterVersion({ audio: "en" }, ["de", "en"])).toEqual({ audio: "en" });
+    expect(afterVersion({ audio: "en" }, [])).toEqual({ audio: "en" });
   });
 
   it("is one for all episodes of a series, and one per film", () => {

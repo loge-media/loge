@@ -34,10 +34,12 @@ export function withDeviceChoice(prefer: readonly string[], device: string | nul
   return [device, ...prefer.filter((p) => p !== device)];
 }
 
-/** A version's audio languages: from its tracks, or from its name when the tracks are not known yet. */
+/**
+ * A version's audio languages: from its tracks, or from its name when the tracks are not known yet. One that only a
+ * commentary has does not count: nobody watches a film in it, and `pickAudio` does not take it.
+ */
 export function versionLanguages(v: Pick<Version, "audio" | "languages">): string[] {
-  const fromTracks = v.audio.map((a) => a.language).filter((l): l is string => Boolean(l));
-  return [...new Set(fromTracks.length ? fromTracks : v.languages)];
+  return v.audio.some((a) => a.language) ? spokenLanguages(v.audio) : [...new Set(v.languages)];
 }
 
 /**

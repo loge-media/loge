@@ -25,7 +25,7 @@ import {
 } from "../../features/player/choose-version.ts";
 import { PlayerControls } from "../../features/player/controls.tsx";
 import type { Diagnosis } from "../../features/player/diagnose.ts";
-import { audioLanguage } from "../../features/player/language.ts";
+import { audioLanguage, spokenLanguages } from "../../features/player/language.ts";
 import { useLine } from "../../features/player/line.ts";
 import { lineSpeed } from "../../features/player/measure.ts";
 import { probeCaps } from "../../features/player/probe.ts";
@@ -47,6 +47,7 @@ import { type Offers, StallHint } from "../../features/player/stall-hint.tsx";
 import {
   afterAudioSwitch,
   afterSubtitleSwitch,
+  afterVersion,
   preferFor,
   type StartInput,
   startAudio,
@@ -559,6 +560,10 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       lastStart.current = { ...next, cap: nextCap };
       // The old session's cleanup reports its stop and ends its transcode.
       show(opened, next.from);
+      // A film only: in a series the other episodes still have the language.
+      if (opts.versionId && titleOf(item) === item.id) {
+        setTitleChoice(item.id, afterVersion(titleChoice(item.id), spokenLanguages(opened.session.play.audio)));
+      }
       return true;
     } catch (err) {
       if (mine !== generation.current) return false;

@@ -9,6 +9,8 @@ import { itemKey } from "./queries.ts";
 const STAYS_MS = 2_000;
 /** What a look finds can put another stream first, which is looked into then: so many in a row, unless someone picks. */
 const IN_A_ROW = 2;
+/** The server answers early when it is busy or the source takes long: then the tracks are asked for once more. */
+const AGAIN_MS = 6_000;
 
 /** Whether somebody has stayed on this page. */
 export function useStays(): boolean {
@@ -50,8 +52,15 @@ export function useWarmStream(
     const look = async () => {
       looked.current.add(versionId);
       row.current.count += 1;
-      await api.warm(itemId, versionId);
-      if (asks && here.current) await qc.invalidateQueries({ queryKey: itemKey(itemId), exact: true });
+      for (const last of [false, true]) {
+        await api.warm(itemId, versionId);
+        if (!asks || !here.current) return;
+        await qc.invalidateQueries({ queryKey: itemKey(itemId), exact: true });
+        const now = qc.getQueryData<ItemDetail>(itemKey(itemId))?.versions.find((v) => v.id === versionId);
+        if (last || !now || sourceOf(now) === "tracks") return;
+        await new Promise((done) => setTimeout(done, AGAIN_MS));
+        if (!here.current) return;
+      }
     };
     // Who goes through the versions does not mean every one of them.
     const timer = setTimeout(() => void look().catch(() => undefined), looked.current.size ? STAYS_MS : 0);

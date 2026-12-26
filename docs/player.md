@@ -1057,7 +1057,9 @@ finish a segment that is too short. With room on the disk none of this happens.
   - Picking what would start anyway forgets the pick. A switch in the running film counts as a pick, too, unless its
     language would not lead to the same track again (a commentary, the second track of a language).
   - Languages that only another version has are listed with that version, and picking one takes it. It also wins over the
-    version watched last (2.7d), one of the same length first.
+    version watched last (2.7d), one of the same length first. Whoever then takes a version of a film without that
+    language gives the pick up.
+  - A download does not follow the pick: its dialog has a choice of its own.
   - **A stream nobody has opened** does not say what it has. The page then says where the languages come from: from the
     stream's name, or only as wishes from the household's list. The look ahead of "Play" (2.7b) settles it: the page
     sends `wait: true`, gets its answer once Jellyfin has looked, and reads the title again. "Play" does not wait for

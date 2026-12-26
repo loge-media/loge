@@ -1133,7 +1133,8 @@
   .lg-pick {
     flex: 1 1 calc(50% - 10px);
     justify-content: flex-start;
-    padding: 0 14px;
+    gap: 7px;
+    padding: 0 12px 0 14px;
   }
 
   .lg-pick > svg:last-child:not(:first-child) {
