@@ -181,6 +181,53 @@ describe("panel setup and auth", () => {
     expect((await put({ storage: { media: "/proc", downloads: "/proc/x" } })).status).toBe(400);
   });
 
+  it("saves the player's proxy, and the panel's own sign-in does not depend on it (#57)", async () => {
+    const me = signedIn(await signIn());
+    const put = (player: unknown) =>
+      app.request("/api/config", {
+        method: "PUT",
+        headers: me,
+        body: JSON.stringify({ access: { mode: "proxy" }, player }),
+      });
+    const player = { trustedProxies: ["192.168.20.10"], cookies: "always", newRequesters: "auto" };
+    expect(await (await put(player)).json()).toEqual({ valid: true });
+    const read = async () =>
+      ((await (await app.request("/api/config", { headers: me })).json()) as { config: { player: unknown } }).config
+        .player;
+    expect(await read()).toEqual(player);
+    for (const [bad, why] of [
+      ["a/b", /player\.trustedProxies\.0: an IP address, a CIDR range/],
+      ["0.0.0.0/0", /too wide/],
+      ["127.0.0.1", /never your proxy's address/],
+    ] as const) {
+      const r = await put({ ...player, trustedProxies: [bad] });
+      expect(r.status, bad).toBe(400);
+      expect(((await r.json()) as { error: string }).error).toMatch(why);
+    }
+    expect(await read()).toEqual(player);
+    // over plain http, with a proxy named that this request does not come through
+    expect((await signIn()).status).toBe(200);
+  });
+
+  it("knows this host's addresses as a proxy on it has them, and does without before the first Apply", async () => {
+    const front = async (docker: unknown) => {
+      const api = buildApi({
+        dataDir: dir,
+        store: new Store(dir),
+        docker: docker as Docker,
+        auth: { apiUser: async () => "admin" } as unknown as PanelAuth,
+        clientIp: async () => "x",
+      });
+      return (await api.request("/access/front", { headers: H })).json();
+    };
+    const base = { listContainers: async () => [], hasImage: async () => false };
+    const network = { IPAM: { Config: [{ Gateway: "fd00::1" }, { Gateway: "172.18.0.1" }] } };
+    expect(await front({ ...base, call: async () => network })).toMatchObject({ gateway: "172.18.0.1", lan: null });
+    expect(await front({ ...base, call: () => Promise.reject(new Error("no such network")) })).toMatchObject({
+      gateway: null,
+    });
+  });
+
   it("refuses cross-site form posts and sends security headers", async () => {
     const r = await app.request("/api/apply", {
       method: "POST",

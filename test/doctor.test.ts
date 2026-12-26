@@ -242,6 +242,20 @@ describe("loge doctor", () => {
     expect(find(checks, "Host names")?.detail).toMatch(/"watch tv" is not a host name; .*LAN keep working\.$/);
   });
 
+  it("names a trusted proxy that lets strangers in, only where it counts", async () => {
+    const s = setup();
+    const path = join(s.dir, "loge.yaml");
+    const raw = parse(readFileSync(path, "utf8"));
+    raw.player = { trustedProxies: ["0.0.0.0/0", "192.168.20.10"] };
+    raw.plugins = [...raw.plugins, "player"];
+    const proxies = async (mode: string) => {
+      writeFileSync(path, stringify({ ...raw, access: { mode } }));
+      return find(await run(s.dir, s.containers), "Trusted proxies");
+    };
+    expect(await proxies("lan")).toBeUndefined();
+    expect((await proxies("proxy"))?.detail).toMatch(/^"0\.0\.0\.0\/0" is too wide: [^;]*own address\.$/);
+  });
+
   it("reports a missing container", async () => {
     const s = setup();
     const checks = await run(

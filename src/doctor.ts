@@ -14,6 +14,7 @@ import {
   hostProblems,
   LEFT_OUT,
   loadConfig,
+  proxyProblem,
   RUNS_IN_UTC,
   redactMountError,
   timeZoneProblem,
@@ -220,6 +221,12 @@ async function collect(
         add("Host names", false, `${names.join("; ")}. ${LEFT_OUT}`, "system", {
           fix: { kind: "page", to: "/access" },
         });
+      const proxies =
+        config.access.mode === "proxy" && config.plugins.includes("player")
+          ? (config.player?.trustedProxies ?? []).flatMap((p) => proxyProblem(p) ?? [])
+          : [];
+      if (proxies.length)
+        add("Trusted proxies", false, `${proxies.join("; ")}.`, "system", { fix: { kind: "page", to: "/access" } });
     } catch (e) {
       // a YAML syntax error quotes the offending lines after a blank line; those may hold credentials
       add("loge.yaml", false, (e as Error).message.split("\n\n")[0] ?? "", "system", {

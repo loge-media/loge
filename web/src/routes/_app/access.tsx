@@ -52,11 +52,12 @@ function AccessPage() {
   const [remote, setRemote] = useState((init?.remote ?? []).join(", "));
   // open when there is something in it; after that the user decides (it must not close while they type)
   const [advanced, setAdvanced] = useState((init?.remote ?? []).length > 0);
-  const remoteList = remote
-    .split(/[\s,;]+/)
-    .map((x) => x.trim())
-    .filter(Boolean);
+  const remoteList = addresses(remote);
   const player = page.cfg.config.plugins?.includes("player") ?? false;
+  // the user's own proxy, as the player sees it
+  const was = page.cfg.config.player;
+  const [trusted, setTrusted] = useState((was?.trustedProxies ?? []).join(", "));
+  const [always, setAlways] = useState(was?.cookies === "always");
   // What stands at this host's front door already, and the host's address on the LAN: on the server itself the
   // browser's "127.0.0.1" is no address a TV could use.
   const front = useQuery(frontQuery);
@@ -112,8 +113,15 @@ function AccessPage() {
       const why = !res ? "The DNS and port check has not run." : "The DNS or port check failed.";
       if (!confirm(`${why} Caddy may not get certificates. Save anyway?`)) return;
     }
+    // whole sections are saved: the player's other settings go along as they are
+    const list = addresses(trusted);
+    const changed = list.join() !== (was?.trustedProxies ?? []).join() || always !== (was?.cookies === "always");
+    const own: Pick<ConfigPatch, "player"> =
+      mode === "proxy" && player && changed
+        ? { player: { newRequesters: "import", ...was, trustedProxies: list, cookies: always ? "always" : undefined } }
+        : {};
     try {
-      await call(api.config.$put({ json: { access: access(), secrets, step: page.next } }));
+      await call(api.config.$put({ json: { access: access(), ...own, secrets, step: page.next } }));
       await page.onSaved();
     } catch (e) {
       setErr(errText(e));
@@ -458,6 +466,16 @@ function AccessPage() {
           </details>
         )}
       </section>
+      {player && mode === "proxy" ? (
+        <PlayerProxy
+          trusted={trusted}
+          setTrusted={setTrusted}
+          always={always}
+          setAlways={setAlways}
+          here={front.data ? { gateway: front.data.gateway, lan: front.data.lan } : null}
+          address={`http://${host}:8090`}
+        />
+      ) : null}
       {player ? <Findable on={findable} set={setFindable} saved={init?.discovery ?? true} now={search.data} /> : null}
       {player && app.data ? <OnPhone {...app.data} /> : null}
       {err ? <Notice kind="error">{err}</Notice> : null}
@@ -467,6 +485,105 @@ function AccessPage() {
         </button>
       </div>
     </>
+  );
+}
+
+const addresses = (text: string) =>
+  text
+    .split(/[\s,;]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+/** What the player has to know about the user's own proxy (docs/player.md §0.3 D6 and D8). */
+function PlayerProxy(p: {
+  trusted: string;
+  setTrusted: (v: string) => void;
+  always: boolean;
+  setAlways: (v: boolean) => void;
+  /** this server's addresses as the player sees them; null while they are looked up */
+  here: { gateway: string | null; lan: string | null } | null;
+  address: string;
+}) {
+  const list = addresses(p.trusted);
+  const here = p.here?.gateway ? [p.here.gateway, p.here.lan].filter((a): a is string => !!a) : [];
+  const missing = here.filter((a) => !list.includes(a));
+  const wide = list.filter((a) => a.includes("/"));
+  // an advanced setting that is on is shown; after that the user decides
+  const [open, setOpen] = useState(p.always);
+  return (
+    <section className="card" id="player-proxy">
+      <h2>The player behind your proxy</h2>
+      {list.length ? null : (
+        <Notice kind="warn">
+          <span id="proxy-untrusted">
+            The player does not know your proxy yet. To it every visitor from outside is the same one: a stranger's
+            wrong passwords lock everybody out for a while. And it does not notice HTTPS, so its sign-in cookie is not
+            limited to encrypted connections.
+          </span>
+        </Notice>
+      )}
+      <Field
+        label="Your proxy's address"
+        hint="The player believes this address, and no other, about who is visiting and whether over HTTPS. Several with commas. Empty: nobody."
+      >
+        <Text id="trusted-proxies" value={p.trusted} onChange={p.setTrusted} placeholder="192.168.20.10" />
+      </Field>
+      {missing.length ? (
+        <div className="actions">
+          <button
+            type="button"
+            id="proxy-here"
+            onClick={() => p.setTrusted([...list, ...missing].join(", "))}
+            aria-describedby="proxy-where"
+          >
+            My proxy runs on this server
+          </button>
+        </div>
+      ) : null}
+      <p className="muted" id="proxy-where">
+        {here.length
+          ? `A proxy on this server, also one in a container, reaches the player from ${here.join(" or ")}. `
+          : p.here
+            ? "If your proxy runs on this server, come back here after the first Apply: Loge then knows its address. "
+            : ""}
+        A proxy on another device has that device's address in your network.
+      </p>
+      {wide.length ? (
+        <Notice kind="warn">
+          <span id="proxy-wide">
+            Every device in {wide.join(" and ")} then counts as your proxy and can pass itself off as anybody. Your
+            proxy's own address is enough.
+          </span>
+        </Notice>
+      ) : null}
+      {list.length ? (
+        <p className="muted">
+          Keep port 8090 closed to the internet, so that your proxy is the only way in. Whoever uses its HTTPS address
+          signs in to the player once more after the next Apply.
+        </p>
+      ) : null}
+      <details className="advanced" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+        <summary>My proxy does not say that it serves HTTPS</summary>
+        <p>
+          Nearly all do, with the header <code>X-Forwarded-Proto</code>. Tick this only if yours cannot.
+        </p>
+        <label className="check">
+          <input
+            type="checkbox"
+            id="cookies-always"
+            checked={p.always}
+            onChange={(e) => p.setAlways(e.target.checked)}
+          />
+          <span>
+            Treat every visit to the player as HTTPS.{" "}
+            <small className="muted">
+              Signing in to the player at {p.address} then no longer works, only at your proxy's HTTPS address. This
+              panel is not affected.
+            </small>
+          </span>
+        </label>
+      </details>
+    </section>
   );
 }
 

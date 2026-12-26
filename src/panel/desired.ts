@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
-import { type Config, newHostProblems, parseConfig, saveConfig, timeZoneProblem } from "../config.ts";
+import { type Config, newHostProblems, parseConfig, proxyProblem, saveConfig, timeZoneProblem } from "../config.ts";
 import { writeDurable } from "../fsutil.ts";
 import type { Store } from "../secrets.ts";
 
@@ -61,6 +61,13 @@ export class Desired {
     // only a zone being saved now: one from an older loge.yaml must not block every other page
     const zone = typeof sections.timezone === "string" ? timeZoneProblem(sections.timezone) : undefined;
     if (zone) throw new Error(`timezone: ${zone}`);
+    // The same for the player's trusted proxies: only entries that were not there before.
+    const proxies = (s: unknown) => (s as Config["player"])?.trustedProxies ?? [];
+    const had = proxies(this.raw().player);
+    for (const p of proxies(sections.player)) {
+      const why = had.includes(p) ? undefined : proxyProblem(p);
+      if (why) throw new Error(why);
+    }
     const raw = this.patch(sections, sec);
     let config: Config;
     try {
