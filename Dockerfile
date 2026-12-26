@@ -12,6 +12,9 @@ COPY tsconfig.json tsconfig.web.json tsconfig.player.json ./
 COPY web ./web
 COPY player ./player
 COPY src ./src
+# the licences of what the two bundles contain (licenses.txt in each)
+COPY scripts/licences ./scripts/licences
+COPY scripts/release/sources.ts ./scripts/release/sources.ts
 RUN pnpm build:web && pnpm build:player
 
 FROM base AS deps
@@ -27,10 +30,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends smbclient && rm
 WORKDIR /app
 ENV NODE_ENV=production LOGE_DATA=/data
 COPY --from=deps /app/node_modules ./node_modules
-COPY package.json versions.json ./
+COPY package.json versions.json LICENSE ./
 COPY src ./src
 COPY --from=web /app/web/dist ./web/dist
 COPY --from=web /app/player/dist ./player/dist
+# /app/licenses: every Debian and npm package in here with its licence and source; stops the build when one has none
+RUN --mount=type=bind,source=scripts,target=/build/scripts node /build/scripts/licences/image.ts write
 VOLUME /data
 EXPOSE 8080
 # GET /api/health of the panel; passes for the one-shot commands (apply, doctor, export, swap, …), see src/healthcheck.ts

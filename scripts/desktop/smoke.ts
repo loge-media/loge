@@ -35,6 +35,7 @@ import type {
 import { buildProfile, MAX_BITRATE, readCaps } from "../../src/player/device-profile.ts";
 import { TITLES } from "../../src/probe.ts";
 import { startFixture } from "./fixture.ts";
+import { licenceProblems } from "./licences.ts";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const mac = process.platform === "darwin";
@@ -250,6 +251,15 @@ async function main(): Promise<void> {
   });
 
   try {
+    // ---------------------------------------------------------------- licences
+    const platform = `${mac ? "macos" : win ? "windows" : "linux"}-${process.arch}`;
+    const pinned = (f: string) => JSON.parse(readFileSync(join(root, "scripts/desktop", f), "utf8"));
+    const inside = Object.keys(pinned("components.json")[platform]).filter(
+      (c) => c !== "gelato" || existsSync(join(folder, "runtime", "gelato")),
+    );
+    const unlicensed = licenceProblems(folder, inside, pinned("npm-sources.json"));
+    check(unlicensed.length === 0, "the licences of everything in the package are in it", unlicensed);
+
     // ---------------------------------------------------------------- before the first start
     const before = await loge("stop");
     check(
