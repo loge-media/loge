@@ -387,6 +387,19 @@ describe("loge doctor", () => {
     expect(find(await run(s.dir, s.containers), "Last run")?.detail).toBe("no Apply or Test has been recorded yet");
   });
 
+  it("says when a message about a job did not arrive, without the address", async () => {
+    const s = setup();
+    const path = join(s.dir, "loge.yaml");
+    writeFileSync(path, `${readFileSync(path, "utf8")}\nnotify: { url: https://push.example/topic-secret }\n`);
+    s.store.set("notify", { last: { at: new Date(NOW - MIN).toISOString(), ok: true } });
+    expect(find(await run(s.dir, s.containers), "Messages")).toBeUndefined();
+    const last = { at: new Date(NOW - MIN).toISOString(), ok: false, detail: "the receiver answered 403" };
+    s.store.set("notify", { last });
+    const checks = await run(s.dir, s.containers);
+    expect(find(checks, "Messages")).toMatchObject({ ok: false, detail: expect.stringContaining("answered 403") });
+    expect(JSON.stringify(checks)).not.toContain("topic-secret");
+  });
+
   it("never prints a debrid key, a generated secret or an apikey= value", async () => {
     const s = setup();
     const radarrKey = readFileSync(join(s.dir, "secrets", "radarr.apikey"), "utf8").trim();
@@ -436,7 +449,7 @@ describe("loge doctor", () => {
     expect(find(checks, "Job favourites")).toEqual({
       name: "Job favourites",
       ok: false,
-      detail: "failed 1 min ago: 401 with ***",
+      detail: "failed 1 min ago: 401 with ***. Next try in 4 min while the panel runs",
     });
     // --json is the list of checks and nothing else
     expect(JSON.parse(out[1] ?? "")).toEqual(JSON.parse(JSON.stringify(checks)));

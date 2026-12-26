@@ -53,6 +53,8 @@ export function fakeSeerr() {
   let nextUser = 10;
   let nextRequest = 100;
   let proxyWorks = true;
+  /** what people did, by their TMDB id */
+  const credits: Record<string, { cast: Record<string, unknown>[]; crew: Record<string, unknown>[] }> = {};
   /** title lookups in flight now, and the most at once */
   const titleCalls = { now: 0, max: 0 };
 
@@ -178,6 +180,11 @@ export function fakeSeerr() {
   app.get("/api/v1/movie/:id/recommendations", (c) => c.json(lists("movie", 8000)));
   app.get("/api/v1/tv/:id/recommendations", (c) => c.json(lists("tv", 9000)));
 
+  app.get("/api/v1/person/:id/combined_credits", (c) => {
+    const found = credits[c.req.param("id")];
+    return found ? c.json(found) : c.json({ message: "Unable to retrieve combined credits." }, 500);
+  });
+
   app.get("/api/v1/movie/:id", async (c) => {
     titleCalls.now++;
     titleCalls.max = Math.max(titleCalls.max, titleCalls.now);
@@ -236,6 +243,7 @@ export function fakeSeerr() {
     requests,
     permissionsSet,
     titleCalls,
+    credits,
     setProxy: (v: boolean) => {
       proxyWorks = v;
     },

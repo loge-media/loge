@@ -70,6 +70,7 @@ const answers = (): Record<string, unknown> => ({
       plugin: "core",
       everyMinutes: 720,
       last: { status: "failed", at, detail: `http://fixture.example/${"path/".repeat(20)} answered 503` },
+      next: "2026-01-02T03:19:05Z",
     },
   ],
   "GET /api/apps-login": { user: "admin", password: "fixture" },
@@ -254,6 +255,23 @@ it("an indexer unticked on Sources says what becomes of it, and can be ticked ag
   // the user's own, never picked here: shown, not Loge's to change
   expect(await row("Fixture three").locator("input").isDisabled()).toBe(true);
   expect(await row("Fixture three").locator("input").isChecked()).toBe(true);
+  expect(await overflow(page)).toBe(0);
+  await page.close();
+});
+
+it("says when a failed job is tried again", async () => {
+  const { page, api } = await open(390);
+  const [job] = api["GET /api/jobs"] as object[];
+  const soon = new Date(Date.now() + 9 * 60_000).toISOString();
+  api["GET /api/jobs"] = [
+    { ...job, id: "soon", next: soon },
+    { ...job, id: "due" },
+    { ...job, id: "fine", last: { status: "ok", at }, next: soon },
+  ];
+  await page.goto(`${url}/services`);
+  expect(await page.locator("#job-soon .next-try").textContent()).toMatch(/^next try .*\d\d:\d\d/);
+  expect(await page.locator("#job-due .next-try").textContent()).toBe("next try in a moment");
+  expect(await page.locator("#job-fine .next-try").count()).toBe(0);
   expect(await overflow(page)).toBe(0);
   await page.close();
 });
@@ -1088,7 +1106,8 @@ it("points to a reverse proxy that already runs here, and says when ports 80 and
   await page.locator("#use-proxy").click();
   expect(await page.locator('input[name="mode"][value="proxy"]').isChecked()).toBe(true);
   expect(await page.locator("#proxy-found").count()).toBe(0);
-  expect(await page.locator("pre.cmd").textContent()).toMatch(/reverse_proxy 192\.168\.1\.20:8096/);
+  // the example for the proxy that was found
+  expect(await page.locator("pre.cmd").textContent()).toContain(`url: "http://192.168.1.20:8096"`);
   await page.close();
 });
 
@@ -1109,7 +1128,17 @@ it("lists every published site with its real port, and saves the host names", as
   expect(await table.textContent()).toContain("http://192.168.1.20:9000");
   expect(await table.textContent()).toMatch(/Jellyfin\s*port not known/);
   expect(await page.locator("#port-unknown").count()).toBe(1);
-  const example = await page.locator("pre.cmd").textContent();
+  const text = page.locator("pre.cmd");
+  expect(await text.textContent()).toContain("proxy_pass http://192.168.1.20:13378;");
+  await page.locator("#proxy-kind").selectOption("traefik");
+  expect(await text.textContent()).toContain('url: "http://192.168.1.20:9000"');
+  expect(await overflow(page)).toBe(0);
+  // no clipboard on plain http: the text is selected instead
+  await page.evaluate("Object.defineProperty(navigator, 'clipboard', { value: undefined })");
+  await page.locator("#proxy-example-copy").click();
+  expect(await page.evaluate("getSelection().toString()")).toContain("loge-audiobooks:");
+  await page.locator("#proxy-kind").selectOption("caddy");
+  const example = await text.textContent();
   expect(example).toContain("books.example.com {\n  reverse_proxy 192.168.1.20:13378");
   expect(example).toContain("reverse_proxy 192.168.1.20:<port>");
   expect(await overflow(page)).toBe(0);

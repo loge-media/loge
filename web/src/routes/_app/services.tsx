@@ -79,6 +79,7 @@ function Jobs() {
                   {l ? `${l.status}, ${new Date(l.at).toLocaleString()}` : "not run yet"}
                 </span>
                 {l?.detail ? <small>{l.detail}</small> : null}
+                {l?.status === "failed" && j.next ? <small className="next-try">{nextTry(j.next)}</small> : null}
               </div>
               <div className="acts">
                 <button type="button" className="run-btn" onClick={() => run.mutate(j.id)} disabled={busy}>
@@ -214,6 +215,14 @@ function Logins() {
       </div>
     </>
   );
+}
+
+/** A time today is enough as a time; a job that is due runs within a minute. */
+function nextTry(next: string): string {
+  const at = new Date(next);
+  if (at.getTime() <= Date.now()) return "next try in a moment";
+  const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return `next try ${at.toDateString() === new Date().toDateString() ? time : `${at.toLocaleDateString()}, ${time}`}`;
 }
 
 /** Loge Desktop in a browser: the way to end Loge, which closing the browser leaves running. In its own window that ends it. */

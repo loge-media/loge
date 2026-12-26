@@ -594,6 +594,19 @@
   .row.end {
     justify-content: flex-end;
   }
+  .row > select {
+    width: auto;
+  }
+  .row + pre.cmd {
+    margin-top: 12px;
+  }
+  #proxy-hint {
+    overflow-wrap: anywhere;
+  }
+  #proxy-example-text {
+    max-height: 26rem;
+    overflow-y: auto;
+  }
   .row > input {
     flex: 1;
     min-width: 120px;
