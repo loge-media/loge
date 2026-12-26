@@ -308,6 +308,18 @@ describe("the player's settings", () => {
     expect(settingsFor({ config: proxy, store, secrets: new Secrets(store, proxy) }).trustedProxies).toEqual([]);
   });
 
+  it("follow what the panel saves for the first request of someone new", () => {
+    const at = (player?: object) => {
+      const config = parseConfig({ ...raw, player });
+      return settingsFor({ config, store, secrets: new Secrets(store, config) });
+    };
+    for (const newRequesters of ["import", "auto", "admin"] as const)
+      expect(at({ newRequesters }).requests).toEqual({ newRequesters });
+    // the default written out is no change: Apply sends nothing
+    expect(settingsHash(at({ newRequesters: "import" }))).toBe(settingsHash(at()));
+    expect(settingsHash(at({ newRequesters: "admin" }))).not.toBe(settingsHash(at()));
+  });
+
   it("name the streaming catalogue once it exists, and settings saved without it still load", () => {
     const { catalog, ...before } = settingsFor({ config: lan, store, secrets: new Secrets(store, lan) });
     expect(catalog).toBeNull();
