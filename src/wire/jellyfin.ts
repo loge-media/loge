@@ -46,7 +46,9 @@ const HOME_NETWORKS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"];
  *   X-Forwarded-For instead of seeing Caddy itself (always "at home") as every client.
  * - `LocalNetworkSubnets`: the private IPv4 networks, minus the addresses the user listed as remote (`!address`, e.g. a
  *   tailnet subnet router's LAN address). Everything else is remote: tailnet addresses (100.64.0.0/10 and Tailscale's
- *   IPv6 range) among them, which Serve reports for its visitors.
+ *   IPv6 range) among them, which Serve reports for its visitors. With an own domain also minus the gateway of the loge
+ *   network: Docker passes a visitor over IPv6 on with that address, and there such a visitor can be anyone. The player
+ *   holds the same line (src/player/household.ts).
  * - remote access stays allowed, or exactly those visitors would be locked out.
  */
 export function networkSettings(subnets: string[], remote: string[]): Record<string, unknown> {
@@ -66,19 +68,21 @@ export function networkSettings(subnets: string[], remote: string[]): Record<str
 export async function clientAddresses(ctx: Ctx): Promise<Outcome> {
   const J = ctx.url("jellyfin");
   const h = jfHeaders(await apiKey(ctx));
-  const net = await ctx.docker.call<{ IPAM?: { Config?: { Subnet?: string }[] | null } }>(
+  const net = await ctx.docker.call<{ IPAM?: { Config?: { Subnet?: string; Gateway?: string }[] | null } }>(
     "GET",
     `/networks/${NETWORK}`,
   );
   const subnets = (net.IPAM?.Config ?? []).map((x) => x.Subnet).filter((x): x is string => !!x);
   if (!subnets.length) throw new Error(`the Docker network ${NETWORK} has no subnet`);
-  const want = networkSettings(subnets, ctx.config.access.remote);
+  const { mode, remote } = ctx.config.access;
+  const gateways = (net.IPAM?.Config ?? []).flatMap((x) => (x.Gateway && !x.Gateway.includes(":") ? [x.Gateway] : []));
+  const want = networkSettings(subnets, mode === "domain" ? [...remote, ...gateways] : remote);
   const cur = await json<Record<string, unknown>>(`${J}/System/Configuration/network`, { headers: h });
   const same = (k: string) =>
     JSON.stringify(Array.isArray(cur[k]) ? [...(cur[k] as string[])].sort() : cur[k]) ===
     JSON.stringify(Array.isArray(want[k]) ? [...(want[k] as string[])].sort() : want[k]);
   const diff = Object.keys(want).filter((k) => !same(k));
-  const n = ctx.config.access.remote.length;
+  const n = remote.length;
   const what = `the real client address from Caddy; ${n ? `${n} listed address${n === 1 ? "" : "es"} and ` : ""}tailnet visitors count as away from home`;
   if (!diff.length) return ok(what);
   await json(`${J}/System/Configuration/network`, { headers: h, body: { ...cur, ...want } });

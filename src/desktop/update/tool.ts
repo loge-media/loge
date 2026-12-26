@@ -28,6 +28,7 @@ import {
   vacant,
   write,
 } from "./journal.ts";
+import { cannotAsk } from "./polkit.ts";
 import * as program from "./program.ts";
 import { compare, type Package, readRelease, type Source } from "./release.ts";
 import { complete, dataSize, freeSpace, restoreSnapshot, sizeOf, takeSnapshot } from "./snapshot.ts";
@@ -62,6 +63,8 @@ export interface Parts {
   atLogin: (j: Journal, on: boolean) => void;
   /** to the user, while no Loge is there to show it */
   say: (message: string) => void;
+  /** Linux: why nobody could be asked for the password now (polkit.ts) */
+  asks: (j: Journal) => string | undefined;
 }
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -109,11 +112,14 @@ function atLogin(j: Journal, on: boolean): void {
   program.run(reg, ["add", ...key, "/t", "REG_SZ", "/d", command, "/f"]);
 }
 
+/** How long the tool's dialog stays; a start within this time with the same refusal shows no second one (#70). */
+export const SAY_MS = 300_000;
+
 /** macOS only: on Linux it is the user who closes the password dialog, and Windows has no such refusal. */
 function say(message: string): void {
   if (process.platform !== "darwin") return;
   // the message as an argument, never as part of the script
-  const script = 'on run argv\ndisplay dialog (item 1 of argv) with title "Loge" buttons {"OK"}\nend run';
+  const script = `on run argv\ndisplay dialog (item 1 of argv) with title "Loge" buttons {"OK"} giving up after ${SAY_MS / 1000}\nend run`;
   // not waited for: the next start must find this process gone
   spawn("/usr/bin/osascript", ["-e", script, message], { detached: true, stdio: "ignore" }).unref();
 }
@@ -135,6 +141,7 @@ export async function perform(
     start: startProgram,
     atLogin,
     say,
+    asks: (j) => (j.program.kind === "deb" ? cannotAsk() : undefined),
     ...o.parts,
   };
   const only = acquireInstance(f.dir);
@@ -146,6 +153,19 @@ export async function perform(
     j = advance(dataDir, j as Journal, phase, reason);
     log(`${j.kind} ${j.from} -> ${j.to}: ${phase}${reason ? ` (${reason})` : ""}`);
     return j;
+  };
+  /**
+   * A refusal of macOS, told once: not again while the dialog for it may still be open. By the refusal, not the words
+   * around it: after a swap that was cut short, the next start says "does not work here" for the same refusal.
+   */
+  const refused = (e: unknown, what: string) => {
+    if (!(e instanceof program.NotAllowed) || !j || j.kind !== "update" || j.mode === "background") return;
+    const last = read<{ refusal: string; at: number }>(f.said);
+    const now = Date.now();
+    if (last?.refusal === e.message && now - last.at >= 0 && now - last.at < SAY_MS) return log("told already");
+    does.say(`${what} ${e.message} Then open Loge again.`);
+    // only once it was said: a tool that ended before would leave it untold for minutes
+    write(f.said, { refusal: e.message, at: now });
   };
   /** Nobody else in the data folder and the program from here on. */
   const alone = async (pids: number[]) => {
@@ -187,8 +207,7 @@ export async function perform(
     } catch (e) {
       // The new version does not work and the old one may not come back: nothing opens until the user allows it. Not for a way
       // back they chose: there the version that works stays, and says so itself.
-      if (e instanceof program.NotAllowed && j.kind === "update" && j.mode !== "background")
-        does.say(`Loge ${j.to} does not work here. ${e.message} Then open Loge again.`);
+      refused(e, `Loge ${j.to} does not work here.`);
       throw e;
     }
     // no copy: the swap was cut short before the new version ran, and the data is as it was
@@ -201,6 +220,15 @@ export async function perform(
     else clear(f.offer);
     does.atLogin(j, false);
     reopen(j.mode);
+  };
+
+  /**
+   * Linux: pkexec without anybody to ask for the password ends at once. Found out here, before anything is copied: the
+   * running Loge asked before it ended (updater.ts), but an update for the next start runs later, maybe in another session.
+   */
+  const asked = (j: Journal) => {
+    const no = does.asks(j);
+    if (no) throw new Error(no);
   };
 
   /** Nothing was changed: the version that was there goes on, with its own way back. */
@@ -220,6 +248,9 @@ export async function perform(
     try {
       if (j.phase === "preparing") {
         await alone(j.wait);
+        // nothing was changed yet: given up as it is, whatever the package's state says
+        const no = does.asks(j);
+        if (no) return giveUp(no);
         if (!complete(j.snapshot)) throw new Error("the data from before the update is gone");
       }
       await back();
@@ -244,6 +275,7 @@ export async function perform(
     if (j.phase === "preparing") {
       try {
         await alone(j.wait);
+        asked(j);
         const pkg = await checked(dataDir, source, j).catch((e: Error) => {
           // of no use any more: the next check loads it anew
           clear(f.offer);
@@ -275,7 +307,13 @@ export async function perform(
         const { message } = e as Error;
         if ((j as Journal).phase === "swapping") {
           log(message);
-          does.swapBack(j);
+          try {
+            does.swapBack(j);
+          } catch (refusal) {
+            // half replaced: the journal stays at "swapping", and the next allowed start puts the old one back (#71)
+            refused(refusal, `Loge ${j.to} could not be installed, and Loge ${j.from} could not be put back yet.`);
+            throw refusal;
+          }
         }
         // the data is as it was
         clear(j.snapshot, j.staged);
@@ -296,6 +334,9 @@ export async function perform(
     }
     return j;
   } finally {
+    // Not at one of the ends: a start right after this one goes on at once, instead of waiting for this tool (#70).
+    const now = read<Journal>(f.journal);
+    if (now && !ended(now)) write(f.journal, { ...now, left: new Date().toISOString() });
     lock?.release();
     only.release();
   }

@@ -14,7 +14,8 @@
       "!web/src/routeTree.gen.ts",
       "!web/dist",
       "!player/src/routeTree.gen.ts",
-      "!player/dist"
+      "!player/dist",
+      "!player/src/assets"
     ]
   },
   "formatter": {

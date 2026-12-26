@@ -287,7 +287,7 @@ ${shas.map((h) => `## ${users(h).join(", ")}\n\n\`\`\`\`text\n${(texts[h] ?? "")
 }
 
 /** Each package folder below a node_modules: pnpm's store (.pnpm/<entry>/node_modules) and a hoisted tree, nested ones too. */
-function* packagesIn(modules: string): Generator<string> {
+export function* packagesIn(modules: string): Generator<string> {
   if (!existsSync(modules)) return;
   for (const e of readdirSync(modules, { withFileTypes: true })) {
     // links point into .pnpm, which is walked itself

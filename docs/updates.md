@@ -65,6 +65,18 @@ newer image; the services follow because their pinned image is part of the spec 
   its next start or with "Roll back". A rollback needs room for one more copy of these volumes.
   Changes made since the update (new requests, watched state) are lost, the panel says so. Only the last backup is kept.
 
+## Loge under Compose
+
+"Update" does not start for a container that Compose made (its labels `com.docker.compose.project` and `.service`).
+A swap would keep those labels, and Compose would go on taking the container for its own: `docker compose up -d` leaves it
+alone until something in the file changes, and then creates it anew with the image in the file. That can be an older
+release on data a newer one has used. The Updates tab says instead what to change in the file.
+
+A container that an earlier release of Loge swapped is recognised by its label `com.docker.compose.image`, which names
+another image than the one it runs, while it runs from a version tag (another tool that changed the tag leaves the same
+trace). The tab then asks to
+correct the file. "Roll back" stays possible for such an update.
+
 ## `loge apply` and the installed release
 
 An image brings its own pins, so `loge apply` from another release would change the services without the copies above. It
@@ -144,7 +156,8 @@ so an install on the old name sees no newer release. Nothing changes for it by i
    and the **same image it runs now**, plus `-e LOGE_IMAGE=ghcr.io/loge-media/loge-server`. With Compose: add the
    variable and run `docker compose up -d`. The version does not change, so Apply has nothing to do.
 3. The Updates tab now checks the new name. "Update" moves to the next release with the copy of `/data` and the volumes
-   and with "Roll back", as above. The variable is kept on the new container and does no harm there.
+   and with "Roll back", as above. The variable is kept on the new container and does no harm there. With Compose, the tab says what to change in the
+   file instead, without that copy (see "Loge under Compose").
 
 If the version the install runs is already tagged under the new name, step 2 can use `ghcr.io/loge-media/loge-server:X.Y.Z`
 instead, without the variable. Don't start a *newer* release by hand: that skips the copy that "Update" makes.

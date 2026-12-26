@@ -101,6 +101,23 @@ describe("what can be had", () => {
     expect(((await english.json()) as DownloadOptions).audioIndex).toBe(2);
   });
 
+  it("takes an episode in the language of its series, not in the one this user picked last", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const [series, episode] = [hex(0x9a1), hex(0x9a2)];
+    const audio = ["eng", "jpn"].map((Language, i) => ({ Type: "Audio", Index: i + 1, Language }));
+    const source = {
+      ...{ Id: hex(0x9a3), Protocol: "File", Container: "mkv", DefaultAudioStreamIndex: 1 },
+      MediaStreams: [{ Type: "Video", Index: 0, Codec: "h264", Width: 1920, Height: 1080 }, ...audio],
+    };
+    h.jf.state.catalogue = [
+      { Id: series, Type: "Series", Name: "Invented Show", OriginalLanguage: "ja" },
+      { Id: episode, Type: "Episode", LocationType: "FileSystem", SeriesId: series, MediaSources: [source] },
+    ];
+    const res = await h.get(`/api/items/${episode}/downloads`, cookie);
+    expect(DownloadOptionsSchema.parse(await res.json()).audioIndex).toBe(2);
+  });
+
   it("touches no subtitle unless one is asked for", async () => {
     const h = harness();
     const cookie = await h.login();

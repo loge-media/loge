@@ -1,0 +1,1557 @@
+{
+  "of": "jellyfin-ffmpeg 8.1.3-2",
+  "generated": "2026-12-26",
+  "targets": {
+    "linux-x64": [
+      "AMF@eadd00804d5f",
+      "OpenCL-Headers@4c82e9cfaaad",
+      "OpenCL-ICD-Loader@2cde5d09953a",
+      "SPIRV-Cross@1a6169566c73",
+      "SVT-AV1@e3d63405f9ba",
+      "Vulkan-Headers@6433e5c70bb9",
+      "Vulkan-Shim-Loader@65b3936528cd",
+      "chromaprint@6b13ce3a81ae",
+      "dav1d@54706fc6bc0c",
+      "drm@6bfcfc725fbe",
+      "fdk-aac-stripped@529b87452cd3",
+      "fftw3@a7b679c52833",
+      "fontconfig@6d0a98982ec3",
+      "freetype@1803559c4ee4",
+      "fribidi@5c85a174650a",
+      "gmplib@9994908f090c",
+      "gnulib@5926e89900ff",
+      "harfbuzz@56feae4035bd",
+      "jellyfin-ffmpeg@f8fefe98e57c",
+      "lame@r6531",
+      "libass@4a05d8127f52",
+      "libbluray@4dfb9b0123b0",
+      "libglvnd@c046a760d845",
+      "libiconv@a8850dc314a9",
+      "libpciaccess@38e6f15f839f",
+      "libplacebo@cee9b076f2c6",
+      "libudfread@139a2194525f",
+      "libunibreak@3ce4bfa3129f",
+      "libva@710eb465c627",
+      "libvpl@d77f9195cf49",
+      "libvpx@1024874c5919",
+      "libwebp@4fa219123383",
+      "libx11@b10abf6b99d5",
+      "libxau@03d51d05a093",
+      "libxcb@4d6e1c8fffaf",
+      "libxcursor@15efad7ccd03",
+      "libxext@2a694ba264cc",
+      "libxfixes@55bb2d1d57d4",
+      "libxi@3103b5849d89",
+      "libxinerama@d7162b962710",
+      "libxml2@a7511af09f99",
+      "libxrandr@8a4ba1974bcf",
+      "libxrender@f32afe9f877a",
+      "libxscrnsaver@3f753e7a4050",
+      "libxtrans@693d28a76024",
+      "libxv@f315ec50fcad",
+      "libxxf86vm@c76fde6bffcc",
+      "macros@a9d71e3fd8e6",
+      "nv-codec-headers@451da9961441",
+      "ogg@06a5e0262cdc",
+      "openmpt@11363ff11ba0",
+      "openssl@aae016bfd52f",
+      "opus@788cc89ce4f2",
+      "shaderc@d5f08ae5c5a9",
+      "srt@b6b4ae990daa",
+      "theora@014bc312d052",
+      "vorbis@68a7fc2246e7",
+      "x264@0480cb05fa18",
+      "x265@e9b88125dc21",
+      "xcbproto@cf7e2581b613",
+      "xorgproto@fcb7e9a1a0b5",
+      "xz@4b73f2ec19a9",
+      "zimg@5e8c32222569",
+      "zlib@f9dd6009be3e",
+      "zvbi@41477c97c8ed"
+    ],
+    "macos-arm64": [
+      "Ne10@502bbc4ab65f",
+      "OpenCL-Headers@4c82e9cfaaad",
+      "OpenCL-ICD-Loader@2cde5d09953a",
+      "SVT-AV1@e3d63405f9ba",
+      "brotli@816c96e8e8f1",
+      "chromaprint@6b13ce3a81ae",
+      "dav1d@54706fc6bc0c",
+      "fontconfig@6d0a98982ec3",
+      "freetype@1803559c4ee4",
+      "fribidi@5c85a174650a",
+      "gettext@85d99b79c981",
+      "gmplib@9994908f090c",
+      "gnulib@5926e89900ff",
+      "harfbuzz@56feae4035bd",
+      "jellyfin-ffmpeg@f8fefe98e57c",
+      "lame@r6531",
+      "libass@4a05d8127f52",
+      "libbluray@4dfb9b0123b0",
+      "libiconv@a8850dc314a9",
+      "libpng@3061454d980d",
+      "libudfread@139a2194525f",
+      "libunibreak@3ce4bfa3129f",
+      "libvpx@1024874c5919",
+      "libwebp@4fa219123383",
+      "libxml2@a7511af09f99",
+      "ogg@06a5e0262cdc",
+      "openmpt@11363ff11ba0",
+      "openssl@aae016bfd52f",
+      "opus@788cc89ce4f2",
+      "srt@b6b4ae990daa",
+      "theora@014bc312d052",
+      "vorbis@68a7fc2246e7",
+      "x264@0480cb05fa18",
+      "x265@e9b88125dc21",
+      "xz@4b73f2ec19a9",
+      "zimg@5e8c32222569",
+      "zlib@f9dd6009be3e",
+      "zvbi@41477c97c8ed"
+    ],
+    "windows-x64": [
+      "AMF@eadd00804d5f",
+      "OpenCL-Headers@4fdcfb0ae675",
+      "OpenCL-ICD-Loader@b1bce7c3c580",
+      "SPIRV-Cross@1a6169566c73",
+      "SPIRV-Headers@ad9184e76a66",
+      "SVT-AV1@e3d63405f9ba",
+      "Vulkan-Headers@6433e5c70bb9",
+      "Vulkan-Shim-Loader@65b3936528cd",
+      "brotli-v1.2.0@816c96e8e8f1",
+      "bzip2-1.0.8@ab5a03176ee1",
+      "chromaprint-1.6.0@9d33482e56a1",
+      "dav1d-1.5.4@686616b7c69e",
+      "fdk-aac-stripped@9896ddc0d08b",
+      "fftw-3.3.11@5630c24cdeb3",
+      "fontconfig@6d0a98982ec3",
+      "freetype-2.14.3@36bc4f1cc413",
+      "fribidi-1.0.16@1b1cde5b235d",
+      "gmp-6.3.0@a3c2b80201b8",
+      "harfbuzz-14.2.1@a54a5d8e9380",
+      "jellyfin-ffmpeg@f8fefe98e57c",
+      "lame-3.100@ddfe36cab873",
+      "libass-0.17.5@2dca25c0e0c8",
+      "libbluray-1.4.1@76b5dc40097f",
+      "libiconv-1.19@88dd96a8c046",
+      "libogg-1.3.6@83e670473068",
+      "libopenmpt-0.8.7+release.autotools@275c29ef47be",
+      "libplacebo@cee9b076f2c6",
+      "libpng-1.6.58@28eb403f51f0",
+      "libtheora-1.2.0@279327339903",
+      "libunibreak-libunibreak_7_0@e4cb1a0d9aeb",
+      "libvorbis-1.3.7@0e982409a9c3",
+      "libvpl@d77f9195cf49",
+      "libvpx-v1.16.0@7a479a3c66b9",
+      "libwebp-v1.6.0@93a852c2b3ef",
+      "libxml2-2.15.3@78262a6e7ac1",
+      "nv-codec-headers@451da9961441",
+      "opus-1.6.1@6ffcb593207b",
+      "shaderc@d5f08ae5c5a9",
+      "x264@0480cb05fa18",
+      "x265@e9b88125dc21",
+      "xmlts20130923@9b61db9f5dbf",
+      "xz-5.8.3@fff1ffcf2b0d",
+      "zimg-release-3.0.6@be89390f13a5",
+      "zlib-1.3.2@d7a0654783a4"
+    ]
+  },
+  "libraries": {
+    "jellyfin-ffmpeg@f8fefe98e57c": {
+      "name": "jellyfin-ffmpeg",
+      "license": "GPL-3.0-or-later (this build)",
+      "project": "https://github.com/jellyfin/jellyfin-ffmpeg/archive/refs/tags/v8.1.3-2.tar.gz",
+      "files": [
+        {
+          "name": "LICENSE.md",
+          "sha256": "2e1d16c72fd74e12063776371da757322f8b77589386532f4fd8634bde7de1af"
+        },
+        {
+          "name": "COPYING.LGPLv2.1",
+          "sha256": "246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30"
+        }
+      ]
+    },
+    "macros@a9d71e3fd8e6": {
+      "name": "macros",
+      "license": "MIT and similar (X11)",
+      "project": "https://gitlab.freedesktop.org/xorg/util/macros",
+      "part": "build",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "7db0516389152a90c20ea910e8839d10204ebc25ccbc71fc7f5809dfb98e80ac"
+        }
+      ]
+    },
+    "libiconv@a8850dc314a9": {
+      "name": "libiconv",
+      "license": "LGPL-2.1-or-later",
+      "project": "https://skia.googlesource.com/third_party/libiconv",
+      "files": [
+        {
+          "name": "COPYING.LIB",
+          "sha256": "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95"
+        }
+      ]
+    },
+    "gnulib@5926e89900ff": {
+      "name": "gnulib",
+      "license": "LGPL and GPL, per file",
+      "project": "https://github.com/coreutils/gnulib",
+      "part": "build",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "438610ba3d10f492dff9e17f7d53a5316e3f4b4adc5f79a33ac7110d5a5ee210"
+        },
+        {
+          "name": "doc/COPYING.LESSERv2",
+          "sha256": "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95"
+        }
+      ]
+    },
+    "zlib@f9dd6009be3e": {
+      "name": "zlib",
+      "license": "Zlib",
+      "project": "https://github.com/madler/zlib",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "e32ff4e00d9d94930537635291da39e7e612703334bf6fde8c7f1686fe8a45a2"
+        }
+      ]
+    },
+    "fftw3@a7b679c52833": {
+      "name": "fftw",
+      "license": "GPL-2.0-or-later",
+      "project": "https://github.com/FFTW/fftw3",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "231f7edcc7352d7734a96eef0b8030f77982678c516876fcb81e25b32d68564c"
+        },
+        {
+          "name": "COPYRIGHT",
+          "sha256": "8a74b35d541d93fdf58a22a3d3baa48ae3edbf6d715edfeb6457c21968ae43ac"
+        }
+      ]
+    },
+    "freetype@1803559c4ee4": {
+      "name": "freetype",
+      "license": "FTL OR GPL-2.0-only",
+      "project": "https://github.com/freetype/freetype",
+      "files": [
+        {
+          "name": "LICENSE.TXT",
+          "sha256": "bd36c8b474855fa294c2ec5c184544478ef3720aad37d65a6296a4f264fd2d3b"
+        },
+        {
+          "name": "docs/FTL.TXT",
+          "sha256": "5a5ee54c5001bbad1cdc1a57cc3dd4c42199b2da09d39c7ee41fab002d02967f"
+        }
+      ]
+    },
+    "fribidi@5c85a174650a": {
+      "name": "fribidi",
+      "license": "LGPL-2.1-or-later",
+      "project": "https://github.com/fribidi/fribidi",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "32434afcc8666ba060e111d715bfdb6c2d5dd8a35fa4d3ab8ad67d8f850d2f2b"
+        }
+      ]
+    },
+    "gmplib@9994908f090c": {
+      "name": "gmp",
+      "license": "LGPL-3.0-or-later OR GPL-2.0-or-later",
+      "project": "https://github.com/BtbN/gmplib",
+      "files": [
+        {
+          "name": "COPYING.LESSERv3",
+          "sha256": "a853c2ffec17057872340eee242ae4d96cbf2b520ae27d903e1b2fef1a5f9d1c"
+        }
+      ]
+    },
+    "ogg@06a5e0262cdc": {
+      "name": "libogg",
+      "license": "BSD-3-Clause",
+      "project": "https://github.com/xiph/ogg",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "d2ab5758336489da61c12cc5bb757da5339c4ae9001f9bb0562b4370249af814"
+        }
+      ]
+    },
+    "libxml2@a7511af09f99": {
+      "name": "libxml2",
+      "license": "MIT",
+      "project": "https://github.com/GNOME/libxml2",
+      "files": [
+        {
+          "name": "Copyright",
+          "sha256": "5d4873884a890122a4b9b20ad56ac6f7da1d796a5bfcf04a427970ac96217626"
+        }
+      ]
+    },
+    "openssl@aae016bfd52f": {
+      "name": "openssl",
+      "license": "Apache-2.0",
+      "project": "https://github.com/openssl/openssl",
+      "files": [
+        {
+          "name": "LICENSE.txt",
+          "sha256": "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a"
+        }
+      ]
+    },
+    "xz@4b73f2ec19a9": {
+      "name": "xz",
+      "license": "0BSD (liblzma)",
+      "project": "https://github.com/tukaani-project/xz",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "616a3ad264ce29b8f1cb97e53037b139d406899ca8d1f799651e17bfa09830b8"
+        },
+        {
+          "name": "COPYING.0BSD",
+          "sha256": "0b01625d853911cd0e2e088dcfb743261034a091bb379246cb25a14cc4c74bf1"
+        }
+      ]
+    },
+    "fontconfig@6d0a98982ec3": {
+      "name": "fontconfig",
+      "license": "MIT and similar (HPND)",
+      "project": "https://chromium.googlesource.com/external/fontconfig",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "51a51aa9823704fd90bccc616cdd17ebabb5b2b3e9cbde886ca02c7002288067"
+        }
+      ]
+    },
+    "harfbuzz@56feae4035bd": {
+      "name": "harfbuzz",
+      "license": "MIT-Modern-Variant",
+      "project": "https://github.com/harfbuzz/harfbuzz",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "ba8f810f2455c2f08e2d56bb49b72f37fcf68f1f4fade38977cfd7372050ad64"
+        },
+        {
+          "name": "src/ms-use/COPYING",
+          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+        }
+      ]
+    },
+    "libudfread@139a2194525f": {
+      "name": "libudfread",
+      "license": "LGPL-2.1-or-later",
+      "project": "https://code.videolan.org/videolan/libudfread",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551"
+        }
+      ]
+    },
+    "libunibreak@3ce4bfa3129f": {
+      "name": "libunibreak",
+      "license": "Zlib",
+      "project": "https://github.com/adah1972/libunibreak",
+      "files": [
+        {
+          "name": "LICENCE",
+          "sha256": "0c57e2ec42ece17791a75d2f9b2f8e0663181be008667a507f765b3ef22522db"
+        }
+      ]
+    },
+    "vorbis@68a7fc2246e7": {
+      "name": "libvorbis",
+      "license": "BSD-3-Clause",
+      "project": "https://github.com/xiph/vorbis",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "ec1815db59fcd302846df949d7424876cb2e2dc5ed1606c5fb0b36787b1cf43a"
+        }
+      ]
+    },
+    "OpenCL-Headers@4c82e9cfaaad": {
+      "name": "OpenCL-Headers",
+      "license": "Apache-2.0",
+      "project": "https://github.com/KhronosGroup/OpenCL-Headers",
+      "part": "headers",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        }
+      ]
+    },
+    "OpenCL-ICD-Loader@2cde5d09953a": {
+      "name": "OpenCL-ICD-Loader",
+      "license": "Apache-2.0",
+      "project": "https://github.com/KhronosGroup/OpenCL-ICD-Loader",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+        }
+      ]
+    },
+    "xcbproto@cf7e2581b613": {
+      "name": "xcbproto",
+      "license": "MIT and similar (X11)",
+      "project": "https://gitlab.freedesktop.org/xorg/proto/xcbproto",
+      "part": "build",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "c5ffbfeaa501071ceeb97b7de2c0d703fdaa35de01c0fb6cbac1c28453a3e9fd"
+        }
+      ]
+    },
+    "xorgproto@fcb7e9a1a0b5": {
+      "name": "xorgproto",
+      "license": "MIT and similar (X11)",
+      "project": "https://gitlab.freedesktop.org/xorg/proto/xorgproto",
+      "part": "headers",
+      "files": [
+        {
+          "name": "COPYING-x11proto",
+          "sha256": "da835951edc6e3b8d168d6afe7447c65d0b9a99937293cf3f288bba8244a9f86"
+        },
+        {
+          "name": "COPYING-xextproto",
+          "sha256": "bcdbd7abc060725d3a16c6f5b2d673ab38691f6f7d55c62709140555f8944b9c"
+        },
+        {
+          "name": "COPYING-inputproto",
+          "sha256": "5e083a2ace0215a6084c877c023a6079952ba803d692488203ba4269196debe3"
+        },
+        {
+          "name": "COPYING-randrproto",
+          "sha256": "41c13dcd09147ed2440286f2fb8151df8ebee06deee4ed78ddf094601c216d3d"
+        }
+      ]
+    },
+    "libxtrans@693d28a76024": {
+      "name": "libxtrans",
+      "license": "MIT and similar (X11)",
+      "project": "https://gitlab.freedesktop.org/xorg/lib/libxtrans",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "3fe68a84ab89e82947e560316ab70cf2d02a8b978ae5cf4fbdfd53fc5b917308"
+        }
+      ]
+    },
+    "libxau@03d51d05a093": {
+      "name": "libxau",
+      "license": "MIT and similar (X11)",
+      "project": "https://gitlab.freedesktop.org/xorg/lib/libxau",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "56abe29bb1d9806a9e04fa9f80fed2c0f18027594df3f098148d814aef6bddfa"
+        }
+      ]
+    },
+    "libxcb@4d6e1c8fffaf": {
+      "name": "libxcb",
+      "license": "MIT and similar (X11)",
+      "project": "https://gitlab.freedesktop.org/xorg/lib/libxcb",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "c5ffbfeaa501071ceeb97b7de2c0d703fdaa35de01c0fb6cbac1c28453a3e9fd"
+        }
+      ]
+    },
+    "libx11@b10abf6b99d5": {
+      "name": "libx11",
+      "license": "MIT and similar (X11)",
+      "project": "https://gitlab.freedesktop.org/xorg/lib/libx11",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "eda0c2ed1cae0280c7fe79762eaad8ad31c044afc64e71e92ef2c6f3cd7bc395"
+        },
+        {
+          "name": "src/xlibi18n/lcUniConv/COPYRIGHT",
+          "sha256": "b7492b0e0cb9117d13dc928130ca8303185008f7231bc91a9a2071b381f5f490"
+        }
+      ]
+    },
+    "libxext@2a694ba264cc": {
+      "name": "libxext",
+      "license": "MIT and similar (X11)",
+      "project": "https://gitlab.freedesktop.org/xorg/lib/libxext",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "fd62910be4b13829d94e76c1447cf840953f0e225c4dc6c79349c84dd0557f22"
+        }
+      ]
+    },
+    "libxfixes@55bb2d1d57d4": {
+      "name": "libxfixes",
+      "license": "MIT and similar (X11)",
+      "project": "https://gitlab.freedesktop.org/xorg/lib/libxfixes",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "a07d8a5a6972638a745a03983207a1052881c24eea29021fdca7794bea8d7774"
+        }
+      ]
+    },
+    "libxinerama@d7162b962710": {
+      "name": "libxinerama",
+      "license": "MIT and similar (X11)",
+      "project": "https://gitlab.freedesktop.org/xorg/lib/libxinerama",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "1d4e533646e02aa0e4192eb5355c1a9dd5d01b00412f01fb73856f0e7a638a84"
+        }
+      ]
+    },
+    "libxi@3103b5849d89": {
+      "name": "libxi",
+      "license": "MIT and similar (X11)",
+      "project": "https://gitlab.freedesktop.org/xorg/lib/libxi",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "9392174bc86e291369fd2f61f3ed325962735a5f5c585ce8d7ebd365e2a5639f"
+        }
+      ]
+    },
+    "libxrender@f32afe9f877a": {
+      "name": "libxrender",
+      "license": "MIT and similar (X11)",
+      "project": "https://gitlab.freedesktop.org/xorg/lib/libxrender",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "bbe1db89c48816c48248796adac91defd8fbde1141b145f01511781ab87f29a1"
+        }
+      ]
+    },
+    "libxscrnsaver@3f753e7a4050": {
+      "name": "libxscrnsaver",
+      "license": "MIT and similar (X11)",
+      "project": "https://gitlab.freedesktop.org/xorg/lib/libxscrnsaver",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "5cf3e16f5dd753a4c0853e8227134ab65f5562d9ef89b1a2d7681f5c8ac9feb5"
+        }
+      ]
+    },
+    "libxxf86vm@c76fde6bffcc": {
+      "name": "libxxf86vm",
+      "license": "MIT and similar (X11)",
+      "project": "https://gitlab.freedesktop.org/xorg/lib/libxxf86vm",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "f3da8eaed19e27e4f67e6f076d4ebdb8d649e15a8ad33a415fb65a23de1b6689"
+        }
+      ]
+    },
+    "libglvnd@c046a760d845": {
+      "name": "libglvnd",
+      "license": "MIT",
+      "project": "https://gitlab.freedesktop.org/glvnd/libglvnd",
+      "files": [
+        {
+          "name": "src/util/uthash/LICENSE",
+          "sha256": "e9b9aac8421b6d29176c6f23f6f7a907194245e35ef99ace10839734961cfaa2"
+        },
+        {
+          "name": "src/GLX/libglx.c",
+          "sha256": "ca060e0cc7aac8ba59de3eb022f449a8ea2b363c57aa8cc03ee320e3e54f6cea",
+          "comment": true
+        }
+      ]
+    },
+    "libxcursor@15efad7ccd03": {
+      "name": "libxcursor",
+      "license": "MIT and similar (X11)",
+      "project": "https://gitlab.freedesktop.org/xorg/lib/libxcursor",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "ad2e9d279088c5d612fb0e506ea8bb7d9f01b411e7f4b97b64589c3cd48a68f1"
+        }
+      ]
+    },
+    "libxrandr@8a4ba1974bcf": {
+      "name": "libxrandr",
+      "license": "MIT and similar (X11)",
+      "project": "https://gitlab.freedesktop.org/xorg/lib/libxrandr",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "73777e5be1cef2827d843e4b186803f050c66db472cf8076d88e2b5f71696e67"
+        }
+      ]
+    },
+    "libxv@f315ec50fcad": {
+      "name": "libxv",
+      "license": "MIT and similar (X11)",
+      "project": "https://gitlab.freedesktop.org/xorg/lib/libxv",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "4fac4d581d00f11c459d68b7cb970f3d4e5a5bbfb53784d85f59a90076280301"
+        }
+      ]
+    },
+    "Vulkan-Headers@6433e5c70bb9": {
+      "name": "Vulkan-Headers",
+      "license": "Apache-2.0 OR MIT",
+      "project": "https://github.com/KhronosGroup/Vulkan-Headers",
+      "part": "headers",
+      "files": [
+        {
+          "name": "LICENSE.md",
+          "sha256": "ac24e5ea920e4318e4d02c4086ae51f53cfb03feed06c18df1019e7ada1ec7bc"
+        },
+        {
+          "name": "LICENSES/Apache-2.0.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "name": "LICENSES/MIT.txt",
+          "sha256": "1ca3502222d967f3be5751c55f6b7ee735b5383909c3b501495f54b216dbf227"
+        }
+      ]
+    },
+    "Vulkan-Shim-Loader@65b3936528cd": {
+      "name": "Vulkan-Shim-Loader",
+      "license": "MIT",
+      "project": "https://github.com/BtbN/Vulkan-Shim-Loader",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "8d4d279343d72e5b9e06bbe38c1ad8660fa8eabc217164a5b482ddf4ab0dba9d"
+        }
+      ]
+    },
+    "shaderc@d5f08ae5c5a9": {
+      "name": "shaderc",
+      "license": "Apache-2.0, with glslang (BSD-3-Clause and others) and SPIRV-Tools (Apache-2.0)",
+      "project": "https://github.com/google/shaderc",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+        },
+        {
+          "name": "third_party/glslang/LICENSE.txt",
+          "sha256": "17e70c676e1521ff3e4686f04a2053d93a7e28a33be8de7ec37ab0ff72feb677"
+        },
+        {
+          "name": "third_party/spirv-tools/LICENSE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "name": "third_party/spirv-headers/LICENSE",
+          "sha256": "ea43b1de38a6f90c488800d66dec1ed671e68cda530266bc96951fb5b6307613"
+        }
+      ]
+    },
+    "SPIRV-Cross@1a6169566c73": {
+      "name": "SPIRV-Cross",
+      "license": "Apache-2.0 OR MIT",
+      "project": "https://github.com/KhronosGroup/SPIRV-Cross",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        }
+      ]
+    },
+    "AMF@eadd00804d5f": {
+      "name": "AMF",
+      "license": "MIT",
+      "project": "https://github.com/GPUOpen-LibrariesAndSDKs/AMF",
+      "part": "headers",
+      "files": [
+        {
+          "name": "LICENSE.txt",
+          "sha256": "eb297397aaa455b5668ab67d216b83828466152dab123fa92384c6ec16b74170"
+        }
+      ]
+    },
+    "chromaprint@6b13ce3a81ae": {
+      "name": "chromaprint",
+      "license": "LGPL-2.1-or-later (its own code MIT)",
+      "project": "https://github.com/acoustid/chromaprint",
+      "files": [
+        {
+          "name": "LICENSE.md",
+          "sha256": "562cfe59627e0c4e8e3b066f3ff2e9736f83811ffe4c6c2c7796595aa7595ebd"
+        },
+        {
+          "name": "src/3rdparty/kissfft/COPYING",
+          "sha256": "a2840585f8411be8e6826a31ef15ae65c950bd74a2437a73b013398a934ad0c6"
+        },
+        {
+          "name": "src/3rdparty/kissfft/LICENSES/BSD-3-Clause",
+          "sha256": "4d6bcab46f27d6d0c878e8305d4bdcfe040d52bf6656b9771f04c9fb9902c0ed"
+        }
+      ]
+    },
+    "dav1d@54706fc6bc0c": {
+      "name": "dav1d",
+      "license": "BSD-2-Clause, with a patent licence",
+      "project": "https://code.videolan.org/videolan/dav1d",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "dd92c3c2247c5651606fc23a5e2d6a1ebc5ace9a3e49cbde0e12f05ad1cb1ee5"
+        },
+        {
+          "name": "doc/PATENTS",
+          "sha256": "335eca574598bf4ca181b12f708d6669e5a5e78c8e1513e5b35fa1f03901484b"
+        }
+      ]
+    },
+    "fdk-aac-stripped@529b87452cd3": {
+      "name": "fdk-aac-stripped",
+      "license": "FDK-AAC",
+      "project": "https://gitlab.freedesktop.org/wtaymans/fdk-aac-stripped",
+      "files": [
+        {
+          "name": "NOTICE",
+          "sha256": "95ec80da40b4af12ad4c4f3158c9cfb80f2479f3246e4260cb600827cc8c7836"
+        }
+      ]
+    },
+    "nv-codec-headers@451da9961441": {
+      "name": "nv-codec-headers",
+      "license": "MIT",
+      "project": "https://github.com/FFmpeg/nv-codec-headers",
+      "part": "headers",
+      "files": [
+        {
+          "name": "include/ffnvcodec/nvEncodeAPI.h",
+          "sha256": "808db2a21232839ee8a6057601f1964e90b20385f6dbf080f3cd33f6470c66c4",
+          "comment": true
+        }
+      ]
+    },
+    "libass@4a05d8127f52": {
+      "name": "libass",
+      "license": "ISC",
+      "project": "https://github.com/libass/libass",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "f7e30699d02798351e7f839e3d3bfeb29ce65e44efa7735c225464c4fd7dfe9c"
+        }
+      ]
+    },
+    "libbluray@4dfb9b0123b0": {
+      "name": "libbluray",
+      "license": "LGPL-2.1-or-later",
+      "project": "https://code.videolan.org/videolan/libbluray",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "b3aa400aca6d2ba1f0bd03bd98d03d1fe7489a3bbb26969d72016360af8a5c9d"
+        }
+      ]
+    },
+    "lame@r6531": {
+      "name": "lame",
+      "license": "LGPL-2.0-or-later",
+      "project": "https://svn.code.sf.net/p/lame/svn/trunk/lame",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "e64f9c5a18f56828c10a575df13ade641aa3af4512a7afe6c411256943b57aaf"
+        },
+        {
+          "name": "LICENSE",
+          "sha256": "5c1f8d44f1eacbea3e1c31ff6ee11a4e1690ccbed4ee4af16de3b6eb61dc69a8"
+        }
+      ]
+    },
+    "opus@788cc89ce4f2": {
+      "name": "opus",
+      "license": "BSD-3-Clause",
+      "project": "https://github.com/xiph/opus",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551"
+        },
+        {
+          "name": "LICENSE_PLEASE_READ.txt",
+          "sha256": "7efb4989e0cd1b256229bdf2f09300c5d14e35db0e7476bfb87fac243498273d"
+        }
+      ]
+    },
+    "libplacebo@cee9b076f2c6": {
+      "name": "libplacebo",
+      "license": "LGPL-2.1-or-later",
+      "project": "https://code.videolan.org/videolan/libplacebo",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "b3aa400aca6d2ba1f0bd03bd98d03d1fe7489a3bbb26969d72016360af8a5c9d"
+        },
+        {
+          "name": "3rdparty/glad/LICENSE",
+          "sha256": "cbb325cd4ac5bd06717ffa34a322b984f9d285e4c67c8ca1b7380d6ef08c2a77"
+        },
+        {
+          "name": "3rdparty/fast_float/LICENSE-MIT",
+          "sha256": "e562f3f974ced7e69dd1db77b820b36bcf8f30377f1aa105723fba449c53c4e6"
+        }
+      ]
+    },
+    "theora@014bc312d052": {
+      "name": "libtheora",
+      "license": "BSD-3-Clause",
+      "project": "https://github.com/xiph/theora",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "8417fad7da775735564e209484a2e011e0fa201e94f01fdbee6e4977e478e6fc"
+        },
+        {
+          "name": "LICENSE",
+          "sha256": "2c902950c73a63cd285dc0c36573de9c5fefe66d49312949c51d941f33e92932"
+        }
+      ]
+    },
+    "libvpl@d77f9195cf49": {
+      "name": "libvpl",
+      "license": "MIT",
+      "project": "https://github.com/intel/libvpl",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "bf1cfac2e2792b6e1e995ce103d70796aecaf2ec7e4c5fe5474f7acec7b4a677"
+        }
+      ]
+    },
+    "libvpx@1024874c5919": {
+      "name": "libvpx",
+      "license": "BSD-3-Clause, with a patent licence",
+      "project": "https://chromium.googlesource.com/webm/libvpx",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "8267348d5af1262c11d1a08de2f5afc77457755f1ac658627dd9acf71011d615"
+        },
+        {
+          "name": "PATENTS",
+          "sha256": "cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c"
+        },
+        {
+          "name": "third_party/x86inc/LICENSE",
+          "sha256": "719d8fa235f2068e0ae6d6a7dceb0a7720d7840f0f0ebed29957989e6ded3cd8"
+        },
+        {
+          "name": "third_party/libyuv/LICENSE",
+          "sha256": "2b2cc1180c7e6988328ad2033b04b80117419db9c4c584918bbb3cfec7e9364f"
+        }
+      ]
+    },
+    "libwebp@4fa219123383": {
+      "name": "libwebp",
+      "license": "BSD-3-Clause, with a patent licence",
+      "project": "https://chromium.googlesource.com/webm/libwebp",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf"
+        },
+        {
+          "name": "PATENTS",
+          "sha256": "cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c"
+        }
+      ]
+    },
+    "openmpt@11363ff11ba0": {
+      "name": "libopenmpt",
+      "license": "BSD-3-Clause",
+      "project": "https://github.com/OpenMPT/openmpt",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "2c999e99533c10a347916a72e075bacf10fcedeff793bd90d41d812b46161da2"
+        }
+      ]
+    },
+    "srt@b6b4ae990daa": {
+      "name": "srt",
+      "license": "MPL-2.0",
+      "project": "https://github.com/Haivision/srt",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85"
+        }
+      ]
+    },
+    "SVT-AV1@e3d63405f9ba": {
+      "name": "SVT-AV1",
+      "license": "BSD-3-Clause-Clear, BSD-2-Clause and others, with a patent licence",
+      "project": "https://gitlab.com/AOMediaCodec/SVT-AV1",
+      "files": [
+        {
+          "name": "LICENSE-BSD2.md",
+          "sha256": "c582fcbeb9cf972a60d298bfaf41dc5adff2dd14208946edcb9bb56a281e8438"
+        },
+        {
+          "name": "LICENSE.md",
+          "sha256": "0acc2fcb27472bdc9aaf8b71f37055bbdac4f54671b7d922f241bd7fcd0dd3e6"
+        },
+        {
+          "name": "third_party/fastfeat/LICENSE",
+          "sha256": "043dcfd059386f9facd376351b2bd79325778744aa442177390cdfcca54babed"
+        },
+        {
+          "name": "third_party/safestringlib/LICENSE",
+          "sha256": "c0f99a208799ca20c9ccf31a30533d49334eb458dca5a3d14f9afe3e884e5d7d"
+        },
+        {
+          "name": "PATENTS.md",
+          "sha256": "20678ab10402659106dc4c147c97b2a6e94b5c0695415e15a8f195ebc3547922"
+        }
+      ]
+    },
+    "libpciaccess@38e6f15f839f": {
+      "name": "libpciaccess",
+      "license": "MIT and similar (X11)",
+      "project": "https://gitlab.freedesktop.org/xorg/lib/libpciaccess",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "f33f360f8905940dac01aa21597fe8a6727ca6f4ffa43b380e2116fd0666aa8a"
+        }
+      ]
+    },
+    "drm@6bfcfc725fbe": {
+      "name": "drm",
+      "license": "MIT",
+      "project": "https://gitlab.freedesktop.org/mesa/drm",
+      "files": [
+        {
+          "name": "xf86drm.h",
+          "sha256": "5fad86acbddcc3b6a685690da0c7de59412d354d1375644734672f5c6bdf4202",
+          "comment": true
+        }
+      ]
+    },
+    "libva@710eb465c627": {
+      "name": "libva",
+      "license": "MIT",
+      "project": "https://github.com/intel/libva",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "c86a782ee845b52472dae9b9d79fb915d333628ac0efe49cdce63644814931de"
+        }
+      ]
+    },
+    "x264@0480cb05fa18": {
+      "name": "x264",
+      "license": "GPL-2.0-or-later",
+      "project": "https://code.videolan.org/videolan/x264",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "32b1062f7da84967e7019d01ab805935caa7ab7321a7ced0e30ebe75e5df1670"
+        }
+      ]
+    },
+    "x265@e9b88125dc21": {
+      "name": "x265",
+      "license": "GPL-2.0-or-later",
+      "project": "https://github.com/Multicorewareinc/x265",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "d8afb1bcc7a2cfc603683b168d6987ef0a48e59e0da3693bf55c5d33b67e2b49"
+        },
+        {
+          "name": "source/dynamicHDR10/LICENSE.txt",
+          "sha256": "47f15d63e82eb8a4de6e46471d5f96cf6d052fd5355944a002c3157880248b69"
+        },
+        {
+          "name": "source/dynamicHDR10/json11/LICENSE.txt",
+          "sha256": "950e288a2548cb33f6a90d23958806b0803f510ab17c600d661619a73ae3a6c8"
+        }
+      ]
+    },
+    "zimg@5e8c32222569": {
+      "name": "zimg",
+      "license": "WTFPL",
+      "project": "https://github.com/sekrit-twc/zimg",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "7637386b5f81e8a719ca336233149005e5fa28b5e6054ea7b67de49355b0ad40"
+        }
+      ]
+    },
+    "zvbi@41477c97c8ed": {
+      "name": "zvbi",
+      "license": "GPL-2.0-or-later",
+      "project": "https://github.com/zapping-vbi/zvbi",
+      "files": [
+        {
+          "name": "COPYING.md",
+          "sha256": "01b41f9b6e262bb62063151f15988a236296bbb5eeb9752692fc7dc2fb27ec45"
+        }
+      ]
+    },
+    "gettext@85d99b79c981": {
+      "name": "gettext",
+      "license": "LGPL-2.1-or-later (libintl)",
+      "project": "https://ftpmirror.gnu.org/gnu/gettext/gettext-1.0.tar.gz",
+      "files": [
+        {
+          "name": "gettext-runtime/intl/COPYING.LIB",
+          "sha256": "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95"
+        }
+      ]
+    },
+    "brotli@816c96e8e8f1": {
+      "name": "brotli",
+      "license": "MIT",
+      "project": "https://github.com/google/brotli/archive/refs/tags/v1.2.0.tar.gz",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94"
+        }
+      ]
+    },
+    "libpng@3061454d980d": {
+      "name": "libpng",
+      "license": "libpng-2.0",
+      "project": "https://github.com/glennrp/libpng",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "bdb0a645ea18c60507d0368379b1ac5474b92255fcc2d115e07486a7672ba526"
+        }
+      ]
+    },
+    "Ne10@502bbc4ab65f": {
+      "name": "Ne10",
+      "license": "BSD-3-Clause",
+      "project": "https://github.com/gnattu/Ne10",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "9a40649de0720a8700fba810b2d1f1b97900f43f3f1cd646df36b99cfc51e54c"
+        }
+      ]
+    },
+    "brotli-v1.2.0@816c96e8e8f1": {
+      "name": "brotli",
+      "license": "MIT",
+      "project": "https://github.com/google/brotli/archive/v1.2.0.tar.gz",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94"
+        }
+      ]
+    },
+    "bzip2-1.0.8@ab5a03176ee1": {
+      "name": "bzip2",
+      "license": "bzip2-1.0.6",
+      "project": "https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "c6dbbf828498be844a89eaa3b84adbab3199e342eb5cb2ed2f0d4ba7ec0f38a3"
+        }
+      ]
+    },
+    "libiconv-1.19@88dd96a8c046": {
+      "name": "libiconv",
+      "license": "LGPL-2.1-or-later",
+      "project": "https://ftpmirror.gnu.org/gnu/libiconv/libiconv-1.19.tar.gz",
+      "files": [
+        {
+          "name": "COPYING.LIB",
+          "sha256": "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95"
+        }
+      ]
+    },
+    "xz-5.8.3@fff1ffcf2b0d": {
+      "name": "xz",
+      "license": "0BSD (liblzma)",
+      "project": "https://github.com/tukaani-project/xz/releases/download/v5.8.3/xz-5.8.3.tar.xz",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "616a3ad264ce29b8f1cb97e53037b139d406899ca8d1f799651e17bfa09830b8"
+        },
+        {
+          "name": "COPYING.0BSD",
+          "sha256": "0b01625d853911cd0e2e088dcfb743261034a091bb379246cb25a14cc4c74bf1"
+        }
+      ]
+    },
+    "zlib-1.3.2@d7a0654783a4": {
+      "name": "zlib",
+      "license": "Zlib",
+      "project": "https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.xz",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "e32ff4e00d9d94930537635291da39e7e612703334bf6fde8c7f1686fe8a45a2"
+        }
+      ]
+    },
+    "libpng-1.6.58@28eb403f51f0": {
+      "name": "libpng",
+      "license": "libpng-2.0",
+      "project": "https://downloads.sourceforge.net/sourceforge/libpng/libpng-1.6.58.tar.xz",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "bdb0a645ea18c60507d0368379b1ac5474b92255fcc2d115e07486a7672ba526"
+        }
+      ]
+    },
+    "fftw-3.3.11@5630c24cdeb3": {
+      "name": "fftw",
+      "license": "GPL-2.0-or-later",
+      "project": "https://www.fftw.org/fftw-3.3.11.tar.gz",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "231f7edcc7352d7734a96eef0b8030f77982678c516876fcb81e25b32d68564c"
+        },
+        {
+          "name": "COPYRIGHT",
+          "sha256": "8a74b35d541d93fdf58a22a3d3baa48ae3edbf6d715edfeb6457c21968ae43ac"
+        }
+      ]
+    },
+    "freetype-2.14.3@36bc4f1cc413": {
+      "name": "freetype",
+      "license": "FTL OR GPL-2.0-only",
+      "project": "https://sourceforge.net/projects/freetype/files/freetype2/2.14.3/freetype-2.14.3.tar.xz",
+      "files": [
+        {
+          "name": "LICENSE.TXT",
+          "sha256": "bd36c8b474855fa294c2ec5c184544478ef3720aad37d65a6296a4f264fd2d3b"
+        },
+        {
+          "name": "docs/FTL.TXT",
+          "sha256": "5a5ee54c5001bbad1cdc1a57cc3dd4c42199b2da09d39c7ee41fab002d02967f"
+        }
+      ]
+    },
+    "fribidi-1.0.16@1b1cde5b235d": {
+      "name": "fribidi",
+      "license": "LGPL-2.1-or-later",
+      "project": "https://github.com/fribidi/fribidi/releases/download/v1.0.16/fribidi-1.0.16.tar.xz",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "32434afcc8666ba060e111d715bfdb6c2d5dd8a35fa4d3ab8ad67d8f850d2f2b"
+        }
+      ]
+    },
+    "gmp-6.3.0@a3c2b80201b8": {
+      "name": "gmp",
+      "license": "LGPL-3.0-or-later OR GPL-2.0-or-later",
+      "project": "https://ftpmirror.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz",
+      "files": [
+        {
+          "name": "COPYING.LESSERv3",
+          "sha256": "a853c2ffec17057872340eee242ae4d96cbf2b520ae27d903e1b2fef1a5f9d1c"
+        }
+      ]
+    },
+    "libxml2-2.15.3@78262a6e7ac1": {
+      "name": "libxml2",
+      "license": "MIT",
+      "project": "https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.3.tar.xz",
+      "files": [
+        {
+          "name": "Copyright",
+          "sha256": "5d4873884a890122a4b9b20ad56ac6f7da1d796a5bfcf04a427970ac96217626"
+        }
+      ]
+    },
+    "xmlts20130923@9b61db9f5dbf": {
+      "name": "xmlts",
+      "license": "W3C test suite licence",
+      "project": "https://www.w3.org/XML/Test/xmlts20130923.tar.gz",
+      "part": "build",
+      "files": []
+    },
+    "chromaprint-1.6.0@9d33482e56a1": {
+      "name": "chromaprint",
+      "license": "LGPL-2.1-or-later (its own code MIT)",
+      "project": "https://github.com/acoustid/chromaprint/releases/download/v1.6.0/chromaprint-1.6.0.tar.gz",
+      "files": [
+        {
+          "name": "LICENSE.md",
+          "sha256": "562cfe59627e0c4e8e3b066f3ff2e9736f83811ffe4c6c2c7796595aa7595ebd"
+        },
+        {
+          "name": "src/3rdparty/kissfft/COPYING",
+          "sha256": "a2840585f8411be8e6826a31ef15ae65c950bd74a2437a73b013398a934ad0c6"
+        },
+        {
+          "name": "src/3rdparty/kissfft/LICENSES/BSD-3-Clause",
+          "sha256": "4d6bcab46f27d6d0c878e8305d4bdcfe040d52bf6656b9771f04c9fb9902c0ed"
+        }
+      ]
+    },
+    "harfbuzz-14.2.1@a54a5d8e9380": {
+      "name": "harfbuzz",
+      "license": "MIT-Modern-Variant",
+      "project": "https://github.com/harfbuzz/harfbuzz/releases/download/14.2.1/harfbuzz-14.2.1.tar.xz",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "ba8f810f2455c2f08e2d56bb49b72f37fcf68f1f4fade38977cfd7372050ad64"
+        },
+        {
+          "name": "src/ms-use/COPYING",
+          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+        }
+      ]
+    },
+    "lame-3.100@ddfe36cab873": {
+      "name": "lame",
+      "license": "LGPL-2.0-or-later",
+      "project": "https://downloads.sourceforge.net/lame/lame-3.100.tar.gz",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "bfe4a52dc4645385f356a8e83cc54216a293e3b6f1cb4f79f5fc0277abf937fd"
+        },
+        {
+          "name": "LICENSE",
+          "sha256": "7a40cbd8818c57e5285e83c772a459a996d1662c824a879836b97b473c07cae4"
+        }
+      ]
+    },
+    "libbluray-1.4.1@76b5dc40097f": {
+      "name": "libbluray",
+      "license": "LGPL-2.1-or-later",
+      "project": "https://download.videolan.org/pub/videolan/libbluray/1.4.1/libbluray-1.4.1.tar.xz",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "b3aa400aca6d2ba1f0bd03bd98d03d1fe7489a3bbb26969d72016360af8a5c9d"
+        }
+      ]
+    },
+    "libogg-1.3.6@83e670473068": {
+      "name": "libogg",
+      "license": "BSD-3-Clause",
+      "project": "https://downloads.xiph.org/releases/ogg/libogg-1.3.6.tar.gz",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "d2ab5758336489da61c12cc5bb757da5339c4ae9001f9bb0562b4370249af814"
+        }
+      ]
+    },
+    "libvpx-v1.16.0@7a479a3c66b9": {
+      "name": "libvpx",
+      "license": "BSD-3-Clause, with a patent licence",
+      "project": "https://github.com/webmproject/libvpx/archive/v1.16.0.tar.gz",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "8267348d5af1262c11d1a08de2f5afc77457755f1ac658627dd9acf71011d615"
+        },
+        {
+          "name": "PATENTS",
+          "sha256": "cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c"
+        },
+        {
+          "name": "third_party/x86inc/LICENSE",
+          "sha256": "719d8fa235f2068e0ae6d6a7dceb0a7720d7840f0f0ebed29957989e6ded3cd8"
+        },
+        {
+          "name": "third_party/libyuv/LICENSE",
+          "sha256": "2b2cc1180c7e6988328ad2033b04b80117419db9c4c584918bbb3cfec7e9364f"
+        }
+      ]
+    },
+    "libwebp-v1.6.0@93a852c2b3ef": {
+      "name": "libwebp",
+      "license": "BSD-3-Clause, with a patent licence",
+      "project": "https://github.com/webmproject/libwebp/archive/v1.6.0.tar.gz",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf"
+        },
+        {
+          "name": "PATENTS",
+          "sha256": "cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c"
+        }
+      ]
+    },
+    "opus-1.6.1@6ffcb593207b": {
+      "name": "opus",
+      "license": "BSD-3-Clause",
+      "project": "https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551"
+        }
+      ]
+    },
+    "libunibreak-libunibreak_7_0@e4cb1a0d9aeb": {
+      "name": "libunibreak",
+      "license": "Zlib",
+      "project": "https://github.com/adah1972/libunibreak/archive/libunibreak_7_0/libunibreak-7.0.tar.gz",
+      "files": [
+        {
+          "name": "LICENCE",
+          "sha256": "0c57e2ec42ece17791a75d2f9b2f8e0663181be008667a507f765b3ef22522db"
+        }
+      ]
+    },
+    "libvorbis-1.3.7@0e982409a9c3": {
+      "name": "libvorbis",
+      "license": "BSD-3-Clause",
+      "project": "https://downloads.xiph.org/releases/vorbis/libvorbis-1.3.7.tar.gz",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "ec1815db59fcd302846df949d7424876cb2e2dc5ed1606c5fb0b36787b1cf43a"
+        }
+      ]
+    },
+    "dav1d-1.5.4@686616b7c69e": {
+      "name": "dav1d",
+      "license": "BSD-2-Clause, with a patent licence",
+      "project": "https://downloads.videolan.org/pub/videolan/dav1d/1.5.4/dav1d-1.5.4.tar.xz",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "dd92c3c2247c5651606fc23a5e2d6a1ebc5ace9a3e49cbde0e12f05ad1cb1ee5"
+        },
+        {
+          "name": "doc/PATENTS",
+          "sha256": "335eca574598bf4ca181b12f708d6669e5a5e78c8e1513e5b35fa1f03901484b"
+        }
+      ]
+    },
+    "fdk-aac-stripped@9896ddc0d08b": {
+      "name": "fdk-aac-stripped",
+      "license": "FDK-AAC",
+      "project": "https://gitlab.freedesktop.org/wtaymans/fdk-aac-stripped",
+      "files": [
+        {
+          "name": "NOTICE",
+          "sha256": "95ec80da40b4af12ad4c4f3158c9cfb80f2479f3246e4260cb600827cc8c7836"
+        }
+      ]
+    },
+    "libass-0.17.5@2dca25c0e0c8": {
+      "name": "libass",
+      "license": "ISC",
+      "project": "https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "f7e30699d02798351e7f839e3d3bfeb29ce65e44efa7735c225464c4fd7dfe9c"
+        }
+      ]
+    },
+    "libopenmpt-0.8.7+release.autotools@275c29ef47be": {
+      "name": "libopenmpt",
+      "license": "BSD-3-Clause",
+      "project": "https://lib.openmpt.org/files/libopenmpt/src/libopenmpt-0.8.7+release.autotools.tar.gz",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "2c999e99533c10a347916a72e075bacf10fcedeff793bd90d41d812b46161da2"
+        }
+      ]
+    },
+    "libtheora-1.2.0@279327339903": {
+      "name": "libtheora",
+      "license": "BSD-3-Clause",
+      "project": "https://downloads.xiph.org/releases/theora/libtheora-1.2.0.tar.gz",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "2c902950c73a63cd285dc0c36573de9c5fefe66d49312949c51d941f33e92932"
+        },
+        {
+          "name": "COPYING",
+          "sha256": "8417fad7da775735564e209484a2e011e0fa201e94f01fdbee6e4977e478e6fc"
+        }
+      ]
+    },
+    "OpenCL-Headers@4fdcfb0ae675": {
+      "name": "OpenCL-Headers",
+      "license": "Apache-2.0",
+      "project": "https://github.com/KhronosGroup/OpenCL-Headers",
+      "part": "headers",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        }
+      ]
+    },
+    "zimg-release-3.0.6@be89390f13a5": {
+      "name": "zimg",
+      "license": "WTFPL",
+      "project": "https://github.com/sekrit-twc/zimg/archive/release-3.0.6.tar.gz",
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "7637386b5f81e8a719ca336233149005e5fa28b5e6054ea7b67de49355b0ad40"
+        }
+      ]
+    },
+    "OpenCL-ICD-Loader@b1bce7c3c580": {
+      "name": "OpenCL-ICD-Loader",
+      "license": "Apache-2.0",
+      "project": "https://github.com/KhronosGroup/OpenCL-ICD-Loader",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+        }
+      ]
+    },
+    "SPIRV-Headers@ad9184e76a66": {
+      "name": "SPIRV-Headers",
+      "license": "MIT",
+      "project": "https://github.com/KhronosGroup/SPIRV-Headers",
+      "part": "headers",
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "ea43b1de38a6f90c488800d66dec1ed671e68cda530266bc96951fb5b6307613"
+        }
+      ]
+    }
+  },
+  "texts": {
+    "01b41f9b6e262bb62063151f15988a236296bbb5eeb9752692fc7dc2fb27ec45": "https://raw.githubusercontent.com/zapping-vbi/zvbi/41477c97c8edf7a01f1594b2a95b94f0117eed21/COPYING.md",
+    "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551": "https://raw.githubusercontent.com/xiph/opus/788cc89ce4f2c42025d8c70ec1b4457dc89cd50f/COPYING",
+    "043dcfd059386f9facd376351b2bd79325778744aa442177390cdfcca54babed": "https://gitlab.com/AOMediaCodec/SVT-AV1/-/raw/e3d63405f9ba8219913a7276c2c47d10e5d022fe/third_party/fastfeat/LICENSE",
+    "0acc2fcb27472bdc9aaf8b71f37055bbdac4f54671b7d922f241bd7fcd0dd3e6": "https://gitlab.com/AOMediaCodec/SVT-AV1/-/raw/e3d63405f9ba8219913a7276c2c47d10e5d022fe/LICENSE.md",
+    "0b01625d853911cd0e2e088dcfb743261034a091bb379246cb25a14cc4c74bf1": "https://raw.githubusercontent.com/tukaani-project/xz/4b73f2ec19a99ef465282fbce633e8deb33691b3/COPYING.0BSD",
+    "0c57e2ec42ece17791a75d2f9b2f8e0663181be008667a507f765b3ef22522db": "https://raw.githubusercontent.com/adah1972/libunibreak/3ce4bfa3129ff3738046a44a6db533d2ce25af2b/LICENCE",
+    "17e70c676e1521ff3e4686f04a2053d93a7e28a33be8de7ec37ab0ff72feb677": "https://raw.githubusercontent.com/KhronosGroup/glslang/5ed4003a18a10a9d1bd7e43aaf1664499abffa83/LICENSE.txt",
+    "1ca3502222d967f3be5751c55f6b7ee735b5383909c3b501495f54b216dbf227": "https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/6433e5c70bb9ec995f72d767934acaff8ef11ae3/LICENSES/MIT.txt",
+    "1d4e533646e02aa0e4192eb5355c1a9dd5d01b00412f01fb73856f0e7a638a84": "https://gitlab.freedesktop.org/xorg/lib/libxinerama/-/raw/d7162b962710bc724b41cabab4e7cea303c4b541/COPYING",
+    "20678ab10402659106dc4c147c97b2a6e94b5c0695415e15a8f195ebc3547922": "https://gitlab.com/AOMediaCodec/SVT-AV1/-/raw/e3d63405f9ba8219913a7276c2c47d10e5d022fe/PATENTS.md",
+    "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95": "https://raw.githubusercontent.com/coreutils/gnulib/5926e89900ffe4c850dd026fb634c15bf3cee526/doc/COPYING.LESSERv2",
+    "231f7edcc7352d7734a96eef0b8030f77982678c516876fcb81e25b32d68564c": "https://raw.githubusercontent.com/FFTW/fftw3/a7b679c528330cf6258253d6dcf5ec90552e6c93/COPYING",
+    "246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30": "https://raw.githubusercontent.com/jellyfin/jellyfin-ffmpeg/v8.1.3-2/COPYING.LGPLv2.1",
+    "2b2cc1180c7e6988328ad2033b04b80117419db9c4c584918bbb3cfec7e9364f": "https://raw.githubusercontent.com/webmproject/libvpx/1024874c5919305883187e2953de8fcb4c3d7fa6/third_party/libyuv/LICENSE",
+    "2c902950c73a63cd285dc0c36573de9c5fefe66d49312949c51d941f33e92932": "https://raw.githubusercontent.com/xiph/theora/014bc312d05241ff2d06fd52ee7cbbec3768bfd6/LICENSE",
+    "2c999e99533c10a347916a72e075bacf10fcedeff793bd90d41d812b46161da2": "https://raw.githubusercontent.com/OpenMPT/openmpt/11363ff11ba021b1cf1533da17d9fdf20c8d883c/LICENSE",
+    "2e1d16c72fd74e12063776371da757322f8b77589386532f4fd8634bde7de1af": "https://raw.githubusercontent.com/jellyfin/jellyfin-ffmpeg/v8.1.3-2/LICENSE.md",
+    "32434afcc8666ba060e111d715bfdb6c2d5dd8a35fa4d3ab8ad67d8f850d2f2b": "https://raw.githubusercontent.com/fribidi/fribidi/5c85a174650ab8ef106ce85f13bcf2950d3fc65f/COPYING",
+    "32b1062f7da84967e7019d01ab805935caa7ab7321a7ced0e30ebe75e5df1670": "https://code.videolan.org/videolan/x264/-/raw/0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee/COPYING",
+    "335eca574598bf4ca181b12f708d6669e5a5e78c8e1513e5b35fa1f03901484b": "https://code.videolan.org/videolan/dav1d/-/raw/54706fc6bc0cdecab7e9593974a4039cc038fca7/doc/PATENTS",
+    "3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94": "https://raw.githubusercontent.com/google/brotli/v1.2.0/LICENSE",
+    "3fe68a84ab89e82947e560316ab70cf2d02a8b978ae5cf4fbdfd53fc5b917308": "https://gitlab.freedesktop.org/xorg/lib/libxtrans/-/raw/693d28a76024a2a0a28eef25037bcb7558b8bbfa/COPYING",
+    "41c13dcd09147ed2440286f2fb8151df8ebee06deee4ed78ddf094601c216d3d": "https://gitlab.freedesktop.org/xorg/proto/xorgproto/-/raw/fcb7e9a1a0b593a44740d83b0babddd331fea830/COPYING-randrproto",
+    "438610ba3d10f492dff9e17f7d53a5316e3f4b4adc5f79a33ac7110d5a5ee210": "https://raw.githubusercontent.com/coreutils/gnulib/5926e89900ffe4c850dd026fb634c15bf3cee526/COPYING",
+    "47f15d63e82eb8a4de6e46471d5f96cf6d052fd5355944a002c3157880248b69": "https://raw.githubusercontent.com/Multicorewareinc/x265/e9b88125dc21393b3fd8d68e98083bdfb89778a8/source/dynamicHDR10/LICENSE.txt",
+    "4d6bcab46f27d6d0c878e8305d4bdcfe040d52bf6656b9771f04c9fb9902c0ed": "https://raw.githubusercontent.com/acoustid/chromaprint/6b13ce3a81ae931e7477c4856a86bece99157cd8/src/3rdparty/kissfft/LICENSES/BSD-3-Clause",
+    "4fac4d581d00f11c459d68b7cb970f3d4e5a5bbfb53784d85f59a90076280301": "https://gitlab.freedesktop.org/xorg/lib/libxv/-/raw/f315ec50fcad9bdbaed46c3e78dc5e7fe209f933/COPYING",
+    "51a51aa9823704fd90bccc616cdd17ebabb5b2b3e9cbde886ca02c7002288067": "https://gitlab.freedesktop.org/fontconfig/fontconfig/-/raw/6d0a98982ec351c165c9224c8b7dbdfca3010e47/COPYING",
+    "562cfe59627e0c4e8e3b066f3ff2e9736f83811ffe4c6c2c7796595aa7595ebd": "https://raw.githubusercontent.com/acoustid/chromaprint/6b13ce3a81ae931e7477c4856a86bece99157cd8/LICENSE.md",
+    "56abe29bb1d9806a9e04fa9f80fed2c0f18027594df3f098148d814aef6bddfa": "https://gitlab.freedesktop.org/xorg/lib/libxau/-/raw/03d51d05a093327e2889b8df2c32a58a4b381133/COPYING",
+    "5a5ee54c5001bbad1cdc1a57cc3dd4c42199b2da09d39c7ee41fab002d02967f": "https://raw.githubusercontent.com/freetype/freetype/1803559c4ee407d0bcbf2a67dbe96690cee869d2/docs/FTL.TXT",
+    "5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf": "https://raw.githubusercontent.com/webmproject/libwebp/4fa21912338357f89e4fd51cf2368325b59e9bd9/COPYING",
+    "5c1f8d44f1eacbea3e1c31ff6ee11a4e1690ccbed4ee4af16de3b6eb61dc69a8": "https://svn.code.sf.net/p/lame/svn/trunk/lame/LICENSE?p=6531",
+    "5cf3e16f5dd753a4c0853e8227134ab65f5562d9ef89b1a2d7681f5c8ac9feb5": "https://gitlab.freedesktop.org/xorg/lib/libxscrnsaver/-/raw/3f753e7a4050db083474444ae91cc17a849eaa4d/COPYING",
+    "5d4873884a890122a4b9b20ad56ac6f7da1d796a5bfcf04a427970ac96217626": "https://raw.githubusercontent.com/GNOME/libxml2/a7511af09f99995cdf81994db21f4eba564276b5/Copyright",
+    "5e083a2ace0215a6084c877c023a6079952ba803d692488203ba4269196debe3": "https://gitlab.freedesktop.org/xorg/proto/xorgproto/-/raw/fcb7e9a1a0b593a44740d83b0babddd331fea830/COPYING-inputproto",
+    "5fad86acbddcc3b6a685690da0c7de59412d354d1375644734672f5c6bdf4202": "https://gitlab.freedesktop.org/mesa/drm/-/raw/6bfcfc725fbe0ece0918535556d61ee567b1ffff/xf86drm.h",
+    "616a3ad264ce29b8f1cb97e53037b139d406899ca8d1f799651e17bfa09830b8": "https://raw.githubusercontent.com/tukaani-project/xz/4b73f2ec19a99ef465282fbce633e8deb33691b3/COPYING",
+    "719d8fa235f2068e0ae6d6a7dceb0a7720d7840f0f0ebed29957989e6ded3cd8": "https://raw.githubusercontent.com/webmproject/libvpx/1024874c5919305883187e2953de8fcb4c3d7fa6/third_party/x86inc/LICENSE",
+    "73777e5be1cef2827d843e4b186803f050c66db472cf8076d88e2b5f71696e67": "https://gitlab.freedesktop.org/xorg/lib/libxrandr/-/raw/8a4ba1974bcf07057cf891128d86ae1ab5303574/COPYING",
+    "7637386b5f81e8a719ca336233149005e5fa28b5e6054ea7b67de49355b0ad40": "https://raw.githubusercontent.com/sekrit-twc/zimg/5e8c32222569edf3a712f83d7cff80ad4dd9ab6e/COPYING",
+    "7a40cbd8818c57e5285e83c772a459a996d1662c824a879836b97b473c07cae4": "https://salsa.debian.org/multimedia-team/lame/-/raw/upstream/3.100/LICENSE",
+    "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a": "https://raw.githubusercontent.com/openssl/openssl/aae016bfd52fcad2bc9657c2c782cfdf73b1ed5f/LICENSE.txt",
+    "7db0516389152a90c20ea910e8839d10204ebc25ccbc71fc7f5809dfb98e80ac": "https://gitlab.freedesktop.org/xorg/util/macros/-/raw/a9d71e3fd8e6758b70be31c586921bbbcd2a8449/COPYING",
+    "7efb4989e0cd1b256229bdf2f09300c5d14e35db0e7476bfb87fac243498273d": "https://raw.githubusercontent.com/xiph/opus/788cc89ce4f2c42025d8c70ec1b4457dc89cd50f/LICENSE_PLEASE_READ.txt",
+    "808db2a21232839ee8a6057601f1964e90b20385f6dbf080f3cd33f6470c66c4": "https://raw.githubusercontent.com/FFmpeg/nv-codec-headers/451da99614412a7f9526ef301a5ee0c7a6f9ad76/include/ffnvcodec/nvEncodeAPI.h",
+    "8267348d5af1262c11d1a08de2f5afc77457755f1ac658627dd9acf71011d615": "https://raw.githubusercontent.com/webmproject/libvpx/1024874c5919305883187e2953de8fcb4c3d7fa6/LICENSE",
+    "8417fad7da775735564e209484a2e011e0fa201e94f01fdbee6e4977e478e6fc": "https://raw.githubusercontent.com/xiph/theora/014bc312d05241ff2d06fd52ee7cbbec3768bfd6/COPYING",
+    "8a74b35d541d93fdf58a22a3d3baa48ae3edbf6d715edfeb6457c21968ae43ac": "https://raw.githubusercontent.com/FFTW/fftw3/a7b679c528330cf6258253d6dcf5ec90552e6c93/COPYRIGHT",
+    "8d4d279343d72e5b9e06bbe38c1ad8660fa8eabc217164a5b482ddf4ab0dba9d": "https://raw.githubusercontent.com/BtbN/Vulkan-Shim-Loader/65b3936528cd92eb4ea3de485d03f858a3850484/LICENSE",
+    "9392174bc86e291369fd2f61f3ed325962735a5f5c585ce8d7ebd365e2a5639f": "https://gitlab.freedesktop.org/xorg/lib/libxi/-/raw/3103b5849d89335fd57b08b91ad634216ed96073/COPYING",
+    "950e288a2548cb33f6a90d23958806b0803f510ab17c600d661619a73ae3a6c8": "https://raw.githubusercontent.com/Multicorewareinc/x265/e9b88125dc21393b3fd8d68e98083bdfb89778a8/source/dynamicHDR10/json11/LICENSE.txt",
+    "95ec80da40b4af12ad4c4f3158c9cfb80f2479f3246e4260cb600827cc8c7836": "https://gitlab.freedesktop.org/wtaymans/fdk-aac-stripped/-/raw/529b87452cd33d45e1d0a5066d20b64f10b38845/NOTICE",
+    "9a40649de0720a8700fba810b2d1f1b97900f43f3f1cd646df36b99cfc51e54c": "https://raw.githubusercontent.com/gnattu/Ne10/502bbc4ab65fe83114d618363510fd4ffb7a8c46/LICENSE",
+    "a07d8a5a6972638a745a03983207a1052881c24eea29021fdca7794bea8d7774": "https://gitlab.freedesktop.org/xorg/lib/libxfixes/-/raw/55bb2d1d57d43e0595ce45393f26eb433d75a7cc/COPYING",
+    "a2840585f8411be8e6826a31ef15ae65c950bd74a2437a73b013398a934ad0c6": "https://raw.githubusercontent.com/acoustid/chromaprint/6b13ce3a81ae931e7477c4856a86bece99157cd8/src/3rdparty/kissfft/COPYING",
+    "a853c2ffec17057872340eee242ae4d96cbf2b520ae27d903e1b2fef1a5f9d1c": "https://raw.githubusercontent.com/BtbN/gmplib/9994908f090c694f8a152d660dc6852e0c48557a/COPYING.LESSERv3",
+    "ac24e5ea920e4318e4d02c4086ae51f53cfb03feed06c18df1019e7ada1ec7bc": "https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/6433e5c70bb9ec995f72d767934acaff8ef11ae3/LICENSE.md",
+    "ad2e9d279088c5d612fb0e506ea8bb7d9f01b411e7f4b97b64589c3cd48a68f1": "https://gitlab.freedesktop.org/xorg/lib/libxcursor/-/raw/15efad7ccd035f5d1ddc8d437e047569d1775fa7/COPYING",
+    "b3aa400aca6d2ba1f0bd03bd98d03d1fe7489a3bbb26969d72016360af8a5c9d": "https://code.videolan.org/videolan/libbluray/-/raw/4dfb9b0123b006ce5d66592dc8058f61e5c0cdc8/COPYING",
+    "b7492b0e0cb9117d13dc928130ca8303185008f7231bc91a9a2071b381f5f490": "https://gitlab.freedesktop.org/xorg/lib/libx11/-/raw/b10abf6b99d5acf846c26f305f1a14a86360a96c/src/xlibi18n/lcUniConv/COPYRIGHT",
+    "ba8f810f2455c2f08e2d56bb49b72f37fcf68f1f4fade38977cfd7372050ad64": "https://raw.githubusercontent.com/harfbuzz/harfbuzz/56feae4035bdd48f62ba2b8d8c16232d4d89b3a4/COPYING",
+    "bbe1db89c48816c48248796adac91defd8fbde1141b145f01511781ab87f29a1": "https://gitlab.freedesktop.org/xorg/lib/libxrender/-/raw/f32afe9f877ae032c6bc9c27b17b7978b1b4c856/COPYING",
+    "bcdbd7abc060725d3a16c6f5b2d673ab38691f6f7d55c62709140555f8944b9c": "https://gitlab.freedesktop.org/xorg/proto/xorgproto/-/raw/fcb7e9a1a0b593a44740d83b0babddd331fea830/COPYING-xextproto",
+    "bd36c8b474855fa294c2ec5c184544478ef3720aad37d65a6296a4f264fd2d3b": "https://raw.githubusercontent.com/freetype/freetype/1803559c4ee407d0bcbf2a67dbe96690cee869d2/LICENSE.TXT",
+    "bdb0a645ea18c60507d0368379b1ac5474b92255fcc2d115e07486a7672ba526": "https://raw.githubusercontent.com/glennrp/libpng/3061454d980de7d53608f594194cfac722721d2a/LICENSE",
+    "bf1cfac2e2792b6e1e995ce103d70796aecaf2ec7e4c5fe5474f7acec7b4a677": "https://raw.githubusercontent.com/intel/libvpl/d77f9195cf495b937631607333288fd917ae8939/LICENSE",
+    "bfe4a52dc4645385f356a8e83cc54216a293e3b6f1cb4f79f5fc0277abf937fd": "https://salsa.debian.org/multimedia-team/lame/-/raw/upstream/3.100/COPYING",
+    "c0f99a208799ca20c9ccf31a30533d49334eb458dca5a3d14f9afe3e884e5d7d": "https://gitlab.com/AOMediaCodec/SVT-AV1/-/raw/e3d63405f9ba8219913a7276c2c47d10e5d022fe/third_party/safestringlib/LICENSE",
+    "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383": "https://raw.githubusercontent.com/harfbuzz/harfbuzz/56feae4035bdd48f62ba2b8d8c16232d4d89b3a4/src/ms-use/COPYING",
+    "c582fcbeb9cf972a60d298bfaf41dc5adff2dd14208946edcb9bb56a281e8438": "https://gitlab.com/AOMediaCodec/SVT-AV1/-/raw/e3d63405f9ba8219913a7276c2c47d10e5d022fe/LICENSE-BSD2.md",
+    "c5ffbfeaa501071ceeb97b7de2c0d703fdaa35de01c0fb6cbac1c28453a3e9fd": "https://gitlab.freedesktop.org/xorg/proto/xcbproto/-/raw/cf7e2581b613802f2f8ec2a4b50a6a20aad4bf52/COPYING",
+    "c6dbbf828498be844a89eaa3b84adbab3199e342eb5cb2ed2f0d4ba7ec0f38a3": "https://gitlab.com/bzip2/bzip2/-/raw/bzip2-1.0.8/LICENSE",
+    "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4": "https://raw.githubusercontent.com/KhronosGroup/OpenCL-ICD-Loader/2cde5d09953a041786d1cfdcb1c08704a82cb904/LICENSE",
+    "c86a782ee845b52472dae9b9d79fb915d333628ac0efe49cdce63644814931de": "https://raw.githubusercontent.com/intel/libva/710eb465c6277ee2cac3e6948767b01eebe7e77a/COPYING",
+    "ca060e0cc7aac8ba59de3eb022f449a8ea2b363c57aa8cc03ee320e3e54f6cea": "https://gitlab.freedesktop.org/glvnd/libglvnd/-/raw/c046a760d845416e98ac4128757b2b356c47fdaa/src/GLX/libglx.c",
+    "cbb325cd4ac5bd06717ffa34a322b984f9d285e4c67c8ca1b7380d6ef08c2a77": "https://raw.githubusercontent.com/Dav1dde/glad/v2.0.8/LICENSE",
+    "cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c": "https://raw.githubusercontent.com/webmproject/libvpx/1024874c5919305883187e2953de8fcb4c3d7fa6/PATENTS",
+    "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30": "https://raw.githubusercontent.com/KhronosGroup/OpenCL-Headers/4c82e9cfaaad18c340f48af3cf5d09ff33e8c1b7/LICENSE",
+    "d2ab5758336489da61c12cc5bb757da5339c4ae9001f9bb0562b4370249af814": "https://raw.githubusercontent.com/xiph/ogg/06a5e0262cdc28aa4ae6797627a783b5010440f0/COPYING",
+    "d8afb1bcc7a2cfc603683b168d6987ef0a48e59e0da3693bf55c5d33b67e2b49": "https://raw.githubusercontent.com/Multicorewareinc/x265/e9b88125dc21393b3fd8d68e98083bdfb89778a8/COPYING",
+    "da835951edc6e3b8d168d6afe7447c65d0b9a99937293cf3f288bba8244a9f86": "https://gitlab.freedesktop.org/xorg/proto/xorgproto/-/raw/fcb7e9a1a0b593a44740d83b0babddd331fea830/COPYING-x11proto",
+    "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551": "https://code.videolan.org/videolan/libudfread/-/raw/139a2194525f2745b98a98e4d8fa627d07440176/COPYING",
+    "dd92c3c2247c5651606fc23a5e2d6a1ebc5ace9a3e49cbde0e12f05ad1cb1ee5": "https://code.videolan.org/videolan/dav1d/-/raw/54706fc6bc0cdecab7e9593974a4039cc038fca7/COPYING",
+    "e32ff4e00d9d94930537635291da39e7e612703334bf6fde8c7f1686fe8a45a2": "https://raw.githubusercontent.com/madler/zlib/f9dd6009be3ed32415edf1e89d1bc38380ecb95d/LICENSE",
+    "e562f3f974ced7e69dd1db77b820b36bcf8f30377f1aa105723fba449c53c4e6": "https://raw.githubusercontent.com/fastfloat/fast_float/v8.0.0/LICENSE-MIT",
+    "e64f9c5a18f56828c10a575df13ade641aa3af4512a7afe6c411256943b57aaf": "https://svn.code.sf.net/p/lame/svn/trunk/lame/COPYING?p=6531",
+    "e9b9aac8421b6d29176c6f23f6f7a907194245e35ef99ace10839734961cfaa2": "https://gitlab.freedesktop.org/glvnd/libglvnd/-/raw/c046a760d845416e98ac4128757b2b356c47fdaa/src/util/uthash/LICENSE",
+    "ea43b1de38a6f90c488800d66dec1ed671e68cda530266bc96951fb5b6307613": "https://raw.githubusercontent.com/KhronosGroup/SPIRV-Headers/ad9184e76a66b1001c29db9b0a3e87f646c64de0/LICENSE",
+    "eb297397aaa455b5668ab67d216b83828466152dab123fa92384c6ec16b74170": "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/AMF/eadd00804d5f7e5cd8c85d540073198312870776/LICENSE.txt",
+    "ec1815db59fcd302846df949d7424876cb2e2dc5ed1606c5fb0b36787b1cf43a": "https://raw.githubusercontent.com/xiph/vorbis/68a7fc2246e734f1a311b06083fc1249551c4412/COPYING",
+    "eda0c2ed1cae0280c7fe79762eaad8ad31c044afc64e71e92ef2c6f3cd7bc395": "https://gitlab.freedesktop.org/xorg/lib/libx11/-/raw/b10abf6b99d5acf846c26f305f1a14a86360a96c/COPYING",
+    "f33f360f8905940dac01aa21597fe8a6727ca6f4ffa43b380e2116fd0666aa8a": "https://gitlab.freedesktop.org/xorg/lib/libpciaccess/-/raw/38e6f15f839fba2c49982e7ad61cde681fd5d4d6/COPYING",
+    "f3da8eaed19e27e4f67e6f076d4ebdb8d649e15a8ad33a415fb65a23de1b6689": "https://gitlab.freedesktop.org/xorg/lib/libxxf86vm/-/raw/c76fde6bffcc87e5dd98d8196bb01a299bdc3236/COPYING",
+    "f7e30699d02798351e7f839e3d3bfeb29ce65e44efa7735c225464c4fd7dfe9c": "https://raw.githubusercontent.com/libass/libass/4a05d8127f525943ebf45fdc6497c9e665947f0d/COPYING",
+    "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85": "https://raw.githubusercontent.com/Haivision/srt/b6b4ae990daa8193625a4ddeaeaed03023b23125/LICENSE",
+    "fd62910be4b13829d94e76c1447cf840953f0e225c4dc6c79349c84dd0557f22": "https://gitlab.freedesktop.org/xorg/lib/libxext/-/raw/2a694ba264ccdb205909909abfe8b136f9156ebe/COPYING"
+  }
+}

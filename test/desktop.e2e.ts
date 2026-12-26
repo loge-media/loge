@@ -335,8 +335,21 @@ it("sets up, opens the player signed in, quits, and works in Loge's own window",
     await page.locator("#main-nav").getByRole("link", { name: "Updates" }).click();
     await page.waitForURL("**/loge-update");
     await page.getByText("Loge is up to date.").waitFor();
+    // a release published without its update signature: said, and nothing to do
+    set({ unsigned: "0.3.1" });
+    await page.reload();
+    await page.getByText("Loge 0.3.1 was published without its signature").waitFor();
+    expect(await page.locator("#unsigned").textContent()).toContain("it stays at 0.2.2");
+    set({ unsigned: undefined });
+    await page.reload();
+    await page.getByText("Loge is up to date.").waitFor();
+    expect(await page.locator("#unsigned").count()).toBe(0);
     await page.locator("#check").click();
     await page.getByRole("heading", { name: "Loge 0.3.0 is available" }).waitFor();
+    set({ unsigned: "0.3.1" });
+    await page.reload();
+    await page.getByText("Loge 0.3.1 is out too, but without its signature").waitFor();
+    set({ unsigned: undefined });
     expect(await page.locator("#changes li").allTextContents()).toEqual([
       "A better start page",
       "<script>alert(1)</script>",

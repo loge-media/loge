@@ -34,6 +34,11 @@ this host: whoever controls Loge's panel controls the machine. So give the panel
 internet only if you have to. None of the services gets the socket, only Loge and, for the
 minutes of an update, its helper.
 
+On a rented server, or any other host with a public address, publish the panel on the server itself only
+(`-p 127.0.0.1:8080:8080`) and open it through SSH: `ssh -L 8080:localhost:8080 <server>`, then `http://localhost:8080`.
+Port 8080 speaks plain http, so your password would otherwise cross the internet unencrypted. Afterwards choose your own
+domain or Tailscale under access; the panel then has an https address of its own.
+
 On a Synology, [docs/synology.md](docs/synology.md) says what to choose in the setup.
 
 Open `http://<host>:8080`, enter the token and create the admin account (your Loge login; the panel keeps its password
@@ -62,14 +67,16 @@ somebody watches something it has to convert. Finished files are deleted after a
 `player.downloadsGb` in `loge.yaml` changes that, and 0 switches it off.
 
 **Updates:** until the first release, `:latest` is the newest build of `master`; to update, pull it and create the `loge` container
-again with the same options, then press Apply. Nothing is copied before that, so [make a backup](#backup-and-moving) first. From the first release on, each one (image tag `X.Y.Z`) pins a tested version of every service. The "Updates" tab checks once a
+again with the same options (with Compose: `docker compose pull`, then `docker compose up -d`), then press Apply. Nothing is copied before that, so [make a backup](#backup-and-moving) first. From the first release on, each one (image tag `X.Y.Z`) pins a tested version of every service. The "Updates" tab checks once a
 day for a newer release and lists what it changes; "Update" restarts Loge on the new image through a short-lived helper
 container (if the new one does not come up, the old one is started again), then the services with a new pin restart once.
 Before that, `/data` and those services' volumes are copied to `/data/update/`, and "Roll back" returns to the previous
 release from that copy (changes made since the update are lost). Only the newest copy is kept. Jellyfin's cache volume is
 not copied (Jellyfin rebuilds it), and "Update" refuses to start when the copies would not fit in the data folder with
 1 GB to spare. If you run Loge with
-Compose, update it there instead. `LOGE_IMAGE` points the release check at another repository (a mirror).
+Compose (also through Portainer or a NAS's container app), the panel does not swap it: the "Updates" tab says which image
+to set in your Compose file. After `docker compose up -d`, press Apply so the services follow. On this way nothing is
+copied first and there is no "Roll back": download the settings backup and copy the services' volumes yourself before. `LOGE_IMAGE` points the release check at another repository (a mirror).
 Moving an install from before the first release: [docs/updates.md](docs/updates.md#installs-from-before-the-first-release).
 A Docker call that gets no answer for 60 s fails with "Docker did not answer …" instead of holding the run lock (pulls may
 stay silent for 10 minutes, helper containers for their own time limit); `DOCKER_TIMEOUT_MS` raises the 60 s on a slow host.

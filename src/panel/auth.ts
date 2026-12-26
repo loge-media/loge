@@ -22,6 +22,22 @@ export const API_TOKEN_HEADER = "x-loge-token";
 /** Header the panel sets from the socket (or Caddy's X-Forwarded-For); better-auth keys its rate limits on it. */
 export const CLIENT_IP_HEADER = "x-loge-client-ip";
 
+/**
+ * On HTTPS the session cookie is `Secure` and has a name of its own. better-auth knows one name only, so its cookies are
+ * renamed on the way in and out (`cookiesIn`, `cookiesOut`).
+ * - The browser itself says that it is on HTTPS: in the Origin of a sign-in, and later by sending this cookie at all. A
+ *   proxy's header would be a second-hand answer, and a wrong one would lock the user out over plain http.
+ * - The own name: the same host may also be open over plain http (its LAN port), where a browser neither sends a Secure
+ *   cookie nor lets it be replaced. With one name nobody could sign in there any more.
+ * - It still starts with "better-auth.", which Loge's Caddy keeps from the services (src/access.ts).
+ */
+const SECURE_MARK = "https_";
+/**
+ * The *arr apps are on plain http ports of the same host, where the Secure cookie does not arrive. This one goes along
+ * with it and opens those apps only (Caddy's session check), never the panel or another service.
+ */
+const APPS_COOKIE = "apps_pass";
+
 function makeAuth(dataDir: string, secret: string, cookiePrefix?: string) {
   return betterAuth({
     appName: "Loge",
@@ -49,8 +65,7 @@ function makeAuth(dataDir: string, secret: string, cookiePrefix?: string) {
       ...(cookiePrefix ? { cookiePrefix } : {}),
       ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },
       trustedProxyHeaders: true,
-      // The LAN panel is plain http://host:8080, where a Secure cookie would be dropped. Behind Loge's Caddy the panel's
-      // HSTS header keeps browsers on HTTPS after the first visit.
+      // The LAN panel is plain http://host:8080, where a Secure cookie would be dropped; for HTTPS see SECURE_MARK
       useSecureCookies: false,
       // the tables are created right after start (runMigrations); no warning about them before that
       database: { validateSchema: false },
@@ -78,7 +93,86 @@ export async function createAuth(dataDir: string, store: Store, cookiePrefix?: s
   /** The second value for a session: derived from its token, so nothing is stored and it ends with the session. */
   const apiToken = (sessionToken: string) =>
     createHmac("sha256", secret).update(`loge api token\n${sessionToken}`).digest("base64url");
-  const session = (headers: Headers) => auth.api.getSession({ headers });
+
+  const prefix = `${cookiePrefix ?? "better-auth"}.`;
+  const secureName = `${prefix}${SECURE_MARK}`;
+  const cookieList = (headers: Headers) => (headers.get("cookie") ?? "").split(/;\s*/).filter(Boolean);
+  const isSecure = (cookie: string) => cookie.startsWith(secureName);
+  /** The browser says it is on plain http: a cookie with the Secure name is then none of Loge's (any service can set one). */
+  const onHttp = (headers: Headers) => !!headers.get("origin")?.startsWith("http://");
+  const withCookies = (headers: Headers, list: string[]) => {
+    const out = new Headers(headers);
+    out.set("cookie", list.join("; "));
+    return out;
+  };
+  const isPlainSession = (cookie: string) => cookie.startsWith(`${prefix}session_token=`);
+  const withPlain = (headers: Headers) =>
+    withCookies(
+      headers,
+      cookieList(headers).filter((c) => !isSecure(c)),
+    );
+  /** The request as better-auth reads it: the Secure cookies under their usual names, in place of plain ones. */
+  const cookiesIn = (headers: Headers): Headers => {
+    const list = cookieList(headers);
+    if (!list.some(isSecure)) return headers;
+    if (onHttp(headers)) return withPlain(headers);
+    const kept = list.filter((c) => !c.startsWith(prefix) || isSecure(c));
+    return withCookies(
+      headers,
+      kept.map((c) => (isSecure(c) ? prefix + c.slice(secureName.length) : c)),
+    );
+  };
+  /** The answer's cookies: Secure when the request shows that the browser is on HTTPS. */
+  const cookiesOut = (request: Headers, set: string[], signOut = false): string[] => {
+    const had = cookieList(request);
+    const secure = had.some(isSecure);
+    if (onHttp(request)) {
+      // one that is not Secure goes, so it cannot stand in the way of this session; a browser keeps a real one
+      const strange = had.filter(isSecure).map((c) => `${c.slice(0, c.indexOf("="))}=; Max-Age=0; Path=/`);
+      return [...set, ...strange];
+    }
+    if (!secure && !request.get("origin")?.startsWith("https://")) return set;
+    return set.flatMap((c) => {
+      if (!c.startsWith(prefix)) return [c];
+      const [pair = "", ...rest] = c.split("; ");
+      const attributes = rest.filter((a) => a.toLowerCase() !== "secure");
+      const name = pair.slice(prefix.length, pair.indexOf("="));
+      const value = pair.slice(pair.indexOf("=") + 1);
+      const gone = [`${prefix}${name}=`, "Max-Age=0", ...attributes.filter((a) => !/^(max-age|expires)=/i.test(a))];
+      const out = [[`${secureName}${name}=${value}`, ...attributes, "Secure"].join("; ")];
+      // a plain one from before is replaced, and signing out takes both along; a session of its own over http stays
+      if (signOut || (!secure && had.some((x) => x.startsWith(`${prefix}${name}=`)))) out.push(gone.join("; "));
+      if (name === "session_token") {
+        const pass = value && appsPass(decodeURIComponent(value).split(".")[0] ?? "");
+        if (pass || !value) out.push([`${prefix}${APPS_COOKIE}=${pass}`, ...attributes].join("; "));
+      }
+      return out;
+    });
+  };
+  const passOf = (id: string, sessionToken: string) =>
+    `${id}.${createHmac("sha256", secret).update(`loge apps pass\n${sessionToken}`).digest("base64url")}`;
+  const appsPass = (sessionToken: string) => {
+    const s = db.prepare("SELECT id FROM session WHERE token = ?").get(sessionToken) as { id: string } | undefined;
+    return s ? passOf(s.id, sessionToken) : "";
+  };
+  const session = (headers: Headers) => auth.api.getSession({ headers: cookiesIn(headers) });
+  /** Whose pass for the *arr apps came along; it ends with the session it was made for. */
+  const appsUser = async (headers: Headers) => {
+    const name = `${prefix}${APPS_COOKIE}=`;
+    const got = cookieList(headers)
+      .find((c) => c.startsWith(name))
+      ?.slice(name.length);
+    if (!got) return null;
+    const row = db.prepare("SELECT token FROM session WHERE id = ?").get(got.split(".")[0] ?? "") as
+      | { token: string }
+      | undefined;
+    if (!row) return null;
+    const want = Buffer.from(passOf(got.split(".")[0] ?? "", row.token));
+    const have = Buffer.from(got);
+    if (have.length !== want.length || !timingSafeEqual(have, want)) return null;
+    const s = await (await auth.$context).internalAdapter.findSession(row.token);
+    return s && new Date(s.session.expiresAt).getTime() > Date.now() ? s : null;
+  };
   const epoch = () => store.get<number>(PASSWORD_EPOCH) ?? 0;
   const passwordChanged = () => store.set(PASSWORD_EPOCH, epoch() + 1);
   const account = () =>
@@ -100,6 +194,21 @@ export async function createAuth(dataDir: string, store: Store, cookiePrefix?: s
   return {
     auth,
     secret,
+    /** better-auth's own endpoints, with the cookies as `cookiesIn` and `cookiesOut` have them. */
+    async handle(request: Request): Promise<Response> {
+      const res = await auth.handler(new Request(request, { headers: cookiesIn(request.headers) }));
+      const set = res.headers.getSetCookie();
+      const signOut = new URL(request.url).pathname === "/api/auth/sign-out" && res.ok;
+      // signing out on HTTPS ends the session over plain http too, not only its cookie
+      const list = cookieList(request.headers);
+      if (signOut && !onHttp(request.headers) && list.some(isSecure) && list.some(isPlainSession))
+        await auth.api.signOut({ headers: withPlain(request.headers) });
+      if (!set.length) return res;
+      const out = new Response(res.body, res);
+      out.headers.delete("set-cookie");
+      for (const c of cookiesOut(request.headers, set, signOut)) out.headers.append("set-cookie", c);
+      return out;
+    },
     apiTokenFor,
     /** The signed-in user of an API request: the session cookie and the matching API token header, or nothing. */
     async apiUser(headers: Headers): Promise<string | undefined> {
@@ -128,7 +237,10 @@ export async function createAuth(dataDir: string, store: Store, cookiePrefix?: s
         returnHeaders: true,
       });
       token = undefined;
-      return res.headers;
+      const out = new Headers(res.headers);
+      out.delete("set-cookie");
+      for (const c of cookiesOut(headers, res.headers.getSetCookie())) out.append("set-cookie", c);
+      return out;
     },
     /**
      * `loge password`: a new password for the admin, for when the old one is forgotten (it exists only as a hash, so
@@ -178,6 +290,8 @@ export async function createAuth(dataDir: string, store: Store, cookiePrefix?: s
     },
     /** The session of the cookie alone: for Caddy's check and the "Open" links, never for the panel's API. */
     session,
+    /** For Caddy's check in front of the *arr apps, and to sign in to one of them: nothing else takes the pass. */
+    appsSession: async (headers: Headers) => (await session(headers)) ?? (await appsUser(headers)),
   };
 }
 
