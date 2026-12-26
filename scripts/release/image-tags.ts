@@ -11,9 +11,9 @@
 //       For publish.yml, once a person pressed "Publish": DIR holds the release's loge-release.json and its .minisig.
 //       Checks the signature as Loge Desktop would, takes the image's digest from the manifest and writes digest=… and
 //       tags=… (:X.Y.Z, and :latest for the newest stable release).
-//   node scripts/release/image-tags.ts signed --dir DIR
-//       For publish.yml's first job: whether DIR's loge-release.json has a .minisig Loge Desktop takes; exit code 1 and
-//       the reason on stderr when not.
+//   node scripts/release/image-tags.ts signed --tag vX.Y.Z --dir DIR
+//       For publish.yml's first job: whether DIR's loge-release.json is of that tag and has a .minisig Loge Desktop
+//       takes; exit code 1 and the reason on stderr when not.
 //
 // An installed Loge offers every X.Y.Z tag of its image as an update (src/releases.ts): such a tag must not exist
 // before its release is published, signed and read by a person.
@@ -97,6 +97,16 @@ export interface Publishing {
   published: string[];
   /** the digest :X.Y.Z points to already, if it exists */
   existing?: string;
+}
+
+/** Why the release `tag` with its files in `dir` is not signed for updates; undefined when it is (publish.yml, signed). */
+export function unsignedFor(tag: string, dir: string, keys: string[]): string | undefined {
+  if (!existsSync(join(dir, MANIFEST))) return `${MANIFEST} is missing`;
+  const problem = signatureProblem(dir, keys);
+  if (problem) return problem;
+  // a manifest that was signed for another release, copied over
+  const m = JSON.parse(readFileSync(join(dir, MANIFEST), "utf8")) as Manifest;
+  return m.tag === tag ? undefined : `${MANIFEST} is of ${m.tag}, not of ${tag}`;
 }
 
 /** What publish.yml tags, by digest; throws for what must not get a tag a server would offer. */
@@ -200,13 +210,12 @@ async function main() {
     const r = publishTags({ tag: values.tag, manifest, signature: signatureProblem(dir, keys), published, existing });
     output({ digest: r.digest, tags: r.tags.join(" ") });
   } else if (cmd === "signed") {
-    const { values } = parseArgs({ args: argv, options: { dir: { type: "string" } } });
-    if (!values.dir) throw new Error("signed --dir DIR");
+    const { values } = parseArgs({ args: argv, options: { tag: { type: "string" }, dir: { type: "string" } } });
+    if (!values.tag || !values.dir) throw new Error("signed --tag vX.Y.Z --dir DIR");
     const { keys } = JSON.parse(readFileSync(join(root, "scripts", "desktop", "update.json"), "utf8")) as {
       keys: string[];
     };
-    const dir = resolve(values.dir);
-    const problem = existsSync(join(dir, MANIFEST)) ? signatureProblem(dir, keys) : `${MANIFEST} is missing`;
+    const problem = unsignedFor(values.tag, resolve(values.dir), keys);
     if (problem) throw new Error(problem);
     console.log("ok: signed for updates");
   } else throw new Error(`image-tags.ts ci|latest|publish|signed (not "${cmd}")`);

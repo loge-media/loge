@@ -247,8 +247,9 @@ pnpm release:sign-draft vX.Y.Z --key /path/outside/the/checkout/loge-ed25519.key
 
 It never publishes. Until it has uploaded the signature, the draft's title says "(not signed for updates: do not
 publish yet)"; after that, sign-draft gives it its own name, `Loge X.Y.Z`. GitHub has no check before "Publish", so
-`publish.yml` makes the check right after it: a published release without a valid `.minisig` is turned back into a
-draft at once (job `signed`, with an error in its summary), and no image tag moves. Installed Loge Desktops never take
+`publish.yml` makes the check right after it: a published release without a valid `.minisig` for its own tag is
+turned back into a draft at once (job `signed`, with an error in its summary), and no image tag moves. When GitHub does
+not answer that job, it fails without changing the release, and `image` does not run: run `publish.yml` by hand then. Installed Loge Desktops never take
 such a release: they keep offering the newest signed one, or stay where they are and say why (see
 [docs/desktop.md](desktop.md#what-is-trusted)).
 
@@ -408,9 +409,10 @@ published after a newer release gets its own tag, and `:latest` stays on the new
 On master, `image` builds and pushes `:<sha>`; then the small job `latest` moves `:edge`, and `:latest` as long as it
 is still master's. Both go to the newest commit on master that has an image, not to the run's own: after several merges
 in a row an older run may end last, and would put its older image back. The job shares the concurrency group `ghcr-tags`
-with `publish.yml`, so the two never move `:latest` at the same time. GitHub keeps one waiting run per group: another
-master run may replace a waiting `latest` (harmless, whichever is left sets the newest image) or a waiting "Publish"
-(then run `publish.yml` by hand for the tag; the checklist below has it). A tag's release run never moves either.
+with the job `image` of `publish.yml`, so the two never move `:latest` at the same time. GitHub keeps one waiting job per
+group: another master run may replace a waiting `latest` (harmless, whichever is left sets the newest image) or a
+waiting `image` of "Publish" (then run `publish.yml` by hand for the tag; the checklist below has it). The job `signed`
+is in no group: it always runs. A tag's release run never moves either.
 
 The tag's run and master may both push `:<sha>` for the same commit; the second one wins that tag. "Publish" goes by
 the digest in the manifest, which stays in the registry untagged if it loses it: GitHub does not delete untagged

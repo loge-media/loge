@@ -197,6 +197,13 @@ describe("releases", () => {
     };
     await expect(newest(s, "stable")).rejects.toThrow(Unsigned);
     server.hook.on = undefined;
+    // what an unsigned "latest" names was never checked: a manifest of 1.0.0 there does not hide the signed 1.0.0, and the
+    // page names the tag
+    const wrong = release("1.2.0");
+    wrong.manifest = server.releases.get("1.0.0")?.manifest as Buffer;
+    wrong.signature = undefined;
+    expect(await newest(s, "stable")).toMatchObject({ release: { version: "1.0.0" }, unsigned: "1.2.0" });
+    server.releases.delete("1.2.0");
     // nothing signed in reach: "not signed", and nothing offered
     for (const v of ["1.0.0", "1.1.0-beta.1"]) (server.releases.get(v) as { signature?: string }).signature = undefined;
     await expect(newest(s, "stable")).rejects.toThrow(/Loge 1\.1\.0 was published without a signature/);
@@ -1372,6 +1379,49 @@ describe("in the running Loge", () => {
     expect(u.info()).toMatchObject({ phase: "ready", offer: { version: "1.0.5" }, unsigned: "1.1.0" });
     expect(u.info().problem).toBeUndefined();
     server.hook.on = undefined;
+    await u.close();
+  });
+
+  it("past a release without its signature a list that is behind takes no offer away, nor gives an older one", async () => {
+    release("1.0.0");
+    release("1.2.0");
+    const u = make();
+    await u.check();
+    await u.download();
+    expect(u.info()).toMatchObject({ phase: "ready", offer: { version: "1.2.0" } });
+    // the list does not have 1.2.0 yet, nor what is newer
+    const listed = (versions: string[]) => {
+      server.hook.on = (req, res) => {
+        if (req.url !== "/list") return false;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(versions.map((v) => ({ tag_name: `v${v}`, draft: false }))));
+        return true;
+      };
+    };
+    release("1.1.0");
+    release("1.3.0").signature = undefined;
+    listed(["1.3.0", "1.1.0"]);
+    await u.check();
+    expect(u.info()).toMatchObject({ phase: "ready", offer: { version: "1.2.0" }, unsigned: "1.3.0" });
+    listed(["1.3.0", "1.0.0"]);
+    await u.check();
+    expect(u.info()).toMatchObject({ phase: "ready", offer: { version: "1.2.0" }, unsigned: "1.3.0" });
+    server.hook.on = undefined;
+    await u.close();
+  });
+
+  it("a beta that was downloaded is gone on stable, also when stable has only a release without its signature", async () => {
+    const u = make();
+    u.set({ channel: "beta" });
+    release("1.1.0-beta.1");
+    await u.check();
+    await u.download();
+    expect(u.info()).toMatchObject({ phase: "ready", offer: { version: "1.1.0-beta.1" } });
+    release("1.1.0").signature = undefined;
+    u.set({ channel: "stable" });
+    await expect.poll(() => u.info().offer).toBeUndefined();
+    expect(u.info()).toMatchObject({ unsigned: "1.1.0" });
+    expect(() => u.approve(false)).toThrow(/not ready/);
     await u.close();
   });
 

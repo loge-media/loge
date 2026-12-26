@@ -14,12 +14,6 @@ on:
 
 permissions: {}
 
-# with ci.yml's latest job on master, which moves :latest until the first release: one after the other, never both.
-# GitHub keeps one waiting run per group: should a master run replace a waiting publish, run this by hand
-concurrency:
-  group: ghcr-tags
-  cancel-in-progress: false
-
 jobs:
   # "Publish" on a draft that was not signed for updates: GitHub has no check before the button, so it is a draft again
   # at once. Installed Loge Desktops skip such a release and keep the signed one before it (src/desktop/update/feed.ts),
@@ -44,9 +38,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           d="$RUNNER_TEMP/release"; mkdir -p "$d"
-          # a missing file is the answer here, not an error of this step
-          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$d" -p loge-release.json -p loge-release.json.minisig || true
-          if problem="$(node scripts/release/image-tags.ts signed --dir "$d" 2>&1)"; then echo "$problem"; exit 0; fi
+          # Only a file the release does not have, or a signature that does not hold, makes it a draft again. When GitHub
+          # does not answer, this step fails as it is, and nothing changes.
+          names="$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name')"
+          problem=""
+          for f in loge-release.json loge-release.json.minisig; do
+            grep -qxF "$f" <<<"$names" || problem="${problem:+$problem, }$f is missing"
+          done
+          if [ -z "$problem" ]; then
+            gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$d" -p loge-release.json -p loge-release.json.minisig
+            if problem="$(node scripts/release/image-tags.ts signed --tag "$TAG" --dir "$d" 2>&1)"; then
+              echo "$problem"; exit 0
+            fi
+          fi
           gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=true
           msg="$TAG was published, but it is not signed for updates ($problem). It is a draft again; no image tag was moved. Sign it with pnpm release:sign-draft $TAG, then publish it (docs/release.md, \"Before Publish\")."
           echo "::error title=Not signed for updates::$msg"
@@ -57,6 +61,12 @@ jobs:
     needs: signed
     # by hand the release was checked already when it was published; the job above runs for "Publish" only
     if: ${{ !cancelled() && (needs.signed.result == 'success' || needs.signed.result == 'skipped') }}
+    # With ci.yml's latest job on master, which moves :latest until the first release: one after the other, never both.
+    # GitHub keeps one waiting job per group: should a master run replace a waiting one, run this by hand. Only this
+    # job: the check above never waits, and is never replaced.
+    concurrency:
+      group: ghcr-tags
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

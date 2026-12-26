@@ -103,14 +103,15 @@ export async function newest(
       .map((r) => (r.tag_name as string).replace(/^v/, ""))
       .filter(isVersion)
       .filter((v) => channel === "beta" || channelOf(v) === "stable")
-      .filter((v) => v !== unsigned?.version)
       .sort((a, b) => compare(b, a));
     let problem: Error | undefined;
-    let skipped = unsigned?.version;
+    // By its tag, once the list has it: what an unsigned "latest" names was never checked, and may be another version
+    let skipped: string | undefined;
+    const said = () => skipped ?? unsigned?.version;
     for (const v of versions.slice(0, TRIES)) {
       try {
         const found = await at(`${source.releases}/download/v${v}`, v);
-        if (found) return skipped ? { ...found, unsigned: skipped } : found;
+        if (found) return said() ? { ...found, unsigned: said() } : found;
       } catch (e) {
         if (o.signal?.aborted) throw e;
         // without its signature it says nothing about the ones before it
@@ -124,7 +125,8 @@ export async function newest(
       }
     }
     if (problem) throw problem;
-    if (skipped) throw new Unsigned(skipped);
+    const none = said();
+    if (none) throw new Unsigned(none);
     return undefined;
   }
 }

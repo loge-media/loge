@@ -174,9 +174,18 @@ export function createUpdater(o: UpdaterOptions): Updater {
         ...(unsigned ? { unsigned } : {}),
       } satisfies State);
       if (unsigned) log(`update: Loge ${unsigned} was published without a signature; it is not offered`);
-      if (found && "release" in found && compare(found.release.version, o.version) > 0) keep(found);
-      // only unsigned: what was found before stays as it was
-      else if (found && !("release" in found)) return;
+      const signed = found && "release" in found ? found : undefined;
+      // Past a release without its signature, the list may be behind: an offer it does not name yet is no reason to go.
+      // It is signed, and of this channel.
+      const stays = !!unsigned && !!offer && (channel() === "beta" || channelOf(offer.release.version) === "stable");
+      const kept = offer?.release.version;
+      if (
+        signed &&
+        compare(signed.release.version, o.version) > 0 &&
+        !(stays && kept && compare(kept, signed.release.version) > 0)
+      )
+        keep(signed);
+      else if (stays) return;
       else if (offer && !agreed()) {
         // the release was taken back, or the channel is another one now
         remove(f.offer);

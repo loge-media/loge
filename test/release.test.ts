@@ -16,6 +16,7 @@ import {
   newer,
   newestImage,
   publishTags,
+  unsignedFor,
 } from "../scripts/release/image-tags.ts";
 import {
   codesignStatus,
@@ -485,8 +486,10 @@ describe("assemble", () => {
 
   it("publish.yml asks image-tags.ts signed whether a published release is signed for updates, with the keys in update.json", async () => {
     const dir = join(work, "release");
-    const signed = () =>
-      spawnSync(process.execPath, ["scripts/release/image-tags.ts", "signed", "--dir", dir], { encoding: "utf8" });
+    const signed = (tag = `v${V}`) =>
+      spawnSync(process.execPath, ["scripts/release/image-tags.ts", "signed", "--tag", tag, "--dir", dir], {
+        encoding: "utf8",
+      });
     // what gh release download leaves when the release has none of the two files
     mkdirSync(dir, { recursive: true });
     expect(signed()).toMatchObject({ status: 1, stderr: expect.stringMatching(/loge-release.json is missing/) });
@@ -495,6 +498,19 @@ describe("assemble", () => {
     // a key that is not in update.json is no signature either
     writeFileSync(join(dir, SIGNATURE), minisign(readFileSync(join(dir, MANIFEST)), testKey()));
     expect(signed()).toMatchObject({ status: 1, stderr: expect.stringMatching(/does not know/) });
+    expect(signed("v9.9.9").status).toBe(1);
+  });
+
+  it("a manifest signed for another release is no signature of this one", async () => {
+    const dir = join(work, "release");
+    const key = testKey();
+    expect(unsignedFor(`v${V}`, dir, [key.pub])).toMatch(/loge-release.json is missing/);
+    await assembleRelease({ ...args(await stage()), dryRun: false });
+    expect(unsignedFor(`v${V}`, dir, [key.pub])).toMatch(/is missing/);
+    writeFileSync(join(dir, SIGNATURE), minisign(readFileSync(join(dir, MANIFEST)), key));
+    expect(unsignedFor(`v${V}`, dir, [key.pub])).toBeUndefined();
+    expect(unsignedFor("v9.9.9", dir, [key.pub])).toBe(`${MANIFEST} is of v${V}, not of v9.9.9`);
+    expect(unsignedFor(`v${V}`, dir, [testKey().pub])).toMatch(/does not know/);
   });
 
   it("the keys in update.json parse, and its addresses are https", () => {
@@ -756,8 +772,8 @@ describe("workflows", () => {
   it("an X.Y.Z tag of the image comes only from publish.yml, after Publish, and :latest moves one at a time", () => {
     const publish = parse(raw("publish.yml")) as {
       on: Record<string, { types?: string[] }>;
-      concurrency: { group: string; "cancel-in-progress": boolean };
-      jobs: Record<string, FullJob>;
+      concurrency?: unknown;
+      jobs: Record<string, FullJob & { concurrency?: { group: string; "cancel-in-progress": boolean } }>;
     };
     expect(Object.keys(publish.on).sort()).toEqual(["release", "workflow_dispatch"]);
     expect(publish.on.release?.types).toEqual(["published"]);
@@ -767,8 +783,9 @@ describe("workflows", () => {
     expect(steps).not.toMatch(/build-push-action|docker build /);
     // the same group as master's latest job, which moves :latest until the first release; the build itself is not in it
     const latest = ci.jobs.latest as FullJob & { concurrency?: { group: string }; needs?: string; if?: string };
-    expect(publish.concurrency.group).toBe("ghcr-tags");
-    expect(publish.concurrency["cancel-in-progress"]).toBe(false);
+    expect(publish.concurrency).toBeUndefined();
+    expect(publish.jobs.image?.concurrency?.group).toBe("ghcr-tags");
+    expect(publish.jobs.image?.concurrency?.["cancel-in-progress"]).toBe(false);
     expect(latest.concurrency?.group).toBe("ghcr-tags");
     expect(latest.needs).toBe("image");
     expect(latest.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/master'");
@@ -786,13 +803,20 @@ describe("workflows", () => {
   });
 
   it("a release published without its update signature is a draft again before any image tag moves", () => {
-    const publish = parse(raw("publish.yml")) as { jobs: Record<string, FullJob & { needs?: string; if?: string }> };
+    const publish = parse(raw("publish.yml")) as {
+      jobs: Record<string, FullJob & { needs?: string; if?: string; concurrency?: unknown }>;
+    };
     const signed = publish.jobs.signed;
     expect(signed?.if).toBe("github.event_name == 'release'");
     const run = JSON.stringify(signed?.steps);
     expect(run).toContain("image-tags.ts signed");
     expect(run).toContain("--draft=true");
+    expect(run).toContain('signed --tag \\"$TAG\\"');
     expect(run).toContain("exit 1");
+    // a download that failed proves nothing: it fails the step, and the release stays as it is
+    expect(run).not.toContain("|| true");
+    // the check never waits in the queue of ghcr-tags, where GitHub may replace a waiting job
+    expect(signed?.concurrency).toBeUndefined();
     expect(publish.jobs.image?.needs).toBe("signed");
     // by hand (workflow_dispatch) the job above is skipped, and image still runs; never after it failed
     expect(publish.jobs.image?.if).toContain("needs.signed.result == 'success'");
