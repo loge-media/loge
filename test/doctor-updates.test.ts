@@ -14,7 +14,7 @@ import { type Plan, writePlan } from "../src/update.ts";
 
 const NOW = Date.parse("2026-11-14T12:00:00Z");
 const HOUR = 3_600_000;
-const before = (ms: number) => new Date(NOW - ms).toISOString();
+const earlier = (ms: number) => new Date(NOW - ms).toISOString();
 const down = { apiVersion: () => Promise.reject(new Error("down")) } as unknown as Docker;
 const tmp = () => mkdtempSync(join(tmpdir(), "loge-doctor-updates-"));
 
@@ -22,7 +22,7 @@ const look = async (dir: string, name: string) =>
   (await doctor(dir, { docker: down, now: NOW })).find((c) => c.name === name);
 const withCheck = async (c: Partial<CheckResult>, name: string) => {
   const dir = tmp();
-  new Store(dir).set("update.check", { at: before(3 * HOUR), ...c });
+  new Store(dir).set("update.check", { at: earlier(3 * HOUR), ...c });
   return look(dir, name);
 };
 const withPlan = async (over: Partial<Plan>) => {
@@ -37,7 +37,7 @@ const withPlan = async (over: Partial<Plan>) => {
     backup: "x",
     status: "done",
     log: [],
-    at: before(3 * HOUR),
+    at: earlier(3 * HOUR),
     ...over,
   });
   return look(dir, "Last update");
@@ -61,7 +61,7 @@ describe("the release check in doctor", () => {
     const bad = await withCheck({ error }, "Release check");
     expect(bad?.ok).toBe(false);
     expect(bad?.detail).toContain(error);
-    const stale = await withCheck({ at: before(96 * HOUR) }, "Release check");
+    const stale = await withCheck({ at: earlier(96 * HOUR) }, "Release check");
     expect(stale?.ok).toBe(false);
     expect(stale?.detail).toContain("is the panel running?");
   });
@@ -70,13 +70,13 @@ describe("the release check in doctor", () => {
 describe("the last update in doctor", () => {
   it("tells one that is done, failed, under way or stuck", async () => {
     expect((await look(tmp(), "Last update"))?.ok).toBe(true);
-    const done = await withPlan({ done: before(72 * HOUR) });
+    const done = await withPlan({ done: earlier(72 * HOUR) });
     expect(done).toMatchObject({ ok: true, detail: `update from Loge ${versions.loge} to 99.0.0 done 3 days ago` });
     const failed = await withPlan({ status: "failed", detail: "no answer within 180 s" });
     expect(failed?.ok).toBe(false);
     expect(failed?.detail).toContain("failed 3 h ago: no answer within 180 s");
-    expect((await withPlan({ status: "swapping", at: before(5 * 60_000) }))?.ok).toBe(true);
-    const stuck = await withPlan({ status: "swapping", at: before(45 * 60_000) });
+    expect((await withPlan({ status: "swapping", at: earlier(5 * 60_000) }))?.ok).toBe(true);
+    const stuck = await withPlan({ status: "swapping", at: earlier(45 * 60_000) });
     expect(stuck?.ok).toBe(false);
     expect(stuck?.detail).toContain("started 45 min ago");
   });
