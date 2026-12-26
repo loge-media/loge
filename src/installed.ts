@@ -17,7 +17,7 @@ export function recordRelease(store: Pick<Store, "get" | "set">): void {
 }
 
 /** The release that ran here last, as far as anything tells. */
-export const recordedRelease = (store: Store, dataDir: string): string | undefined =>
+export const recordedRelease = (store: Pick<Store, "get">, dataDir: string): string | undefined =>
   store.get<string>(KEY) ?? installedRelease(dataDir);
 
 type Mount = Inspect["Mounts"][number];
