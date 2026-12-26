@@ -341,7 +341,8 @@ export class Docker {
   async inspect(name: string): Promise<
     | {
         Id: string;
-        State: { Running: boolean; Status: string; ExitCode?: number; OOMKilled?: boolean };
+        /** Error: why the last start failed; Docker clears it at the next one that works */
+        State: { Running: boolean; Status: string; ExitCode?: number; OOMKilled?: boolean; Error?: string };
         RestartCount?: number;
         Config: { Labels: Record<string, string> };
         HostConfig?: { PortBindings?: Record<string, { HostIp?: string; HostPort?: string }[] | null> | null };
