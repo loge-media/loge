@@ -67,6 +67,53 @@ export interface Reconciled {
   ids: Map<string, string>;
 }
 
+/** What Apply does to the container of a service that loge.yaml asks for. */
+export type Change = "unchanged" | "connect" | "start" | "recreate" | "create";
+
+export interface Planned {
+  hash: string;
+  /** the container there is now */
+  cur?: ContainerSummary;
+  change: Change;
+}
+
+/**
+ * The one decision about a container, for Apply (`reconcile`) and its preview (src/preview.ts). It only looks.
+ * `noted`: an earlier run left networks for this service that its container may not have yet.
+ */
+export function planContainer(
+  svc: Service,
+  existing: ContainerSummary[],
+  noted: (id: string) => boolean = () => false,
+): Planned {
+  const hash = specHash(svc);
+  const cur = existing.find((c) => c.Names.includes(`/loge-${svc.id}`));
+  const change = (): Change => {
+    if (!cur) return "create";
+    if (cur.Labels["loge.spec-hash"] !== hash) return "recreate";
+    if (cur.State !== "running") return "start";
+    return noted(svc.id) ? "connect" : "unchanged";
+  };
+  return { hash, cur, change: change() };
+}
+
+/**
+ * Containers labelled by Loge that are no longer wanted (plugin turned off) are stopped, never deleted with data. One
+ * that keeps crashing is "restarting" between its tries, and its restart policy would bring it back: stopped too.
+ * The search at home (`loge-discovery`) has no data, so nothing is kept: removed. For Apply and its preview, as above.
+ */
+export function planOff(
+  wanted: Service[],
+  existing: ContainerSummary[],
+): { service: string; cur: ContainerSummary; stop: boolean; remove: boolean }[] {
+  return existing.flatMap((cur) => {
+    const service = cur.Labels["loge.service"];
+    if (!service || wanted.some((w) => w.id === service)) return [];
+    const [stop, remove] = [STOPPABLE.has(cur.State), service === DISCOVERY];
+    return stop || remove ? [{ service, cur, stop, remove }] : [];
+  });
+}
+
 /** state.json: the image a service last ran on. Tells, when its container is missing, whether its data gets a new one. */
 const imageKey = (id: string) => `image.${id}`;
 
@@ -105,10 +152,9 @@ export async function reconcile(
       continue;
     }
     const name = `loge-${svc.id}`;
-    const hash = specHash(svc);
-    const cur = existing.find((c) => c.Names.includes(`/${name}`));
     try {
-      if (cur && cur.Labels["loge.spec-hash"] === hash) {
+      const { hash, cur, change } = planContainer(svc, existing, (id) => hasNoted(ctx, id));
+      if (cur && change !== "recreate") {
         // "created" proves the container never started. A crash or failed cleanup can leave it
         // with the right labels but incomplete files. Never reseed a previously running container.
         if (cur.State === "created") await preseed(svc, cur.Id);
@@ -186,16 +232,13 @@ export async function reconcile(
     wanted.flatMap((w) => volumesOf(w)),
   );
 
-  // Containers labelled by Loge that are no longer wanted (plugin turned off) are stopped, never deleted with data. One
-  // that keeps crashing is "restarting" between its tries, and its restart policy would bring it back: stopped too.
-  for (const c of existing) {
-    const svc = c.Labels["loge.service"];
-    if (svc && !wanted.some((w) => w.id === svc) && STOPPABLE.has(c.State)) {
-      await ctx.docker.stop(c.Id);
-      results.push({ service: svc, step: "container", status: "done", detail: "stopped (plugin off)" });
+  for (const { service, cur, stop, remove } of planOff(wanted, existing)) {
+    // also one that is removed: stopped first, it can sign off in the home network
+    if (stop) {
+      await ctx.docker.stop(cur.Id);
+      results.push({ service, step: "container", status: "done", detail: "stopped (plugin off)" });
     }
-    // Stopped first, so that it can sign off in the home network; it has no data, so nothing is kept.
-    if (svc === DISCOVERY && !wanted.some((w) => w.id === svc)) await ctx.docker.remove(c.Id);
+    if (remove) await ctx.docker.remove(cur.Id);
   }
   return { results, ids };
 }
