@@ -508,10 +508,12 @@ export async function transcoding(ctx: Ctx, gpus: Gpu[] = scanDrm()): Promise<Ou
     mark = undefined;
   } else if (hw !== "none") {
     const node = renderNode(gpus, hw);
+    const card = cardFor(gpus, hw);
     want.VaapiDevice = node;
-    if (hw === "qsv" && "QsvDevice" in cur) want.QsvDevice = node;
+    // only for a card Loge sees: a guess must not replace what Jellyfin finds by itself
+    if (hw === "qsv" && card && "QsvDevice" in cur) want.QsvDevice = node;
     detail = `${hw} on ${node}`;
-    const now = [server, hw, node, cardFor(gpus, hw)?.id ?? ""].join(" ");
+    const now = [server, hw, node, card?.id ?? ""].join(" ");
     if (mark !== now) {
       const found = await decoders(ctx, node);
       const unknown = typeof found === "string";

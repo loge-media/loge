@@ -208,6 +208,13 @@ describe("the transcoding step", () => {
     expect(box.codecs()).toEqual(DETECTED);
   });
 
+  it("does not name a QSV device when it sees no Intel card", async () => {
+    const box = jellyfin("qsv", []);
+    box.encoding.QsvDevice = "/dev/dri/renderD130";
+    await box.run();
+    expect(box.encoding).toMatchObject({ VaapiDevice: "/dev/dri/renderD128", QsvDevice: "/dev/dri/renderD130" });
+  });
+
   it("does not keep the full list of a choice in between", async () => {
     const box = jellyfin("qsv");
     await box.run();
