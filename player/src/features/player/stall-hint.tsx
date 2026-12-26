@@ -39,6 +39,14 @@ function bufferedEnd(el: HTMLVideoElement): number {
   return t;
 }
 
+/** Nothing of the film was here yet: it has just begun, or was moved. A film that ran dry has its end of the buffer here. */
+function nothingHere(el: HTMLVideoElement): boolean {
+  const t = el.currentTime;
+  for (let i = 0; i < el.buffered.length; i += 1)
+    if (el.buffered.start(i) <= t + 0.5 && el.buffered.end(i) >= t - 1) return false;
+  return true;
+}
+
 /** The sentence for a diagnosis, from the catalogue. */
 export function stallText(d: Diagnosis, tr: Translator, offers: Offers = {}): { title: string; detail: string } {
   const { t } = tr;
@@ -141,7 +149,7 @@ export function StallHint({
         bandwidth: line ?? (typeof bw === "number" && Number.isFinite(bw) && bw > 0 ? bw : null),
         fillRate,
         remote: p.remote,
-        first: el.buffered.length === 0 && headway.works(Date.now()),
+        first: nothingHere(el) && headway.works(Date.now()),
         server,
       });
       setWhy(d);

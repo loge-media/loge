@@ -97,7 +97,7 @@ export function passthrough(s: Services): MiddlewareHandler<AppEnv> {
   function whileItWorks(c: Context<AppEnv>, match: MediaMatch) {
     const began = Date.now();
     let signAt = began;
-    let at = -1;
+    let at: number | undefined;
     const playSessionId = new URLSearchParams(match.query).get("PlaySessionId") ?? "";
     const look = patience / 3;
     return {
@@ -106,8 +106,8 @@ export function passthrough(s: Services): MiddlewareHandler<AppEnv> {
         const t = await encoderOf(s, c, plainId(match.itemId), playSessionId).catch(() => null);
         const now = Date.now();
         const reached = t?.CompletionPercentage ?? -1;
-        // Backwards is a new encoder, after a jump.
-        if (reached !== at) signAt = now;
+        // The first look only says where it is. Backwards is a new encoder, after a jump.
+        if (at !== undefined && reached !== at) signAt = now;
         at = reached;
         const left = Math.min(signAt + patience, began + PIECE_MAX_MS) - now;
         return left > 0 ? Math.min(look, left) : 0;

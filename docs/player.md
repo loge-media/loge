@@ -1021,7 +1021,7 @@ a hang: those 30 s hold for it, too.
   playback was reported.
 - The browser's player says "The server is preparing the film …" as long as `reached` moves and nothing of the film is
   there. Where it used to give up after a few failed requests, it asks `reached` first and tries on, 10 minutes at most
-  since the last piece. Asking again does not make Jellyfin start over: the encoder goes on where it is.
+  since the first one that failed. Asking again does not make Jellyfin start over: the encoder goes on where it is.
 - An app has limits of its own. It should wait 60 s or more for a piece, and look at `reached` before it gives up.
 
 **When it hangs** the player says who is slow. The line is timed while the film waits, because an empty buffer alone does not

@@ -2,7 +2,7 @@
 // encoder gets on in the film, and one that hangs still ends.
 import { describe, expect, it } from "vitest";
 import { diagnose, type StallFacts } from "../player/src/features/player/diagnose.ts";
-import { Headway } from "../player/src/features/player/headway.ts";
+import { Headway, Retries } from "../player/src/features/player/headway.ts";
 import { harness, IDS } from "./fakes/jellyfin.ts";
 
 const PIECE = `/jf/videos/${IDS.film}/hls1/main/0.mp4?PlaySessionId=${"c".repeat(32)}`;
@@ -33,7 +33,8 @@ describe("a piece that takes long", () => {
     const began = Date.now();
     expect((await h.get(PIECE, cookie)).status).toBe(504);
     expect(Date.now() - began).toBeGreaterThanOrEqual(PATIENCE - 5);
-    expect(Date.now() - began).toBeLessThan(PATIENCE * 6);
+    // three looks, a third of the time apart
+    expect(h.jf.calls.filter((c) => c.path === "/Sessions").length).toBeLessThanOrEqual(3);
   });
 
   it("ends when Jellyfin does not say what the encoder does", async () => {
@@ -88,7 +89,44 @@ describe("the encoder before the first picture", () => {
     expect(diagnose({ ...facts, server: { speed: 3, videoDirect: false, hardware: true } })).toMatchObject({
       ...{ reason: "server-first", lower: false, other: false },
     });
+    // … and when the line is what is slow, the piece is on its way
+    const thin = { ...facts, bandwidth: 1_000_000 };
+    expect(diagnose({ ...thin, server: { speed: 3, videoDirect: false, hardware: true } }).reason).toBe(
+      "device-bandwidth",
+    );
+    expect(diagnose(thin).reason).toBe("server-first");
     expect(diagnose({ ...facts, first: false }).reason).toBe("server-slow");
     expect(diagnose({ ...facts, online: false }).reason).toBe("offline");
+  });
+});
+
+describe("requests for a piece that fail in the browser", () => {
+  const MINUTE = 60_000;
+  it("are repeated three times, a little later each time, for a connection that broke", () => {
+    const r = new Retries();
+    const waits: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      waits.push(r.pause);
+      expect(r.again(null, i * MINUTE)).toBe(true);
+    }
+    expect(waits).toEqual([2000, 4000, 6000]);
+    expect(r.again(null, 3 * MINUTE)).toBe(false);
+    r.came();
+    expect(r.again(null, 4 * MINUTE)).toBe(true);
+  });
+
+  it("are repeated for as long as the encoder gets on, ten minutes at most, also after a long pause", () => {
+    const r = new Retries();
+    r.came();
+    // the first one fails an hour after the last piece came
+    for (let i = 0; i < 10; i++) expect(r.again(i / 10, 60 * MINUTE + i * MINUTE)).toBe(true);
+    const more = [10, 11, 12, 13].map((i) => r.again(i / 10, 60 * MINUTE + i * MINUTE));
+    expect(more).toEqual([true, true, true, false]);
+  });
+
+  it("end when the encoder stands still", () => {
+    const r = new Retries();
+    const all = [0, 1, 2, 3, 4].map((i) => r.again(1.5, i * MINUTE));
+    expect(all).toEqual([true, true, true, true, false]);
   });
 });

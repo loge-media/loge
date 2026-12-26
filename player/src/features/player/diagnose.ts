@@ -85,8 +85,11 @@ export function diagnose(f: StallFacts): Diagnosis {
 
   if (!f.online) return result("offline", "offline", {});
 
-  // It makes pictures, but no piece of the film is whole yet. Its speed says little so shortly after the start.
-  if (f.first && t && t.speed !== null && !t.videoDirect) {
+  const { bandwidth, bitrate, fillRate } = f;
+  const thin = bandwidth !== null && bitrate !== null && bandwidth < bitrate * ROOM;
+
+  // It makes pictures, but no piece of the film is whole yet. When it is quick and the line is not, the piece is on its way.
+  if (f.first && t && t.speed !== null && !t.videoDirect && !(thin && t.speed >= TOO_SLOW)) {
     const slow = t.speed < TOO_SLOW;
     return result("server", "server-first", { lower: slow, other: slow }, { speed: t.speed, hardware: t.hardware });
   }
@@ -100,8 +103,7 @@ export function diagnose(f: StallFacts): Diagnosis {
     return result("server", "server-slow", { lower: true, other: true }, { speed: t.speed, hardware: t.hardware });
   }
 
-  const { bandwidth, bitrate, fillRate } = f;
-  if (bandwidth !== null && bitrate !== null && bandwidth < bitrate * ROOM) {
+  if (thin) {
     return result("device", "device-bandwidth", { lower: true, other: true }, { bandwidth });
   }
   const roomy = bandwidth !== null && bitrate !== null;
