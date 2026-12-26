@@ -29,12 +29,21 @@ export function pickApiVersion(server: { ApiVersion: string; MinAPIVersion?: str
 const synologyDocker = (i: { OperatingSystem?: string; DockerRootDir?: string }): boolean =>
   /synology/i.test(i.OperatingSystem ?? "") || /^\/volume\d+\/@docker/.test(i.DockerRootDir ?? "");
 
+/** Whether Loge runs on a Synology itself. Docker not answering counts as no: this only picks which advice is shown. */
+export async function onSynology(docker: Pick<Docker, "info">): Promise<boolean> {
+  try {
+    return synologyDocker(await docker.info());
+  } catch {
+    return false;
+  }
+}
+
 /**
  * What an Engine older than 28 means for Loge (undefined for 28 and newer, or a version that cannot be read). Before
  * Docker 28 a device on the same LAN could add a route to Docker's network and reach a container by its own address:
  * always on the ports that are published (also those published on 127.0.0.1 only), and on every other port too where the
- * host's firewall forwards by default (`iptables -P FORWARD ACCEPT`). So Loge's Caddy was not
- * the only way in. Tried on 24.0.2 with both policies. Release notes, 28.0.0, "Networking" (moby#48724, moby#49325):
+ * host's firewall forwards by default (`iptables -P FORWARD ACCEPT`). So Loge's Caddy was not the only way in.
+ * Tried on 24.0.2 with both policies. Release notes, 28.0.0, "Networking" (moby#48724, moby#49325):
  * https://docs.docker.com/engine/release-notes/28/#2800
  * The services keep their own login behind Caddy, so such a visitor meets that login. FlareSolverr has none to ask for.
  *
