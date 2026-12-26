@@ -19,6 +19,7 @@ import { Route as AppSearchRouteImport } from './routes/_app/search'
 import { Route as AppSeriesRouteImport } from './routes/_app/series'
 import { Route as AuthHandoffRouteImport } from './routes/auth.handoff'
 import { Route as AppItemIdRouteImport } from './routes/_app/item.$id'
+import { Route as AppPersonIdRouteImport } from './routes/_app/person.$id'
 import { Route as AppWatchIdRouteImport } from './routes/_app/watch.$id'
 import { Route as AppTitleKindTmdbRouteImport } from './routes/_app/title.$kind.$tmdb'
 
@@ -71,6 +72,11 @@ const AppItemIdRoute = AppItemIdRouteImport.update({
   path: '/item/$id',
   getParentRoute: () => AppRoute,
 } as any)
+const AppPersonIdRoute = AppPersonIdRouteImport.update({
+  id: '/person/$id',
+  path: '/person/$id',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppWatchIdRoute = AppWatchIdRouteImport.update({
   id: '/watch/$id',
   path: '/watch/$id',
@@ -92,6 +98,7 @@ export interface FileRoutesByFullPath {
   '/series': typeof AppSeriesRoute
   '/auth/handoff': typeof AuthHandoffRoute
   '/item/$id': typeof AppItemIdRoute
+  '/person/$id': typeof AppPersonIdRoute
   '/watch/$id': typeof AppWatchIdRoute
   '/title/$kind/$tmdb': typeof AppTitleKindTmdbRoute
 }
@@ -105,6 +112,7 @@ export interface FileRoutesByTo {
   '/auth/handoff': typeof AuthHandoffRoute
   '/': typeof AppIndexRoute
   '/item/$id': typeof AppItemIdRoute
+  '/person/$id': typeof AppPersonIdRoute
   '/watch/$id': typeof AppWatchIdRoute
   '/title/$kind/$tmdb': typeof AppTitleKindTmdbRoute
 }
@@ -120,6 +128,7 @@ export interface FileRoutesById {
   '/auth/handoff': typeof AuthHandoffRoute
   '/_app/': typeof AppIndexRoute
   '/_app/item/$id': typeof AppItemIdRoute
+  '/_app/person/$id': typeof AppPersonIdRoute
   '/_app/watch/$id': typeof AppWatchIdRoute
   '/_app/title/$kind/$tmdb': typeof AppTitleKindTmdbRoute
 }
@@ -135,6 +144,7 @@ export interface FileRouteTypes {
     | '/series'
     | '/auth/handoff'
     | '/item/$id'
+    | '/person/$id'
     | '/watch/$id'
     | '/title/$kind/$tmdb'
   fileRoutesByTo: FileRoutesByTo
@@ -148,6 +158,7 @@ export interface FileRouteTypes {
     | '/auth/handoff'
     | '/'
     | '/item/$id'
+    | '/person/$id'
     | '/watch/$id'
     | '/title/$kind/$tmdb'
   id:
@@ -162,6 +173,7 @@ export interface FileRouteTypes {
     | '/auth/handoff'
     | '/_app/'
     | '/_app/item/$id'
+    | '/_app/person/$id'
     | '/_app/watch/$id'
     | '/_app/title/$kind/$tmdb'
   fileRoutesById: FileRoutesById
@@ -244,6 +256,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppItemIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/person/$id': {
+      id: '/_app/person/$id'
+      path: '/person/$id'
+      fullPath: '/person/$id'
+      preLoaderRoute: typeof AppPersonIdRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/watch/$id': {
       id: '/_app/watch/$id'
       path: '/watch/$id'
@@ -269,6 +288,7 @@ interface AppRouteChildren {
   AppSeriesRoute: typeof AppSeriesRoute
   AppIndexRoute: typeof AppIndexRoute
   AppItemIdRoute: typeof AppItemIdRoute
+  AppPersonIdRoute: typeof AppPersonIdRoute
   AppWatchIdRoute: typeof AppWatchIdRoute
   AppTitleKindTmdbRoute: typeof AppTitleKindTmdbRoute
 }
@@ -281,6 +301,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppSeriesRoute: AppSeriesRoute,
   AppIndexRoute: AppIndexRoute,
   AppItemIdRoute: AppItemIdRoute,
+  AppPersonIdRoute: AppPersonIdRoute,
   AppWatchIdRoute: AppWatchIdRoute,
   AppTitleKindTmdbRoute: AppTitleKindTmdbRoute,
 }

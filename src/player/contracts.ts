@@ -190,6 +190,8 @@ export const PublicConfigSchema = z.object({
   language: z.object({ audio: z.array(z.string()), ui: UiLanguageSchema, country: z.string() }),
   /** films can be loaded to watch without a connection; absent on an older server */
   downloads: z.boolean().optional(),
+  /** `/api/people` is there; absent on an older server */
+  people: z.boolean().optional(),
   /** there is a watch history (`/api/history`); absent on an older server */
   history: z.boolean().optional(),
 });
@@ -385,6 +387,44 @@ export const SimilarSchema = z.object({ items: z.array(SuggestionSchema), pendin
 export type Similar = z.infer<typeof SimilarSchema>;
 
 export const OpenedSchema = z.object({ id: z.string() });
+
+/** What someone did for a title, as far as the player names it. */
+export const PersonJobSchema = z.enum(["actor", "director", "writer"]);
+export type PersonJob = z.infer<typeof PersonJobSchema>;
+const creditFields = { jobs: z.array(PersonJobSchema), /** the character */ role: z.string().nullable() };
+
+/** `GET /api/people/<id>`: someone from a title's `people`, and what the library has with them. */
+export const PersonDetailSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  image: z.string().nullable(),
+  /** days, "1970-05-02" */
+  born: z.string().nullable(),
+  died: z.string().nullable(),
+  birthplace: z.string().nullable(),
+  biography: z.string().nullable(),
+  /** the most frequent first */
+  jobs: z.array(PersonJobSchema),
+  /** films and series, the newest first, appearances as themselves last */
+  library: z.array(MediaCardSchema.extend(creditFields)),
+});
+export type PersonDetail = z.infer<typeof PersonDetailSchema>;
+export type PersonCard = PersonDetail["library"][number];
+
+/** `GET /api/people/<id>/more`: their other titles, a question of its own because it asks beyond Jellyfin. */
+export const PersonMoreSchema = z.object({
+  /** in the library too, whose entry does not name the person */
+  library: PersonDetailSchema.shape.library,
+  titles: z.array(
+    SuggestionSchema.extend({
+      ...creditFields,
+      /** someone asked for it already */
+      requested: z.boolean(),
+    }),
+  ),
+});
+export type PersonMore = z.infer<typeof PersonMoreSchema>;
+export type PersonTitle = PersonMore["titles"][number];
 
 export const LibraryKindSchema = z.enum(["films", "series"]);
 export type LibraryKind = z.infer<typeof LibraryKindSchema>;
@@ -682,7 +722,7 @@ export const DownloadSchema = z.object({
 export type Download = z.infer<typeof DownloadSchema>;
 export const DownloadsSchema = z.object({ downloads: z.array(DownloadSchema) });
 
-// ------------------------------------------------------------------ watch history (docs/player.md §2.7h)
+// ------------------------------------------------------------------ watch history (docs/player.md §2.7i)
 
 export const HISTORY_PAGE_SIZE = 40;
 const UserIdSchema = z.string().regex(/^[0-9a-f]{32}$/);

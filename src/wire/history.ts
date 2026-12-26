@@ -1,4 +1,4 @@
-// Brings the player what Jellyfin knows about who watched what (docs/player.md §2.7h). Jellyfin's activity log has every
+// Brings the player what Jellyfin knows about who watched what (docs/player.md §2.7i). Jellyfin's activity log has every
 // playback of every app with its time, but only for administrators and only for 30 days; the player has no such right, so
 // the controller reads it. How far somebody got is not in the log: that is in what Jellyfin keeps for the title, and only
 // for the last time it was played.

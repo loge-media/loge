@@ -268,6 +268,8 @@ export const configSchema = z.object({
       downloadsGb: z.number().int().min(0).max(10_000).optional(),
     })
     .optional(),
+  /** the daily backup of the settings in /data/backup (src/backup.ts): how many stay, 7 when unset; 0 switches it off */
+  backup: z.object({ keep: z.number().int().min(0).max(365).optional() }).optional(),
 });
 
 export type Config = z.infer<typeof configSchema>;

@@ -1093,7 +1093,25 @@ a moment. A newer question ends the older one, all the way to the service behind
 - **Apps:** an older server answers 404 to all of this. The page then has no suggestions and no last searches, and searches
   as before. An older app never asks.
 
-### 2.7h Watch history
+### 2.7h A person's page
+
+A card under "Cast & crew" leads to `/person/<id>` (`src/player/people.ts`), also for a title outside the library, whose
+page has its cast from Jellyfin as well. Two questions, so that the library does not wait for the rest:
+
+- **`GET /api/people/<id>`:** photo, dates, birthplace and biography, as far as Jellyfin has them, and the titles of the
+  library, the newest first. All of it is asked as the user, so age limits, tags and libraries that are not shared hold.
+  Guests are only named by the episode; their series is in the list too.
+- **`GET /api/people/<id>/more`:** other titles, only for who may play or ask for them (2.7a, "Who sees what"). With
+  `streaming` from Gelato, by popularity; it names no roles. Without it from Seerr (`combined_credits`), by the number
+  of votes, with "Request". What Seerr calls available but the library does not credit to the person is read title by
+  title as the user: Jellyfin's `Ids` filter ignores which libraries are shared.
+- **Appearances** as themselves, talk shows, news and reality come last in the library and are left out of the rest.
+- **Older servers** lack `people` in `GET /api/config`; an app then shows the cards without a link.
+- **Back** returns to the same place, with the focus on the card that led there, for a television's remote.
+
+Jellyfin tells people apart by name only: two with the same name share one page.
+
+### 2.7i Watch history
 
 "Ben watched Sintel yesterday at 6 PM": a page behind "All" on "Recently watched" and in the user menu, newest first, by
 day in the device's time zone.
@@ -1179,7 +1197,7 @@ last playback of a title only. An app that vanished without a "stop" ended when 
 
 - With a player session: their own Jellyfin view (through the player's routes and `/jf/`), their own Seerr requests.
 - Not: the panel, the *arr apps, other users' data, Seerr's settings, any API key.
-- A Jellyfin administrator sees one thing of the others here: what they have watched (2.7h). Members see only their own.
+- A Jellyfin administrator sees one thing of the others here: what they have watched (2.7i). Members see only their own.
 - The Jellyfin token is inside HLS addresses while a film plays, and every user knows their own password anyway, so a
   user can always talk to Jellyfin directly on its own port. The player adds no access they did not have.
 - To record for the security page (B2.5): what Jellyfin gives a non-admin user in `MediaSources[].Path` for a stream

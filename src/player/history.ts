@@ -1,4 +1,4 @@
-// The household's watch history (docs/player.md §2.7h). Two sources tell the same playbacks: the player's own reports,
+// The household's watch history (docs/player.md §2.7i). Two sources tell the same playbacks: the player's own reports,
 // at once and to the second, and Jellyfin's activity log, which the controller brings every few minutes
 // (src/wire/history.ts) and which also knows Jellyfin's other apps. So everything here can come twice, in any order.
 import { randomBytes } from "node:crypto";

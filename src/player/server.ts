@@ -27,6 +27,7 @@ import { internalApp } from "./routes/internal.ts";
 import { mediaRoutes } from "./routes/media.ts";
 import { addressesRoute, clientLogRoutes, configRoute, healthRoutes, speedRoute } from "./routes/misc.ts";
 import { passthrough } from "./routes/passthrough.ts";
+import { peopleRoutes } from "./routes/people.ts";
 import { requestRoutes } from "./routes/requests.ts";
 import { searchRoutes } from "./routes/search.ts";
 import { suggestionRoutes } from "./routes/suggestions.ts";
@@ -226,6 +227,7 @@ export function createPlayer(opts: PlayerOptions): Player {
   api.route("/history", historyRoutes(services));
   api.route("/search", searchRoutes(services, engine));
   api.route("/suggestions", suggestionRoutes(services, engine));
+  api.route("/people", peopleRoutes(services, engine));
   api.route("/requests", requestRoutes(services));
   api.notFound((c) => fail(c, "not-found"));
 

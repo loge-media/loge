@@ -1,4 +1,4 @@
-// The watch history (docs/player.md §2.7h). Who may see whose is decided here: administrators the household's,
+// The watch history (docs/player.md §2.7i). Who may see whose is decided here: administrators the household's,
 // everybody else their own.
 import { Hono } from "hono";
 import { asUser, jellyfinFail } from "../as-user.ts";

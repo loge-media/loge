@@ -10,6 +10,11 @@ export function formatDate(value: Date | string | number): string {
   return new Intl.DateTimeFormat(browserLocale(), { dateStyle: "medium" }).format(new Date(value));
 }
 
+/** A day without a time ("1970-05-02"), written out in the app's language and the same in every time zone. */
+export function formatDay(day: string, lang: string): string {
+  return new Intl.DateTimeFormat(lang, { dateStyle: "long", timeZone: "UTC" }).format(new Date(day));
+}
+
 /** e.g. "Friday, 23 October", in the app's language (it is a sentence, not a number). */
 export function formatLongDate(value: Date, lang: string): string {
   return new Intl.DateTimeFormat(lang, { weekday: "long", day: "numeric", month: "long" }).format(value);
