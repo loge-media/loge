@@ -26,13 +26,16 @@ import { mediaRoutes } from "./routes/media.ts";
 import { addressesRoute, clientLogRoutes, configRoute, healthRoutes, speedRoute } from "./routes/misc.ts";
 import { passthrough } from "./routes/passthrough.ts";
 import { requestRoutes } from "./routes/requests.ts";
+import { searchRoutes } from "./routes/search.ts";
 import { suggestionRoutes } from "./routes/suggestions.ts";
+import { SearchHistoryStore } from "./search-history.ts";
 import { csrf, hostGuard, netMiddleware, requireSession, requireSettings, securityHeaders } from "./security.ts";
 import { SeerrClient } from "./seerr.ts";
 import type { AppEnv, Services } from "./services.ts";
 import { cookieTag, type SessionSealers, sessionSealers, TokenChecker } from "./session.ts";
 import { SettingsStore } from "./settings.ts";
 import { staticSite } from "./static.ts";
+import { SuggestionEngine } from "./suggestions.ts";
 import { Tickets } from "./tickets.ts";
 
 export interface PlayerOptions {
@@ -167,6 +170,7 @@ export function createPlayer(opts: PlayerOptions): Player {
       logger,
     }),
     lastPlayed: new LastPlayed(opts.dataDir, now, (detail) => logger.warn("lastplayed.unsaved", { detail })),
+    searches: new SearchHistoryStore(opts.dataDir, now, (detail) => logger.warn("searches.unsaved", { detail })),
     sealer: () => {
       const secret = settings.current()?.session.secret;
       if (!secret) return null;
@@ -198,6 +202,7 @@ export function createPlayer(opts: PlayerOptions): Player {
 
   const session = requireSession(services);
   const settingsNeeded = requireSettings(services);
+  const engine = new SuggestionEngine(services);
 
   const api = new Hono<AppEnv>();
   api.use("*", bodyLimit({ maxSize: 64 * 1024, onError: (c) => fail(c, "payload-too-large") }));
@@ -215,7 +220,8 @@ export function createPlayer(opts: PlayerOptions): Player {
   api.route("/", downloadRoutes(services));
   api.get("/addresses", addressesRoute());
   api.route("/", mediaRoutes(services));
-  api.route("/suggestions", suggestionRoutes(services));
+  api.route("/search", searchRoutes(services, engine));
+  api.route("/suggestions", suggestionRoutes(services, engine));
   api.route("/requests", requestRoutes(services));
   api.notFound((c) => fail(c, "not-found"));
 

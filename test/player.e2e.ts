@@ -709,7 +709,8 @@ describe("the Loge player in a browser", () => {
   it("search finds a library title, and the stream catalogue only with the feature streaming", async () => {
     const search = async (page: Page) => {
       await page.goto(`${base}/search`);
-      await page.getByRole("searchbox").fill("Invented");
+      await page.getByRole("combobox").fill("Invented");
+      await page.keyboard.press("Enter");
       await page.getByRole("region", { name: "In your library" }).getByText("Invented Film").first().waitFor();
     };
     const withStreaming = await signedIn();
