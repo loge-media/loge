@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { endpoints, jellyfinPath } from "../adopt.ts";
 import { NETWORK, versions } from "../catalog.ts";
 import { downloadsAdopted, storageLayout } from "../config.ts";
-import { type Ctx, done, type Outcome, ok } from "../ctx.ts";
+import { type Ctx, done, type Outcome, ok, WARNING } from "../ctx.ts";
+import { cardFor, type Decoders, decodersFrom, type Gpu, renderNode, scanDrm } from "../hardware.ts";
 import { http, json, sleep, until } from "../http.ts";
 import { arrApps } from "../plugins/meta.ts";
 import { cmpVersion } from "../version.ts";
@@ -45,7 +46,9 @@ const HOME_NETWORKS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"];
  *   X-Forwarded-For instead of seeing Caddy itself (always "at home") as every client.
  * - `LocalNetworkSubnets`: the private IPv4 networks, minus the addresses the user listed as remote (`!address`, e.g. a
  *   tailnet subnet router's LAN address). Everything else is remote: tailnet addresses (100.64.0.0/10 and Tailscale's
- *   IPv6 range) among them, which Serve reports for its visitors.
+ *   IPv6 range) among them, which Serve reports for its visitors. With an own domain also minus the gateway of the loge
+ *   network: Docker passes a visitor over IPv6 on with that address, and there such a visitor can be anyone. The player
+ *   holds the same line (src/player/household.ts).
  * - remote access stays allowed, or exactly those visitors would be locked out.
  */
 export function networkSettings(subnets: string[], remote: string[]): Record<string, unknown> {
@@ -65,19 +68,21 @@ export function networkSettings(subnets: string[], remote: string[]): Record<str
 export async function clientAddresses(ctx: Ctx): Promise<Outcome> {
   const J = ctx.url("jellyfin");
   const h = jfHeaders(await apiKey(ctx));
-  const net = await ctx.docker.call<{ IPAM?: { Config?: { Subnet?: string }[] | null } }>(
+  const net = await ctx.docker.call<{ IPAM?: { Config?: { Subnet?: string; Gateway?: string }[] | null } }>(
     "GET",
     `/networks/${NETWORK}`,
   );
   const subnets = (net.IPAM?.Config ?? []).map((x) => x.Subnet).filter((x): x is string => !!x);
   if (!subnets.length) throw new Error(`the Docker network ${NETWORK} has no subnet`);
-  const want = networkSettings(subnets, ctx.config.access.remote);
+  const { mode, remote } = ctx.config.access;
+  const gateways = (net.IPAM?.Config ?? []).flatMap((x) => (x.Gateway && !x.Gateway.includes(":") ? [x.Gateway] : []));
+  const want = networkSettings(subnets, mode === "domain" ? [...remote, ...gateways] : remote);
   const cur = await json<Record<string, unknown>>(`${J}/System/Configuration/network`, { headers: h });
   const same = (k: string) =>
     JSON.stringify(Array.isArray(cur[k]) ? [...(cur[k] as string[])].sort() : cur[k]) ===
     JSON.stringify(Array.isArray(want[k]) ? [...(want[k] as string[])].sort() : want[k]);
   const diff = Object.keys(want).filter((k) => !same(k));
-  const n = ctx.config.access.remote.length;
+  const n = remote.length;
   const what = `the real client address from Caddy; ${n ? `${n} listed address${n === 1 ? "" : "es"} and ` : ""}tailnet visitors count as away from home`;
   if (!diff.length) return ok(what);
   await json(`${J}/System/Configuration/network`, { headers: h, body: { ...cur, ...want } });
@@ -457,33 +462,81 @@ export async function gelato(ctx: Ctx, manifest: string | undefined): Promise<Ou
 const ROOM = { EnableThrottling: true, EnableSegmentDeletion: true };
 const ROOM_KEY = "jellyfin.room";
 
+/** The choice, card and Jellyfin the codecs were last set for: from then on they are the user's to change. */
+const CODECS_KEY = "jellyfin.transcoding";
+const VAINFO = "/usr/lib/jellyfin-ffmpeg/vainfo";
+
+const codecFields = (d: Decoders) => ({
+  HardwareDecodingCodecs: d.codecs,
+  EnableDecodingColorDepth10Hevc: d.hevc10,
+  EnableDecodingColorDepth10Vp9: d.vp9_10,
+});
+/** What Loge switches on when it cannot find out what the card decodes. */
+const ALL: Decoders = {
+  codecs: ["h264", "hevc", "mpeg2video", "vc1", "vp8", "vp9", "av1"],
+  hevc10: true,
+  vp9_10: true,
+};
+
+/** Asks the card through Jellyfin's own driver, in its container; a string says why there is no answer. */
+async function decoders(ctx: Ctx, node: string): Promise<Decoders | string> {
+  const id = ctx.container("jellyfin");
+  if (!id) return "jellyfin container unknown";
+  try {
+    const { code, output } = await ctx.docker.exec(id, [VAINFO, "--display", "drm", "--device", node]);
+    const found = decodersFrom(output);
+    if (code === 0 && found.codecs.length) return found;
+    return code === 0 ? "it names no decoder" : output.trim().split("\n").at(-1)?.trim() || `exit code ${code}`;
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
 /**
  * Hardware transcoding as chosen in setup (the device itself is passed in by the container spec), and room on the disk.
  * ROOM is set once for each Jellyfin: switched off there afterwards, it stays off. The two times are never touched.
+ * The same goes for the codecs of a VAAPI or QSV card (CODECS_KEY). Type and device are checked every time.
  */
-export async function transcoding(ctx: Ctx): Promise<Outcome> {
+export async function transcoding(ctx: Ctx, gpus: Gpu[] = scanDrm()): Promise<Outcome> {
   const hw = ctx.config.hardware.transcode;
   const J = ctx.url("jellyfin");
   const h = jfHeaders(await apiKey(ctx));
   const cur = await json<Record<string, unknown>>(`${J}/System/Configuration/encoding`, { headers: h });
-  const want: Record<string, unknown> =
-    hw === "none"
-      ? { HardwareAccelerationType: "none" }
-      : {
-          HardwareAccelerationType: hw,
-          ...(hw === "nvenc" ? {} : { VaapiDevice: "/dev/dri/renderD128" }),
-          EnableHardwareEncoding: true,
-          HardwareDecodingCodecs: ["h264", "hevc", "mpeg2video", "vc1", "vp8", "vp9", "av1"],
-          EnableDecodingColorDepth10Hevc: true,
-          EnableDecodingColorDepth10Vp9: true,
-        };
   const { Id: server } = await json<{ Id: string }>(`${J}/System/Info/Public`);
+  const want: Record<string, unknown> = { HardwareAccelerationType: hw };
+  let detail = hw === "none" ? "software (CPU)" : hw;
+  let mark = ctx.store.get<string>(CODECS_KEY);
+  if (hw !== "none") want.EnableHardwareEncoding = true;
+  if (hw === "nvenc") {
+    Object.assign(want, codecFields(ALL));
+    mark = undefined;
+  } else if (hw !== "none") {
+    const node = renderNode(gpus, hw);
+    const card = cardFor(gpus, hw);
+    want.VaapiDevice = node;
+    // only for a card Loge sees: a guess must not replace what Jellyfin finds by itself
+    if (hw === "qsv" && card && "QsvDevice" in cur) want.QsvDevice = node;
+    detail = `${hw} on ${node}`;
+    const now = [server, hw, node, card?.id ?? ""].join(" ");
+    if (mark !== now) {
+      const found = await decoders(ctx, node);
+      const unknown = typeof found === "string";
+      Object.assign(want, codecFields(unknown ? ALL : found));
+      // without an answer the next Apply asks again
+      mark = unknown ? undefined : now;
+      if (unknown)
+        detail = `${WARNING}${detail}: Loge could not find out what this GPU decodes, so every codec is switched on (${found})`;
+    }
+    if (mark)
+      detail += `: ${((want.HardwareDecodingCodecs ?? cur.HardwareDecodingCodecs ?? []) as string[]).join(", ")}`;
+  }
   const first = ctx.store.get<string>(ROOM_KEY) !== server;
   if (first) Object.assign(want, ROOM);
   const same = Object.entries(want).every(([k, v]) => JSON.stringify(cur[k]) === JSON.stringify(v));
   if (!same) await json(`${J}/System/Configuration/encoding`, { headers: h, body: { ...cur, ...want } });
   if (first) ctx.store.set(ROOM_KEY, server);
-  return (same ? ok : done)(hw === "none" ? "software (CPU)" : hw);
+  if (ctx.store.get<string>(CODECS_KEY) !== mark) ctx.store.set(CODECS_KEY, mark);
+  return (same ? ok : done)(detail);
 }
 
 /** What Jellyfin plays as a film or an episode; other files alone (notes, pictures) are no reason to scan. */
