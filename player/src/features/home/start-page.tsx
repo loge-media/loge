@@ -12,6 +12,7 @@ import { episodeLine, metaLine, PosterCard, Row, RowSkeleton, WideCard } from ".
 import { PosterWall } from "../../ui/poster-wall.tsx";
 import { greetingKey } from "../auth/session.ts";
 import { rememberPreview } from "../item/preview.ts";
+import { useConfig } from "../shell/config.ts";
 import { homeQuery } from "./queries.ts";
 import { SuggestionRow, useSuggestions } from "./suggestions.tsx";
 
@@ -20,6 +21,7 @@ export function StartPage({ me }: { me: Me }) {
   const { t } = tr;
   const [now] = useState(() => new Date());
   const home = useQuery(homeQuery);
+  const { history } = useConfig();
   const suggestions = useSuggestions();
   const more = suggestions.data;
   const data = home.data;
@@ -137,7 +139,16 @@ export function StartPage({ me }: { me: Me }) {
           </>
         )}
         {data && data.recent.length > 0 && (
-          <Row title={t("start.recent")}>
+          <Row
+            title={t("start.recent")}
+            aside={
+              history && (
+                <Link to="/history" className="text-sm text-ink-3 hover:text-ink">
+                  {t("common.all")}
+                </Link>
+              )
+            }
+          >
             {data.recent.map((item) => (
               <WideCard key={item.id} item={item} />
             ))}

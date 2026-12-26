@@ -10,6 +10,7 @@ import { type Env, type Routes, v } from "./routes.ts";
  * run (they would ask for a Docker that is not there, and the backup for a password that nobody knows).
  */
 export const SERVER_ONLY = [
+  "/health/stack",
   "/setup",
   "/browse",
   "/storage",
