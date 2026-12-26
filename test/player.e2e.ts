@@ -1584,6 +1584,92 @@ describe("the Loge player in a browser", () => {
     await closeAll();
   });
 
+  describe("the watch history", () => {
+    const MIN = 60_000;
+    /** `ago`: minutes */
+    const played = (user: keyof typeof USERS, ago: number, name: string, over: Record<string, unknown> = {}) => ({
+      ...{ userId: USERS[user].id, itemId: hex(0xf000 + ago), start: Date.now() - ago * MIN, exact: true },
+      ...{ end: Date.now() - (ago - 5) * MIN, finished: true, progress: null },
+      title: { kind: "Movie", name, year: 2001, seriesName: null, season: null, episode: null },
+      ...over,
+    });
+    const bring = async (plays: unknown[]) => {
+      const users = Object.values(USERS).map(({ id, name }) => ({ id, name }));
+      for (let i = 0; i < plays.length; i += 50) {
+        const body = JSON.stringify({ users, plays: plays.slice(i, i + 50), until: null });
+        expect((await internal("/internal/history", { method: "POST", body })).status).toBe(200);
+      }
+    };
+    const entries = (page: Page) => page.locator("#main li");
+    const DAYS = 24 * 60;
+
+    beforeAll(async () => {
+      await configure();
+      await bring([
+        played("ada", 2 * DAYS, "Invented Film", { itemId: IDS.film }),
+        played("ben", 3 * DAYS, "Pilot", {
+          ...{ finished: false, progress: 0.42 },
+          title: { kind: "Episode", name: "Pilot", year: 2020, seriesName: "Invented Series", season: 1, episode: 2 },
+        }),
+        played("ben", 40 * DAYS, "Old Film", { exact: false }),
+        ...Array.from({ length: 60 }, (_, i) => played("ben", (41 + i) * DAYS, `Film ${i}`)),
+      ]);
+    });
+
+    it("an administrator sees the household, one person of it, and the older ones by scrolling", async () => {
+      const { page } = await signedIn("ben");
+      const recent = page.locator("section", { has: page.getByRole("heading", { name: "Recently watched" }) });
+      await recent.getByRole("link", { name: /All/ }).click();
+      await page.getByRole("heading", { name: "Watch history", level: 1 }).waitFor();
+      await expect.poll(() => entries(page).count()).toBe(40);
+      const [first, second, third] = await entries(page).allTextContents();
+      expect(first).toMatch(/^.*ada watched Invented Film at \d+:\d\d [AP]M2001Watched to the end$/);
+      expect(second).toMatch(/You watched Invented Series at .*S1 · E2 · Pilot.*Watched up to 42 %$/);
+      // a day only, and no word of a time
+      expect(third).toMatch(/You watched Old Film2001Time not known · Watched to the end$/);
+
+      await page.evaluate("scrollTo(0, document.body.scrollHeight)");
+      await expect.poll(() => entries(page).count()).toBe(63);
+
+      await page.getByRole("button", { name: "ada" }).click();
+      await expect.poll(() => entries(page).count()).toBe(1);
+      expect(page.url()).toContain(`person=${USERS.ada.id}`);
+      await page.reload();
+      await expect.poll(() => entries(page).count()).toBe(1);
+      expect(await page.getByRole("button", { name: "ada" }).getAttribute("aria-pressed")).toBe("true");
+      await entries(page).getByRole("link").focus();
+      await page.keyboard.press("Enter");
+      await page.getByRole("heading", { name: "Invented Film", level: 1 }).waitFor();
+      await closeAll();
+    });
+
+    it("a member sees their own on a phone, in German, and can delete it", async () => {
+      const phone = { locale: "de-CH", viewport: { width: 390, height: 844 }, hasTouch: true };
+      const { page } = await signedIn("ada", phone);
+      await page.getByRole("button", { name: /ada/ }).click();
+      await page.getByRole("menuitem", { name: "Verlauf" }).click();
+      await page.getByRole("heading", { name: "Verlauf", level: 1 }).waitFor();
+      await expect.poll(() => entries(page).count()).toBe(1);
+      expect(await entries(page).textContent()).toMatch(/Du hast um \d\d:\d\d Invented Film geschaut/);
+      expect(await page.locator("#main").textContent()).not.toMatch(/ben|Invented Series/);
+      expect(await page.evaluate("document.documentElement.scrollWidth - innerWidth")).toBe(0);
+      // a link to somebody else's opens one's own
+      await page.goto(`${base}/history?person=${USERS.ben.id}`);
+      await expect.poll(() => entries(page).count()).toBe(1);
+      expect(await entries(page).textContent()).toContain("Invented Film");
+
+      await page.getByRole("button", { name: "Meinen Verlauf löschen" }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "Abbrechen" }).click();
+      expect(await entries(page).count()).toBe(1);
+      await page.getByRole("button", { name: "Meinen Verlauf löschen" }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "Löschen" }).click();
+      await page.getByRole("heading", { name: "Noch nichts geschaut" }).waitFor();
+      expect(player.services.history.page(USERS.ada.id, null, 10).views).toEqual([]);
+      expect(player.services.history.page(USERS.ben.id, null, 1).views).toHaveLength(1);
+      await closeAll();
+    });
+  });
+
   it("sends security headers with the page and keeps /internal off the public listener", async () => {
     const page = await fetch(`${base}/`);
     expect(page.headers.get("content-type")).toMatch(/^text\/html/);

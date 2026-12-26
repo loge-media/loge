@@ -11,7 +11,7 @@ import { type Clip, ClipsSchema } from "../player/contracts.ts";
 import { isBrief } from "../player/runtime.ts";
 import type { Store } from "../secrets.ts";
 import { apiKey, jfHeaders } from "./jellyfin-users.ts";
-import { auth, internalUrl } from "./player.ts";
+import { internalUrl, playerAuth } from "./player.ts";
 
 const MINUTE = 60_000;
 /** Seconds the player may keep the question open. */
@@ -51,7 +51,7 @@ export async function forgetClip(ctx: Ctx, clip: Clip): Promise<boolean> {
 /** One question to the player, and what comes of it. Returns how long to wait before the next one. */
 export async function askForClips(ctx: Ctx, wait = WAIT): Promise<number> {
   const at = `${internalUrl(ctx)}/internal/clips`;
-  const headers = auth(ctx);
+  const headers = playerAuth(ctx);
   const r = await http(`${at}?wait=${wait}`, { headers, timeoutMs: (wait + 10) * 1000 });
   // a player from before this
   if (r.status === 404) return 10 * MINUTE;

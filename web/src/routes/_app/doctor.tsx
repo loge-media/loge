@@ -2,9 +2,10 @@
 // check and run only after the person picks it and confirms what it changes. Nothing here touches an adopted container.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { Fragment, useRef, useState } from "react";
+import { Fragment, useState } from "react";
 import { AREAS, type Fix, fixEffect, fixLabel } from "../../../../src/diagnosis.ts";
 import { api, call, errText } from "../../lib/api.ts";
+import { CopyText } from "../../ui/copy.tsx";
 import { Notice, Spinner } from "../../ui/form.tsx";
 import { PageHead } from "../../ui/page.tsx";
 
@@ -112,20 +113,6 @@ function Confirm(p: { fix: Fix; busy: boolean; onRun: () => void; onCancel: () =
 }
 
 function Report(p: { text: string }) {
-  const [copied, setCopied] = useState<"yes" | "no" | null>(null);
-  const box = useRef<HTMLPreElement>(null);
-  const copy = () =>
-    (navigator.clipboard?.writeText(p.text) ?? Promise.reject(new Error("no clipboard"))).then(
-      () => setCopied("yes"),
-      () => {
-        // no clipboard (plain HTTP on the LAN): select the text, so a long press or Ctrl+C copies it
-        setCopied("no");
-        const range = document.createRange();
-        if (box.current) range.selectNodeContents(box.current);
-        getSelection()?.removeAllRanges();
-        getSelection()?.addRange(range);
-      },
-    );
   return (
     <details className="advanced" id="report">
       <summary>Support report</summary>
@@ -133,15 +120,7 @@ function Report(p: { text: string }) {
         The checks as text for an issue or a support chat. Keys and passwords are left out; servers, shares, domains,
         users, your own containers, sources and addresses are replaced by placeholders. Read it before you send it.
       </p>
-      <div className="row">
-        <button type="button" id="report-copy" onClick={copy}>
-          {copied === "yes" ? "Copied" : "Copy report"}
-        </button>
-        {copied === "no" ? <span className="muted">Selected: copy it with Ctrl+C or a long press.</span> : null}
-      </div>
-      <pre className="cmd" id="report-text" ref={box}>
-        {p.text}
-      </pre>
+      <CopyText id="report" text={p.text} label="Copy report" />
     </details>
   );
 }
