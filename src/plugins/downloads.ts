@@ -4,6 +4,7 @@ import { downloadClient, storageLayout } from "../config.ts";
 import * as arr from "../wire/arr.ts";
 import { downloadHealth } from "../wire/arrhealth.ts";
 import * as dl from "../wire/downloads.ts";
+import { indexers } from "../wire/indexers.ts";
 import * as jf from "../wire/jellyfin.ts";
 import * as rc from "../wire/recyclarr.ts";
 import { arrApps, META } from "./meta.ts";
@@ -116,7 +117,7 @@ export const downloads: Plugin = {
         needs: ["prowlarr", ...apps],
         run: arr.apps,
       },
-      { service: "prowlarr", id: "indexers", step: "indexers", needs: ["prowlarr"], run: arr.indexers },
+      { service: "prowlarr", id: "indexers", step: "indexers", needs: ["prowlarr"], run: indexers },
       ...apps.flatMap((a): Step[] => [
         { service: a, id: "login", step: "login", needs: [a], run: (c) => arr.login(c, a) },
         { service: a, id: "rootFolder", step: "root folder", needs: [a], run: (c) => arr.rootFolder(c, a) },

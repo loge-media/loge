@@ -24,6 +24,7 @@ export type StepId =
   | "libraries"
   | "logeUser"
   | "login"
+  | "metadataLocale"
   | "naming"
   | "playerConnect"
   | "profiles"

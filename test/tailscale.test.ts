@@ -353,6 +353,7 @@ describe("the helper container", () => {
     expect(body.Image).toBe("sha256:abc");
     expect(body.HostConfig).toEqual({
       NetworkMode: "none",
+      LogConfig: { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } },
       Mounts: [{ Type: "bind", Source: "/run/tailscale", Target: "/ts", ReadOnly: true }],
     });
     expect(body.Env).toContain("LOGE_SOCKET=/ts/tailscaled.sock");

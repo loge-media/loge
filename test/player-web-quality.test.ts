@@ -7,7 +7,7 @@ import {
   rankVersions,
   smallerVersion,
 } from "../player/src/features/player/choose-version.ts";
-import { longEnough, speedOf } from "../player/src/features/player/line.ts";
+import { longEnough, nextSize, speedOf } from "../player/src/features/player/line.ts";
 import { budget, capOf, FAST_LINE, lowerStep, readQuality, stepLabel } from "../player/src/features/player/quality.ts";
 import { isBack, isTv } from "../player/src/features/player/remote.ts";
 import { keepsTracks, sameSubtitle, TICKS } from "../player/src/features/player/session.ts";
@@ -38,6 +38,25 @@ describe("the line", () => {
     expect(longEnough(20, 5)).toBe(false);
     // far away: 300 ms are three round trips, in which a fast line has not got going
     expect(longEnough(300, 100)).toBe(false);
+  });
+});
+
+describe("how much to time next", () => {
+  const KB = 1024;
+
+  it("goes up in big steps on a fast line", () => {
+    expect(nextSize(64 * KB, 40 * M)).toBe(512 * KB);
+    expect(nextSize(512 * KB, 40 * M)).toBe(2048 * KB);
+  });
+
+  it("asks a slow line for what it takes half a second for, so that 'Play' does not wait for seconds", () => {
+    expect(nextSize(64 * KB, 2 * M)).toBe(128 * KB);
+    expect(nextSize(64 * KB, 5 * M)).toBe(312_500);
+  });
+
+  it("always asks for more, and never for more than there is", () => {
+    expect(nextSize(64 * KB, null)).toBe(128 * KB);
+    expect(nextSize(1500 * KB, 1 * M)).toBe(2048 * KB);
   });
 });
 

@@ -16,6 +16,7 @@ import type { ContainerSummary, Docker } from "./docker.ts";
 import { syncDir, writeDurable } from "./fsutil.ts";
 import { http } from "./http.ts";
 import { acquireRunLock, dropDeadLock, LockedError, type RunLock } from "./lock.ts";
+import { connect, startAgain } from "./networks.ts";
 import {
   type Change,
   endpointsOf,
@@ -392,47 +393,6 @@ async function helperLock(dataDir: string, ms: number): Promise<RunLock> {
   }
 }
 
-type Endpoint = ReturnType<typeof endpointsOf>[number];
-const connect = (docker: Docker, id: string, e: Endpoint) =>
-  docker
-    .call("POST", `/networks/${encodeURIComponent(e.network)}/connect`, { Container: id, EndpointConfig: e.config })
-    .catch((x: Error) => {
-      throw new Error(`network ${e.network}: ${x.message}`);
-    });
-
-/**
- * Start the old controller. Docker refuses that when one of its networks was removed while it was stopped, or when another
- * container took its fixed address there. It then runs without that network: better than no Loge at all. Returns what it
- * lost.
- */
-async function startAgain(docker: Docker, old: Inspect): Promise<string[]> {
-  const off: Endpoint[] = [];
-  const last = (e: Endpoint) => Number(e.network === NETWORK); // the services are there
-  const all = endpointsOf(old).sort((a, b) => last(a) - last(b));
-  for (;;) {
-    let failed: unknown;
-    try {
-      await docker.start(old.Id);
-    } catch (e) {
-      failed = e;
-    }
-    const next = failed ? all.shift() : undefined;
-    if (next) {
-      const from = `/networks/${encodeURIComponent(next.network)}/disconnect`;
-      await docker.call("POST", from, { Container: old.Id, Force: true }).then(
-        () => off.push(next),
-        (e: Error) => console.error(`network ${next.network}: ${e.message}`),
-      );
-      continue;
-    }
-    // back on those that were not the reason, also when it does not start for another one
-    const lost: string[] = [];
-    for (const e of off) await connect(docker, old.Id, e).catch((x: Error) => lost.push(x.message));
-    if (failed) throw failed;
-    return lost;
-  }
-}
-
 /** Run by the helper container: replace the controller with the planned image, or put the old one back. */
 export async function swap(
   docker: Docker,
@@ -510,7 +470,7 @@ export async function swap(
     }
     // otherwise the plan stays open: the old controller tries again when it starts, before it reads the settings
     lock?.release();
-    const lost = await startAgain(docker, old);
+    const lost = await startAgain(docker, old.Id, endpointsOf(old));
     if (lost.length) {
       console.error(lost.join("; "));
       plan.detail = `${plan.detail ?? why}; it is no longer connected to ${lost.join("; ")}`;

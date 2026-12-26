@@ -171,6 +171,7 @@ describe("run lock", () => {
     l.release();
     expect(s.status).toBe("skipped");
     expect(s.detail).toMatch(/^panel apply is running since/);
+    expect(s.locked).toBe(true); // how `loge job` tells it from a job with nothing to do (#23)
     expect(ran).toBe(false);
     expect(jobStates(store).favourites).toBeUndefined();
   });

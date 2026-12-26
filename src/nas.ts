@@ -13,12 +13,13 @@ import {
   type DirListing,
   dropLeftoverProbes,
   ensureImage,
+  inProbeVolume,
   LIST_SCRIPT,
   mountHint,
   oneProbeAtATime,
-  PROBE_LABELS,
   parseListing,
   probeVolumeName,
+  within,
 } from "./storage.ts";
 
 /** Versions tried in this order when Loge looks for one that mounts (newest first). */
@@ -273,19 +274,33 @@ export interface NasListing extends DirListing {
   failed: { version: string; error: string }[];
 }
 
+/** Listings that run or wait, by share, login, folder and versions: the same one asked for again gets the same answer. */
+const listings = new WeakMap<Docker, Map<string, Promise<NasListing>>>();
+
 /**
  * Mount the share in a throwaway volume (read-only, as the real one would be mounted, but for `version` in turn) and list
  * the folders at `path` inside it. Stops at the first version that mounts, or when the reason is not the version (wrong
- * login, no such SMB share).
+ * login, no such SMB share). Each version gets `timeoutMs` in all, the mount included.
  */
-export function listNas(
+export async function listNas(
   docker: Docker,
   c: Config,
   path: string,
   tryVersions: string[],
   timeoutMs = 30_000,
 ): Promise<NasListing> {
-  return oneProbeAtATime(() => probeNas(docker, c, path, tryVersions, timeoutMs));
+  const running = listings.get(docker) ?? new Map<string, Promise<NasListing>>();
+  listings.set(docker, running);
+  // the volume's options hold the login, so another password is another listing
+  const share = c.storage.nas && nasVolume(c, "/", "media").driverOpts;
+  const key = JSON.stringify([c.storage.nas, share, path, tryVersions, timeoutMs]);
+  const same = running.get(key);
+  if (same) return same;
+  const listing = oneProbeAtATime(() => probeNas(docker, c, path, tryVersions, timeoutMs)).finally(() =>
+    running.delete(key),
+  );
+  running.set(key, listing);
+  return listing;
 }
 
 async function probeNas(
@@ -301,20 +316,27 @@ async function probeNas(
   const p = posix.normalize(`/${path}`).replace(/\/+$/, "") || "/";
   const helper = versions.images.helper as string;
   await ensureImage(docker, helper);
-  await dropLeftoverProbes(docker);
+  // a leftover whose mount still hangs holds up its removal as well
+  await within(dropLeftoverProbes(docker), 5000, "").catch(() => {});
   const failed: NasListing["failed"] = [];
   for (const version of tryVersions) {
     const cfg = { ...c, storage: { ...c.storage, nas: { ...nas, version } } } as Config;
     const vol = nasVolume(cfg, "/", "media");
     const name = probeVolumeName(vol.name);
-    await docker.ensureVolume(name, PROBE_LABELS, vol.driverOpts);
     try {
-      const r = await docker.runOnce(
-        helper,
-        ["sh", "-c", LIST_SCRIPT, "sh", `/nas${p === "/" ? "" : p}`],
-        [`${name}:/nas:ro`],
-        "none",
-        undefined,
+      const r = await inProbeVolume(
+        docker,
+        name,
+        vol.driverOpts,
+        () =>
+          docker.runOnce(
+            helper,
+            ["sh", "-c", LIST_SCRIPT, "sh", `/nas${p === "/" ? "" : p}`],
+            [`${name}:/nas:ro`],
+            "none",
+            undefined,
+            timeoutMs,
+          ),
         timeoutMs,
       );
       return { ...parseListing(p, r.output), version, failed };
@@ -326,8 +348,6 @@ async function probeNas(
       // server's v4 pseudo-root differs), so for NFS only a refusal ends the search
       const final = nas.type === "smb" ? /permission denied|EACCES|no such file|ENOENT/i : /permission denied|EACCES/i;
       if (final.test(raw)) break;
-    } finally {
-      await docker.removeVolume(name);
     }
   }
   const last = failed[failed.length - 1];
