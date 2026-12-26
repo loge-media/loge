@@ -36,6 +36,7 @@ export function configRoute(s: Services) {
           features: settings.features,
           nav: settings.nav,
           language: settings.language,
+          downloads: s.downloads.enabled,
         }
       : {
           apiVersion: API_VERSION,

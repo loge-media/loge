@@ -2,7 +2,7 @@
 // the fake Jellyfin and Seerr from test/fakes behind its injected `fetch`. Invented users and titles only; settings and
 // hand-offs come in through the internal app, as the controller sends them.
 import { once } from "node:events";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve } from "@hono/node-server";
@@ -12,6 +12,7 @@ import type { Feature, PlayerSettings } from "../src/player/contracts.ts";
 import { createPlayer, DEFAULT_DIST } from "../src/player/server.ts";
 import { CATALOG_URL, fakeCatalogue } from "./fakes/catalogue.ts";
 import { fakeJellyfin, hex, IDS, TOKEN, testSettings, USERS } from "./fakes/jellyfin.ts";
+import { readMp4 } from "./fakes/mp4.ts";
 import { fakeSeerr } from "./fakes/seerr.ts";
 
 const ALL: Feature[] = ["films", "series", "streaming", "requests", "keep"];
@@ -152,6 +153,7 @@ function startPlayer(dir: string) {
     dist: DEFAULT_DIST,
     fetch: upstreamFetch,
     failureDelayMs: 0,
+    freeBytes: async () => 1e12,
     logSink: (line) => logLines.push(line),
   });
 }
@@ -502,6 +504,106 @@ describe("the Loge player in a browser", () => {
     await page.getByRole("heading", { name: "Invented Series", level: 1 }).waitFor();
     await page.getByRole("button", { name: "Season 1" }).waitFor();
     await page.getByRole("region", { name: "Episodes" }).getByText("Pilot").first().waitFor();
+    await closeAll();
+  });
+
+  it("takes a film along: size, no subtitles unless asked for, progress, and a normal MP4 to save (2026-12-25)", async () => {
+    await configure({ features: ALL });
+    const { page } = await signedIn();
+    const converted = () =>
+      jf.state.playbackBodies.filter(
+        (b) => (b as { DeviceProfile?: { Name?: string } }).DeviceProfile?.Name === "Loge download",
+      );
+    await page.goto(`${base}/item/${IDS.film}`);
+    const button = page.getByRole("button", { name: "Download", exact: true });
+    await button.click();
+    const dialog = page.getByRole("dialog", { name: "Load onto this device" });
+    const sizes = dialog.getByRole("radio");
+    await expect.poll(() => sizes.count()).toBe(3);
+    expect(await dialog.getByRole("group", { name: "Size" }).locator("label").allTextContents()).toEqual([
+      "480p1 Mbit/sabout 689 MB",
+      "720p2 Mbit/sabout 1.4 GB",
+      "Original1080p · MKV · the file as it is4.2 GB",
+    ]);
+    expect(await dialog.getByRole("radio", { name: /^720p/ }).isChecked()).toBe(true);
+    // the household's language is chosen, and nothing is said about subtitles beyond the box
+    expect(await dialog.getByLabel("Audio").inputValue()).toBe("1");
+    const box = dialog.getByRole("checkbox", { name: "With subtitles" });
+    expect(await box.isChecked()).toBe(false);
+    expect(await dialog.getByLabel("Subtitles", { exact: true }).count()).toBe(0);
+    await box.check();
+    expect(await dialog.getByLabel("Subtitles", { exact: true }).inputValue()).toBe("3");
+    // the original has all of it
+    await dialog.getByRole("radio", { name: /^Original/ }).check();
+    expect(await dialog.getByRole("checkbox").count()).toBe(0);
+    expect(await dialog.getByLabel("Audio").count()).toBe(0);
+    await dialog.getByRole("radio", { name: /^480p/ }).check();
+    await box.uncheck();
+
+    let go = () => {};
+    const gate = new Promise<void>((done) => {
+      go = done;
+    });
+    jf.state.onPiece = async (n) => {
+      if (n === 2) await gate;
+      return undefined;
+    };
+    await dialog.getByRole("button", { name: "Convert" }).click();
+    const list = page.getByRole("dialog", { name: "Downloads" });
+    await list.getByText("Converting, 40 %").waitFor();
+    expect(await list.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("40");
+    expect(converted().at(-1)).toMatchObject({ SubtitleStreamIndex: -1, AudioStreamIndex: 1 });
+    // it goes on without anybody looking, and says so when it is done
+    await list.getByRole("button", { name: "Close" }).click();
+    jf.state.onPiece = null;
+    go();
+    await page.getByText("Invented Film is ready.").waitFor({ timeout: 10_000 });
+    const [saved] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "Save", exact: true }).click(),
+    ]);
+    expect(saved.suggestedFilename()).toBe("Invented Film (2001) 480p.mp4");
+    expect(readMp4(readFileSync(await saved.path())).sound).toBe("A0.0;A1.0;A2.0;A3.0;A4.0;");
+
+    // with subtitles they are part of the picture
+    await button.click();
+    await box.check();
+    await dialog.getByRole("button", { name: "Convert" }).click();
+    await list.waitFor();
+    await expect.poll(() => converted().at(-1)).toMatchObject({ SubtitleStreamIndex: 3 });
+    await expect.poll(() => list.getByRole("button", { name: /^Save/ }).count(), { timeout: 5_000 }).toBe(2);
+    for (let left = 2; left > 0; left--) {
+      await list
+        .getByRole("button", { name: /^Remove/ })
+        .first()
+        .click();
+      await expect.poll(() => list.getByRole("button", { name: /^Remove/ }).count()).toBe(left - 1);
+    }
+    await list.getByText("Nothing here yet.").waitFor();
+    await closeAll();
+  });
+
+  it("offers a download for every episode, says why not when it can't be, and is off where the server has it off", async () => {
+    await configure({ features: ALL });
+    const { page } = await signedIn();
+    await page.goto(`${base}/item/${IDS.series}`);
+    await page.getByRole("button", { name: "Download Pilot" }).click();
+    const dialog = page.getByRole("dialog", { name: "Load onto this device" });
+    await dialog.getByRole("alert").getByText("This version can't be played right now.").waitFor();
+    await page.keyboard.press("Escape");
+    jf.state.policy = { EnableContentDownloading: false };
+    try {
+      await page.goto(`${base}/item/${IDS.film}`);
+      await page.getByRole("button", { name: "Download", exact: true }).click();
+      await dialog.getByRole("alert").getByText("Your account may not download.").waitFor();
+    } finally {
+      jf.state.policy = {};
+    }
+    await configure({ features: ALL, downloads: { maxBytes: 0 } });
+    await page.reload();
+    await page.getByRole("heading", { name: "Invented Film", level: 1 }).waitFor();
+    expect(await page.getByRole("button", { name: "Download", exact: true }).count()).toBe(0);
+    await configure({ features: ALL });
     await closeAll();
   });
 

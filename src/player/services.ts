@@ -3,6 +3,7 @@
 import type { AppDevices } from "./app-devices.ts";
 import type { Catalogue } from "./catalogue.ts";
 import type { PlayerSettings } from "./contracts.ts";
+import type { Downloads } from "./downloads.ts";
 import type { HandoffStore } from "./handoff.ts";
 import type { Fetch } from "./http.ts";
 import type { ItemAccess } from "./item-access.ts";
@@ -10,6 +11,7 @@ import type { JellyfinClient } from "./jellyfin.ts";
 import type { LastPlayed } from "./last-played.ts";
 import type { Logger } from "./log.ts";
 import type { Cidr, Net, TrustedProxies } from "./net.ts";
+import type { Playing } from "./playing.ts";
 import type { LoginLimiter, WindowLimiter } from "./ratelimit.ts";
 import type { SeerrClient } from "./seerr.ts";
 import type { Session, SessionSealers, TokenChecker } from "./session.ts";
@@ -48,6 +50,10 @@ export interface Services {
   tickets: Tickets;
   /** which titles a user may play */
   access: ItemAccess;
+  /** the films that are playing, which downloads make way for */
+  playing: Playing;
+  /** films to take along (docs/player.md §2.4.6) */
+  downloads: Downloads;
   logins: LoginLimiter;
   clientLog: WindowLimiter;
   handoffLimit: WindowLimiter;

@@ -48,6 +48,11 @@ Optional plugins are switched on under "Mode & presets": Requests (Seerr), Subti
 and podcasts (Audiobookshelf) and, in hybrid mode, Keep favourites (a film marked as favourite in Jellyfin is downloaded and
 kept, unless Jellyfin has it as a file already). Switching one off stops its containers and keeps their data.
 
+**Without internet:** "Download" on a film or an episode in Loge's player makes a small file for the way (480p is about
+470 MB an hour, 720p twice that) or gives you the original. The server converts one film at a time and pauses while
+somebody watches something it has to convert. Finished files are deleted after a day or three and take 20 GB at most;
+`player.downloadsGb` in `loge.yaml` changes that, and 0 switches it off.
+
 **Updates:** each Loge release (image tag `X.Y.Z`) pins a tested version of every service. The "Updates" tab checks once a
 day for a newer release and lists what it changes; "Update" restarts Loge on the new image through a short-lived helper
 container (if the new one does not come up, the old one is started again), then the services with a new pin restart once.
