@@ -144,6 +144,9 @@ export function acquireRunLock(
       const fd = openSync(path, "wx", 0o600);
       try {
         writeFileSync(fd, JSON.stringify(info()));
+      } catch (e) {
+        rmSync(path, { force: true }); // a full disk: an empty lock would keep every run out until it is stale
+        throw e;
       } finally {
         closeSync(fd);
       }

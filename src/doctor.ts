@@ -19,6 +19,7 @@ import {
   timeZoneProblem,
 } from "./config.ts";
 import { Secrets } from "./ctx.ts";
+import { inUnnamedVolume, unnamedVolumeNote } from "./data-volume.ts";
 import { AREAS, type Area, type DoctorCheck, type Fix, fixLabel } from "./diagnosis.ts";
 import { lookAtHost } from "./discovery.ts";
 import { type ContainerSummary, Docker, oldDockerNote } from "./docker.ts";
@@ -149,13 +150,14 @@ async function collect(
   } catch (e) {
     all = undefined;
     const code = (e as NodeJS.ErrnoException).code;
-    const unreachable = typeof code === "string";
+    const { message } = e as Error;
     add(
       "Docker",
       false,
-      unreachable
-        ? `cannot reach Docker: ${(e as Error).message}. Is the socket passed in (-v /var/run/docker.sock:/var/run/docker.sock)?`
-        : (e as Error).message,
+      // the usual reasons say so themselves (explainSocketError)
+      typeof code === "string" && !message.startsWith("cannot reach Docker")
+        ? `cannot reach Docker: ${message}`
+        : message,
       code === "EACCES" || code === "EPERM" ? "permissions" : "system",
     );
   }
@@ -189,6 +191,13 @@ async function collect(
   const unreadable = lockProblem(dataDir);
   if (unreadable) add("Run lock", false, `${unreadable}. Until then no Apply, job or update can start`, "permissions");
   checks.push(dataCheck(dataDir, freeBytes));
+  // only where Loge has run: `doctor` started without Loge's volume has an empty one of its own (see loge.yaml below)
+  if (
+    all &&
+    existsSync(join(dataDir, "panel.db")) &&
+    (await inUnnamedVolume(docker, dataDir, where !== "host").catch(() => false))
+  )
+    add("Data volume", false, unnamedVolumeNote(dataDir), "storage");
   const empty = emptySecrets(dataDir);
   if (empty.length)
     add(

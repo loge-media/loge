@@ -2,6 +2,8 @@
 // JSON file, for backup and for moving to another host. Service data (the services' volumes, media) is not part of it.
 // Both take the run lock (src/lock.ts): a bundle is never read or written while an Apply or a plugin job is changing these
 // files, and no run starts on a half-imported /data.
+// Loge makes such files by itself, too, in <data>/backup: one a day (backupJob), and one before an import replaces the
+// settings of an install.
 import {
   existsSync,
   lstatSync,
@@ -18,8 +20,10 @@ import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { parse } from "yaml";
+import { BackupError, decrypt, encrypt, isEncrypted, readPassphrase } from "./backup-crypt.ts";
 import { versions } from "./catalog.ts";
-import { syncDir, writeNew } from "./fsutil.ts";
+import { type Ctx, type Outcome, ok } from "./ctx.ts";
+import { syncDir, writeDurable, writeNew } from "./fsutil.ts";
 import { acquireRunLock, LockedError } from "./lock.ts";
 import { cmpVersion, VERSION_TEXT } from "./version.ts";
 
@@ -34,8 +38,7 @@ export interface Bundle {
   files: Record<string, string>;
 }
 
-/** Something the user has to change (wrong file, existing config, newer bundle); the commands exit with code 2. */
-export class BackupError extends Error {}
+export { BackupError };
 
 const TOP = ["loge.yaml", "state.json", "panel.db"];
 const SECRET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -125,8 +128,56 @@ const two = (n: number) => String(n).padStart(2, "0");
 const stamp = (t: Date) =>
   `${t.getFullYear()}${two(t.getMonth() + 1)}${two(t.getDate())}-${two(t.getHours())}${two(t.getMinutes())}`;
 
-export interface Exported {
-  path: string;
+const backupDir = (dataDir: string) => join(dataDir, "backup");
+
+interface Collected {
+  files: Map<string, Buffer>;
+  /** see Exported */
+  skipped: string[];
+}
+
+/** What a bundle of `dataDir` holds. The caller has the run lock. */
+function collect(dataDir: string): Collected {
+  const files = new Map<string, Buffer>();
+  const skipped: string[] = [];
+  for (const n of ["loge.yaml", "state.json"]) {
+    const b = readIfThere(join(dataDir, n));
+    if (b) files.set(n, b);
+  }
+  const secrets = join(dataDir, "secrets");
+  for (const n of existsSync(secrets) ? readdirSync(secrets).sort() : []) {
+    if (TRANSIENT.test(n)) continue;
+    const p = join(secrets, n);
+    if (!SECRET_NAME.test(n) || !statSync(p, { throwIfNoEntry: false })?.isFile()) skipped.push(`secrets/${n}`);
+    else {
+      const b = readIfThere(p);
+      if (b) files.set(`secrets/${n}`, b);
+    }
+  }
+  if (existsSync(join(dataDir, "panel.db"))) files.set("panel.db", snapshotDb(join(dataDir, "panel.db")));
+  return { files, skipped };
+}
+
+function pack(files: Map<string, Buffer>, now: Date): Buffer {
+  const bundle: Bundle = {
+    format: FORMAT,
+    loge: versions.loge,
+    created: now.toISOString(),
+    files: Object.fromEntries([...files].map(([p, b]) => [p, b.toString("base64")])),
+  };
+  return gzipSync(Buffer.from(JSON.stringify(bundle)));
+}
+
+/** Mode 0600, and visible under its name only once it is complete. */
+function save(path: string, data: Buffer): void {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  writeDurable(path, data, 0o600);
+}
+
+interface Made {
+  data: Buffer;
+  /** the file name it gets when nobody gives one */
+  name: string;
   /** paths in the bundle */
   files: string[];
   /** entries of secrets/ that were left out (folders, names Loge would not write) */
@@ -135,69 +186,141 @@ export interface Exported {
   outside: string[];
 }
 
-/**
- * Write the bundle to `out` (a file, or a folder for the default name; default <data>/backup/), mode 0600.
- * Throws LockedError while a run holds the lock.
- */
-export function exportBundle(dataDir: string, out?: string, now = new Date()): Exported {
+export interface Exported extends Omit<Made, "data" | "name"> {
+  path: string;
+}
+
+/** The settings as a bundle, encrypted with a passphrase. Throws LockedError while a run holds the lock. */
+function makeBundle(dataDir: string, now: Date, passphrase?: string): Made {
   if (!existsSync(join(dataDir, "loge.yaml")))
     throw new BackupError(
       `no config at ${join(dataDir, "loge.yaml")}, nothing to export (is the loge-data volume mounted at ${dataDir}?)`,
     );
-  const files = new Map<string, Buffer>();
-  const skipped: string[] = [];
   const lock = acquireRunLock(dataDir, "export");
+  let from: Collected;
   try {
-    for (const n of ["loge.yaml", "state.json"]) {
-      const b = readIfThere(join(dataDir, n));
-      if (b) files.set(n, b);
-    }
-    const secrets = join(dataDir, "secrets");
-    for (const n of existsSync(secrets) ? readdirSync(secrets).sort() : []) {
-      if (TRANSIENT.test(n)) continue;
-      const p = join(secrets, n);
-      if (!SECRET_NAME.test(n) || !statSync(p, { throwIfNoEntry: false })?.isFile()) skipped.push(`secrets/${n}`);
-      else {
-        const b = readIfThere(p);
-        if (b) files.set(`secrets/${n}`, b);
-      }
-    }
-    if (existsSync(join(dataDir, "panel.db"))) files.set("panel.db", snapshotDb(join(dataDir, "panel.db")));
+    from = collect(dataDir);
   } finally {
     lock.release();
   }
-
-  const name = `loge-${versions.loge}-${stamp(now)}.json.gz`;
-  let path = resolve(out ?? join(dataDir, "backup", name));
-  if (statSync(path, { throwIfNoEntry: false })?.isDirectory()) path = join(path, name);
-  const bundle: Bundle = {
-    format: FORMAT,
-    loge: versions.loge,
-    created: now.toISOString(),
-    files: Object.fromEntries([...files].map(([p, b]) => [p, b.toString("base64")])),
+  const { files, skipped } = from;
+  const plain = pack(files, now);
+  return {
+    data: passphrase === undefined ? plain : encrypt(plain, passphrase),
+    name: `loge-${versions.loge}-${stamp(now)}.json.gz${passphrase === undefined ? "" : ".enc"}`,
+    files: [...files.keys()],
+    skipped,
+    outside: uncovered(dataDir, files).filter((p) => existsSync(p)),
   };
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const tmp = `${path}.tmp`;
-  rmSync(tmp, { force: true });
-  try {
-    writeNew(tmp, gzipSync(Buffer.from(JSON.stringify(bundle))), 0o600);
-    renameSync(tmp, path);
-  } catch (e) {
-    rmSync(tmp, { force: true });
-    throw e;
-  }
-  return { path, files: [...files.keys()], skipped, outside: uncovered(dataDir, files).filter((p) => existsSync(p)) };
 }
 
-/** Read and check a bundle completely; nothing is written before this has passed. */
-export function readBundle(file: string, running = versions.loge): { bundle: Bundle; files: Map<string, Buffer> } {
-  const raw = readIfThere(file);
-  if (!raw) throw new BackupError(`no file at ${file}`);
+/**
+ * Write the bundle to `out` (a file, or a folder for the default name; default <data>/backup/), mode 0600.
+ * Throws LockedError while a run holds the lock.
+ */
+export function exportBundle(
+  dataDir: string,
+  out?: string,
+  now = new Date(),
+  opts: { passphrase?: string } = {},
+): Exported {
+  const { data, name, ...made } = makeBundle(dataDir, now, opts.passphrase);
+  let path = resolve(out ?? join(backupDir(dataDir), name));
+  if (statSync(path, { throwIfNoEntry: false })?.isDirectory()) path = join(path, name);
+  save(path, data);
+  return { path, ...made };
+}
+
+/** How many daily backups stay when loge.yaml does not say. */
+const KEEP = 7;
+/** The name of a daily backup, with its time; or what a killed job left of one. Nothing else in the folder is deleted. */
+const AUTO = /^loge-auto-\d[0-9A-Za-z.-]*-(\d{8}-\d{4})\.json\.gz(\.\d+\.[0-9a-f]{8}\.tmp)?$/;
+
+/**
+ * The job "settings-backup": today's bundle in <data>/backup, then the oldest daily ones beyond `backup.keep` go. It runs
+ * under the job's run lock. Damaged settings (an empty secret, a state.json cut short) fail the job before anything is
+ * written or deleted, so that they never push out the good backups from before.
+ */
+export function backupJob(ctx: Pick<Ctx, "config" | "store">, now = new Date()): Outcome {
+  const { dataDir } = ctx.store;
+  const { files } = collect(dataDir);
+  for (const [p, b] of files)
+    if (!b.subarray(0, 100).toString("latin1").trim())
+      throw new Error(`${join(dataDir, p)} is empty; no backup was made, the earlier ones stay`);
+  const data = pack(files, now);
+  unpack(data, "the backup");
+  const dir = backupDir(dataDir);
+  const name = `loge-auto-${versions.loge}-${stamp(now)}.json.gz`;
+  save(join(dir, name), data);
+
+  const old: { name: string; at: string }[] = [];
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const [, at, part] = AUTO.exec(e.name) ?? [];
+    if (!at || !e.isFile() || e.name === name) continue;
+    if (part) rmSync(join(dir, e.name), { force: true });
+    else old.push({ name: e.name, at });
+  }
+  // newest first; one from the future (the clock was ahead then) counts as the oldest, or it would stay for years
+  const ahead = (at: string) => at > stamp(now);
+  old.sort((a, b) => Number(ahead(a.at)) - Number(ahead(b.at)) || (a.at < b.at ? 1 : -1));
+  const keep = ctx.config.backup?.keep ?? KEEP;
+  const drop = old.slice(Math.max(keep, 1) - 1);
+  for (const o of drop) rmSync(join(dir, o.name), { force: true });
+  const kept = old.length - drop.length + 1;
+  return ok(`kept ${kept} backup${kept === 1 ? "" : "s"} in ${dir}, newest ${name}`);
+}
+
+/** A copy of the settings an import is about to replace, under a name that is not taken. The import holds the run lock. */
+function saveReplaced(dataDir: string, now = new Date()): NonNullable<Imported["previous"]> {
+  try {
+    const { files, skipped } = collect(dataDir);
+    const data = pack(files, now);
+    const base = join(backupDir(dataDir), `loge-${versions.loge}-${stamp(now)}`);
+    let path = `${base}-before-import.json.gz`;
+    for (let i = 2; existsSync(path); i++) path = `${base}-${i}-before-import.json.gz`;
+    save(path, data);
+    try {
+      unpack(data, path);
+      return { path, skipped };
+    } catch (e) {
+      return { path, skipped, problem: (e as Error).message };
+    }
+  } catch (e) {
+    throw new BackupError(
+      `the current settings could not be saved first, so nothing was replaced: ${(e as Error).message}. If a file in ${dataDir} is damaged, move it out of there and import again`,
+    );
+  }
+}
+
+/** Read and check a bundle, a file or its bytes, completely; nothing is written before this has passed. */
+export function readBundle(from: string | Buffer, running = versions.loge, passphrase?: string): Unpacked {
+  const name = typeof from === "string" ? from : "the input";
+  const raw = typeof from === "string" ? readIfThere(from) : from;
+  if (!raw) throw new BackupError(`no file at ${name}`);
+  if (!isEncrypted(raw)) {
+    // whoever gives one counts on a file nobody else could have written
+    if (passphrase !== undefined)
+      throw new BackupError(`${name} is not an encrypted export; leave out --passphrase-file to import it anyway`);
+    return unpack(raw, name, running);
+  }
+  if (passphrase === undefined)
+    throw new BackupError(`${name} is encrypted; give its passphrase with --passphrase-file FILE`);
+  return unpack(decrypt(raw, passphrase, name), name, running);
+}
+
+interface Unpacked {
+  bundle: Bundle;
+  files: Map<string, Buffer>;
+}
+
+function unpack(raw: Buffer, file: string, running = versions.loge): Unpacked {
   let b: Partial<Bundle> | null;
   try {
     b = JSON.parse(gunzipSync(raw, { maxOutputLength: MAX_BUNDLE }).toString("utf8")) as Partial<Bundle> | null;
   } catch {
-    throw new BackupError(`${file} is not a Loge export (expected gzip-compressed JSON written by "loge export")`);
+    throw new BackupError(
+      `${file} is not a Loge export, or not a whole one (expected gzip-compressed JSON written by "loge export")`,
+    );
   }
   if (typeof b !== "object" || b === null || Array.isArray(b)) throw new BackupError(`${file} is not a Loge export`);
   if (b.format !== FORMAT)
@@ -241,6 +364,14 @@ export interface Imported {
   files: string[];
   /** an existing config was replaced (--force) */
   replaced: boolean;
+  /** where the settings that were replaced are kept */
+  previous?: {
+    path: string;
+    /** see Exported */
+    skipped: string[];
+    /** why an import would refuse that file: the settings were damaged */
+    problem?: string;
+  };
   /** files loge.yaml names that are neither among the imported secrets nor anywhere else on this host */
   missing: string[];
 }
@@ -254,18 +385,27 @@ export interface Imported {
  * The new files are first written completely into a folder next to the live ones; only then the old ones are moved out
  * and the new ones in, by rename, and an error on the way moves everything back. loge.yaml leaves first and arrives
  * last, so a process killed between the renames leaves a folder without config, where the import can simply run again.
+ * The settings of an install that is replaced are saved to <data>/backup before that; without that copy nothing is.
  */
 export function importBundle(
   dataDir: string,
-  file: string,
-  opts: { force?: boolean; running?: string; log?: (m: string) => void; rename?: typeof renameSync } = {},
+  from: string | Buffer,
+  opts: {
+    force?: boolean;
+    running?: string;
+    passphrase?: string;
+    log?: (m: string) => void;
+    rename?: typeof renameSync;
+  } = {},
 ): Imported {
-  const { bundle, files } = readBundle(file, opts.running);
+  const { bundle, files } = readBundle(from, opts.running, opts.passphrase);
   const state = files.get("state.json");
   if (state) files.set("state.json", portableState(state));
   const rename = opts.rename ?? renameSync;
   mkdirSync(dataDir, { recursive: true });
   const lock = acquireRunLock(dataDir, "import", opts.log);
+  let previous: Imported["previous"];
+  let moved = false; // whether live files are out of their place
   try {
     const replaced = existsSync(join(dataDir, "loge.yaml"));
     if (replaced && !opts.force)
@@ -276,6 +416,7 @@ export function importBundle(
     for (const n of readdirSync(dataDir))
       if (n.startsWith(STAGE)) rmSync(join(dataDir, n), { recursive: true, force: true });
 
+    if (replaced) previous = saveReplaced(dataDir);
     const stage = mkdtempSync(join(dataDir, STAGE));
     try {
       const fresh = join(stage, "new");
@@ -293,6 +434,7 @@ export function importBundle(
         for (const n of LIVE) {
           if (!lstatSync(join(dataDir, n), { throwIfNoEntry: false })) continue;
           rename(join(dataDir, n), join(old, n));
+          moved = true;
           out.push(n);
         }
         for (const n of PLACE) {
@@ -303,6 +445,7 @@ export function importBundle(
       } catch (e) {
         for (const n of placed.reverse()) renameSync(join(dataDir, n), join(fresh, n));
         for (const n of out.reverse()) renameSync(join(old, n), join(dataDir, n));
+        moved = false;
         throw e;
       }
       syncDir(dataDir);
@@ -313,8 +456,17 @@ export function importBundle(
       bundle,
       files: [...files.keys()],
       replaced,
+      ...(previous ? { previous } : {}),
       missing: uncovered(dataDir, files).filter((p) => !existsSync(p)),
     };
+  } catch (e) {
+    if (!previous) throw e;
+    if (moved)
+      throw new Error(`${(e as Error).message}; the settings from before the import are in ${previous.path}`, {
+        cause: e,
+      });
+    rmSync(previous.path, { force: true }); // everything is where it was
+    throw e;
   } finally {
     lock.release();
   }
@@ -326,9 +478,9 @@ const count = (files: string[]) => {
 };
 
 /** Exit code 2 for a BackupError, 3 while a run holds the lock (as `loge apply`); never prints file contents. */
-function command(what: string, body: () => void): number {
+async function command(what: string, body: () => void | Promise<void>): Promise<number> {
   try {
-    body();
+    await body();
     return 0;
   } catch (e) {
     if (e instanceof LockedError) {
@@ -341,31 +493,93 @@ function command(what: string, body: () => void): number {
   }
 }
 
-/** `loge export [--out FILE]` */
-export function exportCommand(dataDir: string, out: string | undefined): number {
-  return command("export", () => {
-    const r = exportBundle(dataDir, out);
-    console.log(`Wrote ${r.path} (${count(r.files)}).`);
-    for (const s of r.skipped) console.log(`Not in the bundle: ${s} (not a secret file Loge wrote).`);
+/** Everything `stream` holds, refused when it is more than a bundle may be. */
+export async function readAll(stream: AsyncIterable<Buffer>, max = MAX_BUNDLE): Promise<Buffer> {
+  const parts: Buffer[] = [];
+  let size = 0;
+  for await (const part of stream) {
+    size += part.length;
+    if (size > max) throw new BackupError(`the input is larger than ${max} bytes, which no Loge export is`);
+    parts.push(part);
+  }
+  return Buffer.concat(parts);
+}
+
+async function fromStdin(): Promise<Buffer> {
+  const data = process.stdin.isTTY ? undefined : await readAll(process.stdin);
+  if (!data?.length)
+    throw new BackupError("no bundle on stdin: give a file, or pipe one in (with Docker: docker run -i ...)");
+  return data;
+}
+
+/** Resolves once everything is handed over: the command ends with process.exit(). */
+const toStdout = (data: Buffer) =>
+  new Promise<void>((resolve, reject) => {
+    process.stdout.once("error", reject); // whoever reads it stopped
+    process.stdout.write(data, (e) => (e ? reject(e) : resolve()));
+  });
+
+/** `loge export [--out FILE|-] [--passphrase-file FILE]`; with `-` stdout is the bundle and nothing else. */
+export function exportCommand(dataDir: string, opts: { out?: string; passphraseFile?: string } = {}): Promise<number> {
+  const piped = opts.out === "-";
+  const say = piped ? console.error : console.log;
+  return command("export", async () => {
+    if (piped && process.stdout.isTTY)
+      throw new BackupError("stdout is a terminal: send it to a file (> loge-backup.json.gz) or into a pipe");
+    const passphrase = opts.passphraseFile === undefined ? undefined : readPassphrase(opts.passphraseFile);
+    let r: Omit<Made, "data" | "name">;
+    if (piped) {
+      const made = makeBundle(dataDir, new Date(), passphrase);
+      await toStdout(made.data);
+      r = made;
+      say(`Wrote the backup to stdout (${count(r.files)}).`);
+    } else {
+      const made = exportBundle(dataDir, opts.out, undefined, { passphrase });
+      r = made;
+      say(`Wrote ${made.path} (${count(r.files)}).`);
+    }
+    for (const s of r.skipped) say(`Not in the bundle: ${s} (not a secret file Loge wrote).`);
     for (const p of r.outside)
-      console.log(`Not in the bundle: ${p} (loge.yaml names it, but it is outside ${join(dataDir, "secrets")}).`);
-    console.log(
-      "This file holds every secret of this install (the services' password, API keys, debrid key). Keep it as safe as a password.",
+      say(`Not in the bundle: ${p} (loge.yaml names it, but it is outside ${join(dataDir, "secrets")}).`);
+    say(
+      passphrase === undefined
+        ? "This file holds every secret of this install (the services' password, API keys, debrid key). Keep it as safe as a password."
+        : "This file is encrypted. Nobody can open it without the passphrase, and nobody can recover that: keep it somewhere other than on this host.",
     );
   });
 }
 
-/** `loge import FILE [--force]` */
-export function importCommand(dataDir: string, file: string | undefined, force: boolean): number {
+/** `loge import FILE|- [--force] [--passphrase-file FILE]` */
+export async function importCommand(
+  dataDir: string,
+  file: string | undefined,
+  opts: { force?: boolean; passphraseFile?: string } = {},
+): Promise<number> {
   if (!file) {
-    console.error("usage: loge import FILE [--force] [--data DIR]");
+    console.error("usage: loge import FILE|- [--force] [--passphrase-file FILE] [--data DIR]");
     return 2;
   }
-  return command("import", () => {
-    const r = importBundle(dataDir, file, { force, log: (m) => console.log(m) });
+  return command("import", async () => {
+    const passphrase = opts.passphraseFile === undefined ? undefined : readPassphrase(opts.passphraseFile);
+    const r = importBundle(dataDir, file === "-" ? await fromStdin() : file, {
+      force: opts.force,
+      passphrase,
+      log: (m) => console.log(m),
+    });
     console.log(
       `${r.replaced ? "Replaced the settings in" : "Restored the settings to"} ${dataDir} from a Loge ${r.bundle.loge} export of ${r.bundle.created} (${count(r.files)}).`,
     );
+    if (r.previous) {
+      console.log(
+        `The settings that were replaced are in ${r.previous.path}; ${
+          r.previous.problem
+            ? `they were damaged, an import would refuse that file (${r.previous.problem}).`
+            : `"loge import ${r.previous.path} --force" brings them back.`
+        }`,
+      );
+      for (const s of r.previous.skipped)
+        console.log(`Removed and not in that file: ${s} (not a secret file Loge wrote).`);
+    }
     for (const p of r.missing)
       console.log(
         `loge.yaml names ${p}, which is not on this host (the secrets from the bundle are in ${join(dataDir, "secrets")}). Put the file there or change the path before Apply.`,

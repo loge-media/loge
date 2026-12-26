@@ -22,6 +22,8 @@ export interface Deps {
   native?: NativeHost;
   /** the host port the panel is published on (src/panel/port.ts) */
   panelPort?: () => Promise<number>;
+  /** whether /data is in a volume without a name (default: ask Docker, src/data-volume.ts) */
+  unnamedVolume?: () => Promise<boolean>;
   /** how often a silent run log says that it is still there (default 15 s) */
   keepAliveMs?: number;
 }

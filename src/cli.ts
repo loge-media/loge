@@ -3,7 +3,7 @@
 import { parseArgs } from "node:util";
 
 export const USAGE =
-  "usage: loge [serve|player|announce|apply|doctor|adopt|password|job <id>|swap|export [--out FILE]|import FILE [--force]|help|version] [--data DIR] [--config FILE] [--skip-wire] [--json]";
+  "usage: loge [serve|player|announce|apply|doctor|adopt|password|job <id>|swap|export [--out FILE|-]|import FILE|- [--force]|help|version] [--data DIR] [--config FILE] [--skip-wire] [--json] [--passphrase-file FILE]";
 
 const COMMANDS: [string, string][] = [
   ["serve", "setup panel and controller (the default)"],
@@ -15,8 +15,14 @@ const COMMANDS: [string, string][] = [
   ["password", "a new password for the panel's admin (printed once, every session ends)"],
   ["job <id>", "run one plugin job now"],
   ["swap", "the update helper (started by the panel)"],
-  ["export", "the settings in /data as one backup file (--out FILE)"],
-  ["import FILE", "restore a backup file (--force over an existing install)"],
+  [
+    "export",
+    "the settings in /data as one backup file (--out FILE, or - for stdout; --passphrase-file FILE encrypts it)",
+  ],
+  [
+    "import FILE",
+    "restore a backup file, or - for stdin (--force over an existing install, --passphrase-file FILE as above)",
+  ],
   ["help", "this text"],
   ["version", "print Loge's version"],
 ];
@@ -30,6 +36,7 @@ export type CliValues = {
   "skip-wire": boolean;
   out?: string;
   force: boolean;
+  "passphrase-file"?: string;
 };
 
 export type Cli =
@@ -67,6 +74,7 @@ function parse(argv: string[], env: NodeJS.ProcessEnv) {
       "skip-wire": { type: "boolean", default: false },
       out: { type: "string" },
       force: { type: "boolean", default: false },
+      "passphrase-file": { type: "string" },
       help: { type: "boolean", short: "h", default: false },
       version: { type: "boolean", default: false },
     },

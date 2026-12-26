@@ -32,9 +32,11 @@ import {
   type ProgressRequest,
   PublicConfigSchema,
   RequestSearchSchema,
+  SearchHistorySchema,
   SearchSchema,
   SimilarSchema,
   SuggestionsSchema,
+  TitleSuggestionsSchema,
   TvSeasonsSchema,
 } from "../../../src/player/contracts.ts";
 
@@ -213,6 +215,12 @@ export const api = {
   episodes: (seriesId: string, seasonId: string, o?: CallOptions) =>
     request("GET", `/api/series/${enc(seriesId)}/episodes?season=${enc(seasonId)}`, EpisodesSchema, undefined, o),
   search: (q: string, o?: CallOptions) => request("GET", `/api/search?q=${enc(q)}`, SearchSchema, undefined, o),
+  suggestTitles: (q: string, from: "library" | "catalog", o?: CallOptions) =>
+    request("GET", `/api/search/suggest?q=${enc(q)}&from=${from}`, TitleSuggestionsSchema, undefined, o),
+  searches: (o?: CallOptions) => request("GET", "/api/search/history", SearchHistorySchema, undefined, o),
+  rememberSearch: (q: string) => request("POST", "/api/search/history", SearchHistorySchema, { q }),
+  forgetSearch: (id: string) => request("DELETE", `/api/search/history/${enc(id)}`, SearchHistorySchema, {}),
+  forgetSearches: () => request("DELETE", "/api/search/history", SearchHistorySchema, {}),
   favorite: (id: string, on: boolean) => request("POST", `/api/items/${enc(id)}/favorite`, OkSchema, { on }),
 
   play: (id: string, body: PlayRequest) => request("POST", `/api/items/${enc(id)}/play`, PlayResponseSchema, body),
