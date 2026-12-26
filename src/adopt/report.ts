@@ -358,7 +358,10 @@ export async function adoptReport(
         else changes.push(`Jellyfin: add the libraries ${mapped.join(" and ")} for what Loge downloads`);
       }
     }
-    if (adopt.prowlarr) changes.push("Prowlarr: add the indexers you pick on Sources (nothing is removed)");
+    if (adopt.prowlarr)
+      changes.push(
+        "Prowlarr: add the indexers you pick on Sources, and remove those again when you untick them (your own stay as they are)",
+      );
     const apps = arrApps(c.content);
     const names = apps.map((a) => TITLES[a]).join(" and ");
     /** an adopted container that is not on the loge network after this run reaches Loge's containers by no name */
