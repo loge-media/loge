@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { cn } from "../../lib/cn.ts";
-import { sized } from "../../lib/image.ts";
+import { sized, srcSet } from "../../lib/image.ts";
 
 /**
  * The picture behind the head of a title's page. It has a height of its own: with that of the text over it, it grew by a
@@ -16,7 +16,10 @@ export function TitlePicture({ backdrop, poster }: { backdrop: string | null; po
       {poster && (
         <img
           key={poster}
+          // The size its card had, as the browser picks it there: then it is here already.
           src={sized(poster, 360)}
+          srcSet={srcSet(poster, [240, 360, 480])}
+          sizes="176px"
           alt=""
           className="absolute inset-0 size-full scale-110 object-cover opacity-60 blur-2xl"
         />
