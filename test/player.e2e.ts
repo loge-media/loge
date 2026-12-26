@@ -1296,8 +1296,16 @@ describe("the Loge player in a browser", () => {
       await page.goto(`${base}/item/${IDS.film}`);
       await page.getByRole("button", { name: "Download", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Load onto this device" });
-      await dialog.getByText(/doesn't have this version ready yet/).waitFor();
+      await dialog.getByText(/doesn't have this version yet .* starts by itself once it is ready/).waitFor();
       await shot(page, "download");
+      await dialog.getByRole("button", { name: "Load when ready" }).click();
+      const list = page.getByRole("dialog", { name: "Downloads" });
+      await list.getByText("Waiting for the debrid service, starts by itself once it is ready").waitFor();
+      // nobody knows how far it is
+      expect(await list.getByRole("progressbar").count()).toBe(0);
+      await shot(page, "waiting");
+      await list.getByRole("button", { name: /^Stop and remove/ }).click();
+      await list.getByText("Nothing here yet.").waitFor();
     } finally {
       fetching = false;
       onlySources = null;

@@ -648,6 +648,10 @@ There is none for the original either, which has all its tracks. Until then the 
 to answer this question. They cost hardly any time, with one exception: to get at a text subtitle of a film from the
 internet (`"remote": true`) Jellyfin reads the whole film once before anything else. The page says so.
 
+**A version the debrid service does not have yet** (2.7j) is answered with `"pending": true`. The sizes are then guesses from
+the stream's name, and `audio` and `subtitles` are empty, because nobody knows the tracks. It can be asked for like any
+other. An app that does not know `pending` shows the sizes and no tracks, which is right as well.
+
 **2. Ask for it.**
 
 ```
@@ -661,6 +665,8 @@ A text subtitle comes as a file of its own (`subtitleUrl`, there with `ready`; n
 which the app shows itself. With `burnIn: true` it becomes part of
 the picture; that is what the web player asks for, and what always happens to an image subtitle (`isText: false`).
 With `maxBitrate: null` nothing is burnt in, and `audioIndex` changes nothing.
+For a version with `pending` there is `"audioLanguage": "de"` (or `original`) in place of `audioIndex`; left out, it is the
+household's. An older server ignores it.
 
 **3. How far is it?** `GET /api/downloads/<id>`, or `GET /api/downloads` for `{ "downloads": […] }`, newest first. Every 3 to
 5 seconds is often enough while somebody looks, once a minute in the background.
@@ -679,12 +685,12 @@ With `maxBitrate: null` nothing is burnt in, and `audioIndex` changes nothing.
 
 | `state` | |
 |---|---|
-| `queued` | not started or interrupted; `waiting` says for what: `queue` (others are first), `playback` (somebody is watching, see below), `sign-in` (the server was restarted: it goes on with the next request of this user), `retry` (Jellyfin or the source does not answer; tried again by itself) |
+| `queued` | not started or interrupted; `waiting` says for what: `queue` (others are first), `playback` (somebody is watching, see below), `sign-in` (the server was restarted: it goes on with the next request of this user), `retry` (Jellyfin or the source does not answer; tried again by itself). With `retry` and `"detail": "not-ready"` it waits until the debrid service has the film, and starts by itself then: say so, and show no progress and no time left, because nobody knows them |
 | `converting` | `progress` 0 to 1, `secondsLeft` once it can be told |
 | `ready` | `url` is there, and `subtitleUrl` if there is one; `bytes` is exact |
-| `failed` | `error`: `source` (this version cannot be converted), `storage` (the server's disk is full), `gone` (the title is no longer there for this user). With `source` there may be a `detail`, `not-ready` as in the table below; one the app does not know counts as none |
+| `failed` | `error`: `source` (this version cannot be converted), `storage` (the server's disk is full), `gone` (the title is no longer there for this user). With `source` there may be a `detail`: `given-up`, the debrid service did not have the version within two days. One the app does not know counts as none |
 
-An original has nothing to wait for and is `ready` at once.
+An original has nothing to wait for and is `ready` at once, unless the debrid service does not have it yet.
 
 **4. Load it.** `GET <url>` answers with the whole file, or with `Range` with a part of it, and has a `Content-Length` and an
 `ETag`. When the line breaks, the app goes on with `Range: bytes=<what it has>-` and `If-Range: <ETag>`: 206 is the rest, 200
@@ -711,7 +717,6 @@ title was played somewhere else after that, the report is dropped, and the answe
 | 403 `forbidden` | `downloads` | this account may not download (Jellyfin's "Allow media downloads"), or not convert; also for a file that is ready |
 | 404 `not-found` | | no such title or download for this user; somebody else's looks the same |
 | 422 `version-unavailable` | none | the version does not open right now |
-| 422 `version-unavailable` | `not-ready` | the debrid service does not have this version yet (2.7j): offer another one, or try later |
 | 429 `queue-full` | | 20 of this user are waiting already |
 | 503 `unavailable` | `downloads` | switched off on this server |
 | 507 `no-space` | `limit`, `disk` | the room for downloads is used up, or the server's disk is nearly full: a smaller quality, or delete one |
@@ -1145,6 +1150,14 @@ does not decide by itself: a film Jellyfin remembers behind that name is only re
 the page says that the service is still fetching it and offers the other versions. When a clip still gets through because
 Jellyfin remembers a film there, the web player sees its length when it opens the file, stops and says the same, and
 Jellyfin is not told that anything was played. In a stream the server converts it cannot see that.
+
+**Downloads wait for it** (`#look` in `src/player/downloads.ts`, `src/player/download-look.ts`). The queue looks again after 1,
+2, 4, 8, 15 and 30 minutes, then every 30. Every look makes the service do something, and some allow only 60 such requests
+an hour, so there is one at a time and two minutes between any two, however many downloads wait. When the film is there,
+the download gets its tracks, its size and maybe a new id, and takes its place in the queue; an original is `ready` right
+away. After two days it fails with `given-up`. It can be called off at any time. After a restart it goes on with the next
+request of its user, like every download, because the look is made as them. One that turns out to be a clip only while it is
+converted, or when the file is finished, goes back to waiting too, and the two days count from the first time.
 
 ### 2.8 Language and text
 

@@ -211,11 +211,11 @@ describe("a source that gives a clip instead of the film", () => {
     const o = DownloadOptionsSchema.parse(await res.json());
     expect(o).toMatchObject({ pending: true, audio: [], subtitles: [], audioIndex: null, remote: true });
     // 9 GB in 90 minutes
-    expect(o.choices.map((c) => [c.maxBitrate, c.height, c.exact, c.bytes])).toEqual([
-      [null, 1080, false, 9_000_000_000],
-      [8_000_000, 1080, false, 5_508_000_000],
-      [2_000_000, 720, false, 1_377_000_000],
-      [1_000_000, 480, false, 688_500_000],
+    expect(o.choices.map((c) => [c.maxBitrate, c.height, c.exact, Math.round((c.bytes ?? 0) / 1e6)])).toEqual([
+      [null, 1080, false, 9000],
+      [8_000_000, 1080, false, 5508],
+      [2_000_000, 720, false, 1377],
+      [1_000_000, 480, false, 689],
     ]);
     const d = await asked(h, cookie, { ...STREAM, audioLanguage: "en" });
     expect(d).toMatchObject({ state: "queued", waiting: "retry", detail: "not-ready", progress: 0, secondsLeft: null });
@@ -389,8 +389,10 @@ describe("a source that gives a clip instead of the film", () => {
       { Id: hex(0x9b3), Type: "Episode", RunTimeTicks: 22 * TICKS, ...remote, MediaSources: [source(0x9b4, 7)] },
       { Id: hex(0x9b5), Type: "Episode", RunTimeTicks: 22 * TICKS, ...remote, MediaSources: [source(0x9b6, 0.5)] },
     ];
-    const status = async (n: number) => (await h.get(`/api/items/${hex(n)}/downloads`, cookie)).status;
-    expect([await status(0x9b1), await status(0x9b3), await status(0x9b5)]).toEqual([200, 200, 422]);
+    const waits = async (n: number) =>
+      DownloadOptionsSchema.parse(await (await h.get(`/api/items/${hex(n)}/downloads`, cookie)).json()).pending ===
+      true;
+    expect([await waits(0x9b1), await waits(0x9b3), await waits(0x9b5)]).toEqual([false, false, true]);
   });
 
   it("without a version named takes one that is no clip", async () => {
@@ -411,15 +413,16 @@ describe("a source that gives a clip instead of the film", () => {
     expect(DownloadOptionsSchema.parse(await res.json()).mediaSourceId).toBe(hex(0x9c3));
   });
 
-  it("reads a list from before failures had a detail", async () => {
+  it("reads a list from before a download could wait for the service", async () => {
     const h = harness();
     const cookie = await h.login();
-    h.jf.state.seconds = 30;
+    // breaks off, but is no clip
+    h.jf.state.seconds = 3000;
     const d = await asked(h, cookie, STREAM);
     await downloads(h).idle();
     const path = join(h.dir, "downloads", "downloads.json");
     const list = JSON.parse(readFileSync(path, "utf8"));
-    for (const e of list.downloads) delete e.detail;
+    for (const e of list.downloads) for (const k of ["detail", "sourceName", "fetching"]) delete e[k];
     writeFileSync(path, JSON.stringify(list));
     await h.restart();
     expect(await shown(h, cookie, d.id)).toMatchObject({ state: "failed", detail: null });
