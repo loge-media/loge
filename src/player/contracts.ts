@@ -544,7 +544,11 @@ export const PlayHealthSchema = z.object({
 export type PlayHealth = z.infer<typeof PlayHealthSchema>;
 
 /** `POST /api/items/<id>/warm`: this version will probably be played next. */
-export const WarmRequestSchema = z.object({ mediaSourceId: z.string().min(1).max(64) });
+export const WarmRequestSchema = z.object({
+  mediaSourceId: z.string().min(1).max(64),
+  /** answer once it has been looked into: the title's versions then say which tracks it has */
+  wait: z.boolean().optional(),
+});
 
 export const ProgressRequestSchema = z.object({
   event: z.enum(["start", "progress", "stop"]),

@@ -25,6 +25,13 @@ declare module "@tanstack/react-router" {
   interface Register {
     router: AppRouter;
   }
+  interface StaticDataRouteOption {
+    /**
+     * This watch page starts with what was picked on the title's page (start-tracks.ts). An app that has a watch page of
+     * its own says so once it does, and the title's page offers nothing before.
+     */
+    startsAsPicked?: boolean;
+  }
 }
 
 /** Pages that work without a session; a 401 there is theirs to explain. */

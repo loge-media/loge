@@ -53,6 +53,12 @@ export function languageRank(v: Pick<Version, "audio" | "languages">, resolved: 
 
 const COMMENTARY = /commentary|kommentar/i;
 
+/** The languages spoken in a file, without those that only a commentary has. */
+export function spokenLanguages(audio: readonly Track[]): string[] {
+  const languages = audio.filter((a) => !COMMENTARY.test(a.title ?? "")).map((a) => a.language);
+  return [...new Set(languages.filter((l): l is string => Boolean(l)))];
+}
+
 /** The audio track to ask for: the first in the preferred languages, or null to keep the version's default. */
 export function pickAudio(audio: readonly Track[], resolved: readonly string[]): number | null {
   for (const lang of resolved) {
