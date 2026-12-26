@@ -46,7 +46,10 @@ const ctxOf = (docker: Docker, state = new Map<string, unknown>()) =>
   ({
     docker,
     log: () => {},
-    store: { get: (k: string) => state.get(k), set: (k: string, v: unknown) => void state.set(k, v) },
+    store: {
+      get: (k: string) => state.get(k),
+      set: (k: string, v: unknown) => void (v === undefined ? state.delete(k) : state.set(k, v)),
+    },
   }) as unknown as Ctx;
 
 describe("reconcile after a failed preseed", () => {
@@ -107,6 +110,180 @@ describe("reconcile after a failed preseed", () => {
       throw new Error("putArchive failed");
     });
     expect(r.results[0]).toMatchObject({ status: "failed", detail: "putArchive failed" });
+  });
+});
+
+describe("networks the user connected to a service's container (#116)", () => {
+  const next: Service = { ...svc, spec: { image: "example/app:2" } };
+  const proxy = { Aliases: ["films", "id1"], IPAMConfig: { IPv4Address: "172.30.1.50" }, IPAddress: "172.30.1.50" };
+  const noSeed = async () => {};
+
+  /** fakeDocker() with networks: `gone` ones do not exist any more, `taken` ones refuse the start (a taken address). */
+  function world() {
+    const f = fakeDocker();
+    const on = new Map<string, Record<string, unknown>>();
+    const [gone, taken] = [new Set<string>(), new Set<string>()];
+    const { create, start, listContainers } = f.docker;
+    Object.assign(f.docker, {
+      listContainers: async () =>
+        (await listContainers()).map((c) => ({ ...c, NetworkSettings: { Networks: on.get(c.Id) } })),
+      create: async (spec: Parameters<Docker["create"]>[0]) => {
+        const id = await create(spec);
+        on.set(id, { loge: { Aliases: ["app"] } });
+        return id;
+      },
+      start: async (id: string) => {
+        const bad = Object.keys(on.get(id) ?? {}).find((n) => taken.has(n) || gone.has(n));
+        if (bad) {
+          f.calls.push(`refuse ${id}`);
+          throw new Error(gone.has(bad) ? `network ${bad} not found` : "Address already in use");
+        }
+        await start(id);
+      },
+      call: async (method: string, path: string, body?: { Container: string; EndpointConfig: unknown }) => {
+        if (path === "/networks/proxy" && method === "GET") {
+          f.calls.push("look at proxy");
+          if (gone.has("proxy")) throw new Error("network proxy not found");
+          return { Containers: taken.has("proxy") ? { other: { IPv4Address: "172.30.1.50/24" } } : {} };
+        }
+        if (method === "GET") {
+          const id = path.split("/")[2] as string;
+          f.calls.push(`inspect ${id}`);
+          return { Id: id, HostConfig: { NetworkMode: "loge" }, NetworkSettings: { Networks: on.get(id) } };
+        }
+        const [, , name, what] = path.split("/") as [string, string, string, string];
+        const id = body?.Container as string;
+        const nets = on.get(id) as Record<string, unknown>;
+        f.calls.push(`${what} ${name} ${id}`);
+        if (what === "disconnect") delete nets[name];
+        else if (gone.has(name)) throw new Error(`network ${name} not found`);
+        else if (taken.has(name) && f.containers.find((c) => c.Id === id)?.State === "running") {
+          nets[name] = {}; // as Docker 24 leaves it
+          throw new Error("Address already in use");
+        } else nets[name] = body?.EndpointConfig;
+      },
+    });
+    const state = new Map<string, unknown>();
+    const run = async (s: Service, seed: (s: Service, id: string) => Promise<void> = noSeed) => {
+      f.calls.length = 0;
+      return (await reconcile(ctxOf(f.docker, state), [s], seed)).results[0];
+    };
+    const nets = (id: string) => on.get(id) as Record<string, unknown>;
+    return { ...f, on, gone, taken, state, run, nets };
+  }
+  /** The first container runs, and the user has connected it to `proxy`. */
+  async function connected() {
+    const w = world();
+    await w.run(svc);
+    w.nets("id1").proxy = proxy;
+    return w;
+  }
+
+  it("are connected with alias and fixed address before the new container starts", async () => {
+    const w = await connected();
+    expect(await w.run(next)).toMatchObject({ status: "done", detail: "recreated" });
+    expect(w.calls).toEqual([
+      "inspect id1",
+      "remove id1",
+      "create id2",
+      "look at proxy",
+      "connect proxy id2",
+      "start id2",
+    ]);
+    expect(w.nets("id2")).toEqual({
+      loge: { Aliases: ["app"] },
+      // without the old container's own short id
+      proxy: { Aliases: ["films"], IPAMConfig: { IPv4Address: "172.30.1.50" } },
+    });
+    expect([...w.state.keys()]).toEqual(["image.app"]);
+    expect(await w.run(next)).toMatchObject({ status: "ok", detail: "unchanged" });
+    expect(w.calls).toEqual([]);
+  });
+
+  it("cost no call for a container on Loge's network alone", async () => {
+    const w = world();
+    await w.run(svc);
+    await w.run(next);
+    expect(w.calls).toEqual(["remove id1", "create id2", "start id2"]);
+  });
+
+  it("that are gone, or whose address is taken, do not keep the service down", async () => {
+    const w = await connected();
+    w.nets("id1").extra = {};
+    w.gone.add("proxy");
+    const r = await w.run(next);
+    expect(r).toMatchObject({ status: "done" });
+    expect(r?.detail).toMatch(/^warning: recreated, but no longer connected to network proxy: .*not found\. Connect/);
+    expect(Object.keys(w.nets("id2"))).toEqual(["loge", "extra"]);
+    expect(await w.run(next)).toMatchObject({ status: "ok", detail: "unchanged" });
+
+    const t = await connected();
+    t.nets("id1").extra = {};
+    t.taken.add("proxy");
+    const taken = await t.run(next);
+    expect(taken?.status).toBe("done");
+    expect(taken?.detail).toMatch(/^warning: .*network proxy: another container has the address 172\.30\.1\.50 now/);
+    expect(t.containers[0]?.State).toBe("running");
+    expect(Object.keys(t.nets("id2"))).toEqual(["loge", "extra"]);
+    expect(await t.run(next)).toMatchObject({ status: "ok", detail: "unchanged" });
+
+    // taken after the look, by the time of the start
+    const late = await connected();
+    const { start } = late.docker;
+    late.docker.start = async (id) => {
+      late.taken.add("proxy");
+      await start(id);
+    };
+    expect((await late.run(next))?.detail).toMatch(/^warning: .*network proxy: another container has the address/);
+    expect(Object.keys(late.nets("id2"))).toEqual(["loge"]);
+  });
+
+  it("survive a run that breaks off before the new container runs", async () => {
+    const w = await connected();
+    // no container at all any more
+    const r = await w.run(next, async () => {
+      throw new Error("putArchive failed");
+    });
+    expect(r?.status).toBe("failed");
+    expect(w.containers).toEqual([]);
+    expect(await w.run(next)).toMatchObject({ status: "done", detail: "created" });
+    expect(w.nets("id3").proxy).toMatchObject({ IPAMConfig: { IPv4Address: "172.30.1.50" } });
+
+    // the process ended between create and connect
+    const x = await connected();
+    const { create } = x.docker;
+    x.docker.create = async (spec) => {
+      await create(spec);
+      throw new Error("killed");
+    };
+    await x.run(next);
+    x.docker.create = create;
+    expect(await x.run(next)).toMatchObject({ status: "done", detail: "started" });
+    expect(x.calls).toEqual(["look at proxy", "connect proxy id2", "start id2"]);
+    expect(await x.run(next)).toMatchObject({ status: "ok", detail: "unchanged" });
+  });
+
+  it("stay when the start fails for another reason, also for the next Apply", async () => {
+    const w = await connected();
+    const { start } = w.docker;
+    w.docker.start = async () => {
+      throw new Error("Bind for 0.0.0.0:8096 failed: port is already allocated");
+    };
+    expect(await w.run(next)).toMatchObject({ status: "failed" });
+    expect(Object.keys(w.nets("id2"))).toEqual(["loge", "proxy"]);
+    w.docker.start = start;
+    expect(await w.run(next)).toMatchObject({ status: "done", detail: "started" });
+    expect(w.nets("id2").proxy).toMatchObject({ IPAMConfig: { IPv4Address: "172.30.1.50" } });
+    expect([...w.state.keys()]).toEqual(["image.app"]);
+  });
+
+  it("do not keep a stopped container down either", async () => {
+    const w = await connected();
+    (w.containers[0] as ContainerSummary).State = "exited";
+    w.gone.add("proxy");
+    const r = await w.run(svc);
+    expect(r?.detail).toMatch(/^warning: started, but no longer connected to network proxy/);
+    expect(w.containers[0]?.State).toBe("running");
   });
 });
 
