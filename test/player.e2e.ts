@@ -1162,6 +1162,24 @@ describe("the Loge player in a browser", () => {
     }
   });
 
+  it("asks Jellyfin for the piece to start with before the stream's header, also after a try without an answer", async () => {
+    const { page } = await signedIn();
+    const asked: string[] = [];
+    // Later than hls.js waits (10 s), like a server that converts slowly; the second try gets its answer.
+    await page.route(/\/hls1\//, async (route) => {
+      const name = new URL(route.request().url()).pathname.split("/").at(-1) ?? "";
+      asked.push(name);
+      if (asked.length > 1) await route.fulfill({ body: "SEGMENT", contentType: "video/mp4" });
+    });
+    await page.goto(`${base}/watch/${IDS.streamFilm}`);
+    await until(() => asked.length > 0, "the first piece");
+    await page.waitForTimeout(500);
+    expect(asked).toEqual(["0.mp4"]);
+    await until(() => asked.length > 2, "the second try and the header", 15_000);
+    expect(asked.slice(0, 3)).toEqual(["0.mp4", "0.mp4", "-1.mp4"]);
+    await closeAll();
+  });
+
   it("an explicit switch to a version that can't play says so and keeps the current one", async () => {
     const { page } = await signedIn();
     await playFilm(page);
