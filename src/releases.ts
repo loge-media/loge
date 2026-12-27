@@ -414,7 +414,11 @@ async function runCheck(docker: Docker, dataDir: string, store: Store, log: (m: 
   return r;
 }
 
-export const lastCheck = (store: Store) => store.get<CheckResult>(CHECK_KEY);
+/** What the last check found. Right after an update that is the release that runs now: no longer one to offer. */
+export function lastCheck(store: Store): CheckResult | undefined {
+  const r = store.get<CheckResult>(CHECK_KEY);
+  return r?.latest && cmpVersion(r.latest.version, versions.loge) <= 0 ? { ...r, latest: undefined } : r;
+}
 
 /** Check a minute after start and then once a day. */
 export function startUpdateChecks(docker: Docker, dataDir: string, store: Store): () => void {
