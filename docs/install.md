@@ -139,6 +139,6 @@ Switch them on or off under Settings → What for, then press Apply. Switching o
 | Requests | a page where the household asks for films and series (Seerr) | on by default |
 | Subtitles | fetches subtitles for downloaded films and series (Bazarr) | on by default, with downloads |
 | Keep favourites | a film marked as favourite in Jellyfin is downloaded and kept, unless Jellyfin has it as a file already | on by default, with streaming and downloads |
-| Player | Loge's own app for the browser | off by default, a preview |
+| Player | Loge's own app for the browser | on by default in a new setup, a preview |
 
 Audiobooks and podcasts (Audiobookshelf) are not an extra but one of the things to pick at the top of the same page.

@@ -214,6 +214,7 @@ it.each(["download", "books", "hybrid"])("completes and persists the %s wizard",
         await page.locator('input[name="mode"][value="hybrid"]').check();
         expect(await page.locator("#mode-unanswered").count()).toBe(0);
       }
+      if (video) expect(await page.locator("#plugin-player").isChecked()).toBe(true);
       await next("storage");
       // audiobooks only: the way of watching was never asked, so it does not count as answered
       const answered = store.get<string[]>("panel.touched") ?? [];
@@ -353,6 +354,7 @@ it.each(["download", "books", "hybrid"])("completes and persists the %s wizard",
       expect(cfg.storage.media).toBe("/srv/fixture");
       expect(cfg.sources.indexers).toEqual(video ? ["Fixture video"] : []);
       expect(cfg.content).toEqual(video ? ["movies", "series"] : []);
+      expect(cfg.plugins.includes("player")).toBe(video);
       expect(cfg.sources.streamAddons).toEqual(mode === "hybrid" ? ["fixture"] : []);
       expect(streamProbe).toHaveBeenCalledTimes(mode === "hybrid" ? 1 : 0);
       if (mode === "hybrid") {
@@ -407,7 +409,7 @@ it("gets through with an optional service that does not start, and with no sourc
         storage: { media: "/srv/fixture", downloads: "/srv/fixture/downloads" },
         content: ["movies", "series"],
         mode: "download",
-        plugins: ["core", "downloads", "requests", "subtitles", "audiobooks"],
+        plugins: ["core", "downloads", "requests", "subtitles", "audiobooks", "player"],
         step: "/install",
       },
     );
@@ -435,10 +437,13 @@ it("gets through with an optional service that does not start, and with no sourc
     await page.locator("#run-failed").waitFor();
     expect(await page.locator("#skip").count()).toBe(0);
     // the optional one alone: the reason stays on screen, and one click goes on without it
-    vi.mocked(run).mockResolvedValueOnce(failing("audiobookshelf"));
+    vi.mocked(run).mockResolvedValueOnce(failing("audiobookshelf", "player"));
     await page.locator("#run").click();
     await page.locator("#skip").waitFor();
-    expect(await page.locator("#skip").textContent()).toBe("Continue without audiobooks and podcasts");
+    expect(await page.locator("#skip").textContent()).toBe(
+      "Continue without audiobooks and podcasts and Loge's player",
+    );
+    await page.getByText("films and series play in Jellyfin").waitFor();
     await page.getByText("audiobookshelf exited with code 1").waitFor();
     expect(await page.locator("#next").count()).toBe(0);
     await page.locator("#skip").click();

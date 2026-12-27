@@ -13,6 +13,7 @@ import {
 import { api, call, errText } from "../../lib/api.ts";
 import { desktop } from "../../lib/edition.ts";
 import { Choice, Notice } from "../../ui/form.tsx";
+import { NetworkNote } from "../../ui/network.tsx";
 import { PageHead, Saved, usePage } from "../../ui/page.tsx";
 import { Term } from "../../ui/term.tsx";
 
@@ -58,8 +59,9 @@ function pluginsFor(mode: Mode, content: ContentId[], extras: PluginId[], books:
 function StartPage() {
   const page = usePage("/start");
   const c = page.cfg.config;
-  // only "core" = this page was never saved (the schema default); then the extras marked defaultOn are ticked
-  const chosen = (c.plugins?.length ?? 0) > 1;
+  // The extras marked defaultOn are ticked until this page is saved once. An installation from before the panel kept
+  // note of that, or with a loge.yaml written by hand, counts as saved: `plugins: [core]` there is somebody's choice.
+  const chosen = page.chose("plugins") || (c.plugins?.length ?? 0) > 1;
   const [content, setContent] = useState<ContentId[]>(c.content ?? ["movies", "series"]);
   const [books, setBooks] = useState(!!c.plugins?.includes("audiobooks"));
   // No way of watching is picked for the user: two of the three need a paid debrid account, and that is theirs to
@@ -230,6 +232,7 @@ function StartPage() {
         </>
       ) : null}
 
+      <NetworkNote />
       {err ? <Notice kind="error">{err}</Notice> : null}
       <div className="actions">
         <button type="button" id="save" className="primary" onClick={save} disabled={(!video && !books) || unanswered}>

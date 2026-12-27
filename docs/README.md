@@ -12,6 +12,7 @@ The [README](../README.md) is the short way in. These pages have the details.
 | [Logins and ports](logins-and-ports.md) | the two logins, where each service answers, a forgotten password |
 | [Ways to reach Loge](access.md) | home network, own domain, own proxy, Tailscale |
 | [Watching away from home](watching-away.md) | quality on a slow connection, films to take with you, subtitles |
+| [What Loge loads from the internet](network.md) | posters, programs, updates: from where, and when |
 | [Profiles](profiles.md) | one profile for each person in the house |
 | [Updates](updates.md) | how to update, what is copied first, the way back |
 | [Backup and moving](backup.md) | export and import, encrypted copies, a new host |
