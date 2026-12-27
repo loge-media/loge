@@ -119,10 +119,11 @@ export function restore(file: string, name: string): Restored | undefined {
   const lock = lockIn(file);
   if (lock === undefined) return undefined;
   const at = Date.parse(lock.replace(" ", "T"));
-  // the copy of the start that took the lock is the last one before it
-  const from = copies(file).find((c) => c.made <= at);
-  if (!from?.readable || from.lock !== undefined || at - from.made > DAY)
-    throw new Error("there is no copy from before the change in SQLiteBackups");
+  // The start that took the lock made its copy before, and every start since has the lock in its copy. So it is the newest
+  // one without it. A newer one than the lock: the clock was set back in between, and nothing tells which one is right.
+  const from = copies(file).filter((c) => (c.readable ? c.lock !== lock : c.made <= at))[0];
+  if (!from?.readable || from.lock !== undefined || from.made > at || at - from.made > DAY)
+    throw new Error("there is no copy in SQLiteBackups that is surely from right before the change");
   const check = read(untouched(from.path), (db) => db.prepare("PRAGMA quick_check(1)").get());
   if (check?.quick_check !== "ok") throw new Error("the copy from before the change, in SQLiteBackups, is damaged");
   const dir = dirname(file);
@@ -133,22 +134,10 @@ export function restore(file: string, name: string): Restored | undefined {
     throw new Error(`its disk is too full: ${Math.ceil(needs / 1e9)} GB have to be free`);
   const next = `${file}.loge-next`;
   const kept = join(dir, name);
-  try {
-    copyFileSync(from.path, next);
-    if (process.platform !== "win32") {
-      chmodSync(next, was.mode & 0o777);
-      chownSync(next, was.uid, was.gid);
-    }
-    sync(next);
-    read(new DatabaseSync(file, { timeout: 2000 }), (db) => {
-      db.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE");
-      if (row(db) !== lock) throw new Error("its database is still in use");
-      db.exec("COMMIT");
-      // everything into the one file; closing it then removes the -wal, which would be played into the next one
-      db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
-    });
-    if (existsSync(`${file}-wal`)) throw new Error("its database is still in use");
+  let made = false;
+  const swap = () => {
     mkdirSync(kept, { mode: 0o700 });
+    made = true;
     try {
       linkSync(file, join(kept, basename(file)));
     } catch {
@@ -158,9 +147,29 @@ export function restore(file: string, name: string): Restored | undefined {
     sync(kept);
     sync(dir);
     renameSync(next, file);
+  };
+  const windows = process.platform === "win32";
+  try {
+    copyFileSync(from.path, next);
+    if (!windows) {
+      chmodSync(next, was.mode & 0o777);
+      chownSync(next, was.uid, was.gid);
+    }
+    sync(next);
+    read(new DatabaseSync(file, { timeout: 2000 }), (db) => {
+      db.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE");
+      if (row(db) !== lock) throw new Error("its database is still in use");
+      db.exec("COMMIT");
+      // everything into the one file; what is left of the -wal would be played into the next one
+      db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+      if (existsSync(`${file}-wal`) && statSync(`${file}-wal`).size > 0)
+        throw new Error("its database is still in use");
+      if (!windows) swap(); // while nobody else gets in; Windows does not replace a file that is open
+    });
+    if (windows) swap();
   } catch (e) {
     rmSync(next, { force: true });
-    rmSync(kept, { recursive: true, force: true });
+    if (made && existsSync(kept)) rmSync(kept, { recursive: true, force: true });
     throw e;
   }
   try {
@@ -172,7 +181,11 @@ export function restore(file: string, name: string): Restored | undefined {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [what, file = "", name = ""] = process.argv.slice(2);
   try {
-    console.log(JSON.stringify(what === "restore" ? (restore(file, name) ?? {}) : { orphaned: orphaned(file) }));
+    console.log(
+      JSON.stringify(
+        what === "restore" ? (restore(file, name) ?? {}) : { lock: lockIn(file), orphaned: orphaned(file) },
+      ),
+    );
   } catch (e) {
     console.log(JSON.stringify({ error: (e as Error).message }));
   }

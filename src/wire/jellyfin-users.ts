@@ -90,24 +90,31 @@ async function restoreDatabase(ctx: Ctx): Promise<string | undefined> {
   const name = keepName();
   const kept = `The database as it was is in the volume ${vol("jellyfin")}, folder data/${name}`;
   let failed: string | undefined;
+  let restored = false;
   try {
     await ctx.docker.stop(id);
     if ((await ctx.docker.inspect(id))?.State.Running !== false) throw new Error("its container did not stop");
-    const done = await program<Partial<Restored>>("restore", file, name).catch((e: Error) => {
+    const done = await program<Partial<Restored>>("restore", file, name).catch(async (e: Error) => {
+      // no answer: whether it is done says the database itself
+      const now = await program<{ lock?: string; error?: string }>("look", file).catch(() => undefined);
+      if (now && !now.error && now.lock === undefined) return { kept: name, error: undefined, from: undefined };
       throw new Error(
         `${e.message}. If there is a folder data/${name} in the volume ${vol("jellyfin")}, it holds the database as it was`,
       );
     });
     if (done.error) throw new Error(done.error);
     if (!done.kept) throw new Error("the lock is gone");
-    ctx.log(`jellyfin: put back its own copy ${done.from?.replace("/config/", "")}. ${kept}`);
+    ctx.log(`jellyfin: put back its own copy ${done.from?.replace("/config/", "") ?? "from before"}. ${kept}`);
+    restored = true;
   } catch (e) {
     failed = (e as Error).message;
   }
   try {
     await ctx.docker.start(id);
   } catch (e) {
-    failed = `${failed ?? kept}. Jellyfin did not start again: ${(e as Error).message}`;
+    const why = `Jellyfin did not start again: ${(e as Error).message}`;
+    if (restored) throw new Error(`${CUT_OFF}. Loge repaired that, but ${why}. ${kept}`);
+    failed = `${failed}. ${why}`;
   }
   if (failed)
     throw new Error(

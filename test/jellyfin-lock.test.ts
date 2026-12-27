@@ -8,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   truncateSync,
   writeFileSync,
 } from "node:fs";
@@ -100,7 +101,7 @@ describe("a lock that a cut-off Jellyfin left in its database", () => {
     expect(restore(file, NAME)).toBeUndefined();
   });
 
-  it("keeps what was only in the -wal, and leaves none beside the copy that is put back", async () => {
+  it("keeps what was only in the -wal, and leaves nothing of it beside the copy that is put back", async () => {
     cutOff();
     // a writer that is killed: its last change is in the -wal alone
     const writer = spawn(process.execPath, [
@@ -114,7 +115,8 @@ describe("a lock that a cut-off Jellyfin left in its database", () => {
     await once(writer, "exit");
     expect(existsSync(`${file}-wal`)).toBe(true);
     restore(file, NAME);
-    expect(existsSync(`${file}-wal`)).toBe(false);
+    // SQLite leaves the emptied one where it is, since the file it belonged to has moved
+    expect(existsSync(`${file}-wal`) ? statSync(`${file}-wal`).size : 0).toBe(0);
     expect([films(), films(join(dir, NAME, "jellyfin.db"))]).toEqual([3, 4]);
   });
 
@@ -132,12 +134,25 @@ describe("a lock that a cut-off Jellyfin left in its database", () => {
     };
     const good = readFileSync(own("20260131033036"));
     rmSync(own("20260131033036"));
-    refuses(/no copy from before/);
+    refuses(/no copy/);
     writeFileSync(own("20260129033036"), good); // of a start two days earlier
-    refuses(/no copy from before/);
+    refuses(/no copy/);
     writeFileSync(own("20260131033036"), good);
     truncateSync(own("20260131033036"), 5000); // cut off itself
-    refuses(/no copy from before|damaged/);
+    refuses(/no copy|damaged/);
+    // the clock was set back between the copy and the lock: an older copy must not pass for the right one
+    writeFileSync(own("20260131033036"), good);
+    writeFileSync(own("20260131033100"), good);
+    refuses(/no copy/);
+  });
+
+  it("never touches a folder that is there already", () => {
+    cutOff();
+    mkdirSync(join(dir, NAME));
+    writeFileSync(join(dir, NAME, "jellyfin.db"), "from an earlier repair");
+    expect(() => restore(file, NAME)).toThrow(/EEXIST/);
+    expect(readFileSync(join(dir, NAME, "jellyfin.db"), "utf8")).toBe("from an earlier repair");
+    expect([lockIn(file), half(), existsSync(`${file}.loge-next`)]).toEqual([LOCK, 1, false]);
   });
 
   it("changes nothing while another process has the database open", async () => {
@@ -181,14 +196,19 @@ describe("Apply with a Jellyfin that waits for a lock", () => {
   type Helper = { code: number; output: string };
   /** Docker with Jellyfin's container; the helper's program runs here, on the test's folder. */
   const setup = (
-    o: { adopted?: boolean; stops?: boolean; starts?: boolean; helper?: (what: string) => Helper | undefined } = {},
+    o: {
+      adopted?: boolean;
+      stops?: boolean;
+      starts?: boolean;
+      helper?: (what: string, name: string) => Helper | undefined;
+    } = {},
   ) => {
     const did: string[] = [];
     const logs: string[] = [];
     let running = true;
     const answer = (what: string, name: string) => {
       try {
-        return what === "restore" ? (restore(file, name) ?? {}) : { orphaned: orphaned(file) };
+        return what === "restore" ? (restore(file, name) ?? {}) : { lock: lockIn(file), orphaned: orphaned(file) };
       } catch (e) {
         return { error: (e as Error).message };
       }
@@ -211,7 +231,7 @@ describe("Apply with a Jellyfin that waits for a lock", () => {
         },
         runOnce: async (_image: string, [, what = "", , name = ""]: string[]) => {
           did.push(what);
-          return o.helper?.(what) ?? { code: 0, output: `${JSON.stringify(answer(what, name))}\n` };
+          return o.helper?.(what, name) ?? { code: 0, output: `${JSON.stringify(answer(what, name))}\n` };
         },
       },
     } as unknown as Ctx;
@@ -263,7 +283,7 @@ describe("Apply with a Jellyfin that waits for a lock", () => {
     expect(runs.did).toEqual(["look", "stop", "start"]);
     rmSync(own("20260131033036"));
     const none = setup();
-    await expect(readyOrRestored(none.ctx, 5, 20, 1)).rejects.toThrow(/no copy from before.*updates\.md/);
+    await expect(readyOrRestored(none.ctx, 5, 20, 1)).rejects.toThrow(/no copy.*updates\.md/);
     expect(none.did.at(-1)).toBe("start");
     expect([lockIn(file), folders()]).toEqual([LOCK, []]);
   });
@@ -278,8 +298,22 @@ describe("Apply with a Jellyfin that waits for a lock", () => {
     expect(lost.did.at(-1)).toBe("start");
     const down = setup({ starts: false });
     await expect(readyOrRestored(down.ctx, 5, 20, 1)).rejects.toThrow(
-      /folder data\/loge-copy\..*did not start again: port/,
+      /repaired that, but Jellyfin did not start again: port.*folder data\/loge-copy\./,
     );
+  });
+
+  it("looks at the database when the helper dies after it was done", async () => {
+    cutOff();
+    nextStart();
+    const { ctx, did } = setup({
+      helper: (what, name) => {
+        if (what !== "restore") return undefined;
+        restore(file, name);
+        return { code: 137, output: "" };
+      },
+    });
+    expect(await readyOrRestored(ctx, 5, 1000, 1)).toContain(`folder data/${folders()[0]}`);
+    expect(did).toEqual(["look", "stop", "restore", "look", "start"]);
   });
 
   it("names the folder when Jellyfin does not come up afterwards either", async () => {
