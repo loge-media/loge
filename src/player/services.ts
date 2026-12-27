@@ -16,6 +16,7 @@ import type { Logger } from "./log.ts";
 import type { Cidr, Net, TrustedProxies } from "./net.ts";
 import type { Playing } from "./playing.ts";
 import type { LoginLimiter, WindowLimiter } from "./ratelimit.ts";
+import type { Runs } from "./runs.ts";
 import type { SearchHistoryStore } from "./search-history.ts";
 import type { SeerrClient } from "./seerr.ts";
 import type { Session, SessionSealers, TokenChecker } from "./session.ts";
@@ -38,6 +39,8 @@ export interface Services {
   catalogue: Catalogue;
   /** which version a resume point belongs to */
   lastPlayed: LastPlayed;
+  /** which encoder at Jellyfin belongs to a playback */
+  runs: Runs;
   /** who watched what, and when */
   history: WatchHistory;
   /** what each user searched for */

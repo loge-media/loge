@@ -68,7 +68,7 @@ export function browserFamily(userAgent: string | undefined): string {
   return BROWSERS.find(([re]) => re.test(ua))?.[1] ?? "Browser";
 }
 
-type MediaInit = Omit<RequestInit, "signal"> & {
+export type MediaInit = Omit<RequestInit, "signal"> & {
   headerTimeoutMs: number;
   signals: AbortSignal[];
   /** Asked when that time is over: how many ms to wait longer, 0 to give up. */

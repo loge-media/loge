@@ -17,12 +17,13 @@ const SCALE = 1000;
 const VIDEO = 1;
 const AUDIO = 2;
 
-/** The header all pieces of one encoder belong to. */
-export function initSegment(encoding = "one"): Buffer {
+/** The header all pieces of one encoder belong to; with a `wait`, both tracks begin so many seconds into the film. */
+export function initSegment(encoding = "one", wait = 0): Buffer {
   const trak = (id: number, handler: string) =>
     box(
       "trak",
       box("tkhd", u32(7, 0, 0, id, 0, 0), Buffer.alloc(60)),
+      ...(wait ? [box("edts", box("elst", u32(0, 2, wait * SCALE, 0xffffffff, 1 << 16, 0, 0, 1 << 16)))] : []),
       box(
         "mdia",
         box("mdhd", u32(0, 0, 0, SCALE, 0, 0)),

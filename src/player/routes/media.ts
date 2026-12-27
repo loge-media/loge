@@ -24,6 +24,7 @@ import {
 } from "../contracts.ts";
 import { encoderOf } from "../encoder.ts";
 import { titleOf } from "../history.ts";
+import { AT_PARAM } from "../hls-time.ts";
 import { homeLists } from "../home.ts";
 import { fail, type Query, readJson } from "../http.ts";
 import { plainId } from "../jellyfin.ts";
@@ -410,6 +411,8 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
         hls = src.TranscodingSubProtocol === "hls";
         videoTranscode = videoTranscodeLikely(src);
         method = videoTranscode ? "Transcode" : "DirectStream";
+        // A copied film's pieces are not where Jellyfin lists them (hls-time.ts).
+        if (hls && !videoTranscode) url += `${url.includes("?") ? "&" : "?"}${AT_PARAM}=${(r.startTicks ?? 0) / 1e7}`;
       } else {
         return fail(c, "version-unavailable");
       }
@@ -481,6 +484,9 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
     const app = c.get("app");
     if (app) s.tickets[p.event === "stop" ? "stop" : "keep"](app.id, p.playSessionId);
     const api = jf(c);
+    const { deviceId } = c.get("session");
+    // Before anything is waited for: who still looks for a piece must not start an encoder behind it.
+    const run = s.runs[p.event === "stop" ? "ended" : "id"](deviceId, p.playSessionId);
     const watcher = { id: api.userId, name: c.get("session").name };
     if (p.at === undefined) s.playing.reported(p.playSessionId, p);
     else {
@@ -496,7 +502,7 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
     const report = {
       ItemId: id,
       MediaSourceId: p.mediaSourceId,
-      PlaySessionId: p.playSessionId,
+      PlaySessionId: run,
       PositionTicks: p.positionTicks,
       IsPaused: p.isPaused,
       PlayMethod: p.method,
@@ -517,9 +523,7 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
       }
       if (p.event === "stop") {
         // Never leave a transcode running on the server after the player closed.
-        await api
-          .del("/Videos/ActiveEncodings", { deviceId: c.get("session").deviceId, playSessionId: p.playSessionId })
-          .catch(() => null);
+        await api.del("/Videos/ActiveEncodings", { deviceId, playSessionId: run }).catch(() => null);
       }
       const play = p.silent || p.at !== undefined ? null : s.history.reported(watcher, id, p);
       if (play) {
