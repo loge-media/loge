@@ -132,6 +132,9 @@ start|stop|restart|status` do the same in a terminal; on the Mac `Loge.app/Conte
 - AIOStreams answers only when its anime data sets are loaded: 100 MB at the first start. They are on only when anime is picked in
   the wizard; Apply restarts it when that changes, and then waits up to ten minutes.
 - Jellyfin ends at once with less than 2 GB of free disk space. Loge checks that first and says so.
+- A Jellyfin that was cut off while it changed its database (the computer switched off, a kill) would wait for its own lock at
+  every later start. Loge looks before each start, when none runs: it copies the database to `jellyfin/data/loge-copy.<date>T<time>`,
+  removes the lock and says so in its log (`src/jellyfin-lock.ts`, docs/updates.md).
 - AIOStreams leaves lock files when it is ended while it loads its data sets, and would wait five minutes for them; they
   are removed before it starts.
 - The ports are 28080 (panel), 28090 and 28091 (player), 28096 (Jellyfin) and 28300 (AIOStreams). A taken one moves to the next free one, stays there,

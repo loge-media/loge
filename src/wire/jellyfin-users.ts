@@ -1,8 +1,10 @@
 // Jellyfin startup, accounts and API access.
 import { createHash } from "node:crypto";
-import { versions } from "../catalog.ts";
+import { versions, vol } from "../catalog.ts";
 import { type Ctx, done, type Outcome, ok, WARNING } from "../ctx.ts";
 import { http, json, until } from "../http.ts";
+import type { Freed } from "../jellyfin-lock.ts";
+import { resolveOwnImage } from "../own-image.ts";
 
 const auth = (token?: string) =>
   `MediaBrowser Client="Loge", Device="controller", DeviceId="loge-controller", Version="${versions.loge}"${token ? `, Token="${token}"` : ""}`;
@@ -22,6 +24,82 @@ export async function ready(ctx: Pick<Ctx, "url">, timeoutMs = 300_000, everyMs 
     timeoutMs,
     everyMs,
   );
+}
+
+/** How long Jellyfin may start before Loge looks whether it waits for a lock that nobody holds. */
+const LOOK_AFTER_MS = 45_000;
+
+/**
+ * Waits for Jellyfin's API like ready(). One that was cut off while it changed its database (a power cut, a kill) left
+ * its lock in there, and every later start waits for that without an end (src/jellyfin-lock.ts). Loge then stops it,
+ * copies the database, removes the lock and starts it again. Returns what it did, for the user to read.
+ */
+export async function readyOrFreed(ctx: Ctx, lookAfterMs = LOOK_AFTER_MS, waitMs = 300_000, everyMs = 2000) {
+  const early = await ready(ctx, lookAfterMs, everyMs).then(
+    () => true,
+    () => false,
+  );
+  if (early) return undefined;
+  const freed = await freeDatabase(ctx).catch((e: Error) => {
+    throw new Error(
+      `Jellyfin was cut off while it changed its database, and waits for that since. Loge did not repair it: ${e.message}`,
+    );
+  });
+  if (!freed) {
+    await ready(ctx, waitMs, everyMs);
+    return undefined;
+  }
+  const copy = `the volume ${vol("jellyfin")}, folder ${freed.copy.replace("/config/", "")}`;
+  ctx.log(`jellyfin: removed the lock of ${freed.taken}; the database as it was is in ${copy}`);
+  await ready(ctx, waitMs, everyMs).catch((e: Error) => {
+    throw new Error(
+      `${e.message}. Jellyfin was cut off while it changed its database and does not get on with it. The database as it was is in ${copy}; docs/updates.md says how to go back`,
+    );
+  });
+  return `Jellyfin had been cut off while it changed its database, and is going on. The database as it was is in ${copy}; delete that folder once everything is there`;
+}
+
+/**
+ * Removes a lock from Loge's own Jellyfin's database when nobody can hold it: it was taken before this container's last
+ * start. A change that is still going on, however long it takes, has a lock from after that start, and is left alone.
+ */
+async function freeDatabase(ctx: Ctx): Promise<Freed | undefined> {
+  // Loge Desktop looks before each start (src/desktop/services.ts); an adopted Jellyfin is not Loge's to stop
+  if (ctx.native || ctx.config.adopt?.jellyfin) return undefined;
+  const id = ctx.container("jellyfin");
+  const image = id ? await resolveOwnImage(ctx.docker) : undefined;
+  if (!id || !image) return undefined;
+  const program = async <T>(...args: string[]) => {
+    const r = await ctx.docker.runOnce(
+      image,
+      ["/app/src/jellyfin-lock.ts", ...args],
+      [`${vol("jellyfin")}:/config`],
+      "none",
+      undefined,
+      600_000, // the copy of a large library's database
+      ["node", "--disable-warning=ExperimentalWarning"],
+    );
+    const answer = JSON.parse(r.output.trim().split("\n").at(-1) || "{}") as T & { error?: string };
+    if (answer.error) throw new Error(answer.error);
+    return answer;
+  };
+  const file = "/config/data/jellyfin.db";
+  const started = (await ctx.docker.inspect(id))?.State.StartedAt ?? "";
+  // a start in the future: the clock was set back since, and the time of the lock says nothing
+  if (!(Date.parse(started) <= Date.now())) return undefined;
+  const { taken } = await program<{ taken?: number }>("look", file);
+  if (taken === undefined || !(taken < Date.parse(started))) return undefined;
+  ctx.log("jellyfin: waits for a lock in its database that a cut-off start left; stopping it to remove that");
+  ctx.lockCheck?.();
+  await ctx.docker.stop(id);
+  try {
+    const state = (await ctx.docker.inspect(id))?.State;
+    if (!state || state.Running || state.StartedAt !== started) throw new Error("its container did not stop");
+    const freed = await program<Partial<Freed>>("free", file, started);
+    return freed.copy ? (freed as Freed) : undefined;
+  } finally {
+    await ctx.docker.start(id);
+  }
 }
 
 /**
@@ -50,9 +128,9 @@ export function uiCulture(
 
 export async function wizard(ctx: Ctx): Promise<Outcome> {
   const J = ctx.url("jellyfin");
-  await ready(ctx);
+  const freed = await readyOrFreed(ctx);
   const info = await json<{ StartupWizardCompleted: boolean }>(`${J}/System/Info/Public`);
-  if (info.StartupWizardCompleted) return ok("wizard already completed");
+  if (info.StartupWizardCompleted) return freed ? done(`${WARNING}${freed}`) : ok("wizard already completed");
   const { language, country } = ctx.config.locale;
   const h = jfHeaders();
   const cultures = await json<{ Value: string }[]>(`${J}/Localization/Options`, { headers: h }).catch(() => undefined);
@@ -80,7 +158,7 @@ export async function wizard(ctx: Ctx): Promise<Outcome> {
     body: { EnableRemoteAccess: !ctx.native, EnableAutomaticPortMapping: false },
   });
   await json(`${J}/Startup/Complete`, { headers: h, method: "POST" });
-  return done(`admin ${ctx.config.admin.user}`);
+  return done(freed ? `${WARNING}${freed}` : `admin ${ctx.config.admin.user}`);
 }
 
 /**

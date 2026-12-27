@@ -143,6 +143,41 @@ Loge then puts its settings back at its start, and after a cut short rollback al
 them. With large volumes the panel takes a while to appear; `docker logs loge` shows what it does. After that everything is
 as before the attempt: to go on, press "Update" or **"Roll back" once more**.
 
+## When Jellyfin was cut off while it changed its database
+
+A new Jellyfin changes its database at its first start; a large library takes minutes. Before that it puts a lock into the
+database, as a row in a table. A power cut or a kill at that moment leaves the row behind, and every later start waits for it
+without an end: Jellyfin's page stays at "starting".
+
+The next Apply ("Try again") finds that (`src/jellyfin-lock.ts`). When Jellyfin does not answer for 45 seconds, Loge reads the
+lock. One taken after the container's last start belongs to a change that is still going on: Loge waits and touches nothing,
+however long it takes. One from before that start is held by nobody. Then Loge stops Jellyfin, copies the database, opens it
+for itself alone (SQLite refuses that while anything else has it open), checks it, removes the row and starts Jellyfin, which
+goes on where it was cut off. When a step fails, nothing is changed and the run says why. It does nothing to a Jellyfin of
+your own that Loge only uses, and nothing when the clock was set back since the start.
+
+The copy is a folder in Jellyfin's volume, `data/loge-copy.<date>T<time>` (UTC); the run names it. Delete it once your films, series
+and watched marks are all there:
+
+```
+docker exec loge-jellyfin sh -c 'ls -d /config/data/loge-copy.*'
+docker exec loge-jellyfin rm -r /config/data/loge-copy.<date>T<time>
+```
+
+If Jellyfin does not get on with it:
+
+- **After an update of Loge from the panel,** "Roll back" returns to the release before with Jellyfin's data from before the
+  change. That is the better way back.
+- **Otherwise** put the copy back. It is the database as it was cut off, lock included, so this helps for another attempt (the
+  next Apply removes the lock again) or for a report, not for an older Jellyfin:
+
+  ```
+  docker stop loge-jellyfin
+  docker run --rm -v loge-jellyfin-config:/config --entrypoint sh "$(docker inspect -f '{{.Image}}' loge)" -c \
+    'cd /config/data && rm -f jellyfin.db jellyfin.db-wal jellyfin.db-shm && cp -p loge-copy.<date>T<time>/* .'
+  docker start loge-jellyfin
+  ```
+
 ## Old images
 
 After every Apply without failures (also the one after an update or a rollback) Loge removes images of earlier versions,

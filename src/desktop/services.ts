@@ -8,6 +8,7 @@ import { versions } from "../catalog.ts";
 import { loadConfig } from "../config.ts";
 import type { Secrets } from "../ctx.ts";
 import { writeDurable } from "../fsutil.ts";
+import { freeLock } from "../jellyfin-lock.ts";
 import { hex } from "../secrets.ts";
 import { TOKEN as PLAYER_TOKEN } from "../wire/player.ts";
 import { type Bundle, type Dirs, serviceDir } from "./paths.ts";
@@ -161,6 +162,12 @@ export function serviceSpecs(b: Bundle, d: Dirs, ports: Ports, secrets: Secrets)
         enoughSpace(jf);
         writeDurable(join(jf, "config", "network.xml"), networkXml(ports.jellyfin), 0o600);
         if (b.gelato) placeGelato(b.gelato, join(jf, "plugins"));
+        // none runs now, so a lock in its database is one that a power cut or a kill left there
+        const freed = freeLock(join(jf, "data", "jellyfin.db"), Date.now());
+        if (freed)
+          console.log(
+            `jellyfin: was cut off while it changed its database, and goes on now; the database as it was is in ${freed.copy}`,
+          );
       },
     },
     {
