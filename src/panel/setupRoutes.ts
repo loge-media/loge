@@ -11,14 +11,17 @@ import { discovery } from "../discovery.ts";
 import { onSynology } from "../docker.ts";
 import { detect } from "../hardware.ts";
 import { http } from "../http.ts";
+import { acquireRunLock, LockedError } from "../lock.ts";
 import { listNas, NFS_VERSIONS, nfsExports, SERVER_RE, SMB_VERSIONS, smbShares } from "../nas.ts";
 import { serverId } from "../player/server-id.ts";
 import { pluginHosts, services, siteHosts } from "../plugins/index.ts";
 import { TITLES as SITE_TITLES, servePanelTarget, entries as tailnetEntries } from "../plugins/tailnet.ts";
 import { Store } from "../secrets.ts";
 import {
+  absentWarning,
   browse,
   checkStorage,
+  FOLDERS_KEY,
   foreignOwnerWarning,
   STORAGE_KNOWN_KEY,
   sharedRootWarning,
@@ -114,9 +117,20 @@ export function setupRoutes({
             const msg = (e as Error).message;
             return c.json({ ok: false, lines: [{ ok: false, text: msg }], error: msg, warning: null, owner: null });
           }
-          const res = await checkStorage(docker, cfg);
+          // Nothing is saved yet: what the test makes goes again. While something else runs it stays, as it always did.
+          let lock: ReturnType<typeof acquireRunLock> | undefined;
+          try {
+            lock = acquireRunLock(dataDir, "storage test");
+          } catch (e) {
+            if (!(e instanceof LockedError)) throw e;
+          }
+          const known = store.get(FOLDERS_KEY);
+          const res = await checkStorage(docker, cfg, undefined, { known, tidy: !!lock }).finally(() =>
+            lock?.release(),
+          );
           // the top of a share that already holds a library: say so before anything is installed on it
-          const warning = sharedRootWarning(cfg, res, store.get<string>(STORAGE_KNOWN_KEY)) ?? null;
+          const warning =
+            sharedRootWarning(cfg, res, store.get<string>(STORAGE_KNOWN_KEY)) ?? (res.ok && absentWarning(res)) ?? null;
           // folders with files that belong to someone else: left as they are, with the owner the panel can offer
           const note = foreignOwnerWarning(cfg, res, await onSynology(docker));
           // (a failed write test says it in its error already.) No owner to offer when it is root's, unreadable or

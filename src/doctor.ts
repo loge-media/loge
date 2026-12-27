@@ -39,7 +39,7 @@ import { portOwner, selfId } from "./reconcile.ts";
 import { type CheckResult, lastCheck } from "./releases.ts";
 import { scrub, secretValues } from "./scrub.ts";
 import { Store } from "./secrets.ts";
-import { nasVolumesFor } from "./storage.ts";
+import { blindContainers, FOLDERS_KEY, nasVolumesFor, storageGone, within } from "./storage.ts";
 import { LOW } from "./stream-space.ts";
 import { peekPlan } from "./update.ts";
 import { cmpVersion } from "./version.ts";
@@ -48,7 +48,7 @@ export type { DoctorCheck } from "./diagnosis.ts";
 
 /** The part of the Docker client doctor uses: reads only. */
 export type ReadDocker = Pick<Docker, "apiVersion" | "info" | "listContainers" | "inspect"> &
-  Partial<Pick<Docker, "listVolumes">>;
+  Partial<Pick<Docker, "listVolumes" | "hasImage" | "runOnce" | "exec">>;
 
 /** Where doctor runs, which decides how (and whether) it reaches the services' health URLs. */
 export type Where = "host" | "network" | "outside";
@@ -342,7 +342,7 @@ async function collect(
     lastReadable = false; // reported under "state.json" below
   }
   if (config) {
-    checks.push(await storageCheck(config, lastReadable ? last : undefined, all ? docker : undefined, now));
+    checks.push(await storageCheck(config, store, lastReadable ? last : undefined, all ? docker : undefined, now));
     const src = sourcesCheck(config);
     if (src) checks.push(src);
     checks.push(appsLoginCheck(config, store));
@@ -879,12 +879,35 @@ function planChecks(dataDir: string, now: number): DoctorCheck[] {
 /** A failed storage step that is about who may write: a folder's owner or mode, a share's rights. */
 const PERMISSION = /permission|denied|EACCES|EPERM|cannot (write|create)|read-only/i;
 
+const LOOK_MS = 20_000;
+
+/** Whether the folders of the last Apply are still there, and Loge's containers see them. Nothing is made or changed. */
+async function storageNow(
+  config: Config,
+  store: Pick<Store, "get">,
+  docker: ReadDocker | undefined,
+): Promise<string | undefined> {
+  const known = store.get(FOLDERS_KEY);
+  if (!known || !docker?.hasImage || !docker.runOnce || !docker.exec || !docker.listVolumes) return undefined;
+  const why = await storageGone(docker as Docker, config, known);
+  if (why) return why;
+  const running = (await docker.listContainers("loge.managed=true")).flatMap((x): [string, string][] => {
+    const service = x.Labels["loge.service"];
+    return service && x.State === "running" ? [[service, x.Id]] : [];
+  });
+  const blind = await blindContainers(docker as Docker, config, new Map(running));
+  return blind.length
+    ? `The folder is fine, but ${blind.join(", ")} started before its disk was mounted and still ${blind.length === 1 ? "sees" : "see"} an empty one: Apply starts ${blind.length === 1 ? "it" : "them"} again`
+    : undefined;
+}
+
 /**
  * Where the media and downloads are and whether the last run could write there. Doctor does not test writing itself (that
  * would write to the user's folders): the Storage page's check does, when the person asks for it.
  */
 async function storageCheck(
   config: Config,
+  store: Pick<Store, "get">,
   last: RunSummary | undefined,
   docker: ReadDocker | undefined,
   now: number,
@@ -898,6 +921,13 @@ async function storageCheck(
       ? ` on SMB //${nas.server}/${nas.share}`
       : ` on NFS ${nas.server}:${nas.export}`;
   const where = `media ${st.media}, downloads ${st.downloads}${share}, written as uid ${st.uid}:${st.gid}`;
+  // a share the host has mounted can hang for minutes; after any other error the last run has to do
+  const hangs = `The folder did not answer within ${LOOK_MS / 1000} s: is its disk or NAS reachable?`;
+  const wrong = await within(storageNow(config, store, docker), LOOK_MS, hangs).catch((e: Error) =>
+    e.message === hangs ? hangs : undefined,
+  );
+  if (wrong)
+    return { name, area: "storage", ok: false, detail: `${where}. ${wrong}`, fix: { kind: "page", to: "/storage" } };
   const rows = (last?.results ?? []).filter((r) => r.service === "storage");
   const bad = rows.find((r) => r.status === "failed");
   if (last && bad)
