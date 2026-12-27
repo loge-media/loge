@@ -137,6 +137,8 @@ describe("loge apply --dry-run", () => {
     box("jellyfin").Image = "jellyfin/jellyfin:1.0";
     for (const id of ["jellyfin", "sonarr"]) box(id).Labels = { ...box(id).Labels, "loge.spec-hash": "older" };
     box("prowlarr").State = "exited";
+    box("caddy").NetworkSettings = { Networks: { loge: {} } };
+    box("qbittorrent").NetworkSettings = { Networks: {} };
     containers = containers.filter((c) => c !== box("radarr"));
     const off = { ...box("sonarr"), Id: "off", Names: ["/loge-bazarr"], Labels: { "loge.service": "bazarr" } };
     containers.push(off, { ...off, Names: ["/loge-discovery"], Labels: { "loge.service": "discovery" } });
@@ -145,6 +147,7 @@ describe("loge apply --dry-run", () => {
       jellyfin: ["recreate", `new image: jellyfin/jellyfin:1.0 → ${versions.images.jellyfin}`],
       sonarr: ["recreate", "settings changed"],
       prowlarr: ["start", "is exited now"],
+      qbittorrent: ["recreate", "is not on Loge's network"],
       radarr: ["create", versions.images.radarr],
       bazarr: ["stop", "switched off; its data is kept"],
       discovery: ["remove", "switched off; it has no data"],

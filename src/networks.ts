@@ -8,7 +8,7 @@ import { endpointsOf, type Inspect } from "./releases.ts";
 
 export type Endpoint = ReturnType<typeof endpointsOf>[number];
 
-export const connect = (docker: Docker, id: string, e: Endpoint) =>
+export const connect = (docker: Pick<Docker, "call">, id: string, e: Endpoint) =>
   docker
     .call("POST", `/networks/${encodeURIComponent(e.network)}/connect`, { Container: id, EndpointConfig: e.config })
     .catch((x: Error) => {
@@ -40,24 +40,71 @@ async function reconnect(docker: Docker, id: string, e: Endpoint): Promise<void>
   await connect(docker, id, e);
 }
 
+/** Loge's own network, as `create()` puts a service on it: the others find it there by its id. */
+const ownNetwork = (id: string): Endpoint => ({ network: NETWORK, config: { Aliases: [id] } });
+
+/**
+ * Connect a container to those of these networks that it is not on. Docker 29 before 29.10 takes a container off the network
+ * it was just connecting when a host port is taken (moby/moby#52480). Its next start then works, but without network and
+ * without any published port, and Docker says that all is well.
+ */
+async function putBack(docker: Pick<Docker, "call">, id: string, endpoints: Endpoint[]): Promise<void> {
+  const now = await docker.call<Inspect>("GET", `/containers/${id}/json`);
+  const on = now.NetworkSettings?.Networks ?? {};
+  for (const e of endpoints) if (!(e.network in on)) await connect(docker, id, e);
+}
+
+/** The same for Loge's own network and the container of this service, before a start after one that Docker refused. */
+export const putOnOwnNetwork = (docker: Pick<Docker, "call">, id: string, container: string) =>
+  putBack(docker, container, [ownNetwork(id)]);
+
+/**
+ * Whether a container is off Loge's network, where every service has to be. It is made anew then: what else a start that
+ * Docker refused has taken from it is not known.
+ */
+export const offOwnNetwork = (c: ContainerSummary): boolean => {
+  const on = c.NetworkSettings?.Networks;
+  return !!on && !(NETWORK in on);
+};
+
 /**
  * Start a container that is on these networks. Docker refuses that when one of them was removed while the container was
  * stopped, or when another container took its fixed address there. It then runs without that network: better than not at
- * all. Returns what it lost. A taken host port has nothing to do with the networks: that one is waited for or thrown.
+ * all. Returns what it lost. A taken host port has nothing to do with the networks: that one is waited for or thrown, and
+ * the container stays on all it should be on (`stays`: also those that are not to be taken off when a start fails).
  */
 export async function startAgain(
   docker: Docker,
   id: string,
   endpoints: Endpoint[],
   log: (m: string) => void = console.log,
+  stays: Endpoint[] = endpoints,
 ): Promise<string[]> {
   const off: Endpoint[] = [];
+  let refused = false;
+  const back = () =>
+    putBack(
+      docker,
+      id,
+      stays.filter((e) => !off.includes(e)),
+    );
+  const start = async () => {
+    try {
+      await docker.start(id);
+    } catch (e) {
+      if (busyPort((e as Error).message)) {
+        refused = true;
+        await back().catch(() => {}); // tried again below, once it runs
+      }
+      throw e;
+    }
+  };
   const last = (e: Endpoint) => Number(e.network === NETWORK); // the services are there
   const all = [...endpoints].sort((a, b) => last(a) - last(b));
   for (;;) {
     let failed: unknown;
     try {
-      await startWhenFree(docker, id, log);
+      await startWhenFree({ start }, id, log);
     } catch (e) {
       if (busyPort((e as Error).message)) all.length = 0;
       failed = e;
@@ -74,6 +121,7 @@ export async function startAgain(
     const lost: string[] = [];
     for (const e of off) await reconnect(docker, id, e).catch((x: Error) => lost.push(x.message));
     if (failed) throw failed;
+    if (refused) await back();
     return lost;
   }
 }
@@ -114,7 +162,8 @@ export async function startOnNetworks(ctx: Ctx, id: string, container: string, c
       lost.push((x as Error).message);
     }
   }
-  lost.push(...(await startAgain(ctx.docker, container, on, (m) => ctx.log(`${id}: ${m}`))));
+  const log = (m: string) => ctx.log(`${id}: ${m}`);
+  lost.push(...(await startAgain(ctx.docker, container, on, log, [ownNetwork(id), ...on])));
   if (wanted.length) ctx.store.set(networksKey(id), undefined);
   return lost;
 }

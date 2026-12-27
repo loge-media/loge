@@ -102,6 +102,8 @@ async function loadAhead(
     slow ||= performance.now() - start > SLOW_MS;
     lists.push(qc.getQueryData(query.queryKey)?.pages[0]);
   }
+  // Covers new to Jellyfin have to be made smaller, and a film it is converting needs the processor more.
+  if (lists.some((page) => page?.busy)) return;
   if (soon) await pageComplete(signal);
   for (const page of lists) {
     if (signal.aborted || document.hidden || slow || budget() !== "covers") return;

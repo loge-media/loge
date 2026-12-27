@@ -598,6 +598,38 @@ describe("play", () => {
     expect(del?.query.get("deviceId")).toMatch(/^[A-Za-z0-9_-]{24}$/);
   });
 
+  it("a list says while Jellyfin converts a film for somebody, and not for one that plays as it is", async () => {
+    const h = harness();
+    const [cookie, other] = [await h.login(), await h.login("ben")];
+    const busy = async () => {
+      const list = LibraryPageSchema.parse(await (await h.get("/api/library/films", other)).json());
+      return list.busy ?? false;
+    };
+    const report = (event: string, method: string) =>
+      h.post(
+        `/api/items/${IDS.film}/progress`,
+        {
+          event,
+          method,
+          mediaSourceId: IDS.source,
+          playSessionId: "d".repeat(32),
+          positionTicks: 10_000_000,
+          isPaused: false,
+          audioIndex: 1,
+          subtitleIndex: -1,
+        },
+        cookie,
+      );
+    expect(await busy()).toBe(false);
+    await report("start", "DirectPlay");
+    expect(await busy()).toBe(false);
+    await report("stop", "DirectPlay");
+    await report("start", "Transcode");
+    expect(await busy()).toBe(true);
+    await report("stop", "Transcode");
+    expect(await busy()).toBe(false);
+  });
+
   it("a playback to keep quiet about is not reported, but its transcode ends", async () => {
     const h = harness();
     const cookie = await h.login();

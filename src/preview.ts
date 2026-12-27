@@ -54,13 +54,14 @@ export async function preview(dataDir: string, config: Config, docker = new Dock
   const wanted = await wantedServices(docker, config, new Secrets(store, config));
   const existing = await docker.listContainers("loge.managed=true");
   const line = (svc: Service): Line => {
-    const { cur, change } = planContainer(svc, existing, (id) => hasNoted({ store }, id));
+    const { cur, change, offNetwork } = planContainer(svc, existing, (id) => hasNoted({ store }, id));
     const detail = {
       unchanged: undefined,
       connect: "back to the networks you connected it to",
       start: cur?.State === "created" ? "made earlier, but never started" : `is ${cur?.State} now`,
-      recreate:
-        cur?.Image === svc.spec.image
+      recreate: offNetwork
+        ? "is not on Loge's network"
+        : cur?.Image === svc.spec.image
           ? "settings changed"
           : `new image: ${imageName(cur?.Image ?? "")} → ${imageName(svc.spec.image)}`,
       create: imageName(svc.spec.image),
