@@ -550,6 +550,10 @@ export type ItemDetail = z.infer<typeof ItemDetailSchema>;
 
 export const EpisodesSchema = z.object({ episodes: z.array(EpisodeSchema) });
 
+/** `GET /api/series/<id>/next?episode=<id>`: what to play after an episode; null after the last one there is. */
+export const NextEpisodeSchema = z.object({ next: EpisodeSchema.nullable() });
+export type NextEpisode = z.infer<typeof NextEpisodeSchema>;
+
 /** `GET /api/search?q=`: the library first, then (feature `streaming`) the catalogue Gelato adds. */
 export const SearchSchema = z.object({
   library: z.array(MediaCardSchema),
