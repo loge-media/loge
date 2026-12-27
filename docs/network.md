@@ -18,6 +18,7 @@ title, a list, a genre or a search word, never a person or a profile.
 | Whether your debrid key is valid, and until when | your debrid service | when you enter it, at Apply and once a day |
 | The final test: a search for a public-domain film and the first bytes of a stream | the catalogue and your sources | when you run the test, with streaming |
 | Whether your own domain is known on the internet | the DNS servers 1.1.1.1 and 9.9.9.9 | when you check it on the page Access |
+| A preset of sources, if you import one by its address | the address you entered, and where it redirects to | when you import it |
 | Notifications | the address you entered, and nowhere without one | when something fails or is well again |
 
 ## Loge's player
@@ -27,7 +28,7 @@ The browser and the apps talk to your server only. The server fetches the rest:
 - **Popular titles and suggestions**, from the first visit to the start page: lists from TMDB, through the catalogue that
   AIOStreams uses for its search (streaming) or through Seerr (requests). For "Because you watched …" the title's number
   goes out, not who watched it. The lists are kept for twelve hours.
-- **Search:** from three letters on, the search word goes to the same places.
+- **Search:** from two letters on, the search word goes to the same places.
 - **Posters** from TMDB's image server, directly or through Seerr.
 
 More about it in [player.md](player.md#27a-suggestions-on-the-start-page).
