@@ -10,6 +10,7 @@ import { logClientError } from "../../lib/client-log.ts";
 import { cn } from "../../lib/cn.ts";
 import { formatMbit, formatNumber } from "../../lib/format.ts";
 import { resolutionLabel } from "../item/labels.ts";
+import { whoIsAway } from "./away.ts";
 import { type Diagnosis, diagnose, type StallFacts, wholeLine } from "./diagnose.ts";
 import { LAST_SECONDS } from "./ending.ts";
 import { Headway } from "./headway.ts";
@@ -31,6 +32,18 @@ export interface Offers {
   smaller?: { version: Version; run: () => void };
   other?: () => void;
 }
+
+/** The film broke off and the server does not answer. Without a network it is this device that is away. */
+const awayFrom = (online: boolean): Diagnosis =>
+  diagnose({
+    online,
+    away: true,
+    bitrate: null,
+    bandwidth: null,
+    fillRate: null,
+    remote: false,
+    server: undefined,
+  });
 
 function bufferedEnd(el: HTMLVideoElement): number {
   const t = el.currentTime;
@@ -84,17 +97,20 @@ export function StallHint({
   itemId,
   play,
   offers: offersFor,
+  away = false,
 }: {
   video: RefObject<HTMLVideoElement | null>;
   hls: RefObject<Hls | null>;
   itemId: string;
   play: PlayResponse;
   offers: (d: Diagnosis) => Offers;
+  /** The film broke off because the server is not there and the page waits for it, or opens it again. */
+  away?: false | "away" | "opening";
 }) {
   const tr = useT();
   const { t } = tr;
   const [phase, setPhase] = useState<"none" | "spin" | "why">("none");
-  const [why, setWhy] = useState<Diagnosis | null>(null);
+  const [found, setWhy] = useState<Diagnosis | null>(null);
 
   // Facts for the props that change while one stall runs.
   const live = useRef({ play, itemId });
@@ -130,15 +146,17 @@ export function StallHint({
       const rate = (bufferedEnd(el) - startBuffer) / (elapsed / 1000);
       const fillRate = Number.isFinite(rate) ? rate : null;
       const again = Date.now() - lineAt > LINE_MS;
-      const [server, timed]: [StallFacts["server"], number | null] = await Promise.all([
-        p.method === "DirectPlay"
-          ? null
-          : api.playHealth(id, p.playSessionId, p.fps ?? null).then(
-              (h) => h.transcode,
-              () => undefined,
-            ),
-        again && navigator.onLine ? measure() : null,
-      ]);
+      const [server, timed, gone]: [StallFacts["server"], number | null, Awaited<ReturnType<typeof whoIsAway>>] =
+        await Promise.all([
+          p.method === "DirectPlay"
+            ? null
+            : api.playHealth(id, p.playSessionId, p.fps ?? null).then(
+                (h) => h.transcode,
+                () => undefined,
+              ),
+          again && navigator.onLine ? measure() : null,
+          whoIsAway(),
+        ]);
       if (since !== stall) return;
       headway.note(server?.reached, Date.now());
       if (again) {
@@ -151,6 +169,8 @@ export function StallHint({
       const bw = p.videoTranscode ? null : hls.current?.bandwidthEstimate;
       const d = diagnose({
         online: navigator.onLine,
+        // what was timed came from Loge's server, so it is there; Jellyfin may still be away
+        away: gone === "jellyfin" || (gone === "loge" && timed === null),
         bitrate: p.bitrate,
         bandwidth: line ?? (typeof bw === "number" && Number.isFinite(bw) && bw > 0 ? bw : null),
         fillRate,
@@ -210,7 +230,8 @@ export function StallHint({
     };
   }, [video, hls]);
 
-  if (phase === "none") return null;
+  if (phase === "none" && !away) return null;
+  const why = away === "away" ? awayFrom(navigator.onLine) : found;
   const offers = why ? offersFor(why) : {};
   const text = why ? stallText(why, tr, offers) : null;
   const { lower, smaller, other } = offers;
@@ -229,7 +250,7 @@ export function StallHint({
     <div className="pointer-events-none absolute inset-0 grid place-items-center p-6" role="status" aria-live="polite">
       <div className="pointer-events-auto flex max-w-[440px] flex-col items-center gap-3 rounded-xl bg-[rgba(0,0,0,0.7)] px-5 py-4 text-center backdrop-blur-md">
         <Loader2 aria-hidden="true" className="size-7 animate-spin text-white motion-reduce:animate-none" />
-        {phase === "why" && why && text && (
+        {(away === "away" || (!away && phase === "why")) && why && text && (
           <>
             <p className="font-semibold">{text.title}</p>
             <p className="text-sm text-ink-2">{text.detail}</p>

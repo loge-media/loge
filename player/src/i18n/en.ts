@@ -465,6 +465,7 @@ export const en = {
   "tracks.forSeries": "For this series, on this device",
 
   "stall.offline.title": "No internet",
+  "stall.away.title": "Loge can't be reached right now",
   "stall.source.title": "The source is too slow",
   "stall.server.title": "The server can't keep up",
   "stall.first.title": "The server is preparing the film …",
@@ -473,6 +474,7 @@ export const en = {
   "stall.detail.server-first":
     "It is already converting. Until the first pictures are there it can take a minute, longer when somebody else is watching, too.",
   "stall.detail.offline": "This device has no connection right now.",
+  "stall.detail.server-away": "The film goes on as soon as the server is back.",
   "stall.detail.source-slow-to-server":
     "The server receives this version at only {speed} real time from its source. Another version usually helps.",
   "stall.detail.source-slow":

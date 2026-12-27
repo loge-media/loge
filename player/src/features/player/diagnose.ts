@@ -1,6 +1,7 @@
 // "Why is it hanging?" Pure: tests run it under Node, and the stall hint turns the answer into words.
 //
-// A stall has three usual causes, and the player can tell them apart:
+// A stall has four usual causes, and the player can tell them apart:
+//  - nobody is there: the server restarts, sleeps or has lost its network,
 //  - this device's connection: what it receives from the server is less than the stream needs. The line is timed while the
 //    film waits (line.ts), because neither the buffer nor hls.js can say who is slow: with a slow encoder or a slow source
 //    little arrives as well,
@@ -9,11 +10,13 @@
 //    can't keep up, or the file is only passed on, the line has room to spare and the buffer does not fill.
 import type { PlayHealth } from "../../../../src/player/contracts.ts";
 
-export type StallCause = "offline" | "device" | "server" | "source" | "unknown";
+export type StallCause = "offline" | "away" | "device" | "server" | "source" | "unknown";
 
 /** Which explanation fits; the SPA's catalogue has one sentence for each. */
 export type StallReason =
   | "offline"
+  /** nobody answers at the server's address, or Jellyfin does not */
+  | "server-away"
   /** the server only copies the video and still runs below real time */
   | "source-slow-to-server"
   /** nothing to measure on the server, the device could receive enough: the remote source is slow */
@@ -31,6 +34,8 @@ export type StallReason =
 
 export interface StallFacts {
   online: boolean;
+  /** The server was asked and is not there (away.ts). */
+  away?: boolean;
   /** What the stream needs, bits/s. */
   bitrate: number | null;
   /** What the line between this device and the server carries, bits/s, if it could be told. */
@@ -84,6 +89,7 @@ export function diagnose(f: StallFacts): Diagnosis {
   });
 
   if (!f.online) return result("offline", "offline", {});
+  if (f.away) return result("away", "server-away", {});
 
   const { bandwidth, bitrate, fillRate } = f;
   const thin = bandwidth !== null && bitrate !== null && bandwidth < bitrate * ROOM;
