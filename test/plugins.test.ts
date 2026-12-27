@@ -36,7 +36,10 @@ describe("going on without a service that does not start", () => {
   const video = ["movies", "series"] as const;
 
   it("names every container of a plugin it can switch off", () => {
+    setOwnImageForTest("example/loge:1");
+    const all = parseConfig({ ...raw, plugins: [...PLUGIN_IDS] });
     const made = services(all, secrets);
+    setOwnImageForTest(undefined);
     for (const id of PLUGIN_IDS) {
       const { skippable, kind } = META[id];
       if (!skippable) continue;
@@ -57,8 +60,11 @@ describe("going on without a service that does not start", () => {
     expect(goOnWithout(["audiobookshelf"], on, video)).toEqual(["audiobooks"]);
     expect(goOnWithout(["bazarr", "seerr", "bazarr"], on, video)).toEqual(["requests", "subtitles"]);
     expect(goOnWithout(["audiobookshelf", "radarr"], on, video)).toBeUndefined();
-    for (const needed of ["jellyfin", "caddy", "player", "loge", "storage"])
+    for (const needed of ["jellyfin", "caddy", "loge", "storage"])
       expect(goOnWithout([needed], [...on, "player"], video)).toBeUndefined();
+    // a port that something else has, for example: Jellyfin's own apps are left to watch in
+    expect(goOnWithout(["player"], [...on, "player"], video)).toEqual(["player"]);
+    expect(goOnWithout(["player", "jellyfin"], [...on, "player"], video)).toBeUndefined();
     expect(goOnWithout([], on, video)).toBeUndefined();
     // switched off already: an older result says nothing about now
     expect(goOnWithout(["audiobookshelf"], ["core", "downloads"], video)).toBeUndefined();
