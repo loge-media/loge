@@ -109,7 +109,11 @@ describe("suggestions while typing", () => {
   it("find the library first, then the catalogue, and ask every service only for a search", async () => {
     const { page, field, asked, history } = await searchPage();
     expect(await field.getAttribute("aria-expanded")).toBe("false");
-    await field.pressSequentially("harbo", { delay: 30 });
+    // Typed without a pause, however long the machine takes from one letter to the next: the page's clock stands still
+    await page.clock.install();
+    await page.clock.pauseAt(Date.now() + 60_000);
+    await field.pressSequentially("harbo");
+    await page.clock.resume();
     const list = page.getByRole("listbox", { name: "Suggestions" });
     await list
       .getByRole("group", { name: "Available as a stream" })
@@ -141,15 +145,24 @@ describe("suggestions while typing", () => {
     const { page, field, history } = await searchPage();
     await field.fill("ueber den");
     await page.getByRole("option", { name: "Über den Hügeln" }).waitFor();
+    // the whole list: the catalogue's titles come later, below the library's
+    await page.getByRole("option", { name: "Harbor Lullaby" }).waitFor();
     await field.press("ArrowDown");
     expect(await marked(page)).toBe("Search for “ueber den”");
     await field.press("ArrowDown");
     expect(await marked(page)).toBe("Über den Hügeln");
     expect(await page.getByRole("option", { selected: true }).textContent()).toContain("Über den Hügeln");
     await field.press("ArrowDown");
+    expect(await marked(page)).toBe("Harbor Lane");
+    await field.press("ArrowDown");
+    expect(await marked(page)).toBe("Harbor Lullaby");
+    // past the last one, and back up
+    await field.press("ArrowDown");
     expect(await marked(page)).toBeNull();
-    await field.press("ArrowUp");
-    expect(await marked(page)).toBe("Über den Hügeln");
+    for (const name of ["Harbor Lullaby", "Harbor Lane", "Über den Hügeln"]) {
+      await field.press("ArrowUp");
+      expect(await marked(page)).toBe(name);
+    }
     await field.press("Enter");
     await page.waitForURL(`${base}/item/${HILLS}`);
     await expect.poll(history).toEqual(["Über den Hügeln"]);
