@@ -1721,7 +1721,7 @@ it("shows how each person watches: the address, a code, and what to do there", a
   expect(await page.locator('[data-profile="Maja"]').getByRole("button", { name: "How Mia watches" }).count()).toBe(1);
   status.pending = true;
   await page.reload();
-  expect(await ask("Mia")).toMatch(/not applied yet.*Apply/s);
+  expect(await ask("Mia")).toMatch(/not in use yet\. Apply it first/);
   expect(await person("Mia").locator("svg.qr").count()).toBe(0);
   status.pending = false;
 
