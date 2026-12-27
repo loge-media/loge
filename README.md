@@ -109,32 +109,22 @@ Without Compose, on a NAS, or stuck? [Install](docs/install.md) · [Synology](do
 
 ## Which edition
 
-| | For | Where it stands |
-|---|---|---|
-| **Loge Server** | a computer or NAS that stays on, for the whole household | Usable now, early. This is what the quick start installs. For Intel and AMD processors; no ARM yet. |
-| **Loge Desktop** | one person on one computer, streaming only, without Docker | In the works for Linux, macOS and Windows ([which versions](docs/desktop.md)). No download yet; you can [build it yourself](docs/desktop.md#packaging). |
-| **Apps** for phones and tablets | your Loge server on the go | A prototype, not public yet. Until then use the Jellyfin apps, or Loge's player in the phone's browser. |
+- **Loge Server**, for a computer or NAS that stays on, and the whole household. **Usable now, early.** This is what the quick
+  start installs. For Intel and AMD processors; no ARM yet.
+- **Loge Desktop**, for one person on one computer: streaming only, without Docker. **In the works** for Linux, macOS and Windows
+  ([which versions](docs/desktop.md)). No download yet; you can [build it yourself](docs/desktop.md#packaging).
+- **Apps for phones and tablets**, for your Loge server on the go. **A prototype, not public yet.** Until then use the Jellyfin
+  apps, or Loge's player in the phone's browser.
 
 ## What it is made of
 
 Loge does not reinvent these projects. It installs them, connects them and looks after them, and it only installs what your
 choices need.
 
-```mermaid
-flowchart LR
-  you(["TV, phone, browser"]) --> door["Caddy<br/>front door"]
-  door --> jellyfin["Jellyfin<br/>media server"]
-  door --> player["Loge's player"]
-  door --> seerr["Seerr<br/>requests"]
-  player --> jellyfin
-  seerr --> arr["Sonarr, Radarr<br/>series, films"]
-  arr --> prowlarr["Prowlarr<br/>your indexers"]
-  arr --> client["Download client"]
-  client --> files[("Your films<br/>and series")]
-  bazarr["Bazarr<br/>subtitles"] --> files
-  files --> jellyfin
-  aio["AIOStreams<br/>your stream add-ons"] --> jellyfin
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/parts-dark.svg">
+  <img src="docs/images/parts-light.svg" width="640" alt="How the parts connect: TVs, phones and browsers reach Jellyfin, the player and Seerr through Caddy. Seerr passes requests to Sonarr and Radarr, which search through Prowlarr and hand over to the download client. The files, with subtitles from Bazarr, go to Jellyfin. AIOStreams brings streams to Jellyfin.">
+</picture>
 
 | You choose | Loge adds |
 |---|---|

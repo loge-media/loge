@@ -15,6 +15,7 @@ import { createPlayer, DEFAULT_DIST } from "../../src/player/server.ts";
 import { serviceName } from "../../src/plugins/meta.ts";
 import { TOKEN, testSettings } from "../../test/fakes/jellyfin.ts";
 import { draw, type Shape, TITLES, type Title } from "./art.ts";
+import { diagram, THEMES } from "./diagram.ts";
 import { type Drawn, idOf, LOGIN, pictureJellyfin } from "./jellyfin.ts";
 import { animate, type Frame } from "./webp.ts";
 
@@ -410,6 +411,8 @@ if (wanted("services")) {
   save("services.webp", await toWebp(await part(page, "#svc-stats", "#svc-caddy"), 0.86));
   await page.context().close();
 }
+
+for (const theme of THEMES) if (wanted("parts")) save(`parts-${theme}.svg`, Buffer.from(diagram(theme)));
 
 await browser.close();
 server.close();
