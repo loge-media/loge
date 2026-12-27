@@ -375,7 +375,8 @@ the token and the session secret. So the file, even with `settings.json` next to
 - when Jellyfin says so with a 401 (user deleted or switched off, password changed): with the next request that reaches
   Jellyfin, after five minutes at the latest. A 403 from Jellyfin opens nothing either, but the sign-in stays: that is
   `not-now`, and Jellyfin is asked again with every request;
-- after 180 days without use, or when the same person signs in on a 31st device (the one unused for longest goes).
+- after 180 days without use, or when the same person signs in on a 31st device (the one unused for longest goes);
+- when Jellyfin does not have the account any more, also if the device never comes back (2.7i, "How long").
 
 A device signed out from another one after the player was restarted may stay in Jellyfin's own device list, because
 nobody can read its Jellyfin token any more. No token and no ticket is ever logged, by the player or by Caddy
@@ -999,9 +1000,9 @@ then the length is unknown, unless the add-on puts it in the stream's text.
   Jellyfin can be wrong. Such a file also goes behind all others, in whatever language.
 - **"Resume" takes the version played last,** on every device. Jellyfin keeps the position but not the file, and with
   streams the title's id moves to another file when the list changes. So the player notes the file per user and title in
-  `last-played.json` on its volume: ids, a length and a time, no names; the oldest go after 5,000. When the title was
-  played somewhere else later, the version Jellyfin lists first counts, unless it may be another film. When a device
-  cannot play that version's picture as it is, it takes one of the same length and language that it can play. A version
+  `last-played.json` on its volume: ids, a length and a time, no names; the oldest go after 5,000, and an account's with
+  the account. When the title was played somewhere else later, the version Jellyfin lists first counts, unless it may be
+  another film. When a device cannot play that version's picture as it is, it takes one of the same length and language that it can play. A version
   whose length nobody knows is not taken instead: the right position counts more than sparing the server the work.
 - **Several files of a film in the library** each have a position of their own (Jellyfin 12.2), and the title shows only
   the one of its main file, the one with the title's id. So "Resume" takes that file, whichever was played last. A
@@ -1159,7 +1160,7 @@ a moment. A newer question ends the older one, all the way to the service behind
 - **On the server, with the account** (`search-history.ts`, `<data>/search-history.json`, 0600), not on the device. A list in
   the browser would have to be hidden from the next person there and would be missing on the phone. This one needs a session,
   so after signing out nobody gets it. The other side: the words are readable for whoever administers the server's
-  disk. Ten for each account, for 180 days; never logged, sent to nobody.
+  disk. Ten for each account, for 180 days or until the account is deleted; never logged, sent to nobody.
 - **Nor left in the browser:** the text is not in the address any more (a browser lists those), but in the entry's state,
   with the user it belongs to: Back finds it again, another account does not. An address with `?q=` still works. The
   field has the browser's own memory switched off.
@@ -1202,7 +1203,7 @@ about the position, and it is emptied after 30 days. So the player keeps a list 
 | --- | --- |
 | Who sees what | Administrators the whole household, or one person of it. Everybody else their own. `GET /api/history` decides that, not the page: `?user=` of somebody else is a 403 |
 | What counts | Films and episodes from 2 minutes on. A pause of up to 3 hours is the same entry; what was watched to the end begins a new one |
-| How long | A year, at most 20,000 entries for the household. An account that is deleted takes its entries with it |
+| How long | A year, at most 20,000 entries for the household. An account that is deleted takes its entries with it. The versions it played last, its searches, its signed-in devices and its downloads go one run of the job later: only an account that two lists in a row do not have is gone, and an empty or missing list says nothing |
 | Deleting | `DELETE /api/history`, for everybody and only one's own. What began before that does not come back from Jellyfin's log |
 | Names and covers | The name is kept, for a title that is gone later. Cover and link are looked up with the rights of who asks |
 

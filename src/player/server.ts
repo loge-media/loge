@@ -11,6 +11,7 @@ import { Catalogue } from "./catalogue.ts";
 import { ClipsToForget } from "./clips.ts";
 import { lookAgain, versionNow } from "./download-look.ts";
 import { Downloads } from "./downloads.ts";
+import { GoneAccounts } from "./gone-accounts.ts";
 import { HandoffStore } from "./handoff.ts";
 import { WatchHistory } from "./history.ts";
 import { ownNetworks } from "./household.ts";
@@ -185,6 +186,7 @@ export function createPlayer(opts: PlayerOptions): Player {
     lastPlayed: new LastPlayed(opts.dataDir, now, (detail) => logger.warn("lastplayed.unsaved", { detail })),
     history: new WatchHistory(opts.dataDir, now, (detail) => logger.warn("history.unsaved", { detail })),
     searches: new SearchHistoryStore(opts.dataDir, now, (detail) => logger.warn("searches.unsaved", { detail })),
+    goneAccounts: new GoneAccounts(() => [services.lastPlayed, services.searches, services.apps, services.downloads]),
     sealer: () => {
       const secret = settings.current()?.session.secret;
       if (!secret) return null;

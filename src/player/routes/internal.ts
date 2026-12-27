@@ -70,6 +70,8 @@ export function internalApp(s: Services, token: string): Hono {
     const body = await readJson(c, HistoryPushSchema);
     if (!body.ok) return body.res;
     s.history.take(body.data);
+    // A long history comes in parts, all with the same list of accounts; only the last one has `until`.
+    if (body.data.until !== null) s.goneAccounts.listed(body.data.users.map((u) => u.id));
     return c.json({ until: s.history.until });
   });
 

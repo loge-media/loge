@@ -184,6 +184,17 @@ export class AppDevices {
     return { session, saved: this.#tryWrite("signed-out") };
   }
 
+  accounts(): Iterable<string> {
+    return new Set([...this.#entries.values()].map((e) => e.userId));
+  }
+
+  /** Signs every device of these accounts out. Jellyfin has no session of theirs to end any more. */
+  forget(ids: ReadonlySet<string>): void {
+    const old = [...this.#entries.values()].filter((e) => ids.has(e.userId));
+    for (const e of old) this.#drop(e);
+    if (old.length) this.#tryWrite("account-gone");
+  }
+
   #drop(e: Entry): void {
     this.#entries.delete(e.hash);
     this.#open.get(e.id)?.end.abort();

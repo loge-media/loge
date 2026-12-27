@@ -5,6 +5,7 @@ import type { Catalogue } from "./catalogue.ts";
 import type { ClipsToForget } from "./clips.ts";
 import type { PlayerSettings } from "./contracts.ts";
 import type { Downloads } from "./downloads.ts";
+import type { GoneAccounts } from "./gone-accounts.ts";
 import type { HandoffStore } from "./handoff.ts";
 import type { WatchHistory } from "./history.ts";
 import type { Fetch } from "./http.ts";
@@ -41,6 +42,8 @@ export interface Services {
   history: WatchHistory;
   /** what each user searched for */
   searches: SearchHistoryStore;
+  /** clears what is kept for accounts Jellyfin does not have any more */
+  goneAccounts: GoneAccounts;
   /** null before the first settings */
   sealer: () => SessionSealers | null;
   proxies: TrustedProxies;
