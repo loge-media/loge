@@ -303,6 +303,12 @@ describe('"Open" on the tailnet name', () => {
     // on the LAN address nothing changes
     expect(await open("jellyfin", "192.168.1.5:8080")).toMatch(/^http:\/\/192\.168\.1\.5:8096\/\.loge\/signin\?code=/);
 
+    // something else has the LAN port: no visitor and no sign-in code goes there, the tailnet address still works
+    made.store.set("front.leftOut", [8096]);
+    expect(await open("jellyfin", "192.168.1.5:8080")).toBe("");
+    expect(await open("jellyfin", `${N}:9443`)).toMatch(new RegExp(`^https://${N}/`));
+    made.store.set("front.leftOut", undefined);
+
     // the code from the tailnet "Open" is for the https origin Serve forwards (Host and X-Forwarded-Proto pass Caddy's
     // listener for Serve): the sign-in page's request there is accepted, on another origin it is not
     const code = new URL(await open("seerr", `${N}:9443`)).searchParams.get("code");

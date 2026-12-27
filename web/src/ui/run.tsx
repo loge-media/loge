@@ -23,7 +23,7 @@ const GROUPS: { id: string; title: string; has: (r: Row) => boolean; sum: (rows:
   {
     id: "containers",
     title: "Containers",
-    has: (r) => r.step === "container",
+    has: (r) => r.step === "container" || r.step === "port",
     sum: (rows) => {
       const n = (re: RegExp) => rows.filter((r) => re.test(r.detail ?? "")).length;
       const parts = [
@@ -456,8 +456,10 @@ export function RunPanel(p: {
         {failed && p.kind === "apply" ? (
           <Notice kind="warn">
             <p id="run-failed">
-              Something did not work: the red rows below say what. Run it again first; a service that was still starting
-              often answers the second time. If it fails again, open Services and read that service's log.
+              {summary.results.every((r) => r.status !== "failed" || r.step === "port") &&
+              !summary.checks?.some((x) => !x.ok)
+                ? "Something else on this server has a port that Loge needs: the red rows below say which, and what to do. Everything else runs."
+                : "Something did not work: the red rows below say what. Run it again first; a service that was still starting often answers the second time. If it fails again, open Services and read that service's log."}
             </p>
           </Notice>
         ) : null}

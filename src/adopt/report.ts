@@ -152,8 +152,8 @@ function clashText(c: PortClash): string {
   const own = OWN_TITLES[c.service] ?? c.service;
   const port = c.address ? `${c.address}:${c.port}` : `${c.port}`;
   return c.kind
-    ? `Port ${port} on this host is taken by your ${TITLES[c.kind]} (${c.container}). Loge's own ${own} needs that port, so Install would stop there. Pick yours above, or stop it (or move it to another port) first.`
-    : `Port ${port} on this host is taken by the container ${c.container}. Loge's own ${own} needs that port, so Install would stop there. Stop that container, or move it to another port, first.`;
+    ? `Port ${port} on this host is taken by your ${TITLES[c.kind]} (${c.container}). Loge's own ${own} needs that port, so Install would fail for it. Pick yours above, or stop it (or move it to another port) first.`
+    : `Port ${port} on this host is taken by the container ${c.container}. Loge's own ${own} needs that port, so Install would fail for it. Stop that container, or move it to another port, first.`;
 }
 
 /** Every container on this host that is not Loge's, with what it is by image. */

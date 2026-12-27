@@ -28,6 +28,7 @@ import { type Config, publicHost } from "../config.ts";
 import { type Ctx, Secrets } from "../ctx.ts";
 import { makeCtx } from "../engine.ts";
 import { FRONT, fronted, opens, SIGNIN_PREFIX } from "../front.ts";
+import { leftOut } from "../front-door.ts";
 import { http, json } from "../http.ts";
 import { HandoffCodeSchema, PanelSignInSchema } from "../player/contracts.ts";
 import { WindowLimiter } from "../player/ratelimit.ts";
@@ -171,6 +172,17 @@ export function buildSso(d: SsoDeps) {
   const lanPort = (cfg: Config, id: string): number | undefined =>
     services(cfg, new Secrets(d.store, cfg)).find((s) => s.id === id)?.lanPort;
 
+  /**
+   * Something else on the host has this port, and Caddy runs without it (src/front-door.ts): nobody is sent there, least
+   * of all with a sign-in code.
+   */
+  const taken = (origin: string): string | undefined => {
+    const port = Number(new URL(origin).port);
+    return origin.startsWith("http://") && leftOut(d.store).includes(port)
+      ? `port ${port} on this host is taken by something else, so this does not open. "Doctor" in the Loge panel says more.`
+      : undefined;
+  };
+
   return (
     new Hono()
       .get("/api/sso/verify", async (c) => {
@@ -199,6 +211,8 @@ export function buildSso(d: SsoDeps) {
         const user = userOf(await auth.session(c.req.raw.headers));
         if (!user) return c.redirect(`/login?next=${encodeURIComponent("/api/open/player")}`, 302);
         const origin = playerOrigin(cfg, host, c.req.header("x-forwarded-proto") === "https");
+        const not = taken(origin);
+        if (not) return c.text(not, 409);
         let code: string;
         try {
           code = (await signIn.player(user, epoch)).code;
@@ -268,6 +282,8 @@ export function buildSso(d: SsoDeps) {
             : tailnet.name === host && tailnet.urls[id]
               ? tailnet.urls[id]
               : `http://${host}:${port}`;
+        const not = taken(origin);
+        if (not) return c.text(not, 409);
         const to = path === "/" ? "" : `&path=${encodeURIComponent(path)}`;
         return c.redirect(`${origin}${SIGNIN_PREFIX}/signin?code=${codes.issue(user, id, origin)}${to}`, 302);
       })

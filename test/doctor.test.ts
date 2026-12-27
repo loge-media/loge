@@ -572,6 +572,29 @@ describe("loge doctor", () => {
     expect(find(await run(s.dir, s.containers), "Ports")?.ok).toBe(true);
   });
 
+  it("says which service's port the front door runs without, and that Apply opens it", async () => {
+    const s = setup();
+    const caddy = s.wanted.find((w) => w.id === "caddy") as Service;
+    const without = box(caddy.front?.without(new Set([7878])) as Service);
+    s.store.set("front.leftOut", [7878]);
+    const rest = s.containers.filter((c) => c.Id !== "id-caddy");
+    const holder: ContainerSummary = {
+      Id: "id-wiki",
+      Names: ["/wiki"],
+      Image: "example/wiki:1",
+      State: "running",
+      Labels: {},
+      Ports: [{ PrivatePort: 80, PublicPort: 7878, Type: "tcp" }],
+    };
+    const checks = await run(s.dir, [...rest, without, holder]);
+    expect(failed(checks)).toEqual(["Ports"]);
+    expect(find(checks, "Ports")?.detail).toBe(
+      'port 7878 (radarr) is not open: container "wiki" publishes it. Stop that container or free the port, then run Apply.',
+    );
+    // a program on the host, or free by now: from here nobody can tell
+    expect(find(await run(s.dir, [...rest, without]), "Ports")?.detail).toContain("it was taken at the last Apply");
+  });
+
   it("says when a run is going, without touching its lock", async () => {
     const s = setup();
     const lock = acquireRunLock(s.dir, "panel apply");
