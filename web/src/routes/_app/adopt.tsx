@@ -2,11 +2,13 @@
 // that already run on this host, found by image. The user picks which ones Loge uses instead of creating its own; the
 // report says what Loge would add and change. In the wizard the step shows only when the scan found something (or an
 // adoption is saved): an empty scan goes straight on, a failed one says so and stays.
+
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { serviceName } from "../../../../src/plugins/meta.ts";
 import { adoptQuery, api, call, errText } from "../../lib/api.ts";
+import { docs } from "../../lib/docs.ts";
 import { showsAdopt } from "../../lib/steps.ts";
 import { Field, Notice, Spinner } from "../../ui/form.tsx";
 import { PageHead, Saved, usePage } from "../../ui/page.tsx";
@@ -116,8 +118,11 @@ function AdoptPage() {
           </p>
           <p>
             This is not the same as finding none. Usually Docker's socket is not mounted into the Loge container, or
-            Loge may not read it (see the README's install command). Fix that, then look again. Install needs Docker
-            too.
+            Loge may not read it (
+            <a href={docs("install.md")} target="_blank" rel="noreferrer">
+              the install command
+            </a>
+            ). Fix that, then look again. Install needs Docker too.
           </p>
         </Notice>
         {err ? <Notice kind="error">{err}</Notice> : null}

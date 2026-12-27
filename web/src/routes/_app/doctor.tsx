@@ -1,11 +1,13 @@
 // Doctor: `loge doctor` in the panel. The checks only read; a fix is one of the panel's own actions, offered next to the
 // check and run only after the person picks it and confirms what it changes. Nothing here touches an adopted container.
+
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Fragment, useState } from "react";
 import { AREAS, checkTitle, type Fix, fixEffect, fixLabel } from "../../../../src/diagnosis.ts";
 import { serviceName } from "../../../../src/plugins/meta.ts";
 import { api, call, errText } from "../../lib/api.ts";
+import { docs } from "../../lib/docs.ts";
 import { CopyText } from "../../ui/copy.tsx";
 import { Notice, Spinner } from "../../ui/form.tsx";
 import { PageHead } from "../../ui/page.tsx";
@@ -170,7 +172,11 @@ function DoctorPage() {
       {d.error ? (
         <Notice kind="error">
           The checks did not finish: {errText(d.error)}. Check again; if it keeps failing, <code>loge doctor</code> on
-          the host shows the same list (see the README, "Something wrong?").
+          the host shows the same list (
+          <a href={docs("troubleshooting.md")} target="_blank" rel="noreferrer">
+            how to run it
+          </a>
+          ).
         </Notice>
       ) : null}
       {done ? <Notice kind="ok">{done}</Notice> : null}

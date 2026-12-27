@@ -9,8 +9,8 @@ yet is listed [at the end](#not-tried-yet).
 1. Install **Container Manager** from the Package Center.
 2. In File Station or under Control Panel → Shared Folder, make a **shared folder** for films and series, for example
    `Media`, unless you have one.
-3. Switch on SSH (Control Panel → Terminal & SNMP), sign in as an administrator and run the command from the
-   [README](../README.md#run), with `sudo` in front of `docker`. Then open `http://<your Synology>:8080`.
+3. Switch on SSH (Control Panel → Terminal & SNMP), sign in as an administrator and run the command from
+   [Install](install.md#docker-run), with `sudo` in front of `docker`. Then open `http://<your Synology>:8080`.
 
 ## Storage: "Folder on this host"
 

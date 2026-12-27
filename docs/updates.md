@@ -1,5 +1,51 @@
 # Updates
 
+- [Before the first release](#before-the-first-release)
+- [From the first release on](#from-the-first-release-on)
+- [What stays on the disk](#what-stays-on-the-disk)
+- [How it works inside](#how-it-works-inside), for people who want to know, or whose update got stuck:
+  [Loge under Compose](#loge-under-compose), [the image changed outside the panel](#when-the-image-is-changed-outside-the-panel),
+  [when the helper dies](#when-the-helper-dies), [old images](#old-images), [files](#files)
+- [Installs from before the first release](#installs-from-before-the-first-release)
+
+## Before the first release
+
+There is no release yet: `:latest` is the newest build of `master`. Nothing is copied before such an update, so
+[make a backup](backup.md) first.
+
+- **Compose:** `docker compose pull`, then `docker compose up -d`.
+- **`docker run`:** `docker pull ghcr.io/loge-media/loge-server:latest`, then `docker rm -f loge` and [the same command](install.md#docker-run)
+  as on the first day. The settings are in the volume `loge-data` and stay.
+
+Then press Apply in the panel (Settings → Apply), so that the services follow.
+
+## From the first release on
+
+Each release (image tag `X.Y.Z`) pins a tested version of every service. The "Updates" page checks once a day for a newer one and
+lists what it changes.
+
+**"Update" in the panel** restarts Loge on the new image through a short-lived helper container. If the new one does not come
+up, the old one is started again. Then the services with a new version restart once. Before that, `/data` and those services'
+volumes are copied to `/data/update/`. "Roll back" returns to the previous release from that copy; changes made since the
+update are lost.
+
+**Under Compose** (also through Portainer or a NAS's container app) the panel does not swap Loge: the page says which image to
+set in your Compose file. The same goes for Watchtower or a container you make anew by hand. When Loge starts as a newer release,
+it copies `/data` and those services' volumes and brings the services along by itself. There is no "Roll back" for such an update.
+
+When Loge starts as an older release than before, it leaves the services alone and says so. `LOGE_IMAGE` points the release
+check at another repository (a mirror).
+
+## What stays on the disk
+
+Only the newest copy is kept. "Update" refuses to start when the copies would not fit in the data folder with 1 GB to spare.
+Jellyfin's cache volume is not copied, because Jellyfin rebuilds it.
+
+After a good Apply, Loge removes the images it pulled for earlier versions, except those that copy needs. Images you had
+already, or that any container uses, stay.
+
+## How it works inside
+
 How Loge moves to another release and back. Cited from `src/update.ts`.
 
 A release is an image tag `X.Y.Z` of Loge's own image (`ghcr.io/loge-media/loge-server:X.Y.Z`), built by CI from a git tag `vX.Y.Z`. There is none yet: until the first one
@@ -111,7 +157,7 @@ therefore looks, under the run lock and before it changes anything, which releas
 4. Services or data, but nothing that tells the release (installed by a release without this check, and no panel): `apply`
    runs, but no service that has a container or data gets another image. A run without failures records the release.
 
-To go on after a refusal, use the image of the installed release (the README's command takes it from the container), and
+To go on after a refusal, use the image of the installed release ([the usual command](command-line.md#how-to-run-a-command) takes it from the container), and
 the "Updates" tab to change the release.
 
 What this cannot stop: images and binaries from before this check, which know nothing of it. Replacing Loge's own container
@@ -183,7 +229,7 @@ Since 2026-12-23 the image is `ghcr.io/loge-media/loge-server`. Before that, CI 
 private package that stays private and gets no new images. The release check reads the tags of the name Loge runs from,
 so an install on the old name sees no newer release. Nothing changes for it by itself. To move it:
 
-1. Export the configuration first (`loge export`, see the README).
+1. Export the configuration first ([`loge export`](backup.md)).
 2. Recreate the controller container with the same options (name, ports, the `/data` volume, environment, restart policy)
    and the **same image it runs now**, plus `-e LOGE_IMAGE=ghcr.io/loge-media/loge-server`. With Compose: add the
    variable and run `docker compose up -d`. The version does not change, so Apply has nothing to do.

@@ -474,11 +474,12 @@ master afterwards switch to `:edge` (it exists from this change on).
 
 To update with the first release (not before, because until then `:latest` is master and the text is right):
 
-- `README.md`: the install command stays `:latest` and now means the newest release; one line more for `:edge`
-  ("master, for testers, not a release"), and the "Updates" part as below.
-- `docs/updates.md`: "CI" in "Files" says master pushes `:edge` and the commit, and `:X.Y.Z` and `:latest` come with
+- `README.md` and `docs/install.md`: the install command stays `:latest` and now means the newest release; one line more
+  for `:edge` ("master, for testers, not a release"). "No release yet" goes from the README (the note at the top, "Where
+  it stands", the editions), from `docs/command-line.md` and from `SECURITY.md`.
+- `docs/updates.md`: "Before the first release" goes; "CI" in "Files" says master pushes `:edge` and the commit, and `:X.Y.Z` and `:latest` come with
   "Publish".
-- The website's server guide: the same as the README, and the version number of the release it describes.
+- The website's server guide: the same as `docs/install.md`, and the version number of the release it describes.
 - The panel: nothing is needed, the Updates tab shows the image and offers releases by their tags. A hint on an
   install that runs `:edge` ("master, not a release") is a possible later addition.
 
