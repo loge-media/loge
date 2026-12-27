@@ -263,6 +263,8 @@ pass "panel.db has the tables $tables"
 
 say "export, while the panel runs and has panel.db open"
 mkdir "$WORK/out"
+expect 2 "export to a folder nobody mounted is refused" loge export --out /out
+said "no folder of this host is mounted at /out" "it says that the backup would be gone"
 EXTRA=(-v "$WORK/out:/out")
 expect 0 "export" loge export --out /out
 EXTRA=()

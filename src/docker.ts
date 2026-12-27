@@ -388,7 +388,14 @@ export class Docker {
     | {
         Id: string;
         /** Error: why the last start failed; Docker clears it at the next one that works */
-        State: { Running: boolean; Status: string; ExitCode?: number; OOMKilled?: boolean; Error?: string };
+        State: {
+          Running: boolean;
+          Status: string;
+          ExitCode?: number;
+          OOMKilled?: boolean;
+          Error?: string;
+          StartedAt?: string;
+        };
         RestartCount?: number;
         Mounts?: { Type: string; Name?: string; Destination: string }[];
         Config: { Labels: Record<string, string> };
@@ -535,11 +542,12 @@ export class Docker {
     network?: string,
     user?: string,
     timeoutMs = 120_000,
-    { mustExist = false } = {},
+    { mustExist = false, entrypoint }: { mustExist?: boolean; entrypoint?: string[] } = {},
   ): Promise<{ code: number; output: string }> {
     const name = `loge-helper-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     const res = await this.call<{ Id: string }>("POST", `/containers/create?name=${name}`, {
       Image: image,
+      ...(entrypoint ? { Entrypoint: entrypoint } : {}),
       Cmd: cmd,
       ...(user ? { User: user } : {}),
       Labels: helperLabels(timeoutMs),

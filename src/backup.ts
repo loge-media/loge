@@ -11,6 +11,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -26,6 +27,7 @@ import { type Ctx, type Outcome, ok } from "./ctx.ts";
 import { syncDir, writeDurable, writeNew } from "./fsutil.ts";
 import { acquireRunLock, LockedError } from "./lock.ts";
 import { cmpVersion, VERSION_TEXT } from "./version.ts";
+import { ACCOUNTS_KEY, restoredAccounts } from "./wire/household.ts";
 
 export const FORMAT = 1;
 
@@ -89,11 +91,25 @@ function uncovered(dataDir: string, files: Map<string, Buffer>): string[] {
  * state.json for an import. Besides the panel's own keys it holds marks of what a run already did inside the services
  * ("this user exists", "this password is set"). On a host whose service volumes are new those marks are wrong and make
  * the next Apply skip the work, so only the panel's keys come along; the last run is the old host's and stays out too.
+ * The one exception is whose Jellyfin account belongs to which profile: a Jellyfin that is still there has the accounts,
+ * and Loge takes none that it cannot tell for its own. `replaced` is the state.json the import replaces.
  */
-export function portableState(state: Buffer): Buffer {
-  const all = JSON.parse(state.toString("utf8")) as Record<string, unknown>;
-  const keep = Object.entries(all).filter(([k]) => k.startsWith("panel.") && k !== "panel.lastRun");
-  return Buffer.from(`${JSON.stringify(Object.fromEntries(keep), null, 2)}\n`);
+export function portableState(state: Buffer | undefined, replaced?: Buffer): Buffer {
+  const all = parseState(state);
+  const keep = Object.fromEntries(Object.entries(all).filter(([k]) => k.startsWith("panel.") && k !== "panel.lastRun"));
+  const accounts = restoredAccounts(all[ACCOUNTS_KEY], parseState(replaced)[ACCOUNTS_KEY]);
+  if (Object.keys(accounts).length) keep[ACCOUNTS_KEY] = accounts;
+  return Buffer.from(`${JSON.stringify(keep, null, 2)}\n`);
+}
+
+/** {} for none and for a damaged one: an import is also the way out of damaged settings. */
+function parseState(state: Buffer | undefined): Record<string, unknown> {
+  try {
+    const v: unknown = JSON.parse(state?.toString("utf8") ?? "{}");
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
 }
 
 /** A consistent copy of a SQLite database, also while the panel has it open (and with rows still in its WAL). */
@@ -379,8 +395,7 @@ export interface Imported {
 /**
  * Make `dataDir` hold the bundle's files: loge.yaml, secrets/, state.json and panel.db are replaced as a whole
  * (an old secret or database the bundle lacks does not survive), everything else in the folder stays. Of state.json
- * only the panel's keys are taken (see portableState). No container is
- * touched. Throws BackupError when a config exists and `force` is not set, LockedError while a run holds the lock.
+ * only the panel's keys and the profiles' accounts are taken (see portableState). No container is touched. Throws BackupError when a config exists and `force` is not set, LockedError while a run holds the lock.
  *
  * The new files are first written completely into a folder next to the live ones; only then the old ones are moved out
  * and the new ones in, by rename, and an error on the way moves everything back. loge.yaml leaves first and arrives
@@ -399,8 +414,6 @@ export function importBundle(
   } = {},
 ): Imported {
   const { bundle, files } = readBundle(from, opts.running, opts.passphrase);
-  const state = files.get("state.json");
-  if (state) files.set("state.json", portableState(state));
   const rename = opts.rename ?? renameSync;
   mkdirSync(dataDir, { recursive: true });
   const lock = acquireRunLock(dataDir, "import", opts.log);
@@ -417,6 +430,9 @@ export function importBundle(
       if (n.startsWith(STAGE)) rmSync(join(dataDir, n), { recursive: true, force: true });
 
     if (replaced) previous = saveReplaced(dataDir);
+    const state = files.get("state.json");
+    const before = readIfThere(join(dataDir, "state.json"));
+    if (state || before) files.set("state.json", portableState(state, before));
     const stage = mkdtempSync(join(dataDir, STAGE));
     try {
       const fresh = join(stage, "new");
@@ -519,6 +535,33 @@ const toStdout = (data: Buffer) =>
     process.stdout.write(data, (e) => (e ? reject(e) : resolve()));
   });
 
+/**
+ * Whether a file at `path` would go with this container: `docker run … export --out /out` without a folder mounted there
+ * writes into the container's own layer, which `--rm` deletes a moment later. Not for `docker exec` (there
+ * process 1 is another one): that container goes on, and `docker cp` gets the file.
+ */
+export function goesWithContainer(
+  path: string,
+  at = {
+    contained: existsSync("/.dockerenv") || existsSync("/run/.containerenv"), // the second: Podman
+    main: process.pid === 1 || process.ppid === 1,
+    mounts: () => readFileSync("/proc/self/mountinfo", "utf8"),
+  },
+): boolean {
+  if (!at.contained || !at.main) return false;
+  let dir = resolve(path);
+  while (dir !== "/" && !existsSync(dir)) dir = dirname(dir);
+  const real = realpathSync(dir);
+  // the fifth field is the mount point, with a space as \040
+  const points = at
+    .mounts()
+    .split("\n")
+    .map((l) =>
+      l.split(" ")[4]?.replace(/\\([0-7]{3})/g, (_, o: string) => String.fromCharCode(Number.parseInt(o, 8))),
+    );
+  return !points.some((m) => m && m !== "/" && (real === m || real.startsWith(`${m}/`)));
+}
+
 /** `loge export [--out FILE|-] [--passphrase-file FILE]`; with `-` stdout is the bundle and nothing else. */
 export function exportCommand(dataDir: string, opts: { out?: string; passphraseFile?: string } = {}): Promise<number> {
   const piped = opts.out === "-";
@@ -526,6 +569,10 @@ export function exportCommand(dataDir: string, opts: { out?: string; passphraseF
   return command("export", async () => {
     if (piped && process.stdout.isTTY)
       throw new BackupError("stdout is a terminal: send it to a file (> loge-backup.json.gz) or into a pipe");
+    if (!piped && opts.out !== undefined && goesWithContainer(opts.out))
+      throw new BackupError(
+        `no folder of this host is mounted at ${resolve(opts.out)}, so the backup would be gone with this container; nothing was written. Add -v "$PWD":/out in front of the image and use --out /out, or send it to a file: --out - > loge-backup.json.gz`,
+      );
     const passphrase = opts.passphraseFile === undefined ? undefined : readPassphrase(opts.passphraseFile);
     let r: Omit<Made, "data" | "name">;
     if (piped) {
