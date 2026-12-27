@@ -272,6 +272,7 @@ export function authRoutes(s: Services): Hono<AppEnv> {
     const body = await readJson(c, LogoutRequestSchema);
     if (!body.ok) return body.res;
     const session = c.get("session");
+    await s.downloads.release(session);
     try {
       // Without the visitor's address: Jellyfin refuses some accounts everything from outside, also this.
       const status = await s.jellyfin.logout(authOf(session));
@@ -285,7 +286,7 @@ export function authRoutes(s: Services): Hono<AppEnv> {
       });
     }
     s.tokens.revoke(session.token, s.now());
-    forget(s, c);
+    forget(s, c, session);
     return c.json({ ok: true } satisfies Ok);
   });
 
@@ -299,7 +300,14 @@ export function authRoutes(s: Services): Hono<AppEnv> {
     if (!gone) return fail(c, "not-found");
     s.logger.info("device.signed-out", { user: name });
     // best effort: nobody holds Jellyfin's token any more
-    if (gone.session) s.jellyfin.logout(authOf(gone.session, addressFor(c, userId))).catch(() => null);
+    const { session } = gone;
+    if (session) {
+      const ip = addressFor(c, userId);
+      s.downloads
+        .release(session)
+        .then(() => s.jellyfin.logout(authOf(session, ip)))
+        .catch(() => null);
+    }
     if (!gone.saved) return fail(c, "internal", { detail: "not-saved" });
     return c.json({ ok: true } satisfies Ok);
   });

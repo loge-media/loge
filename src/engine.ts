@@ -9,6 +9,7 @@ import { discoveryResult, lookAtHost } from "./discovery.ts";
 import { Docker, oldDockerNote } from "./docker.ts";
 import { cleanupHelpers } from "./helpers.ts";
 import { http, until } from "./http.ts";
+import { pruneImages } from "./images.ts";
 import { checkRelease, recordRelease } from "./installed.ts";
 import { acquireRunLock, LockLostError } from "./lock.ts";
 import { ownImageMissing, resolveOwnImage } from "./own-image.ts";
@@ -17,7 +18,7 @@ import { releaseServe } from "./plugins/tailnet.ts";
 import { attachSelf, prepareStorage, reconcile, waitHealthy } from "./reconcile.ts";
 import { Store } from "./secrets.ts";
 import { cleanupProbes } from "./storage.ts";
-import { applyProblem, settlePlan, updateSnapshot } from "./update.ts";
+import { applyProblem, checking, gb, lastCheck, rollbackTarget, settlePlan, updateSnapshot } from "./update.ts";
 import { wire } from "./wire/index.ts";
 
 export interface RunResult {
@@ -94,6 +95,7 @@ export async function run(
     const lost = res.results.some((r) => r.service === "loge" && r.step === "lock");
     if (!skipWire && !lost) settlePlan(dataDir, res);
     opts.record?.(res);
+    if (!skipWire && !lost && !res.failed) await cleanImages(docker, dataDir, store, log);
     return res;
   } finally {
     lock.release();
@@ -108,6 +110,21 @@ export async function wantedServices(docker: Docker, config: Config, secrets: Se
     await lookAtHost(docker).catch(() => undefined);
   }
   return services(config, secrets);
+}
+
+/** Everything runs on its present version now: older images may go. Not a step of the run, and never a reason to fail it. */
+async function cleanImages(docker: Docker, dataDir: string, store: Store, log: (m: string) => void): Promise<void> {
+  if (checking()) return; // it may just have pulled a release nobody knows of yet; the next Apply cleans up
+  try {
+    const keep = [lastCheck(store)?.latest?.image, rollbackTarget(dataDir)?.image];
+    const { removed, bytes } = await pruneImages(docker, dataDir, keep);
+    if (!removed.length) return;
+    log(
+      `removed ${removed.length} old image${removed.length === 1 ? "" : "s"} (up to ${gb(bytes)}): ${removed.join(", ")}`,
+    );
+  } catch (e) {
+    log(`old images stay: ${(e as Error).message}`);
+  }
 }
 
 async function runLocked(

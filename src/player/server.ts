@@ -8,7 +8,10 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { AppDevices } from "./app-devices.ts";
 import { Catalogue } from "./catalogue.ts";
+import { ClipsToForget } from "./clips.ts";
+import { lookAgain, versionNow } from "./download-look.ts";
 import { Downloads } from "./downloads.ts";
+import { GoneAccounts } from "./gone-accounts.ts";
 import { HandoffStore } from "./handoff.ts";
 import { WatchHistory } from "./history.ts";
 import { ownNetworks } from "./household.ts";
@@ -46,6 +49,8 @@ export interface PlayerOptions {
   /** where films to take along are kept (default: `downloads` in `dataDir`), and what is free there */
   downloadsDir?: string;
   freeBytes?: () => Promise<number>;
+  /** how long to wait for Jellyfin to forget a clip (tests) */
+  clipPatienceMs?: number;
   /** the controller's secret for the internal listener */
   token: string;
   /** the built SPA; default `player/dist` next to this source tree */
@@ -61,6 +66,8 @@ export interface PlayerOptions {
   logSink?: (line: string) => void;
   /** wait after a wrong password (default 1 s); tests pass 0 */
   failureDelayMs?: number;
+  /** how long a film may give no sign of life before the request for it ends (default 30 s) */
+  mediaPatienceMs?: number;
 }
 
 export interface Player {
@@ -140,6 +147,7 @@ export function createPlayer(opts: PlayerOptions): Player {
   const playing = new Playing(now);
   const services: Services = {
     playing,
+    clips: new ClipsToForget(now, opts.clipPatienceMs),
     downloads: new Downloads({
       dir: opts.downloadsDir ?? join(opts.dataDir, "downloads"),
       now,
@@ -148,6 +156,8 @@ export function createPlayer(opts: PlayerOptions): Player {
       logger,
       maxBytes: () => settings.current()?.downloads.maxBytes ?? 0,
       secret: () => settings.current()?.session.secret ?? null,
+      look: (session, e) => lookAgain(services, session, e),
+      find: (session, ip, e) => versionNow(services, { session, ip }, e),
       ...(opts.freeBytes ? { free: opts.freeBytes } : {}),
     }),
     apps: new AppDevices({
@@ -155,6 +165,7 @@ export function createPlayer(opts: PlayerOptions): Player {
       now,
       secret: () => settings.current()?.session.secret ?? null,
       logger,
+      gone: (id) => services.downloads.signedOut(id),
     }),
     tickets: new Tickets(now),
     ...(opts.desktop ? { hosts: opts.desktop.hosts, cookieTag: cookieTag(opts.token) } : {}),
@@ -175,6 +186,7 @@ export function createPlayer(opts: PlayerOptions): Player {
     lastPlayed: new LastPlayed(opts.dataDir, now, (detail) => logger.warn("lastplayed.unsaved", { detail })),
     history: new WatchHistory(opts.dataDir, now, (detail) => logger.warn("history.unsaved", { detail })),
     searches: new SearchHistoryStore(opts.dataDir, now, (detail) => logger.warn("searches.unsaved", { detail })),
+    goneAccounts: new GoneAccounts(() => [services.lastPlayed, services.searches, services.apps, services.downloads]),
     sealer: () => {
       const secret = settings.current()?.session.secret;
       if (!secret) return null;
@@ -199,6 +211,7 @@ export function createPlayer(opts: PlayerOptions): Player {
       );
     }),
     failureDelayMs: opts.failureDelayMs ?? 1_000,
+    mediaPatienceMs: opts.mediaPatienceMs ?? 30_000,
   };
 
   services.catalogue.warm();

@@ -7,8 +7,9 @@ import { type Ctx, type StepResult, WARNING } from "./ctx.ts";
 import { DISCOVERY } from "./discovery.ts";
 import { type ContainerSummary, onSynology } from "./docker.ts";
 import { http, StopWaiting, until } from "./http.ts";
+import { pullOwn } from "./images.ts";
 import { LockLostError } from "./lock.ts";
-import { hasNoted, keepNetworks, startOnNetworks } from "./networks.ts";
+import { hasNoted, keepNetworks, offOwnNetwork, startOnNetworks } from "./networks.ts";
 import { busyPort, outgoing } from "./ports.ts";
 import { logCleaner } from "./scrub.ts";
 import {
@@ -76,6 +77,8 @@ export interface Planned {
   /** the container there is now */
   cur?: ContainerSummary;
   change: Change;
+  /** it is made anew only because it is not on Loge's network, not for its settings */
+  offNetwork?: true;
 }
 
 /**
@@ -89,13 +92,15 @@ export function planContainer(
 ): Planned {
   const hash = specHash(svc);
   const cur = existing.find((c) => c.Names.includes(`/loge-${svc.id}`));
+  const same = cur?.Labels["loge.spec-hash"] === hash;
+  const offNetwork = !!cur && same && !svc.hostNetwork && offOwnNetwork(cur);
   const change = (): Change => {
     if (!cur) return "create";
-    if (cur.Labels["loge.spec-hash"] !== hash) return "recreate";
+    if (!same || offNetwork) return "recreate";
     if (cur.State !== "running") return "start";
     return noted(svc.id) ? "connect" : "unchanged";
   };
-  return { hash, cur, change: change() };
+  return { hash, cur, change: change(), ...(offNetwork ? { offNetwork } : {}) };
 }
 
 /**
@@ -142,7 +147,9 @@ export async function reconcile(
   await ctx.docker.ensureNetwork(NETWORK, LABELS);
 
   // Pull in parallel, everything else in order.
-  const pulls = await Promise.allSettled(wanted.map((s) => ensureImage(ctx, s.spec.image)));
+  const pulls = await Promise.allSettled(
+    wanted.map((s) => pullOwn(ctx.docker, ctx.store.dataDir, s.spec.image, ctx.log)),
+  );
   const existing = await ctx.docker.listContainers("loge.managed=true");
 
   for (const [i, svc] of wanted.entries()) {
@@ -154,7 +161,7 @@ export async function reconcile(
     }
     const name = `loge-${svc.id}`;
     try {
-      const { hash, cur, change } = planContainer(svc, existing, (id) => hasNoted(ctx, id));
+      const { hash, cur, change, offNetwork } = planContainer(svc, existing, (id) => hasNoted(ctx, id));
       if (cur && change !== "recreate") {
         // "created" proves the container never started. A crash or failed cleanup can leave it
         // with the right labels but incomplete files. Never reseed a previously running container.
@@ -195,7 +202,7 @@ export async function reconcile(
         }
       }
       if (cur) {
-        ctx.log(`recreate ${name} (spec changed)`);
+        ctx.log(`recreate ${name} (${offNetwork ? "it was not on Loge's network" : "spec changed"})`);
         await keepNetworks(ctx, svc.id, cur);
         await ctx.docker.remove(cur.Id);
       }

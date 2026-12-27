@@ -47,6 +47,8 @@ import {
 export type ClientErrorCode = ErrorCode | "network" | "bad-response";
 
 const TIMEOUT_MS = 15_000;
+/** "Play" for a stream nobody has looked into yet, or whose film has just arrived. */
+const PLAY_MS = 60_000;
 /** The server looks into the file first, and one on the internet takes a while to answer. */
 const LOOK_MS = 90_000;
 
@@ -88,12 +90,32 @@ export function setSessionLostHandler(fn: (() => void) | undefined): void {
   onSessionLost = fn;
 }
 
+export const sessionLost = (): void => onSessionLost?.();
+
 export interface CallOptions {
   signal?: AbortSignal | undefined;
   timeoutMs?: number;
+  /** `low`: asked for ahead of time; whatever the page itself loads goes first */
+  priority?: "low" | undefined;
+  /**
+   * Nobody has asked for it yet (a link that is pointed at, a list loaded ahead). When the session is over, that alone
+   * takes nobody away from the page they are using: their next step does, and it knows where they wanted to go.
+   */
+  ahead?: boolean | undefined;
 }
 
 type Method = "GET" | "POST" | "DELETE";
+
+/** Ends with the first of the two. `AbortSignal.any` is missing in browsers the build is made for (Safari before 17.4). */
+function either(a: AbortSignal, b: AbortSignal): AbortSignal {
+  const both = new AbortController();
+  for (const s of [a, b]) {
+    if (s.aborted) both.abort(s.reason);
+    // the first one takes both listeners away
+    else s.addEventListener("abort", () => both.abort(s.reason), { once: true, signal: both.signal });
+  }
+  return both.signal;
+}
 
 async function send(method: Method, path: string, body: unknown, options?: CallOptions): Promise<Response> {
   const signal = options?.signal;
@@ -105,15 +127,18 @@ async function send(method: Method, path: string, body: unknown, options?: CallO
     payload = JSON.stringify(body ?? {});
   }
   const timeout = AbortSignal.timeout(options?.timeoutMs ?? TIMEOUT_MS);
+  const init: RequestInit = {
+    method,
+    headers,
+    body: payload,
+    credentials: "same-origin",
+    cache: "no-store",
+    ...(options?.priority ? { priority: options.priority } : {}),
+    signal: signal ? either(signal, timeout) : timeout,
+  };
+  // Nothing but the request itself in here: a mistake in the code above is no missing connection, and must not look it.
   try {
-    return await fetch(path, {
-      method,
-      headers,
-      body: payload,
-      credentials: "same-origin",
-      cache: "no-store",
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    });
+    return await fetch(path, init);
   } catch (err) {
     // A caller's own abort (React Query cancelling) passes through untouched.
     if (signal?.aborted) throw err;
@@ -173,7 +198,7 @@ export async function request<S extends z.ZodType>(
   const json = await readJson(res);
   if (!res.ok) {
     const err = toApiError(res, json);
-    if (isSessionExpired(err)) onSessionLost?.();
+    if (isSessionExpired(err) && !options?.ahead) onSessionLost?.();
     throw err;
   }
   const parsed = schema.safeParse(json);
@@ -233,8 +258,14 @@ export const api = {
   forgetSearch: (id: string) => request("DELETE", `/api/search/history/${enc(id)}`, SearchHistorySchema, {}),
   forgetSearches: () => request("DELETE", "/api/search/history", SearchHistorySchema, {}),
   favorite: (id: string, on: boolean) => request("POST", `/api/items/${enc(id)}/favorite`, OkSchema, { on }),
+  /** A long series takes Jellyfin a while. */
+  played: (id: string, on: boolean) =>
+    request("POST", `/api/items/${enc(id)}/played`, OkSchema, { on }, { timeoutMs: 45_000 }),
 
-  play: (id: string, body: PlayRequest) => request("POST", `/api/items/${enc(id)}/play`, PlayResponseSchema, body),
+  play: (id: string, body: PlayRequest) =>
+    request("POST", `/api/items/${enc(id)}/play`, PlayResponseSchema, body, {
+      timeoutMs: PLAY_MS,
+    }),
   warm: (id: string, mediaSourceId: string) =>
     request("POST", `/api/items/${enc(id)}/warm`, OkSchema, { mediaSourceId, wait: true }),
   playHealth: (id: string, playSessionId: string, fps: number | null) =>

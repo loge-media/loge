@@ -35,9 +35,10 @@ pass() {
 }
 fail() {
   printf '\nFAILED: %s\n' "$*" >&2
-  docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}' >&2 || true
+  docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Networks}}\t{{.Ports}}' >&2 || true
   docker logs --tail 40 loge-jellyfin >&2 2>&1 || true
   docker logs --tail 20 loge-caddy >&2 2>&1 || true
+  docker logs --tail 20 loge-player >&2 2>&1 || true
   docker logs --tail 20 loge-smoke-panel 2>&1 | grep -v 'Setup token' >&2 || true
   docker logs --tail 20 loge-seerr >&2 2>&1 || true
   docker logs --tail 20 wishes >&2 2>&1 || true
@@ -781,12 +782,33 @@ EOF
   # The first of the two recreated Caddy, and the second, with nothing to change, does not wait for it: both checks
   # below need it listening on 8090 again (without it the first would pass and the app would find nobody).
   for _ in $(seq 30); do curl -fs -o /dev/null "http://$addr:8090/api/health" && break; sleep 1; done
-  curl -fs "http://$addr:8090/api/health" >/dev/null || fail "the player does not answer through Caddy after the apply"
+  curl -fsS "http://$addr:8090/api/health" >/dev/null || fail "the player does not answer through Caddy after the apply"
   curl -fs http://127.0.0.1:8090/api/health | grep -q 'ts\.net' && fail "the tailnet name is in the public health"
   app || fail "the app does not get from home into the tailnet"
   jq -e 'any(.[]; .kind == "tailnet" and .url == "https://loge-test.tail1234.ts.net:7443")' "$WORK/list.json" >/dev/null ||
     fail "the app does not learn the name in the tailnet: $(cat "$WORK/list.json")"
   pass "the app learns the name in the tailnet and changes over to it away from home"
+
+  say "a port of Caddy's is taken when Apply starts it, as by a connection of Tailscale's"
+  docker stop loge-caddy >/dev/null
+  node -e 'require("net").createServer().listen(48080, "127.0.0.1", () => console.log("held"))' >"$WORK/held" &
+  holder=$!
+  for _ in $(seq 50); do [ -s "$WORK/held" ] && break; sleep 0.1; done
+  [ -s "$WORK/held" ] || fail "cannot take port 48080"
+  # let go once Docker has refused the start
+  {
+    for _ in $(seq 240); do
+      docker inspect -f '{{.State.Error}}' loge-caddy | grep -q 'already in use' && break
+      sleep 0.5
+    done
+    kill "$holder"
+  } &
+  expect 0 "apply while the port is taken" loge apply
+  said "port 48080 on this host is taken" "Apply waits for the port"
+  # Docker 29 before 29.10 starts it without a network then (#199)
+  for _ in $(seq 30); do curl -fs -o /dev/null http://127.0.0.1:8090/api/health && break; sleep 1; done
+  curl -fsS http://127.0.0.1:8090/api/health >/dev/null || fail "Caddy runs, but nothing answers on its ports"
+  pass "Caddy is on its network with its ports after a start that Docker refused"
 }
 
 # ------------------------------------------------------------------ adopting a stack that is not Loge's (UX5)

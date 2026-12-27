@@ -12,6 +12,7 @@ import { startJobs } from "../jobs.ts";
 import { recoverInterruptedRun } from "../panel/runner.ts";
 import { createApp } from "../panel/server.ts";
 import { Store } from "../secrets.ts";
+import { forgetClips } from "../wire/clips.ts";
 import { DESKTOP_USER, ensureConfig } from "./config.ts";
 import { acquireInstance, type Status, serveControl } from "./control.ts";
 import { createHost, dropRunLock, NO_DOCKER, needsWiring, SERVICES } from "./host.ts";
@@ -171,6 +172,7 @@ export async function runDesktop(): Promise<boolean> {
     () => runner.running || !!quitting,
     (_dir, c, l) => native.ctx(c, l),
   );
+  forgetClips(d.data, store, (_dir, c, l) => native.ctx(c, l));
   // after an update of Loge, or when a port had to change: bring the services' settings in line without being asked
   if (store.get("panel.setupDone") && needsWiring(store, d.data, ports))
     runner.start("apply", (l) => native.run(loadConfig(join(d.data, "loge.yaml")), l, "start"));

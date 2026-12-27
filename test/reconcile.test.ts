@@ -277,6 +277,22 @@ describe("networks the user connected to a service's container (#116)", () => {
     expect([...w.state.keys()]).toEqual(["image.app"]);
   });
 
+  it("and Loge's own are there again after a start that Docker refused for a taken port (#199)", async () => {
+    const w = await connected();
+    const { start } = w.docker;
+    w.docker.start = async (id) => {
+      w.on.set(id, {}); // as Docker 29 before 29.10 leaves it
+      throw new Error("failed to bind host port 0.0.0.0:8096/tcp: address already in use");
+    };
+    expect(await w.run(next)).toMatchObject({ status: "failed" });
+    w.docker.start = start;
+    expect(await w.run(next)).toMatchObject({ status: "done", detail: "started" });
+    expect(w.nets("id2")).toEqual({
+      loge: { Aliases: ["app"] },
+      proxy: { Aliases: ["films"], IPAMConfig: { IPv4Address: "172.30.1.50" } },
+    });
+  });
+
   it("do not keep a stopped container down either", async () => {
     const w = await connected();
     (w.containers[0] as ContainerSummary).State = "exited";
@@ -350,6 +366,25 @@ describe("the decision that Apply and its preview share (#6)", () => {
     ["never started", svc, [box({ State: "created" })], undefined, "start", "started", ["start old"]],
     ["stopped, old settings", settings, [box({ State: "exited" })], undefined, "recreate", "recreated", undefined],
     ["a network missing", svc, [box()], endpoint, "connect", "networks connected", ["connect", "start old"]],
+    // what a refused start left behind (#199): it runs, but nobody reaches it
+    [
+      "not on Loge's network",
+      svc,
+      [box({ NetworkSettings: { Networks: {} } })],
+      undefined,
+      "recreate",
+      "recreated",
+      ["remove old", "create id1", "start id1"],
+    ],
+    [
+      "on Loge's network",
+      svc,
+      [box({ NetworkSettings: { Networks: { loge: {} } } })],
+      undefined,
+      "unchanged",
+      "unchanged",
+      [],
+    ],
     ["as it should be", svc, [box()], undefined, "unchanged", "unchanged", []],
   ] as const)("%s", async (_what, want, there, networks, change, detail, does) => {
     const { docker, calls, containers } = fakeDocker();

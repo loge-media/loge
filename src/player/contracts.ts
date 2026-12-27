@@ -161,6 +161,19 @@ export const InternalHealthSchema = z.object({
 /** `GET /internal/config`: only a hash, so the wiring step can tell "nothing changed". */
 export const SettingsHashSchema = z.object({ hash: z.string().nullable() });
 
+/**
+ * `GET /internal/clips?wait=<seconds>`: streams Jellyfin took for a clip and has to forget (src/player/clips.ts), as soon as
+ * there are any. `POST /internal/clips` says how each went.
+ */
+export const ClipSchema = z.object({
+  itemId: z.string().regex(/^[0-9a-f]{32}$/),
+  /** the stream's own row in Jellyfin */
+  rowId: z.string().regex(/^[0-9a-f]{32}$/),
+});
+export type Clip = z.infer<typeof ClipSchema>;
+export const ClipsSchema = z.object({ clips: z.array(ClipSchema) });
+export const ClipAnswerSchema = z.object({ rowId: ClipSchema.shape.rowId, ok: z.boolean() });
+
 /** `POST /internal/handoff`: a Jellyfin session the panel made by Quick Connect (D4). Answer: a one-time code. */
 export const HandoffRequestSchema = z.object({
   token: z.string().min(16).max(256),
@@ -197,6 +210,8 @@ export const PublicConfigSchema = z.object({
   downloads: z.boolean().optional(),
   /** `/api/people` is there; absent on an older server */
   people: z.boolean().optional(),
+  /** titles can be marked as watched (`/api/items/<id>/played`); absent on an older server */
+  watched: z.boolean().optional(),
   /** there is a watch history (`/api/history`); absent on an older server */
   history: z.boolean().optional(),
 });
@@ -441,6 +456,8 @@ export const LibraryPageSchema = z.object({
   items: z.array(MediaCardSchema),
   total: z.number().int(),
   start: z.number().int(),
+  /** Jellyfin is converting a film for somebody right now: only what one sees is worth its time, nothing ahead of that */
+  busy: z.boolean().optional(),
 });
 export type LibraryPage = z.infer<typeof LibraryPageSchema>;
 
@@ -479,6 +496,11 @@ export const VersionSchema = z.object({
   runtimeTicks: z.number().int().nullable(),
   /** what the file needs on average, bits per second with sound; null when unknown */
   bitrate: z.number().int().nullable(),
+  /**
+   * What the stream's name says, up to an hour old: whether the debrid service has the file, or would have to fetch it
+   * first. Null or absent when it says nothing.
+   */
+  ready: z.boolean().nullish(),
 });
 export type Version = z.infer<typeof VersionSchema>;
 
@@ -496,7 +518,13 @@ export const PersonSchema = z.object({
 });
 export type Person = z.infer<typeof PersonSchema>;
 
-export const SeasonSchema = z.object({ id: z.string(), name: z.string(), index: z.number().int().nullable() });
+export const SeasonSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  index: z.number().int().nullable(),
+  /** every episode of it; absent on an older server */
+  played: z.boolean().optional(),
+});
 export type Season = z.infer<typeof SeasonSchema>;
 
 export const EpisodeSchema = MediaCardSchema;
@@ -552,6 +580,9 @@ export type SearchHistory = z.infer<typeof SearchHistorySchema>;
 
 export const FavoriteRequestSchema = z.object({ on: z.boolean() });
 
+/** `POST /api/items/<id>/played` for a film, an episode, or a season or series with all its episodes. */
+export const PlayedRequestSchema = z.object({ on: z.boolean() });
+
 // ------------------------------------------------------------------ play
 
 export const PlayMethodSchema = z.enum(["DirectPlay", "DirectStream", "Transcode"]);
@@ -604,6 +635,8 @@ export const PlayHealthSchema = z.object({
   transcode: z
     .object({
       speed: z.number().nullable(),
+      /** how far into the film it is, in percent; as long as it changes, the encoder works */
+      reached: z.number().nullish(),
       videoDirect: z.boolean(),
       hardware: z.boolean(),
     })
@@ -666,6 +699,11 @@ export const DownloadOptionsSchema = z.object({
   suggestedSubtitle: z.number().int().nullable(),
   /** the film comes from the internet: for a text subtitle the server has to fetch all of it first */
   remote: z.boolean(),
+  /**
+   * The debrid service does not have this version yet. It can be asked for all the same and then waits for the service.
+   * The sizes are guesses and the tracks are not known.
+   */
+  pending: z.boolean().nullish(),
 });
 export type DownloadOptions = z.infer<typeof DownloadOptionsSchema>;
 
@@ -678,6 +716,11 @@ export const DownloadRequestSchema = z.object({
   subtitleIndex: z.number().int().min(-1).max(999).default(-1),
   /** the subtitle becomes part of the picture instead of a file of its own */
   burnIn: z.boolean().default(false),
+  /** for a version whose tracks are not known yet (`pending`): the language to take, or `original` */
+  audioLanguage: z
+    .string()
+    .regex(/^(original|[a-z]{2})$/)
+    .nullish(),
 });
 export type DownloadRequest = z.input<typeof DownloadRequestSchema>;
 
@@ -692,6 +735,13 @@ export const DownloadSchema = z.object({
   waiting: DownloadWaitingSchema.nullable(),
   /** why it failed */
   error: DownloadErrorSchema.nullable(),
+  /**
+   * More, for a better sentence. While it is `queued` (`waiting` is then `retry`): `not-ready`, the debrid service does not
+   * have this version yet, and it starts by itself once it does. When it `failed`: `given-up`, the service did not have it
+   * in two days, `version-gone`, the title is there but not this version of it any more, or `not-ready`. A reader takes
+   * one it does not know for null; there may be more.
+   */
+  detail: z.string().nullish(),
   item: z.object({
     id: z.string(),
     kind: ItemKindSchema,
@@ -723,6 +773,11 @@ export const DownloadSchema = z.object({
   /** ms */
   createdAt: z.number().int(),
   expiresAt: z.number().int().nullable(),
+  /**
+   * How many of the user's devices want it: `DELETE` then takes off only the one that asks. Absent on an older server, and
+   * for a download from before this: there it is gone for all of them.
+   */
+  devices: z.number().int().optional(),
 });
 export type Download = z.infer<typeof DownloadSchema>;
 export const DownloadsSchema = z.object({ downloads: z.array(DownloadSchema) });

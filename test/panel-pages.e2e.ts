@@ -9,6 +9,7 @@ import { type Browser, chromium, type Page } from "playwright";
 import { encode } from "uqr";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createApp } from "../src/panel/server.ts";
+import { olderBrowser } from "./fakes/older-browser.ts";
 
 const at = "2026-01-02T03:04:05Z";
 const service = (id: string, more = {}) => ({
@@ -153,35 +154,38 @@ const overflow = (page: Page) =>
 
 const PAGES = "services sources start storage access hardware language profiles adopt apply test updates".split(" ");
 
-it.concurrent.each([320, 390, 1280])(
-  "shows every page with one heading and no sideways scrolling at %i px",
-  async (width) => {
-    const { page } = await open(width);
-    const errors: string[] = [];
-    page.on("pageerror", (e) => errors.push(e.message));
-    // the CSP allows no inline styles and no data: URLs; a violation only shows up here
-    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-    for (const path of PAGES) {
-      await page.goto(`${url}/${path}`);
-      await page.locator("h1").waitFor();
-      await page.waitForLoadState("networkidle");
-      expect(await page.locator("h1").count(), path).toBe(1);
-      expect(await overflow(page), path).toBe(0);
-      // AGPL-3.0 §13: every page names the source of the version that runs
-      const source = page.locator("footer").getByRole("link", { name: "Source code of this version (AGPL-3.0)" });
-      expect(await source.getAttribute("href"), path).toMatch(
-        /^https:\/\/github\.com\/loge-media\/loge(\/tree\/[0-9a-f]{40})?$/,
-      );
-      if (path !== "services" && path !== "updates" && path !== "sources") {
-        // the settings tab of this page is on screen, also when the tabs are wider than the phone
-        const tab = await page.locator(".tabs a.on").boundingBox();
-        expect(tab && tab.x >= 0 && tab.x + tab.width <= width, path).toBe(true);
-      }
+it.concurrent.each([
+  [320, "a browser of today"],
+  [390, "a browser of today"],
+  [1280, "a browser of today"],
+  [1280, "the oldest browsers the build is made for"],
+])("shows every page with one heading and no sideways scrolling at %i px, in %s", async (width, which) => {
+  const { page } = await open(width);
+  if (which.startsWith("the oldest")) await page.addInitScript(await olderBrowser("web/vite.config.ts"));
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  // the CSP allows no inline styles and no data: URLs; a violation only shows up here
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  for (const path of PAGES) {
+    await page.goto(`${url}/${path}`);
+    await page.locator("h1").waitFor();
+    await page.waitForLoadState("networkidle");
+    expect(await page.locator("h1").count(), path).toBe(1);
+    expect(await overflow(page), path).toBe(0);
+    // AGPL-3.0 §13: every page names the source of the version that runs
+    const source = page.locator("footer").getByRole("link", { name: "Source code of this version (AGPL-3.0)" });
+    expect(await source.getAttribute("href"), path).toMatch(
+      /^https:\/\/github\.com\/loge-media\/loge(\/tree\/[0-9a-f]{40})?$/,
+    );
+    if (path !== "services" && path !== "updates" && path !== "sources") {
+      // the settings tab of this page is on screen, also when the tabs are wider than the phone
+      const tab = await page.locator(".tabs a.on").boundingBox();
+      expect(tab && tab.x >= 0 && tab.x + tab.width <= width, path).toBe(true);
     }
-    expect(errors).toEqual([]);
-    await page.close();
-  },
-);
+  }
+  expect(errors).toEqual([]);
+  await page.close();
+});
 
 it("keeps the current settings tab in view when the font arrives late, but not against the user", async () => {
   // how far the current tab is from where it belongs: the middle, or as near as the strip scrolls
@@ -1408,6 +1412,47 @@ it("starts with a profile for the owner, and says where profiles open without si
   await page.locator("#save").click();
   await page.locator("#to-apply").waitFor();
   expect(sent).toMatchObject({ player: { newRequesters: "admin", openProfiles: "tailnet" } });
+  await page.close();
+});
+
+it("asks what the first request of someone new leads to, and leaves the player's other settings alone", async () => {
+  const api = answers();
+  const { config } = api["GET /api/config"] as { config: Record<string, unknown> };
+  // "tailnet" without Loge's own way into it shows as "at home": saving something else must not write that down
+  config.player = { newRequesters: "import", openProfiles: "tailnet", trustedProxies: ["192.168.20.10"] };
+  config.access = { mode: "lan" };
+  const { page } = await open(390, api);
+  let sent: unknown;
+  page.on("request", (r) => {
+    if (r.method() === "PUT") sent = r.postDataJSON();
+  });
+  const choice = page.getByRole("radiogroup", { name: "When someone new asks for a title" });
+  // without requests there is nobody to ask
+  config.plugins = ["core", "downloads", "player"];
+  await page.goto(`${url}/profiles`);
+  await page.getByRole("radiogroup", { name: "Open profiles without signing in" }).waitFor();
+  expect(await choice.count()).toBe(0);
+
+  config.plugins = ["core", "downloads", "requests", "player"];
+  await page.goto(`${url}/profiles`);
+  await expect.poll(() => choice.getByRole("radio", { name: /^They can ask/ }).isChecked()).toBe(true);
+  await page.getByText("a Jellyfin account that is not in the list above").waitFor();
+  await choice.getByText("is downloaded at once, without you seeing it first").waitFor();
+  await choice.getByRole("radio", { name: /^Approve everything/ }).check();
+  expect(await overflow(page)).toBe(0);
+  await page.locator("#save").click();
+  await page.locator("#to-apply").waitFor();
+  expect((sent as { player: unknown }).player).toEqual({
+    newRequesters: "auto",
+    openProfiles: "tailnet",
+    trustedProxies: ["192.168.20.10"],
+  });
+
+  // the user's own Seerr: nobody there has rights from Loge, so it is about the profiles, too
+  (api["GET /api/profiles"] as { ownSeerr: boolean }).ownSeerr = true;
+  await page.goto(`${url}/profiles`);
+  await page.getByText("everyone who has no user in your Seerr yet").waitFor();
+  await choice.getByText('People who are set to "asks first" above still ask first.').waitFor();
   await page.close();
 });
 

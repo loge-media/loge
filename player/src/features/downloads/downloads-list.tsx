@@ -10,7 +10,7 @@ import { errorText } from "../../lib/errors.ts";
 import { sized } from "../../lib/image.ts";
 import { resolutionLabel } from "../item/labels.ts";
 import { useToast } from "../shell/toast-store.ts";
-import { downloadTitle, sizeLabel, stateLabel } from "./labels.ts";
+import { downloadTitle, forService, sizeLabel, stateLabel } from "./labels.ts";
 import { saveFile } from "./start.ts";
 import { downloadsQuery, unfinished, useDownloads } from "./store.ts";
 
@@ -105,7 +105,7 @@ function Line({ download: d, busy, onRemove }: { download: Download; busy: boole
           {unfinished(d) ? <X aria-hidden="true" strokeWidth={1.8} /> : <Trash2 aria-hidden="true" strokeWidth={1.8} />}
         </button>
       </div>
-      {unfinished(d) && (
+      {unfinished(d) && !forService(d) && (
         <div
           role="progressbar"
           aria-label={title}

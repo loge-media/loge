@@ -6,13 +6,21 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve } from "@hono/node-server";
-import { type Browser, type BrowserContext, type BrowserContextOptions, chromium, type Page } from "playwright";
+import {
+  type Browser,
+  type BrowserContext,
+  type BrowserContextOptions,
+  chromium,
+  type Page,
+  type Route,
+} from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Feature, PlayerSettings } from "../src/player/contracts.ts";
 import { createPlayer, DEFAULT_DIST } from "../src/player/server.ts";
 import { CATALOG_URL, fakeCatalogue } from "./fakes/catalogue.ts";
 import { fakeJellyfin, hex, IDS, TOKEN, testSettings, USERS } from "./fakes/jellyfin.ts";
 import { readMp4 } from "./fakes/mp4.ts";
+import { olderBrowser } from "./fakes/older-browser.ts";
 import { fakeSeerr } from "./fakes/seerr.ts";
 
 const ALL: Feature[] = ["films", "series", "streaming", "requests", "keep"];
@@ -62,6 +70,19 @@ let openedTicks: number | null = null;
 let slowMs = 0;
 /** When set, the invented film has only these versions. */
 let onlySources: unknown[] | null = null;
+/** When set, the debrid service still has to fetch the version `later` of the film, and sends a clip of 8 seconds. */
+let fetching = false;
+const LATER = {
+  ...EXTRA_SOURCE,
+  Id: hex(0x3e0),
+  ETag: hex(0x3e0),
+  Name: "🚀 FHD\n🎬 Invented Film (2001) 1080p\n📦 9 GB\n❌ Not Ready 🔍Some add-on",
+};
+const THERE = {
+  ...EXTRA_SOURCE,
+  Id: hex(0x3e1),
+  Name: "🚀 HD\n🎬 Invented Film (2001) 720p\n📦 4 GB\n⚡Ready 🔍Some add-on",
+};
 /** A stream as the add-on for the user's own files names it. */
 const ownStream = (n: number, line: string) => ({
   ...EXTRA_SOURCE,
@@ -103,7 +124,15 @@ const upstreamFetch = (async (input: string | URL | Request, init?: RequestInit)
     if (resume.track && req.method === "POST" && url.pathname === "/Sessions/Playing/Stopped") {
       resume.ticks = ((await req.clone().json()) as { PositionTicks: number }).PositionTicks;
     }
+    const asks = fetching && req.method === "POST" ? req.clone() : null;
     const res = await jf.app.fetch(req);
+    if (asks && url.pathname === `/Items/${IDS.film}/PlaybackInfo` && res.ok) {
+      const { MediaSourceId } = (await asks.json()) as { MediaSourceId: string };
+      const info = (await res.json()) as { MediaSources: Record<string, unknown>[] };
+      const own =
+        MediaSourceId === LATER.Id ? { ...LATER, RunTimeTicks: 80_000_000, Bitrate: 74_376 } : { Id: MediaSourceId };
+      return Response.json({ ...info, MediaSources: info.MediaSources.map((m) => ({ ...m, ...own })) });
+    }
     if (swapped && url.pathname === `/Items/${IDS.film}/PlaybackInfo` && res.ok) {
       return Response.json(swap((await res.json()) as { MediaSources: Record<string, unknown>[] }));
     }
@@ -119,8 +148,8 @@ const upstreamFetch = (async (input: string | URL | Request, init?: RequestInit)
         UserData: Record<string, unknown>;
       };
       await new Promise((done) => setTimeout(done, slowMs));
-      // with these two a test starts without a resume point, whatever the ones before it played
-      const ticks = resume.ticks ?? (small || openedTicks ? 0 : null);
+      // with these a test starts without a resume point, whatever the ones before it played
+      const ticks = resume.ticks ?? (small || openedTicks || fetching ? 0 : null);
       const userData =
         ticks === null
           ? item.UserData
@@ -241,10 +270,23 @@ afterAll(async () => {
 async function open(options: BrowserContextOptions = {}): Promise<{ page: Page; urls: string[] }> {
   const context = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 800 }, ...options });
   contexts.push(context);
+  // The recorded film is four seconds long and stands for one of 90 minutes; the player does not play a stream that short.
+  await context.addInitScript(
+    `Object.defineProperty(HTMLMediaElement.prototype, "duration", {
+      get() { return this.readyState ? (window.fileSeconds ?? 5400) : NaN; },
+    })`,
+  );
   const page = await context.newPage();
   const urls: string[] = [];
   page.on("request", (r) => urls.push(r.url()));
   return { page, urls };
+}
+
+/** With SHOTS set to a folder: a picture for the pull request. */
+async function shot(page: Page, name: string) {
+  if (!process.env.SHOTS) return;
+  await page.waitForTimeout(500); // let it fade in
+  await page.screenshot({ path: join(process.env.SHOTS, `${name}.png`) });
 }
 
 async function closeAll() {
@@ -365,6 +407,28 @@ describe("the Loge player in a browser", () => {
     // the browser itself stays signed in
     await page.reload();
     await menu.waitFor();
+    await closeAll();
+  });
+
+  it("keeps the account menu under the finger while the page behind it scrolls (2026-12-27)", async () => {
+    await configure({ features: ALL });
+    const { page } = await signedIn("ada", { viewport: { width: 390, height: 844 }, hasTouch: true });
+    // A menu opened by touch leaves the page scrollable, and a flick may still be running out.
+    await page.getByRole("heading", { name: "Continue watching" }).waitFor();
+    await page.getByRole("button", { name: "Account of ada" }).tap();
+    const about = page.getByRole("menuitem", { name: "About Loge" });
+    await about.click({ trial: true }); // it has finished opening
+    // Measured in the same breath as the scroll: a menu that catches up a frame later has lost the tap by then.
+    const [scrolled, moved] = (await page.evaluate(`(() => {
+      const top = () => document.querySelector('[role="menu"]').getBoundingClientRect().top;
+      const before = [scrollY, top()];
+      scrollBy({ top: 107, behavior: "instant" });
+      return [scrollY - before[0], top() - before[1]];
+    })()`)) as [number, number];
+    expect(scrolled).toBe(107);
+    expect(moved).toBe(0);
+    await about.tap();
+    await page.getByRole("dialog", { name: "About Loge" }).waitFor();
     await closeAll();
   });
 
@@ -491,6 +555,13 @@ describe("the Loge player in a browser", () => {
   });
 
   it("browses films (with a sort change), a film's versions and heart, and a series' seasons and episodes", async () => {
+    const sortedByName = () =>
+      jf.calls.filter(
+        (c) =>
+          c.path === "/Items" && c.query.get("SortBy") === "SortName" && c.query.get("IncludeItemTypes") === "Movie",
+      ).length;
+    // Counted from here: the open list may fetch the other orders ahead, and a tap right after that asks nothing again.
+    const before = sortedByName();
     const { page } = await signedIn();
     await mainNav(page).getByRole("link", { name: "Films" }).click();
     await page.getByRole("heading", { name: "Films", level: 1 }).waitFor();
@@ -498,11 +569,9 @@ describe("the Loge player in a browser", () => {
       .getByRole("link", { name: /Invented Film/ })
       .first()
       .waitFor();
-    const sortedByName = () =>
-      jf.calls.filter((c) => c.path === "/Items" && c.query.get("SortBy") === "SortName").length;
-    const before = sortedByName();
     await page.getByRole("button", { name: "A–Z" }).click();
     await expect.poll(() => page.getByRole("button", { name: "A–Z" }).getAttribute("aria-pressed")).toBe("true");
+    await expect.poll(() => new URL(page.url()).search).toBe("?sort=name");
     await expect.poll(sortedByName).toBeGreaterThan(before);
 
     await page
@@ -1184,6 +1253,34 @@ describe("the Loge player in a browser", () => {
     }
   });
 
+  it("works in the oldest browsers the build is made for, from the sign-in to the film", async () => {
+    const { page } = await open();
+    await page.addInitScript(await olderBrowser("player/vite.config.ts"));
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await signIn(page);
+    await page.getByRole("heading", { name: "Continue watching" }).waitFor();
+    // the first of what they lack that Loge used without asking (2026-12-27): it said "not connected" on every page
+    expect(await page.evaluate("typeof AbortSignal.any")).toBe("undefined");
+    await mainNav(page).getByRole("link", { name: "Films" }).click();
+    await page.getByRole("link", { name: "Invented Film" }).first().waitFor();
+    await mainNav(page).getByRole("link", { name: "Series" }).click();
+    await page.getByRole("link", { name: "Invented Series" }).first().waitFor();
+    await page.goto(`${base}/search`);
+    await page.getByRole("combobox").fill("invented");
+    await page.getByRole("option", { name: "Invented Film" }).first().waitFor();
+    await page.goto(`${base}/history`);
+    await page.getByRole("heading", { level: 1 }).waitFor();
+    await page.locator("header button").last().click();
+    await page.getByRole("menuitem").first().waitFor();
+    await playFilm(page);
+    await expect.poll(() => playedSeconds(page)).toBeGreaterThan(0);
+    await page.getByRole("button", { name: "Back" }).first().click();
+    await page.getByRole("heading", { name: "Invented Film", level: 1 }).waitFor();
+    expect(errors).toEqual([]);
+    await closeAll();
+  });
+
   it("tells Jellyfin nothing about a clip that plays instead of the film", async () => {
     openedTicks = 200_000_000; // 20 seconds
     try {
@@ -1216,6 +1313,89 @@ describe("the Loge player in a browser", () => {
     await until(() => asked.length > 2, "the second try and the header", 15_000);
     expect(asked.slice(0, 3)).toEqual(["0.mp4", "0.mp4", "-1.mp4"]);
     await closeAll();
+  });
+
+  it("says that the debrid service is still fetching a version, and offers the others (2026-12-26)", async () => {
+    await configure({ features: ALL });
+    fetching = true;
+    onlySources = [LATER, THERE];
+    jf.state.original.data = "c".repeat(74_376);
+    try {
+      const { page } = await signedIn();
+      const plays = jf.state.playbackBodies.length;
+      const mark = jf.calls.length;
+      const asked = () => playbackSince(plays).map((b) => b.MediaSourceId);
+      // by itself it starts what is ready
+      await page.goto(`${base}/watch/${IDS.film}`);
+      await expect.poll(() => playedSeconds(page), { timeout: 5_000 }).toBeGreaterThan(0.5);
+      expect(asked()).toEqual([THERE.Id]);
+      // switching over goes on with what plays
+      await page.getByRole("button", { name: "Version", exact: true }).click();
+      await page.getByRole("menuitem", { name: /9 GB · not ready yet$/ }).click();
+      await page.getByText(/doesn't have this version ready yet/).waitFor();
+      expect(await page.getByRole("alert").count()).toBe(0);
+
+      // picked by hand: no other one in its place without a word
+      await page.goto(`${base}/watch/${IDS.film}?v=${LATER.Id}`);
+      const box = page.getByRole("alert");
+      await box.getByText(/only just started to fetch it, which can take minutes, but also hours/).waitFor();
+      await shot(page, "not-ready");
+      expect(asked()).toEqual([THERE.Id, LATER.Id, LATER.Id]);
+      await box.getByRole("button", { name: "Choose another version" }).click();
+      await shot(page, "other-version");
+      await page.getByRole("menuitem", { name: /4 GB$/ }).click();
+      await expect.poll(() => playedSeconds(page), { timeout: 5_000 }).toBeGreaterThan(0.5);
+      expect(await box.count()).toBe(0);
+
+      // nothing but that one: the same words, not "no playable version"
+      onlySources = [LATER];
+      await page.goto(`${base}/watch/${IDS.film}`);
+      await box.getByText(/doesn't have this version ready yet/).waitFor();
+      expect(await box.getByRole("button").allTextContents()).toEqual(["Try again"]);
+      const told = jf.calls.slice(mark).filter((c) => c.path === "/Sessions/Playing" && c.body.includes(LATER.Id));
+      expect(told).toEqual([]);
+
+      // and for a download
+      await page.goto(`${base}/item/${IDS.film}`);
+      await page.getByRole("button", { name: "Download", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Load onto this device" });
+      await dialog.getByText(/doesn't have this version yet .* starts by itself once it is ready/).waitFor();
+      await shot(page, "download");
+      await dialog.getByRole("button", { name: "Load when ready" }).click();
+      const list = page.getByRole("dialog", { name: "Downloads" });
+      await list.getByText("Waiting for the debrid service, starts by itself once it is ready").waitFor();
+      // nobody knows how far it is
+      expect(await list.getByRole("progressbar").count()).toBe(0);
+      await shot(page, "waiting");
+      await list.getByRole("button", { name: /^Stop and remove/ }).click();
+      await list.getByText("Nothing here yet.").waitFor();
+    } finally {
+      fetching = false;
+      onlySources = null;
+      jf.state.original = {};
+      await closeAll();
+    }
+  });
+
+  it("does not play a clip Jellyfin takes for the film, nor count it as watched", async () => {
+    await configure({ features: ALL });
+    try {
+      const { page } = await signedIn();
+      await page.addInitScript("window.fileSeconds = 8");
+      const mark = jf.calls.length;
+      onlySources = [{ ...THERE, Id: IDS.source }, EXTRA_SOURCE];
+      await page.goto(`${base}/watch/${IDS.film}?v=${IDS.source}`);
+      await page
+        .getByRole("alert")
+        .getByText(/doesn't have this version ready yet/)
+        .waitFor();
+      await page.getByRole("button", { name: "Back" }).first().click();
+      await until(() => callsTo("/Videos/ActiveEncodings", mark).length > 0, "the clean-up");
+      expect(jf.calls.slice(mark).filter((c) => c.path.startsWith("/Sessions/Playing"))).toEqual([]);
+    } finally {
+      onlySources = null;
+      await closeAll();
+    }
   });
 
   it("an explicit switch to a version that can't play says so and keeps the current one", async () => {
@@ -1254,6 +1434,95 @@ describe("the Loge player in a browser", () => {
     await mainNav(page).getByRole("link", { name: "Films" }).click();
     await page.getByRole("button", { name: "Sign in" }).waitFor();
     expect(new URL(page.url()).searchParams.get("redirect")).toBe("/films");
+    await closeAll();
+  });
+
+  // Before, the page went to the sign-in under the pointer of whoever was about to click, and forgot where to (#206).
+  it("a lost session takes nobody away before their next step, whatever the page loads ahead", async () => {
+    const { page } = await open();
+    let release = () => {};
+    let answer: Promise<void>;
+    const holdBack = () => {
+      answer = new Promise((done) => {
+        release = done;
+      });
+    };
+    const asked: string[] = [];
+    const answered: string[] = [];
+    const gone = async (route: Route) => {
+      const path = new URL(route.request().url()).pathname;
+      asked.push(path);
+      await answer;
+      await route.fulfill({ status: 401, json: { error: "unauthorized" } });
+      answered.push(path);
+    };
+    holdBack();
+    await page.route("**/api/library/**", gone);
+    await page.route("**/api/items/**", gone);
+    const start = () => page.getByRole("heading", { name: "Continue watching" }).waitFor();
+    const redirected = async () => {
+      await page.getByRole("button", { name: "Sign in" }).waitFor();
+      return new URL(page.url()).searchParams.get("redirect");
+    };
+    const stays = async () => {
+      await page.waitForTimeout(500);
+      expect(page.url()).toBe(`${base}/`);
+    };
+
+    // the lists the start page loads ahead
+    await page.goto(`${base}/`);
+    await page.getByRole("button", { name: "Sign in" }).waitFor();
+    await page.locator('input[name="username"]').fill(USERS.ada.name);
+    await page.locator('input[name="password"]').fill(USERS.ada.password);
+    await page.locator('button[type="submit"]').click();
+    await start();
+    release();
+    await expect.poll(() => answered).toContain("/api/library/films");
+    await stays();
+    await mainNav(page).getByRole("link", { name: "Films" }).click();
+    expect(await redirected()).toBe("/films");
+
+    // a card that is pointed at
+    await page.goto(`${base}/`);
+    await start();
+    const cards = page.locator('#main a[href^="/item/"]');
+    const [first, second] = [
+      ...new Set(
+        await cards.evaluateAll((all) => all.map((a) => String((a as unknown as { pathname: string }).pathname))),
+      ),
+    ];
+    const card = (href: string | null | undefined) => page.locator(`#main a[href="${href}"]`).first();
+    await card(first).hover();
+    await expect.poll(() => answered).toContain(`/api${first?.replace("item", "items")}`);
+    await stays();
+
+    // and one that is clicked while its answer is still on the way
+    holdBack();
+    await card(second).hover();
+    await expect.poll(() => asked).toContain(`/api${second?.replace("item", "items")}`);
+    await card(second).click();
+    await page.waitForURL(`${base}${second}`);
+    release();
+    expect(await redirected()).toBe(second);
+    await closeAll();
+  });
+
+  // Before, the card on the sign-in page stayed empty until it was loaded anew.
+  it("shows the sign-in form when the session of an app that was opened with it ends", async () => {
+    const { page } = await open();
+    await page.goto(`${base}/`);
+    await page.getByRole("button", { name: "Sign in" }).waitFor();
+    await page.locator('input[name="username"]').fill(USERS.ada.name);
+    await page.locator('input[name="password"]').fill(USERS.ada.password);
+    await page.locator('button[type="submit"]').click();
+    await page.getByRole("heading", { name: "Continue watching" }).waitFor();
+    // opened again, still signed in: it has not asked for what the sign-in page shows
+    await page.reload();
+    await page.getByRole("heading", { name: "Continue watching" }).waitFor();
+    await page.context().clearCookies();
+    await mainNav(page).getByRole("link", { name: "Films" }).click();
+    await page.waitForURL(/\/login/);
+    await page.getByRole("button", { name: "Sign in" }).waitFor();
     await closeAll();
   });
 

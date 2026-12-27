@@ -123,6 +123,7 @@ export interface ContainerSummary {
   Id: string;
   Names: string[];
   Image: string;
+  ImageID?: string;
   State: string;
   Status?: string;
   Labels: Record<string, string>;
@@ -277,6 +278,15 @@ export class Docker {
   async hasImage(ref: string): Promise<boolean> {
     const res = await this.raw("GET", `/images/${encodeURIComponent(ref)}/json`);
     return res.status === 200;
+  }
+
+  listImages(): Promise<{ Id: string; RepoTags?: string[] | null; Size: number }[]> {
+    return this.call("GET", "/images/json");
+  }
+
+  /** Never forced: Docker refuses (409) while a container uses the image. A large one takes long on a slow disk. */
+  async removeImage(ref: string): Promise<void> {
+    await this.call("DELETE", `/images/${encodeURIComponent(ref)}`, undefined, [200, 404], PULL_TIMEOUT_MS);
   }
 
   /** Pull an image; the API streams progress JSON lines, an error shows up as {"error": …} in the stream. */

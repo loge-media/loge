@@ -1208,6 +1208,124 @@
   }
 }
 
+/*
+ * A card's picture becomes the picture of its title's page, and back (features/shell/page-transition.ts). While that
+ * runs, what lies over the picture has a name too, or the picture would cover it on its way: later in the page is
+ * further up.
+ */
+html[data-turning] {
+  & [data-title-text] {
+    view-transition-name: title-text;
+  }
+
+  & .lg-topbar {
+    view-transition-name: top-bar;
+  }
+
+  & .lg-tabbar {
+    view-transition-name: tab-bar;
+  }
+}
+
+::view-transition-group(*) {
+  animation-duration: 360ms;
+  animation-timing-function: cubic-bezier(0.35, 0, 0.1, 1);
+}
+
+/* The page that goes is out of the way before the words of the next one come: never two texts on top of each other. */
+::view-transition-old(*) {
+  animation-duration: 130ms;
+  animation-timing-function: ease-in;
+}
+
+::view-transition-new(*) {
+  animation-duration: 210ms;
+  animation-delay: 110ms;
+  animation-timing-function: ease-out;
+}
+
+/* Two pictures of different shapes: each fills the frame that goes from one to the other. */
+::view-transition-group(title-picture) {
+  z-index: 1;
+  overflow: hidden;
+}
+
+::view-transition-old(title-picture),
+::view-transition-new(title-picture) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* The same before and after, or nearly: one goes over into the other. */
+::view-transition-old(title-picture),
+::view-transition-new(title-picture),
+::view-transition-old(top-bar),
+::view-transition-new(top-bar),
+::view-transition-old(tab-bar),
+::view-transition-new(tab-bar) {
+  animation-duration: 260ms;
+  animation-delay: 0s;
+  animation-timing-function: ease-in-out;
+}
+
+::view-transition-group(hero-text),
+::view-transition-group(title-text) {
+  z-index: 2;
+}
+
+::view-transition-group(top-bar),
+::view-transition-group(tab-bar) {
+  z-index: 3;
+}
+
+/* From the sign-in to the start page (features/auth/curtain.ts). */
+.lg-curtain {
+  position: fixed;
+  z-index: calc(var(--lg-z-toast) + 1);
+  inset: 0;
+  overflow: hidden;
+  contain: strict;
+
+  & [data-veil] {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(circle at center, transparent 35.5px, var(--lg-bg) 36.5px);
+    will-change: transform;
+  }
+
+  & [data-grows] {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: scale(0.33333);
+    will-change: transform, opacity;
+  }
+
+  & [data-lid] {
+    position: absolute;
+    inset: -114px;
+    border-radius: 50%;
+    background: var(--lg-bg);
+    will-change: opacity;
+  }
+
+  & svg {
+    position: absolute;
+    top: -144px;
+    left: -144px;
+    width: 288px;
+    height: 288px;
+    animation: lg-curtain-turn 2s linear infinite;
+  }
+}
+
+@keyframes lg-curtain-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
 /* Sliders (seek, volume): white thumb and fill via accent-color. */
 .lg-range {
   height: 18px;

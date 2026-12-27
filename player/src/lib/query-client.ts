@@ -1,5 +1,5 @@
 import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
-import { ApiError } from "./api.ts";
+import { ApiError, isSessionExpired, sessionLost } from "./api.ts";
 
 export interface QueryClientHooks {
   /** Server-side failures worth a client-log line. 4xx and "offline" are expected and stay out of the logs. */
@@ -12,7 +12,13 @@ export function createQueryClient(hooks: QueryClientHooks = {}): QueryClient {
       hooks.onServerError?.(error);
   };
   return new QueryClient({
-    queryCache: new QueryCache({ onError: handle }),
+    queryCache: new QueryCache({
+      onError: (error, query) => {
+        handle(error);
+        // Asked for ahead (`CallOptions.ahead`), but by now a page waits for it.
+        if (isSessionExpired(error) && query.isActive()) sessionLost();
+      },
+    }),
     mutationCache: new MutationCache({ onError: handle }),
     defaultOptions: {
       queries: {

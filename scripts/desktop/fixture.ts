@@ -12,8 +12,8 @@ export interface Fixture {
   close(): void;
 }
 
-/** Longer than five minutes: Jellyfin offers nothing shorter to go on watching. */
-export async function startFixture(ffmpeg: string, dir: string, seconds = 330): Promise<Fixture> {
+/** Longer than ten minutes: the player takes a shorter stream for the clip of a debrid service (docs/player.md §2.7j). */
+export async function startFixture(ffmpeg: string, dir: string, seconds = 620): Promise<Fixture> {
   const path = join(dir, "film.mp4");
   const words = join(dir, "film.srt");
   const at = (s: number) => `00:${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")},000`;

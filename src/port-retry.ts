@@ -9,6 +9,7 @@ import type { Ctx } from "./ctx.ts";
 import type { ContainerSummary, Docker } from "./docker.ts";
 import { makeCtx } from "./engine.ts";
 import { acquireRunLock, LockedError, lockHolder } from "./lock.ts";
+import { putOnOwnNetwork } from "./networks.ts";
 import { services } from "./plugins/index.ts";
 import { busyPort } from "./ports.ts";
 import { portHint } from "./reconcile.ts";
@@ -20,7 +21,7 @@ export const TRIES = 10;
 type MakeCtx = (dataDir: string, config: Config, log: (m: string) => void) => Promise<Pick<Ctx, "config" | "secrets">>;
 
 export interface PortRetry {
-  docker: Pick<Docker, "listContainers" | "inspect" | "start">;
+  docker: Pick<Docker, "listContainers" | "inspect" | "start" | "call">;
   dataDir: string;
   /** a run or an update of this process, also before it holds the run lock */
   engineBusy: () => boolean;
@@ -86,6 +87,7 @@ export async function retryPorts(
       const n = (tries.get(id) ?? 0) + 1;
       tries.set(id, n);
       try {
+        await putOnOwnNetwork(docker, name, id); // the start that Docker refused may have taken it off
         await docker.start(id);
         log(`${name}: started again; Docker could not start it because port ${port} on this host was taken`);
       } catch (e) {

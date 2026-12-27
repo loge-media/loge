@@ -14,7 +14,7 @@ type Entry = z.infer<typeof EntrySchema>;
 const StoredSchema = z.object({ version: z.literal(1), users: z.record(z.string(), z.array(z.unknown())) });
 
 export const MAX_SEARCHES = 10;
-/** After this long a search is forgotten, and with the last one of a deleted account everything about it. */
+/** After this long a search is forgotten. */
 const KEEP_MS = 180 * 24 * 3600_000;
 
 /** The same for "Über" and "uber": such a search is in the list once, as it was typed last. */
@@ -80,6 +80,17 @@ export class SearchHistoryStore {
     this.#set(userId, []);
   }
 
+  accounts(): Iterable<string> {
+    return this.#all().keys();
+  }
+
+  forget(ids: ReadonlySet<string>): void {
+    const users = this.#all();
+    const old = [...users.keys()].filter((id) => ids.has(id));
+    for (const id of old) users.delete(id);
+    if (old.length) this.#save();
+  }
+
   #set(userId: string, entries: Entry[]): void {
     const users = this.#all();
     users.set(userId, entries);
@@ -88,9 +99,13 @@ export class SearchHistoryStore {
       if (left.length > 0) users.set(user, left);
       else users.delete(user);
     }
+    this.#save();
+  }
+
+  #save(): void {
     try {
       mkdirSync(dirname(this.#file), { recursive: true });
-      writeDurable(this.#file, JSON.stringify({ version: 1, users: Object.fromEntries(users) }), 0o600);
+      writeDurable(this.#file, JSON.stringify({ version: 1, users: Object.fromEntries(this.#all()) }), 0o600);
     } catch (err) {
       this.#failed((err as Error).message);
     }

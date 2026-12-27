@@ -24,17 +24,22 @@ const later = <T>() => {
   return { promise, resolve };
 };
 
+type Wait = Parameters<Supervisor["ready"]>[2];
 /** A desktop whose services run already; `ready` decides how each wait for a service ends, `n` counting Jellyfin's. */
-function desktop(ready: (id: string, n: number) => Promise<void>) {
+function desktop(ready: (id: string, n: number, wait: Wait) => Promise<void>, failed: () => string[] = () => []) {
   const d = dirs({ LOGE_DESKTOP_DATA: mkdtempSync(join(tmpdir(), "loge-desktop-wait-")) });
   ensureConfig(d.data);
   let jellyfin = 0;
+  const restarted: string[] = [];
   const supervisor = {
     outdated: () => false,
     pid: () => 1,
     // the wiring after the waits finds nothing to talk to, and says so in its steps
-    status: () => ({ state: "failed", since: 0 }),
-    ready: (id: string) => ready(id, id === "jellyfin" ? ++jellyfin : 0),
+    status: (id: string) => ({ state: failed().includes(id) ? "failed" : "starting", since: 0 }),
+    restart: async (id: string) => {
+      restarted.push(id);
+    },
+    ready: (id: string, _ms?: number, wait?: Wait) => ready(id, id === "jellyfin" ? ++jellyfin : 0, wait),
   } as unknown as Supervisor;
   const host = createHost({
     dirs: d,
@@ -55,7 +60,7 @@ function desktop(ready: (id: string, n: number) => Promise<void>) {
       .finally(() => {
         done = true;
       });
-  return { claim: () => host.claim(config), run, lines, done: () => done };
+  return { claim: () => host.claim(config), run, lines, restarted, done: () => done };
 }
 
 const health = (r: Awaited<ReturnType<ReturnType<typeof desktop>["run"]>>) =>
@@ -96,4 +101,77 @@ it("once Jellyfin answers, waits until its account is there before it changes Je
   await claimed;
   const r = await running;
   expect(health(r)).toEqual(["jellyfin ok", "aiostreams ok", "player ok"]);
+});
+
+it("gives a Jellyfin that says it is still starting ten minutes, and says so (#84)", async () => {
+  const d = desktop(async (id, _n, wait) => {
+    if (id !== "jellyfin") return;
+    expect(wait?.patientMs).toBe(10 * 60_000);
+    wait?.busy?.();
+  });
+  const r = await d.run();
+  expect(health(r)).toEqual(["jellyfin ok", "aiostreams ok", "player ok"]);
+  expect(d.lines).toContain("jellyfin says it is still starting; waiting for it up to 10 minutes");
+});
+
+it("goes on at the next Apply once a Jellyfin that was given up has come up (#84)", async () => {
+  const wizard = later<unknown>();
+  let asked = 0;
+  account.wizard = () => {
+    asked++;
+    return wizard.promise;
+  };
+  const up = later<void>();
+  // the account's wait lasts until Jellyfin is up; the first Apply's ends before that
+  const d = desktop((id, n) =>
+    id !== "jellyfin" ? Promise.resolve() : n === 2 ? Promise.reject(new Error("did not answer")) : up.promise,
+  );
+  const claimed = d.claim();
+  expect(health(await d.run())).toEqual(["jellyfin failed: did not answer", "aiostreams ok", "player ok"]);
+  expect(asked).toBe(0);
+  up.resolve();
+  const again = d.run();
+  await vi.waitFor(() => expect(asked).toBe(1));
+  wizard.resolve({ status: "ok" });
+  await claimed;
+  expect(health(await again)).toEqual(["jellyfin ok", "aiostreams ok", "player ok"]);
+});
+
+it("does not wait for the account without end when Jellyfin's API does not follow (#84)", async () => {
+  account.wizard = () => new Promise(() => {});
+  const d = desktop(() => Promise.resolve());
+  void d.claim();
+  vi.useFakeTimers();
+  try {
+    const run = d.run();
+    await vi.advanceTimersByTimeAsync(9 * 60_000);
+    expect(d.done()).toBe(false);
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    const r = await run;
+    expect(health(r)[0]).toMatch(
+      /^jellyfin failed: jellyfin answers, but its account is still not created; .* Its log: /,
+    );
+    // nothing else touches Jellyfin while that attempt is still under way
+    expect(r.results.filter((x) => x.service === "jellyfin" && x.step !== "health").map((x) => x.status)).not.toContain(
+      "failed",
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("starts a Jellyfin anew whose start had failed, and no other service (#84)", async () => {
+  account.wizard = async () => ({ status: "ok" });
+  let failed = ["jellyfin"];
+  const d = desktop(
+    async () => {},
+    () => failed,
+  );
+  const r = await d.run();
+  expect(d.restarted).toEqual(["jellyfin"]);
+  expect(r.results[0]).toMatchObject({ service: "jellyfin", step: "process", status: "done" });
+  expect(health(r)).toEqual(["jellyfin ok", "aiostreams ok", "player ok"]);
+  failed = [];
+  await d.run();
+  expect(d.restarted).toEqual(["jellyfin"]);
 });

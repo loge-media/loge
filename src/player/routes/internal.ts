@@ -3,7 +3,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { HandoffRequestSchema, HistoryPushSchema, PlayerSettingsSchema } from "../contracts.ts";
+import { ClipAnswerSchema, HandoffRequestSchema, HistoryPushSchema, PlayerSettingsSchema } from "../contracts.ts";
 import { fail, readJson } from "../http.ts";
 import type { Services } from "../services.ts";
 
@@ -52,12 +52,26 @@ export function internalApp(s: Services, token: string): Hono {
     return c.json({ code: s.handoffs.issue(body.data) });
   });
 
+  app.get("/internal/clips", async (c) => {
+    const seconds = Math.min(50, Math.max(0, Number(c.req.query("wait")) || 0));
+    return c.json({ clips: await s.clips.next(seconds * 1000, c.req.raw.signal) });
+  });
+
+  app.post("/internal/clips", async (c) => {
+    const body = await readJson(c, ClipAnswerSchema);
+    if (!body.ok) return body.res;
+    s.clips.answer(body.data.rowId, body.data.ok);
+    return c.json({ ok: true });
+  });
+
   app.get("/internal/history", (c) => c.json({ until: s.history.until }));
 
   app.post("/internal/history", async (c) => {
     const body = await readJson(c, HistoryPushSchema);
     if (!body.ok) return body.res;
     s.history.take(body.data);
+    // A long history comes in parts, all with the same list of accounts; only the last one has `until`.
+    if (body.data.until !== null) s.goneAccounts.listed(body.data.users.map((u) => u.id));
     return c.json({ until: s.history.until });
   });
 

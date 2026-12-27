@@ -51,16 +51,25 @@ export class AppDevices {
   readonly #now: () => number;
   readonly #secret: () => string | null;
   readonly #logger: Logger;
+  readonly #gone: (id: string) => void;
   /** hash → entry */
   readonly #entries = new Map<string, Entry>();
   /** id → what was decrypted since the start */
   readonly #open = new Map<string, { session: Session; secret: string; end: AbortController }>();
 
-  constructor(o: { dataDir: string; now: () => number; secret: () => string | null; logger: Logger }) {
+  constructor(o: {
+    dataDir: string;
+    now: () => number;
+    secret: () => string | null;
+    logger: Logger;
+    /** a device is signed out, for whatever reason */
+    gone?: (id: string) => void;
+  }) {
     this.#file = join(o.dataDir, "devices.json");
     this.#now = o.now;
     this.#secret = o.secret;
     this.#logger = o.logger;
+    this.#gone = o.gone ?? (() => undefined);
     if (!existsSync(this.#file)) return;
     try {
       for (const e of FileSchema.parse(JSON.parse(readFileSync(this.#file, "utf8"))).devices)
@@ -175,10 +184,22 @@ export class AppDevices {
     return { session, saved: this.#tryWrite("signed-out") };
   }
 
+  accounts(): Iterable<string> {
+    return new Set([...this.#entries.values()].map((e) => e.userId));
+  }
+
+  /** Signs every device of these accounts out. Jellyfin has no session of theirs to end any more. */
+  forget(ids: ReadonlySet<string>): void {
+    const old = [...this.#entries.values()].filter((e) => ids.has(e.userId));
+    for (const e of old) this.#drop(e);
+    if (old.length) this.#tryWrite("account-gone");
+  }
+
   #drop(e: Entry): void {
     this.#entries.delete(e.hash);
     this.#open.get(e.id)?.end.abort();
     this.#open.delete(e.id);
+    this.#gone(e.id);
   }
 
   /** Last used first. */

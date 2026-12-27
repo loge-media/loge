@@ -9,7 +9,7 @@ import {
   TvSeasonsSchema,
 } from "../src/player/contracts.ts";
 import { AUTO_APPROVE_BITS, requestState } from "../src/player/seerr.ts";
-import { harness } from "./fakes/jellyfin.ts";
+import { harness, USERS } from "./fakes/jellyfin.ts";
 
 const apiCalls = (h: ReturnType<typeof harness>) => h.seerr.calls.filter((c) => !c.path.startsWith("/api/v1/user"));
 
@@ -85,6 +85,16 @@ describe("requests", () => {
     const cookie = await h.login("ada");
     expect((await h.post("/api/requests", { mediaType: "movie", tmdbId: 1003 }, cookie)).status).toBe(200);
     expect(h.seerr.permissionsSet).toEqual([{ id: 10, permissions: 32 | AUTO_APPROVE_BITS }]);
+  });
+
+  it("mode auto: a profile that is to ask first is not approved, one that gets titles at once is", async () => {
+    const profile = { userId: USERS.ada.id, name: "ada", lock: "password" as const, requests: true };
+    for (const keep of [false, true]) {
+      const h = harness({ requests: { newRequesters: "auto" }, profiles: [{ ...profile, keep }] });
+      const cookie = await h.login("ada");
+      expect((await h.post("/api/requests", { mediaType: "movie", tmdbId: 1003 }, cookie)).status).toBe(200);
+      expect(h.seerr.permissionsSet).toEqual(keep ? [{ id: 10, permissions: 32 | AUTO_APPROVE_BITS }] : []);
+    }
   });
 
   it("mode auto: adds the bits to the permissions the user has, never replaces them", async () => {

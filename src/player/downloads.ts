@@ -8,21 +8,24 @@ import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { writeDurable } from "../fsutil.ts";
+import type { NoFilm } from "./clips.ts";
 import { type Download, DownloadErrorSchema, DownloadSchema, MEDIA_PREFIX, TrackSchema } from "./contracts.ts";
 import { heightFor } from "./device-profile.ts";
 import { queryString, UpstreamError } from "./http.ts";
 import { type JellyfinClient, plainId } from "./jellyfin.ts";
-import { PlaybackInfoSchema } from "./jellyfin-map.ts";
+import { type MediaSource, PlaybackInfoSchema, tracks } from "./jellyfin-map.ts";
 import type { Logger } from "./log.ts";
 import { stripToken } from "./media-paths.ts";
 import { checkPiece, finish, HEAD_BYTES, head, Mp4Error, sameEncoding, writeAll } from "./mp4.ts";
 import type { Playing } from "./playing.ts";
+import { isPlaceholder } from "./runtime.ts";
 import { authOf, type Session } from "./session.ts";
+import { sameFile } from "./stream-names.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
-/** A finished file goes so long after its last use, and sooner once it was loaded to its end. */
+/** A finished file goes so long after its last use, and sooner once every device has loaded it to its end. */
 export const KEEP_MS = 3 * DAY;
 export const KEEP_LOADED_MS = DAY;
 const KEEP_FAILED_MS = DAY;
@@ -37,6 +40,8 @@ export const DISK_FREE = 5_000_000_000;
 /** Jellyfin keeps every piece until its encoder stops: that happens after so many bytes. */
 const RECYCLE_BYTES = 1_000_000_000;
 const CHECKPOINT_MS = 15_000;
+/** So long a sign-out waits for the conversion at most. */
+const RELEASE_MS = 6000;
 const TICK_MS = 10_000;
 /** The encoder may have to open a source on the internet first, and a slow one takes its time for a piece. */
 const PIECE_TIMEOUT_MS = 3 * MINUTE;
@@ -50,6 +55,16 @@ const MAX_SUBTITLE_BYTES = 16 * 1024 * 1024;
 const MAX_PIECE_BYTES = 256 * 1024 * 1024;
 const MAX_PLAYLIST_BYTES = 16 * 1024 * 1024;
 const MAX_TRIES = 8;
+/** So often a version has to be missing from the title's list before it counts as gone. */
+const MAX_MISSING = 3;
+/**
+ * When to ask again for a film the debrid service did not have, in minutes since the last time. Each look is a request to
+ * the service, and some allow only 60 an hour: so there are also two minutes between any two.
+ */
+const LOOK_AGAIN = [1, 2, 4, 8, 15, 30];
+const LOOK_GAP_MS = 2 * MINUTE;
+/** What nobody shares never comes. */
+export const GIVE_UP_MS = 2 * DAY;
 /** Stereo; what is left of the bitrate is for the picture. */
 const audioRate = (maxBitrate: number) => (maxBitrate <= 1_500_000 ? 128_000 : 192_000);
 
@@ -74,6 +89,8 @@ const EntrySchema = z.object({
   bytes: z.number().nullable(),
   state: z.enum(["queued", "ready", "failed"]),
   error: DownloadErrorSchema.nullable(),
+  /** more about it (contracts.ts); absent in a list from before 2026-12-26 */
+  detail: z.string().nullable().default(null),
   /** pieces that are safe in the file, where they end there, and how many there will be */
   pieces: z.number(),
   end: z.number(),
@@ -82,9 +99,33 @@ const EntrySchema = z.object({
   init: z.string().nullable(),
   createdAt: z.number(),
   usedAt: z.number(),
-  /** loaded without a gap up to here, and when that was the end */
-  loaded: z.number(),
+  /** not used any more; an older version would not read the list without it */
+  loaded: z.number().default(0),
+  /** since when nobody needs the file any more: every device below has loaded it */
   loadedAt: z.number().nullable(),
+  /**
+   * The devices that want it (`deviceOf` in routes/downloads.ts), each with how far it has loaded the file without a gap,
+   * and when that was the end. Empty for one from an older version: nobody knows them then, so the first to call it off
+   * speaks for all, as it was.
+   */
+  devices: z.record(z.string(), z.object({ loaded: z.number(), loadedAt: z.number().nullable() })).default({}),
+  /** the user's devices that have called it off while another one wants it: for them it is gone */
+  off: z.array(z.string()).default([]),
+  /** the version's name: its id can change */
+  sourceName: z.string().nullable().default(null),
+  /** the debrid service did not have the film (docs/player.md §2.7j) */
+  fetching: z
+    .object({
+      since: z.number(),
+      looks: z.number(),
+      /** when to look again; null once it was there */
+      at: z.number().nullable(),
+      /** what was wished for before the tracks were known */
+      language: z.string().nullable(),
+      subtitleIndex: z.number(),
+    })
+    .nullable()
+    .default(null),
 });
 export type Entry = z.infer<typeof EntrySchema>;
 export type NewDownload = Pick<
@@ -101,17 +142,31 @@ export type NewDownload = Pick<
   | "ext"
   | "estimate"
   | "bytes"
->;
+  | "sourceName"
+> & {
+  /** the debrid service does not have it yet: what is wished for until the tracks are known */
+  missing: Pick<NonNullable<Entry["fetching"]>, "language" | "subtitleIndex"> | null;
+};
 const FileSchema = z.object({ version: z.literal(1), downloads: z.array(z.unknown()) });
+
+/** Under which id and name Jellyfin has a version now. */
+export interface Version {
+  id: string;
+  name: string | null;
+}
 
 export type Refusal = { code: "no-space"; detail: "limit" | "disk" } | { code: "queue-full" };
 
 /** Why a conversion that runs is called off. */
-type Stop = "playback" | "removed" | "closing";
+type Stop = "playback" | "removed" | "signed-out" | "closing";
 interface Run {
   id: string;
   ctl: AbortController;
   why: Stop | null;
+  /** whose sign-in it uses */
+  token: string;
+  /** it has let go of its file and of the encoder */
+  over: Promise<void>;
   started: number;
   /** for the time that is left: from the first piece on */
   since: number | null;
@@ -122,17 +177,24 @@ interface Run {
 /** What is only known while the process runs. */
 interface Trouble {
   tries: number;
+  /** how often in a row its version was not in the title's list */
+  missing: number;
   retryAt: number;
 }
 
 /** The conversion cannot go on, and trying again does not help. */
 class Failed extends Error {
   readonly reason: Exclude<Entry["error"], null>;
-  constructor(reason: Exclude<Entry["error"], null>, detail: string) {
+  /** for the user, a code */
+  readonly why: NoFilm | null;
+  constructor(reason: Exclude<Entry["error"], null>, detail: string, why: NoFilm | null = null) {
     super(detail);
     this.reason = reason;
+    this.why = why;
   }
 }
+/** The list of versions is there without the one that is wanted. A search that broke off looks the same for a while. */
+class NotListed extends Error {}
 /** The encoder makes something else than before the break. */
 class OtherEncoding extends Error {}
 
@@ -149,6 +211,10 @@ export interface DownloadsOptions {
   /** free bytes on the disk of `dir` (default: asked from the system) */
   free?: () => Promise<number>;
   recycleBytes?: number;
+  /** a film the debrid service did not have: what there is now, null while there is none, `gone` when there never will be */
+  look: (session: Session, e: Entry) => Promise<NewDownload | null | "gone">;
+  /** where the version of a download is now (`versionNow` in download-look.ts) */
+  find: (session: Session, ip: string, e: Entry) => Promise<Version | null | undefined>;
 }
 
 export class Downloads {
@@ -162,6 +228,8 @@ export class Downloads {
   #run: Run | null = null;
   #loop: Promise<void> | null = null;
   #timer: NodeJS.Timeout | null = null;
+  #looking: Promise<void> | null = null;
+  #lookedAt = Number.NEGATIVE_INFINITY;
   #closed = false;
   #unsaved = false;
 
@@ -243,44 +311,53 @@ export class Downloads {
     this.kick();
   }
 
-  list(userId: string): Entry[] {
-    return [...this.#entries.values()].filter((e) => e.userId === userId).sort((a, b) => b.createdAt - a.createdAt);
+  /** The user's, for one of their devices without those it has called off. */
+  list(userId: string, device?: string): Entry[] {
+    return [...this.#entries.values()]
+      .filter((e) => e.userId === userId && !isOff(e, device))
+      .sort((a, b) => b.createdAt - a.createdAt);
   }
 
-  get(userId: string, id: string): Entry | null {
+  get(userId: string, id: string, device?: string): Entry | null {
     const e = this.#entries.get(id);
-    return e?.userId === userId ? e : null;
+    return e?.userId === userId && !isOff(e, device) ? e : null;
   }
 
-  /** Puts one on the list, or gives the one that is there. */
-  async add(userId: string, want: NewDownload): Promise<Entry | Refusal> {
+  /** Puts one on the list for this device, or gives it the one that is there. */
+  async add(userId: string, want: NewDownload, device: string): Promise<Entry | Refusal> {
     // before the checks, so that nothing waits between them and the new entry
     const free = await this.#free();
-    const same = this.list(userId).find(
-      (e) =>
-        e.item.id === want.item.id &&
-        e.sourceId === want.sourceId &&
-        e.maxBitrate === want.maxBitrate &&
-        e.burnIn === want.burnIn &&
-        (e.subtitle?.index ?? -1) === (want.subtitle?.index ?? -1) &&
-        (want.maxBitrate === null || e.audioIndex === want.audioIndex),
-    );
-    if (same && same.state !== "failed") return same;
+    const same = this.list(userId).find((e) => isSame(e, want));
+    if (same && same.state !== "failed") {
+      // somebody has just seen the film there
+      if (same.fetching?.at && !want.missing) same.fetching.at = this.#o.now();
+      // Asked for again after it was loaded, it is needed again.
+      if (same.devices[device]?.loadedAt !== null) this.#join(same, device);
+      same.usedAt = this.#o.now();
+      this.#save();
+      return same;
+    }
     if (same) this.#drop(same);
+    const { missing, ...rest } = want;
     const original = want.maxBitrate === null;
-    if (!original) {
+    if (!original || missing) {
       const waiting = this.list(userId).filter((e) => e.state === "queued").length;
       if (waiting >= MAX_WAITING) return { code: "queue-full" };
+    }
+    // One that waits for the service takes no room yet, and nothing is deleted for it: it may never come.
+    if (!original && missing && want.estimate > this.#o.maxBytes()) return { code: "no-space", detail: "limit" };
+    if (!original && !missing) {
       const no = this.#makeRoom(want.estimate, free);
       if (no) return { code: "no-space", detail: no };
     }
     const now = this.#o.now();
     const e: Entry = {
-      ...want,
+      ...rest,
       id: randomBytes(12).toString("base64url"),
       userId,
-      state: original ? "ready" : "queued",
+      state: original && !missing ? "ready" : "queued",
       error: null,
+      detail: missing ? "not-ready" : null,
       pieces: 0,
       end: HEAD_BYTES,
       total: null,
@@ -289,6 +366,9 @@ export class Downloads {
       usedAt: now,
       loaded: 0,
       loadedAt: null,
+      devices: { [device]: { loaded: 0, loadedAt: null } },
+      off: [],
+      fetching: missing && { ...missing, since: now, looks: 0, at: now + lookIn(0) },
     };
     this.#entries.set(e.id, e);
     for (const old of this.list(userId)
@@ -301,12 +381,54 @@ export class Downloads {
     return e;
   }
 
-  remove(userId: string, id: string): boolean {
-    const e = this.get(userId, id);
+  /** This device does not need it any more. It goes with the last one, and what is being done for it ends. */
+  remove(userId: string, id: string, device: string): boolean {
+    const e = this.get(userId, id, device);
     if (!e) return false;
-    this.#drop(e);
+    this.#leave(e, device);
+    e.off.push(device);
     this.#save();
     return true;
+  }
+
+  /** This device is signed out: nothing is kept or made for it. */
+  signedOut(device: string): void {
+    let left = false;
+    for (const e of [...this.#entries.values()]) {
+      left ||= isOff(e, device) || device in e.devices;
+      e.off = e.off.filter((d) => d !== device);
+      if (device in e.devices) this.#leave(e, device);
+    }
+    if (left) this.#save();
+  }
+
+  accounts(): Iterable<string> {
+    return new Set([...this.#entries.values()].map((e) => e.userId));
+  }
+
+  /** These accounts are gone, on every device. */
+  forget(ids: ReadonlySet<string>): void {
+    const old = [...this.#entries.values()].filter((e) => ids.has(e.userId));
+    for (const e of old) this.#drop(e);
+    for (const id of ids) this.#sessions.delete(id);
+    if (old.length) this.#save();
+  }
+
+  #join(e: Entry, device: string): void {
+    e.off = e.off.filter((d) => d !== device);
+    e.devices[device] = { loaded: 0, loadedAt: null };
+    e.loadedAt = null;
+  }
+
+  #leave(e: Entry, device: string): void {
+    delete e.devices[device];
+    if (Object.keys(e.devices).length) this.#settle(e);
+    else this.#drop(e);
+  }
+
+  /** Once every device has loaded the file, it only stays as long as there is room. */
+  #settle(e: Entry): void {
+    if (Object.values(e.devices).every((d) => d.loadedAt !== null)) e.loadedAt ??= this.#o.now();
   }
 
   #drop(e: Entry): void {
@@ -330,8 +452,17 @@ export class Downloads {
     }
   }
 
-  /** Makes sure that `need` more bytes fit; what was loaded completely goes for it, the oldest first. */
+  /** Makes sure that `need` more bytes fit; files that nobody needs any more go for it. */
   #makeRoom(need: number, free: number): "limit" | "disk" | null {
+    return this.#without(free, (files, left) => {
+      const coming = files.reduce((n, e) => n + (e.state === "queued" ? promised(e) - e.end : 0), 0);
+      if (this.#used(files) + need > this.#o.maxBytes()) return "limit";
+      return left - coming - need - this.#recycle < DISK_FREE ? "disk" : null;
+    });
+  }
+
+  /** What still stands in the way after as many files as it takes have gone, the ones first that were loaded first. */
+  #without<T extends string>(free: number, problem: (files: Entry[], free: number) => T | null): T | null {
     const spare = [...this.#entries.values()]
       .filter((e) => e.maxBitrate !== null && e.loadedAt !== null && !this.#readers.get(e.id))
       .sort((a, b) => (a.loadedAt as number) - (b.loadedAt as number));
@@ -339,15 +470,9 @@ export class Downloads {
     let freed = 0;
     for (;;) {
       const files = [...this.#entries.values()].filter((e) => e.maxBitrate !== null && !gone.includes(e));
-      const used = this.#used(files);
-      const coming = files.reduce((n, e) => n + (e.state === "queued" ? promised(e) - e.end : 0), 0);
-      const no =
-        used + need > this.#o.maxBytes()
-          ? "limit"
-          : free + freed - coming - need - this.#recycle < DISK_FREE
-            ? "disk"
-            : null;
+      const no = problem(files, free + freed);
       if (!no) {
+        if (gone.length) this.#unsaved = true;
         for (const e of gone) this.#drop(e);
         return null;
       }
@@ -370,8 +495,11 @@ export class Downloads {
 
   // ---------------------------------------------------------------- loading a file
 
-  /** Somebody loads the file from `start` on. Tell what went out; `done` once nothing more comes of it. */
-  reading(e: Entry, start: number): { sent: (bytes: number) => void; done: () => void } {
+  /** A device loads the file from `start` on. Tell what went out; `done` once nothing more comes of it. */
+  reading(e: Entry, start: number, device: string): { sent: (bytes: number) => void; done: () => void } {
+    // from the list, where another device had asked for it: now it wants it, too
+    if (!e.devices[device]) this.#join(e, device);
+    const its = e.devices[device] as Entry["devices"][string];
     let at = start;
     let open = true;
     this.#readers.set(e.id, (this.#readers.get(e.id) ?? 0) + 1);
@@ -381,7 +509,7 @@ export class Downloads {
     return {
       sent: (bytes) => {
         // A look at the end of the file (its index) does not count as having loaded it.
-        if (at <= e.loaded) e.loaded = Math.max(e.loaded, at + bytes);
+        if (at <= its.loaded) its.loaded = Math.max(its.loaded, at + bytes);
         at += bytes;
         e.usedAt = this.#o.now();
       },
@@ -391,7 +519,8 @@ export class Downloads {
         const left = (this.#readers.get(e.id) ?? 1) - 1;
         if (left) this.#readers.set(e.id, left);
         else this.#readers.delete(e.id);
-        if (e.bytes !== null && e.loaded >= e.bytes) e.loadedAt ??= this.#o.now();
+        if (e.bytes !== null && its.loaded >= e.bytes) its.loadedAt ??= this.#o.now();
+        this.#settle(e);
         this.#unsaved = true;
       },
     };
@@ -442,6 +571,7 @@ export class Downloads {
       state: run ? "converting" : e.state,
       waiting: e.state === "queued" && !run ? this.#waiting(e) : null,
       error: e.error,
+      detail: e.detail,
       item: e.item,
       mediaSourceId: e.sourceId,
       maxBitrate: e.maxBitrate,
@@ -461,11 +591,13 @@ export class Downloads {
           ? `${base}/subtitle.vtt`
           : null,
       createdAt: e.createdAt,
+      ...(Object.keys(e.devices).length ? { devices: Object.keys(e.devices).length } : {}),
       expiresAt: e.state === "queued" ? null : this.#expires(e),
     };
   }
 
   #waiting(e: Entry): Download["waiting"] {
+    if (e.fetching?.at) return this.#sessions.has(e.userId) ? "retry" : "sign-in";
     if (this.#o.playing.blocks(e.remote)) return "playback";
     if (!this.#sessions.has(e.userId)) return "sign-in";
     if ((this.#trouble.get(e.id)?.retryAt ?? 0) > this.#o.now()) return "retry";
@@ -498,10 +630,28 @@ export class Downloads {
     }
     if (this.#unsaved) this.#save();
     this.kick();
+    this.#look();
     if (!this.#entries.size && this.#timer) {
       clearInterval(this.#timer);
       this.#timer = null;
     }
+  }
+
+  /**
+   * This sign-in is about to end. A conversion that uses it needs it once more, to keep its last pieces and to stop the
+   * encoder; it goes on when another device of the user comes by.
+   */
+  async release(session: Session): Promise<void> {
+    this.#ended(session);
+    if (this.#run?.token !== session.token) return;
+    const { over } = this.#run;
+    this.#stop("signed-out");
+    await Promise.race([over, new Promise((r) => setTimeout(r, RELEASE_MS).unref())]);
+  }
+
+  /** Jellyfin does not take this sign-in any more. Another device of the user may have come by since. */
+  #ended(session: Session): void {
+    if (this.#sessions.get(session.userId)?.token === session.token) this.#sessions.delete(session.userId);
   }
 
   /** Something changed: a film began or ended, a user came by, a new download. */
@@ -515,9 +665,9 @@ export class Downloads {
     });
   }
 
-  /** Nothing runs any more; for tests and the end of the process. */
+  /** Nothing runs any more; for tests. */
   async idle(): Promise<void> {
-    while (this.#loop) await this.#loop;
+    while (this.#looking || this.#loop) await (this.#looking ?? this.#loop);
   }
 
   async close(): Promise<void> {
@@ -525,7 +675,8 @@ export class Downloads {
     if (this.#timer) clearInterval(this.#timer);
     this.#timer = null;
     this.#stop("closing");
-    await this.idle();
+    // a look changes nothing any more
+    while (this.#loop) await this.#loop;
     if (this.#unsaved) this.#save();
   }
 
@@ -533,6 +684,99 @@ export class Downloads {
     if (!this.#run) return;
     this.#run.why ??= why;
     this.#run.ctl.abort();
+  }
+
+  // ---------------------------------------------------------------- waiting for the debrid service
+
+  /** One film at a time, the one that is due for the longest. */
+  #look(): void {
+    const now = this.#o.now();
+    if (this.#looking || this.#closed || now - this.#lookedAt < LOOK_GAP_MS) return;
+    const due = (e: Entry) => e.fetching?.at ?? Number.POSITIVE_INFINITY;
+    const e = [...this.#entries.values()]
+      .filter((x) => x.state === "queued" && due(x) <= now && this.#sessions.has(x.userId))
+      .sort((a, b) => due(a) - due(b))[0];
+    if (!e) return;
+    this.#lookedAt = now;
+    this.#looking = this.#lookFor(e, this.#sessions.get(e.userId) as Session).finally(() => {
+      this.#looking = null;
+      this.kick();
+    });
+  }
+
+  async #lookFor(e: Entry, session: Session): Promise<void> {
+    let film: NewDownload | null | "gone" | "error" = "error";
+    try {
+      film = await this.#o.look(session, e);
+    } catch (err) {
+      const status = err instanceof UpstreamError ? err.status : undefined;
+      if (status === 404) film = "gone";
+      // asked again as soon as they are back
+      if (status === 401) this.#ended(session);
+      this.#o.logger.warn("download.not-looked", { detail: said(err), ...(status ? { upstreamStatus: status } : {}) });
+      if (status === 401) return;
+    }
+    if (this.#closed || !this.#entries.has(e.id) || !e.fetching) return;
+    const now = this.#o.now();
+    if (film === "gone") this.#fail(e, "gone");
+    else if (film === null || film === "error") this.#later(e, film === null);
+    else {
+      const { missing: _, ...found } = film;
+      const no = film.maxBitrate === null ? null : this.#makeRoom(film.estimate, await this.#free());
+      if (!this.#entries.has(e.id)) return;
+      if (no) {
+        this.#fail(e, "storage");
+        this.#save();
+        return;
+      }
+      Object.assign(e, found);
+      e.fetching.at = null;
+      this.#trouble.delete(e.id);
+      e.detail = null;
+      e.usedAt = now;
+      if (e.maxBitrate === null) e.state = "ready";
+      // for somebody else, or in another size: it is there for them, too
+      for (const x of this.#entries.values())
+        if (
+          x.state === "queued" &&
+          x.fetching?.at &&
+          x.item.id === e.item.id &&
+          sameFile(x.sourceName, [{ Name: e.sourceName }])
+        )
+          x.fetching.at = now;
+      this.#o.logger.info("download.arrived", { user: session.name, ms: now - e.fetching.since });
+    }
+    this.#save();
+  }
+
+  /** The service does not have it (`sure`), or nobody could say. The last look is when the time is over. */
+  #later(e: Entry, sure: boolean): void {
+    const now = this.#o.now();
+    const f = e.fetching ?? { since: now, looks: 0, at: null, language: null, subtitleIndex: -1 };
+    e.fetching = f;
+    const end = f.since + GIVE_UP_MS;
+    if (sure && now >= end) {
+      this.#fail(e, "source", "given-up");
+      return;
+    }
+    // Every look has failed in some other way, for a day more.
+    if (now >= end + DAY) {
+      this.#fail(e, "source");
+      return;
+    }
+    const next = now + lookIn(f.looks);
+    f.looks++;
+    f.at = now < end ? Math.min(next, end) : next;
+    e.detail = "not-ready";
+  }
+
+  #fail(e: Entry, reason: Exclude<Entry["error"], null>, detail: string | null = null): void {
+    this.#delete(e);
+    startOver(e);
+    e.state = "failed";
+    e.error = reason;
+    e.detail = detail;
+    e.usedAt = this.#o.now();
   }
 
   #next(): Entry | undefined {
@@ -549,10 +793,15 @@ export class Downloads {
 
   async #convert(e: Entry): Promise<void> {
     const session = this.#sessions.get(e.userId) as Session;
+    let over = () => {};
     const run: Run = {
       id: e.id,
       ctl: new AbortController(),
       why: null,
+      token: session.token,
+      over: new Promise((r) => {
+        over = r;
+      }),
       started: this.#o.now(),
       since: null,
       from: 0,
@@ -571,7 +820,7 @@ export class Downloads {
         const end = await finish(file, e.end, Buffer.from(e.init ?? "", "base64"));
         // The encoder gave up early without saying so.
         if (e.item.runtimeTicks && end.seconds * 10_000_000 < e.item.runtimeTicks * 0.9)
-          throw new Failed("source", `${Math.round(end.seconds)} s`);
+          throw new Failed("source", `${Math.round(end.seconds)} s`, noFilm(e, end.seconds * 10_000_000));
         bytes = end.bytes;
       } finally {
         await file.close();
@@ -585,26 +834,28 @@ export class Downloads {
       this.#trouble.delete(e.id);
       this.#o.logger.info("download.ready", { user: session.name, ms: this.#o.now() - run.started });
     } catch (err) {
-      if (!run.why) await this.#trip(e, err, e.pieces > before);
+      if (!run.why) await this.#trip(e, err, e.pieces > before, session);
     } finally {
       this.#run = null;
       if (this.#entries.has(e.id)) this.#save();
       // called off meanwhile; a failed one leaves only its line in the list
       if (!this.#entries.has(e.id)) this.#delete(e);
+      over();
     }
   }
 
   /** What an error means for the download: over, or once more later. */
-  async #trip(e: Entry, err: unknown, moved: boolean): Promise<void> {
+  async #trip(e: Entry, err: unknown, moved: boolean, session: Session): Promise<void> {
     const status = err instanceof UpstreamError ? err.status : undefined;
     const full = (err as NodeJS.ErrnoException).code === "ENOSPC";
-    const trouble = this.#trouble.get(e.id) ?? { tries: 0, retryAt: 0 };
+    const trouble = this.#trouble.get(e.id) ?? { tries: 0, missing: 0, retryAt: 0 };
     this.#trouble.set(e.id, trouble);
     if (moved) trouble.tries = 0;
+    trouble.missing = err instanceof NotListed ? trouble.missing + 1 : 0;
     let reason: Entry["error"] = err instanceof Failed ? err.reason : full ? "storage" : null;
     if (!reason) {
       if (err instanceof OtherEncoding) startOver(e);
-      if (status === 401) this.#sessions.delete(e.userId);
+      if (status === 401) this.#ended(session);
       // Jellyfin being away is nobody's fault and passes; everything else may not.
       const up = await this.#o.jellyfin.publicInfo().then(
         () => true,
@@ -613,18 +864,20 @@ export class Downloads {
       if (up && status !== 401 && status !== 403) trouble.tries++;
       trouble.retryAt = this.#o.now() + Math.min(5 * MINUTE, 10_000 * 2 ** trouble.tries);
       if (trouble.tries >= MAX_TRIES) reason = "source";
+      if (trouble.missing >= MAX_MISSING) reason = "source";
     }
-    this.#o.logger.warn(reason ? "download.failed" : "download.interrupted", {
+    this.#o.logger.warn(reason && !(err instanceof Failed && err.why) ? "download.failed" : "download.interrupted", {
       reason: reason ?? (err instanceof UpstreamError ? err.kind : (err as Error).name),
       detail: said(err),
       ...(status ? { upstreamStatus: status } : {}),
     });
     if (!reason) return;
-    this.#delete(e);
-    startOver(e);
-    e.state = "failed";
-    e.error = reason;
-    e.usedAt = this.#o.now();
+    if (err instanceof Failed && err.why) {
+      // It was there when it was asked for, or Jellyfin thought so.
+      this.#delete(e);
+      startOver(e);
+      this.#later(e, true);
+    } else this.#fail(e, reason, err instanceof NotListed ? "version-gone" : null);
   }
 
   /** One go of the encoder: until the film is through, or Jellyfin's own copy of the pieces has become too big. */
@@ -700,19 +953,30 @@ export class Downloads {
     }
   }
 
-  /** The disk and the limit, before a piece is written: the size was only an estimate. */
+  /** The disk and the limit, before a piece is written: the size was only an estimate, and others fill the disk, too. */
   #fits(e: Entry, end: number, more: number, free: number): void {
-    if (free - more < DISK_FREE) throw new Failed("storage", "disk nearly full");
-    const others = this.#used([...this.#entries.values()].filter((x) => x.id !== e.id));
-    if (end + more > e.estimate && others + end + more > this.#o.maxBytes())
-      throw new Failed("storage", "bigger than thought");
+    const no = this.#without(free, (files, left) => {
+      if (left - more < DISK_FREE) return "disk nearly full";
+      const others = this.#used(files.filter((x) => x.id !== e.id));
+      return end + more > e.estimate && others + end + more > this.#o.maxBytes() ? "bigger than thought" : null;
+    });
+    if (no) throw new Failed("storage", no);
   }
 
   /** The subtitle in a file of its own. It is not worth the film: when it cannot be had, there is none. */
   async #subtitle(e: Entry, session: Session, signal: AbortSignal): Promise<void> {
-    const path = `/Videos/${e.item.id}/${e.sourceId}/Subtitles/${e.subtitle?.index}/Stream.vtt`;
+    const get = () => {
+      const path = `/Videos/${e.item.id}/${e.sourceId}/Subtitles/${e.subtitle?.index}/Stream.vtt`;
+      return this.#fetch(path, session, signal, MAX_SUBTITLE_BYTES, SUBTITLE_TIMEOUT_MS);
+    };
     try {
-      const vtt = await this.#fetch(path, session, signal, MAX_SUBTITLE_BYTES, SUBTITLE_TIMEOUT_MS);
+      const vtt = await get().catch(async (err) => {
+        // The conversion was through without asking for the version again.
+        const before = e.sourceId;
+        if (e.remote && isRefusal(err)) await this.#prepareRenamed(e, session, signal).catch(() => null);
+        if (signal.aborted || e.sourceId === before) throw err;
+        return get();
+      });
       await writeFile(join(this.#o.dir, `${e.id}.vtt`), vtt, { mode: 0o600 });
     } catch (err) {
       const patience = err instanceof UpstreamError && err.kind === "status" ? 2 : MAX_TRIES - 1;
@@ -721,8 +985,8 @@ export class Downloads {
     }
   }
 
-  /** Has Jellyfin get ready to convert, and lists the pieces that will come. */
-  async #encoder(e: Entry, session: Session, signal: AbortSignal) {
+  /** Asks Jellyfin to convert the version with this id. */
+  async #prepare(e: Entry, session: Session, sourceId: string) {
     const auth = authOf(session);
     const cap = e.maxBitrate as number;
     const burn = e.burnIn && e.subtitle ? e.subtitle.index : -1;
@@ -733,7 +997,7 @@ export class Downloads {
           UserId: session.userId,
           DeviceProfile: conversion(cap),
           MaxStreamingBitrate: cap,
-          MediaSourceId: e.sourceId,
+          MediaSourceId: sourceId,
           AudioStreamIndex: e.audioIndex ?? undefined,
           SubtitleStreamIndex: burn,
           EnableDirectPlay: false,
@@ -749,9 +1013,40 @@ export class Downloads {
         if (err instanceof UpstreamError && err.status === 404) throw new Failed("gone", "404");
         throw err;
       });
-    signal.throwIfAborted();
     const info = PlaybackInfoSchema.parse(raw);
-    const src = info.MediaSources.find((m) => plainId(m.Id) === plainId(e.sourceId));
+    return { info, src: info.MediaSources.find((m) => plainId(m.Id) === plainId(sourceId)) };
+  }
+
+  /** The same for a stream that has a new id by now. Nothing is guessed: another film would be worse than none. */
+  async #prepareRenamed(e: Entry, session: Session, signal: AbortSignal) {
+    const now = await this.#o.find(session, "unknown", e);
+    signal.throwIfAborted();
+    if (now === undefined) throw new Error("no versions");
+    if (now === null) throw new NotListed("version not in the list");
+    const { info, src } = await this.#prepare(e, session, now.id);
+    if (src && !noFilm(e, src.RunTimeTicks)) {
+      if (info.ErrorCode || !src.MediaStreams?.some((m) => m.Type === "Video"))
+        throw new Error("nobody knows what is in it");
+      if (!isSameFilm(e, src)) throw new NotListed("another film by that name");
+      if (now.id !== e.sourceId) this.#o.logger.info("download.renamed", { user: session.name });
+      e.sourceId = now.id;
+      e.sourceName = now.name;
+      if (this.#entries.has(e.id)) this.#save();
+    }
+    return { info, src };
+  }
+
+  /** Has Jellyfin get ready to convert, and lists the pieces that will come. */
+  async #encoder(e: Entry, session: Session, signal: AbortSignal) {
+    const auth = authOf(session);
+    const cap = e.maxBitrate as number;
+    let { info, src } = await this.#prepare(e, session, e.sourceId);
+    signal.throwIfAborted();
+    if (!src && e.remote) ({ info, src } = await this.#prepareRenamed(e, session, signal));
+    signal.throwIfAborted();
+    // It was the film when it was asked for; the service has thrown it away since.
+    const why = noFilm(e, src?.RunTimeTicks);
+    if (why) throw new Failed("source", "a clip", why);
     const master = /^(\/videos\/[0-9a-f-]{32,36}\/)master\.m3u8\?(.*)$/i.exec(src?.TranscodingUrl ?? "");
     if (!master || !info.PlaySessionId) throw new Mp4Error("nothing to convert");
     const [, base = "", rest = ""] = master;
@@ -816,11 +1111,23 @@ export class Downloads {
   }
 
   /** How long an original is; Jellyfin's own number is wrong for a stream it only knows by its address. */
-  async originalSize(session: Session, ip: string, itemId: string, sourceId: string, ext: string) {
-    const res = await this.original(session, ip, { itemId, sourceId, ext }, "bytes=0-0", []);
+  async originalSize(session: Session, ip: string, itemId: string, sourceId: string, ext: string, ms = MINUTE) {
+    const res = await this.original(session, ip, { itemId, sourceId, ext }, "bytes=0-0", [], ms);
     await res.body?.cancel();
     const n = Number(/\/(\d+)$/.exec(res.headers.get("content-range") ?? "")?.[1] ?? res.headers.get("content-length"));
     return res.ok && Number.isSafeInteger(n) && n > 0 ? n : null;
+  }
+
+  /** Looks for an original's new id and notes it. Only a file of exactly the same size is the same. */
+  async findAgain(session: Session, ip: string, e: Entry): Promise<void> {
+    if (!e.remote || e.maxBitrate !== null || e.bytes === null) return;
+    const now = await this.#o.find(session, ip, e);
+    if (!now || now.id === e.sourceId) return;
+    if ((await this.originalSize(session, ip, e.item.id, now.id, e.ext)) !== e.bytes) return;
+    e.sourceId = now.id;
+    e.sourceName = now.name;
+    if (this.#entries.has(e.id)) this.#save();
+    this.#o.logger.info("download.renamed", { user: session.name });
   }
 
   original(
@@ -829,6 +1136,7 @@ export class Downloads {
     o: { itemId: string; sourceId: string; ext: string },
     range: string | undefined,
     signals: AbortSignal[],
+    headerTimeoutMs = MINUTE,
   ): Promise<Response> {
     const query = queryString({ static: true, mediaSourceId: o.sourceId });
     return this.#o.jellyfin.media(`/Videos/${o.itemId}/stream.${o.ext}${query}`, {
@@ -839,10 +1147,24 @@ export class Downloads {
         ...(ip === "unknown" ? {} : { "X-Forwarded-For": ip }),
         ...(range ? { Range: range } : {}),
       },
-      headerTimeoutMs: MINUTE,
+      headerTimeoutMs,
       signals,
     });
   }
+}
+
+/** Whether `ticks` is only a service's clip in place of the film. */
+const noFilm = (e: Entry, ticks: number | null | undefined): NoFilm | null =>
+  e.remote && isPlaceholder(ticks, e.item.runtimeTicks, e.item.kind) ? "not-ready" : null;
+
+/** Whether a version by the same name is the film that was asked for: its length and the chosen tracks tell. */
+function isSameFilm(e: Entry, src: MediaSource): boolean {
+  const ticks = [src.RunTimeTicks, e.item.runtimeTicks];
+  if (ticks[0] && ticks[1] && Math.abs(ticks[0] - ticks[1]) > 10_000_000) return false;
+  const its = [...tracks(src.MediaStreams, "Audio"), ...tracks(src.MediaStreams, "Subtitle")];
+  return [e.audio, e.subtitle].every(
+    (t) => !t || its.some((x) => x.index === t.index && x.language === t.language && x.codec === t.codec),
+  );
 }
 
 /** Jellyfin is there and does not give the piece. */
@@ -855,7 +1177,35 @@ const said = (err: unknown): string => {
   return syscall ? `${code} ${syscall}` : message;
 };
 
-const promised = (e: Entry): number => Math.max(e.estimate, e.end);
+const isOff = (e: Entry, device: string | undefined): boolean => device !== undefined && e.off.includes(device);
+
+/** What a queued one takes in the end; nothing while it waits for the debrid service. */
+const promised = (e: Entry): number => (e.fetching?.at ? e.end : Math.max(e.estimate, e.end));
+
+const lookIn = (looks: number): number => (LOOK_AGAIN[looks] ?? LOOK_AGAIN.at(-1) ?? 0) * MINUTE;
+
+/** The same film in the same form. As long as nobody knows the tracks, the language that was wished for stands for them. */
+function isSame(e: Entry, want: NewDownload): boolean {
+  const { missing } = want;
+  const subtitle = (x: Pick<Entry, "subtitle">, wished: number | undefined) => x.subtitle?.index ?? wished ?? -1;
+  if (
+    e.item.id !== want.item.id ||
+    e.maxBitrate !== want.maxBitrate ||
+    e.burnIn !== want.burnIn ||
+    subtitle(e, e.fetching?.subtitleIndex) !== subtitle(want, missing?.subtitleIndex) ||
+    (e.sourceId !== want.sourceId && !sameFile(want.sourceName, [{ Name: e.sourceName }]))
+  )
+    return false;
+  if (want.maxBitrate === null) return true;
+  if (!missing) {
+    const wished = e.audio || !e.fetching ? undefined : e.fetching.language;
+    if (wished === undefined) return e.audioIndex === want.audioIndex;
+    return wished === null || wished === want.audio?.language;
+  }
+  const { language } = missing;
+  if (!e.audio) return (e.fetching?.language ?? null) === language;
+  return language === null || language === "original" || e.audio.language === language;
+}
 
 function startOver(e: Entry): void {
   e.pieces = 0;

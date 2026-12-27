@@ -1,7 +1,7 @@
 // Updates: newer Loge releases and what they change, the update itself (Loge restarts, the services follow), rollback,
 // and a backup of the settings to download.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { api, call, errText, type RunSummary } from "../../lib/api.ts";
 import { Field, Notice, Spinner, Text } from "../../ui/form.tsx";
@@ -105,8 +105,8 @@ function ByCompose(p: {
       </p>
       <ol className="howto">
         <li>
-          Download the backup below. It holds the settings only: on this way Loge copies no data of the services, so
-          copy their volumes yourself if you want a way back.
+          Download the backup below. It holds the settings only; Loge copies the data of the services by itself before
+          they get their new versions.
         </li>
         <li>
           In your Compose file{files ? <FileName name={files} /> : null}, set the image of the service:{" "}
@@ -116,9 +116,7 @@ function ByCompose(p: {
           Run <code>docker compose up -d {service}</code> in the folder and with the options you started it with. With
           Portainer or a NAS's container app, edit the project and start it again there.
         </li>
-        <li>
-          Open <Link to="/apply">Apply</Link> and start it: the services move to their new versions.
-        </li>
+        <li>The services follow by themselves when the new Loge starts. This page shows how that goes.</li>
       </ol>
       <p className="muted">"Roll back" is not possible for an update like this.</p>
       {swapped ? (

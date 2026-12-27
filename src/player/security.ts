@@ -166,9 +166,10 @@ export function sessionOf(s: Services, c: Context<AppEnv>): Session | null {
   return session && !s.tokens.isRevoked(session.token) ? session : null;
 }
 
-/** Takes the sign-in away from whoever asks: the app's device, or the browser's cookie. */
-export function forget(s: Services, c: Context<AppEnv>): void {
+/** Takes the sign-in away from whoever asks: the app's device, or the browser's cookie, with the downloads it wanted. */
+export function forget(s: Services, c: Context<AppEnv>, session: Session | null): void {
   const app = c.get("app");
+  if (!app && session) s.downloads.signedOut(session.deviceId);
   if (app) s.apps.remove(app.id);
   else if (c.get("ticket") === undefined && !appTokenOf(c.req.header("authorization"))) {
     const { https } = c.get("net");
@@ -188,7 +189,7 @@ export function requireSession(s: Services): MiddlewareHandler<AppEnv> {
     const now = s.now();
     const session = sessionOf(s, c);
     if (!session) {
-      forget(s, c);
+      forget(s, c, null);
       return fail(c, "unauthorized");
     }
     // Made with a Loge password that has been changed since: whoever still has the device is out. A session from before
@@ -221,7 +222,7 @@ export function requireSession(s: Services): MiddlewareHandler<AppEnv> {
       }
       if (result.status === "refused") return endSession(s, c, session);
       if (result.status === "revoked") {
-        forget(s, c);
+        forget(s, c, session);
         return fail(c, "unauthorized");
       }
       if (result.status === "ok") {
@@ -240,6 +241,6 @@ export function requireSession(s: Services): MiddlewareHandler<AppEnv> {
 /** After Jellyfin answered 401 to the session's token: the token is dead, so the session ends here too. */
 export function endSession(s: Services, c: Context<AppEnv>, session = c.get("session")): Response {
   s.tokens.revoke(session.token, s.now());
-  forget(s, c);
+  forget(s, c, session);
   return fail(c, "unauthorized");
 }

@@ -4,6 +4,7 @@ import { Search } from "lucide-react";
 import { previewOf, titlePreviewKey } from "../../features/item/preview.ts";
 import { PreviewPage } from "../../features/item/preview-page.tsx";
 import { titleQuery } from "../../features/item/queries.ts";
+import { TitlePicture } from "../../features/item/title-picture.tsx";
 import { BackButton } from "../../features/shell/back-button.tsx";
 import { useT } from "../../i18n/index.ts";
 import { ApiError } from "../../lib/api.ts";
@@ -12,7 +13,8 @@ import { useDocumentTitle } from "../../lib/use-document-title.ts";
 
 /** A suggested title that is not in the library: Jellyfin is asked for its item, whose page then takes this one's place. */
 export const Route = createFileRoute("/_app/title/$kind/$tmdb")({
-  loader: ({ context, params }) => void context.queryClient.prefetchQuery(titleQuery(params.kind, params.tmdb)),
+  loader: ({ context, params, preload: ahead }) =>
+    void context.queryClient.prefetchQuery(titleQuery(params.kind, params.tmdb, { ahead })),
   component: TitlePage,
 });
 
@@ -37,10 +39,14 @@ function TitlePage() {
       </div>
     );
   }
+  const preview = previewOf(titlePreviewKey(kind, tmdb));
   return (
-    <div className="relative">
-      <BackButton />
-      <PreviewPage preview={previewOf(titlePreviewKey(kind, tmdb))} />
+    <div className="relative isolate">
+      <TitlePicture backdrop={preview?.backdrop ?? null} poster={preview?.poster ?? null} />
+      <div data-title-text>
+        <BackButton />
+        <PreviewPage preview={preview} />
+      </div>
     </div>
   );
 }
