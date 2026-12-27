@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve } from "@hono/node-server";
-import { type Browser, chromium, type Page } from "playwright";
+import { type Browser, chromium, type Locator, type Page } from "playwright";
 import { encode } from "uqr";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createApp } from "../src/panel/server.ts";
@@ -151,6 +151,15 @@ async function open(width: number, api = answers()) {
 }
 const overflow = (page: Page) =>
   page.evaluate<number>("document.documentElement.scrollWidth - document.documentElement.clientWidth");
+
+/** The pixels of a code, read back from the page, and those a text has. */
+async function pixels(code: Locator) {
+  const size = Number((await code.getAttribute("viewBox"))?.split(" ")[2]);
+  const d = await code.locator("path").getAttribute("d");
+  const on = new Set((d ?? "").match(/M\d+ \d+/g));
+  return Array.from({ length: size }, (_, y) => Array.from({ length: size }, (_, x) => on.has(`M${x} ${y}`)));
+}
+const is = (text: string) => encode(text, { ecc: "M", border: 4 }).data;
 
 const PAGES = "services sources start storage access hardware language profiles adopt apply test updates".split(" ");
 
@@ -632,17 +641,7 @@ it("shows a code that brings a phone to this server, made in the browser and wit
     const outside: string[] = [];
     page.on("request", (r) => !r.url().startsWith(url) && outside.push(r.url()));
     const card = page.locator("#on-phone");
-    // the pixels of the code, read back from the page
-    const shown = async () => {
-      const code = card.locator("svg.qr");
-      const size = (await code.getAttribute("viewBox"))?.split(" ")[2];
-      const d = await code.locator("path").getAttribute("d");
-      const on = new Set((d ?? "").match(/M\d+ \d+/g));
-      return Array.from({ length: Number(size) }, (_, y) =>
-        Array.from({ length: Number(size) }, (_, x) => on.has(`M${x} ${y}`)),
-      );
-    };
-    const is = (text: string) => encode(text, { ecc: "M", border: 4 }).data;
+    const shown = () => pixels(card.locator("svg.qr"));
 
     await page.goto(`${url}/access`);
     await page.locator("#findable").waitFor();
@@ -1026,6 +1025,76 @@ it("shows how to watch once the final test passed, and not before", async () => 
   await page.reload();
   await page.locator("#watch-on-tv").waitFor();
   await page.close();
+});
+
+it("starts Services with the way to watch, where the wizard ends: Loge's player, or Jellyfin without it", async () => {
+  for (const width of [320, 1280]) {
+    const { page, api, seen } = await open(width);
+    const answer = api["GET /api/config"] as { config: Record<string, unknown> };
+    const config: Record<string, unknown> = {
+      ...answer.config,
+      storage: { media: "/srv/media", downloads: "/srv/media/downloads" },
+    };
+    const set = (more: object = {}) => {
+      api["GET /api/config"] = { ...answer, config, ...more };
+    };
+    set({ setupDone: false, step: "/test" });
+    api["POST /api/finish"] = { ok: true };
+    api["GET /api/access/front"] = { taken: [], proxy: null, lan: "192.168.1.20" };
+    const jellyfin = service("jellyfin", { plugin: "core", open: "/api/open/jellyfin" });
+    api["GET /api/services"] = [jellyfin];
+    api["GET /api/run"] = { running: null, id: null, last: { ...last(), kind: "test" } };
+    await page.goto(`${url}/test`);
+    await page.locator("#next").waitFor();
+    set();
+    await page.locator("#next").click();
+    await page.waitForURL("**/services");
+    expect(seen).toContain("POST /api/finish");
+    const card = page.locator("#watch");
+    await card.waitFor();
+    // the first thing on the page, and in view
+    expect(await page.locator("main > .card").first().getAttribute("id")).toBe("watch");
+    const now = page.locator("#watch-now");
+    await expect.poll(async () => ((await now.boundingBox())?.y ?? -1) > 0).toBe(true);
+    expect(((await now.boundingBox())?.y ?? 9999) < 700).toBe(true);
+    expect(await now.getAttribute("href")).toBe("/api/open/jellyfin");
+    expect(await card.locator(".address").allTextContents()).toEqual(["http://192.168.1.20:8096"]);
+    expect(await card.textContent()).toMatch(/are in Jellyfin/);
+    expect(await overflow(page)).toBe(0);
+
+    // the player switched on, and set up by an Apply
+    config.plugins = ["core", "downloads", "player"];
+    config.access = { mode: "domain", domain: "example.org", hosts: { jellyfin: "watch", player: "play" } };
+    config.profiles = [{ id: "miamiamia", name: "Mia", newTitles: "ask" }];
+    set();
+    api["GET /api/services"] = [
+      jellyfin,
+      service("player", { plugin: "player", port: 8090, open: "/api/open/player" }),
+    ];
+    api["GET /api/access/app"] = {
+      serverId: "9f2c".repeat(8),
+      addresses: [
+        { kind: "home", url: "http://192.168.1.20:8090" },
+        { kind: "domain", url: "https://play.example.org" },
+      ],
+    };
+    await page.reload();
+    await card.getByText("are in Loge's player").waitFor();
+    expect(await now.getAttribute("href")).toBe("/api/open/player");
+    expect(await card.locator(".address").allTextContents()).toEqual([
+      "http://192.168.1.20:8090",
+      "https://play.example.org",
+    ]);
+    await card.getByText("shows how each person gets in").waitFor();
+    expect(await overflow(page)).toBe(0);
+
+    // nothing to open while it does not run
+    api["GET /api/services"] = [service("jellyfin", { state: "exited" })];
+    await page.reload();
+    await card.getByText("not running right now").waitFor();
+    expect(await now.count()).toBe(0);
+    await page.close();
+  }
 });
 
 it("lets the wizard finish when only streaming fails, and not when anything else does", async () => {
@@ -1550,6 +1619,117 @@ it("keeps the household's profiles: adds people, sets a PIN and signs a TV in", 
       { id: expect.stringMatching(/^[a-z0-9]{12}$/), name: "Ann", newTitles: "ask" },
     ],
   });
+  await page.close();
+});
+
+it("shows how each person watches: the address, a code, and what to do there", async () => {
+  const api = answers();
+  const { config } = api["GET /api/config"] as { config: Record<string, unknown> };
+  config.storage = { media: "/srv/media", downloads: "/srv/media/downloads" };
+  config.plugins = ["core", "downloads", "requests", "player"];
+  config.access = { mode: "domain", domain: "example.org", hosts: { jellyfin: "watch", player: "play" } };
+  config.profiles = ["Mia", "Tom", "Ann", "Ben"].map((name) => ({ id: name.toLowerCase(), name, newTitles: "ask" }));
+  const status = api["GET /api/profiles"] as Record<string, unknown>;
+  status.list = [
+    { id: "mia", state: "ready", lock: "open" },
+    { id: "tom", state: "ready", lock: "password" },
+    { id: "ann", state: "locked", lock: "pin" },
+    { id: "ben", state: "new", lock: null },
+  ];
+  const id = "9f2c".repeat(8);
+  const [home, domain] = ["http://192.168.1.20:8090", "https://play.example.org"];
+  api["GET /api/access/app"] = {
+    serverId: id,
+    addresses: [
+      { kind: "home", url: home },
+      { kind: "domain", url: domain },
+    ],
+  };
+  const jellyfin = service("jellyfin", { plugin: "core", open: "/api/open/jellyfin" });
+  api["GET /api/services"] = [jellyfin, service("player", { port: 8090, open: "/api/open/player" })];
+  api["GET /api/access/front"] = { taken: [], proxy: null, lan: "192.168.1.20" };
+  const { page } = await open(320, api);
+  const person = (name: string) => page.locator(`[data-profile="${name}"]`);
+  const ask = async (name: string) => {
+    await person(name)
+      .getByRole("button", { name: `How ${name} watches` })
+      .click();
+    await person(name).locator(".watch-as").waitFor();
+    expect(await overflow(page)).toBe(0);
+    return (await person(name).locator(".watch-as").textContent()) ?? "";
+  };
+  const code = (name: string) => pixels(person(name).locator("svg.qr"));
+  const addresses = (name: string) => person(name).locator(".address").allTextContents();
+
+  await page.goto(`${url}/profiles`);
+  // without a password at home only: neither the text nor the code leads to the domain first
+  expect(await ask("Mia")).toMatch(/Choose Mia\. There is nothing to type\..*at home only/s);
+  expect(await addresses("Mia")).toEqual([home]);
+  expect(await code("Mia")).toEqual(is(`${home}/#loge=1&id=${id}&at=${domain}`));
+  expect(await ask("Tom")).toMatch(/Choose Tom and type the password.*Away from home, type the name, too/s);
+  expect(await addresses("Tom")).toEqual([home, domain]);
+  expect(await code("Tom")).toEqual(is(`${domain}/#loge=1&id=${id}&at=${home}`));
+  // no code to a page that does not let them in
+  expect(await ask("Ann")).toMatch(/locked out.*Set a new PIN or password first/s);
+  expect(await person("Ann").locator("svg.qr").count()).toBe(0);
+  // no account yet: nothing to show
+  expect(
+    await person("Ben")
+      .getByRole("button", { name: /watches/ })
+      .count(),
+  ).toBe(0);
+
+  // Docker hides who is at home: the player shows no profiles, and without a password nobody gets in
+  status.hidden = true;
+  await page.reload();
+  expect(await ask("Mia")).toMatch(/Set a password with at least 8 characters for Mia first/);
+  expect(await ask("Tom")).toMatch(/Sign in as Tom with the password/);
+  status.hidden = false;
+
+  // the player always asks
+  config.player = { newRequesters: "import", openProfiles: "never" };
+  await page.reload();
+  expect(await ask("Mia")).toMatch(/Set a PIN or password for Mia first/);
+
+  // without the player it is Jellyfin
+  config.plugins = ["core", "downloads", "requests"];
+  api["GET /api/services"] = [jellyfin];
+  await page.reload();
+  expect(await ask("Mia")).toMatch(/Sign in as Mia and leave the password empty/);
+  expect(await addresses("Mia")).toEqual(["http://192.168.1.20:8096"]);
+  expect(await code("Mia")).toEqual(is("http://192.168.1.20:8096"));
+  await page.close();
+});
+
+it("says what a person may add, in words that fit what is switched on", async () => {
+  const { page, api } = await open(320);
+  const { config } = api["GET /api/config"] as { config: Record<string, unknown> };
+  config.plugins = ["core", "downloads", "requests"];
+  config.profiles = [{ id: "miamiamia", name: "Mia", newTitles: "ask" }];
+  const note = page.locator("#new-titles");
+  await page.goto(`${url}/profiles`);
+  await note.getByText("Each request waits in Seerr until you approve it").waitFor();
+  expect(await note.textContent()).toMatch(/first person starts with "adds titles at once"/);
+  expect(await note.textContent()).not.toMatch(/favourite/);
+  // the heading stands above the choice
+  await page.getByText("New titles", { exact: true }).waitFor();
+  const head = await page.locator(".person.head span").last().boundingBox();
+  const select = await page.getByLabel("New titles: Mia").boundingBox();
+  expect(Math.abs((head?.x ?? 0) - (select?.x ?? 99))).toBeLessThan(2);
+  expect(await overflow(page)).toBe(0);
+
+  config.plugins = ["core", "downloads", "favourites"];
+  await page.reload();
+  await note.getByText("a film they mark as a favourite is downloaded and kept").waitFor();
+  config.plugins = ["core", "downloads"];
+  await page.reload();
+  await note.getByText("It matters once Requests or Keep favourites is on").waitFor();
+  // streaming only: nobody adds anything
+  (api["GET /api/profiles"] as { newTitles: boolean }).newTitles = false;
+  await page.reload();
+  await page.locator("#new-person").waitFor();
+  await page.waitForLoadState("networkidle");
+  expect(await note.count()).toBe(0);
   await page.close();
 });
 

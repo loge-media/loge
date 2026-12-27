@@ -10,6 +10,7 @@ import { fileTime, saveText } from "../../lib/save.ts";
 import { Field, Notice, Spinner, Text } from "../../ui/form.tsx";
 import { PageHead } from "../../ui/page.tsx";
 import { WatchOnTv } from "../../ui/tv.tsx";
+import { Watch } from "../../ui/watch.tsx";
 
 export const Route = createFileRoute("/_app/services")({ component: ServicesPage });
 
@@ -302,6 +303,7 @@ function ServicesPage() {
             ? "Everything Loge runs for you. All of it is up."
             : `Everything Loge runs for you. ${down.length === 1 ? "One service needs" : `${down.length} services need`} a look.`}
       </PageHead>
+      {desktop ? null : <Watch />}
       {desktop && !inWindow ? <Quit /> : null}
       {list.error ? <Notice kind="error">{errText(list.error)}</Notice> : null}
       {restart.error ? <Notice kind="error">{errText(restart.error)}</Notice> : null}

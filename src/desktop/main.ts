@@ -174,13 +174,15 @@ async function start(browser: boolean, window = false): Promise<number> {
     tell(`Loge did not start. What happened is in ${join(openDirs().logs, "loge.log")}`);
     return 1;
   }
+  // once Loge is set up, a start is for watching; before that, the wizard
+  const open = setupDone ? `${url}&to=watch` : url;
   if (window) {
     const s = await status();
     if (!s?.player) return start(browser, window); // stopped by somebody else in this very moment
     const home = `${new URL(url).origin}/`;
     const w: WindowStart = {
       pid: s.pid,
-      open: setupDone ? `${url}&to=watch` : url,
+      open,
       home,
       watch: `${home}open#to=watch`,
       player: `${s.player}/`,
@@ -191,10 +193,10 @@ async function start(browser: boolean, window = false): Promise<number> {
   }
   if (!browser) {
     // the ticket in it signs in; without a browser to hand it to, print the address for the person who asked
-    console.log(url);
+    console.log(open);
     return 0;
   }
-  if (!openBrowser(url)) tell(`Loge is running. Open this address in your browser within a minute: ${url}`);
+  if (!openBrowser(open)) tell(`Loge is running. Open this address in your browser within a minute: ${open}`);
   return 0;
 }
 
