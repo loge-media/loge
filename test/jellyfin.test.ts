@@ -18,8 +18,28 @@ describe("Jellyfin while it starts", () => {
     const fetch = vi.fn(async (_url: string) => answers.shift() ?? new Response("{}", { status: 200 }));
     vi.stubGlobal("fetch", fetch);
     await ready(ctx, 1000, 1);
-    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(fetch).toHaveBeenCalledTimes(4);
     expect(fetch.mock.calls[0]?.[0]).toBe("http://jellyfin:8096/Startup/Configuration");
+  });
+
+  // measured on Jellyfin 12.2 after a restart: 2 s in which only the pages behind the login answer
+  it("waits on while the server asks for a login already but still loads", async () => {
+    const stages = [
+      { startup: 503, info: 200 }, // the stand-in while the database changes
+      { startup: 401, info: 503 }, // the real server, loading
+      { startup: 401, info: 200 },
+    ];
+    let looks = 0;
+    const fetch = vi.fn(async (url: string | URL | Request) => {
+      const startup = String(url).endsWith("/Startup/Configuration");
+      const stage = stages[Math.min(startup ? looks++ : looks - 1, 2)] as (typeof stages)[number];
+      const status = startup ? stage.startup : stage.info;
+      return new Response(status === 200 ? JSON.stringify({ StartupWizardCompleted: true }) : "loading", { status });
+    });
+    vi.stubGlobal("fetch", fetch);
+    await ready(ctx, 1000, 1);
+    expect(looks).toBe(3);
+    expect((await wizard(ctx)).detail).toBe("wizard already completed");
   });
 
   it("gives up with a message that says what it waited for", async () => {
@@ -38,7 +58,7 @@ describe("Jellyfin while it starts", () => {
     );
     vi.stubGlobal("fetch", fetch);
     expect((await wizard(ctx)).detail).toBe("wizard already completed");
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 });
 
