@@ -16,6 +16,7 @@ import { isClip, isPlaceholder, sameLength } from "../../../../src/player/runtim
 import { resolutionLabel, versionShort } from "../../features/item/labels.ts";
 import { itemQuery } from "../../features/item/queries.ts";
 import { usePrefer } from "../../features/player/audio-preference.ts";
+import { mediaStatus, SETTLES_MS, untilBack } from "../../features/player/away.ts";
 import {
   type ChoiceInput,
   forQuality,
@@ -237,6 +238,8 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
   const [offerVersions, setOfferVersions] = useState(false);
   const [preparing, setPreparing] = useState(t("player.preparing"));
   const [switching, setSwitching] = useState(false);
+  // The film broke off because the server is not there ("away"), or it is opened again after that. It goes on by itself.
+  const [away, setAway] = useState<false | "away" | "opening">(false);
   const quality = useQuality((s) => s.quality);
   // What the running stream may need. Not part of the session: another cap that changes nothing needs no new stream.
   const [cap, setCap] = useState<number | null>(null);
@@ -412,11 +415,14 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
     const r = { started: false, stopped: false, last: 0, pos: startSeconds };
     live.current = r;
 
+    /** Loaded once more and not yet back at its place: the element's time says nothing. */
+    let reopens = false;
+
     const begun = () => !r.started && justBegun(otherLengths.current, r.pos, play.runtimeTicks);
     const report = (event: ProgressRequest["event"], leaving = false): Promise<void> | undefined => {
       if (r.stopped) return undefined;
       // Read before the stream is torn down (that resets currentTime to 0); the cleanup below reports first.
-      if (el.readyState > 0) r.pos = el.currentTime;
+      if (el.readyState > 0 && !reopens) r.pos = el.currentTime;
       if (event === "stop") r.stopped = true;
       const silent = placeholder || isClip(play.runtimeTicks, item.runtimeTicks) || begun();
       const body = progressBody(event, play, r.pos, el.paused, subtitleRef.current, silent);
@@ -425,6 +431,9 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       return api.progress(item.id, body).catch(() => undefined);
     };
 
+    let letGo = () => {};
+    /** Not paused by anyone. */
+    let runs = true;
     const useHlsJs = play.hls && c.mse && !(c.nativeHls && c.browser === "webkit");
     if (useHlsJs) {
       // Loaded on first use, so the first page load stays small.
@@ -440,13 +449,25 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
         const retries = new Retries();
         // A dropped connection: try again where it stopped before giving up. A server that converts slowly is not one:
         // as long as its encoder gets on, there is something to wait for.
+        let backAt = Number.NEGATIVE_INFINITY;
+        // hls.js does not ask by itself for a list it never got
+        const load = () => (h.levels.length ? h.startLoad() : h.loadSource(play.url));
         const again = async () => {
+          const was = await untilBack(() => cancelled);
+          if (cancelled) return;
+          if (was) {
+            backAt = performance.now();
+            retries.came();
+            load();
+            return;
+          }
+          const settles = performance.now() - backAt < SETTLES_MS;
           const [health] = await Promise.all([
             api.playHealth(item.id, play.playSessionId, play.fps ?? null).catch(() => null),
-            new Promise((done) => window.setTimeout(done, retries.pause)),
+            new Promise((done) => window.setTimeout(done, settles ? Math.max(retries.pause, 3_000) : retries.pause)),
           ]);
           if (cancelled) return;
-          if (retries.again(health?.transcode?.reached, Date.now())) h.startLoad();
+          if (retries.again(health?.transcode?.reached, Date.now()) || settles) load();
           else setError(trRef.current.t("player.interrupted"));
         };
         h.on(HlsCtor.Events.ERROR, (_e, data) => {
@@ -463,13 +484,58 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       });
     } else {
       // A file or native HLS stream the element can't load or decode: say so instead of a black screen.
-      const onError = () => {
+      const onError = () => void broke();
+      let at = startSeconds;
+      let goOn = true;
+      let loaded = false;
+      /** Loaded again where it broke off, and not a second got on since. */
+      let again: number | null = null;
+      let backAt = Number.NEGATIVE_INFINITY;
+      const broke = async () => {
+        const spot = loaded ? el.currentTime : at;
+        // A browser may count a film that breaks off as paused. Nobody paused it, so what came before decides.
+        const stopped = el.paused;
+        const ran = loaded ? runs : goOn;
+        const lost = r.started && again !== spot;
+        const was = await untilBack(
+          () => cancelled,
+          () => setAway("away"),
+        );
         if (cancelled) return;
+        if (was) backAt = performance.now();
+        let retry = was;
+        if (!was && (lost || performance.now() - backAt < SETTLES_MS)) {
+          // Jellyfin answers before it has its films. So a film that ran, or fails right after a start, is asked for
+          // again. One that is refused or gone is not.
+          setAway("opening");
+          const status = await mediaStatus(play.url);
+          if (cancelled) return;
+          if (status !== null && status >= 500 && lost) backAt = performance.now();
+          const settles = performance.now() - backAt < SETTLES_MS;
+          retry =
+            status === null || status >= 500
+              ? settles
+              : status < 400 && (settles || (lost && el.error?.code === MediaError.MEDIA_ERR_NETWORK));
+          if (retry && again === spot) await new Promise((go) => window.setTimeout(go, 3_000));
+          if (cancelled) return;
+        }
+        if (retry) {
+          // someone may have jumped or pressed play while it waited
+          r.pos = at = again = loaded ? el.currentTime : el.currentTime || spot;
+          goOn = !el.paused || (stopped && ran);
+          loaded = false;
+          reopens = true;
+          el.src = play.url;
+          return;
+        }
+        setAway(false);
         logClientError("warn", "player media error", `${play.method} ${el.error?.code ?? "?"}`);
         setError(trRef.current.t("player.failed"));
         setOfferVersions(true);
       };
       const onMeta = () => {
+        loaded = true;
+        setAway(false);
         if (fromStream && !play.hls && isPlaceholder(el.duration * TICKS, item.runtimeTicks, item.kind)) {
           placeholder = true;
           logClientError("warn", "player placeholder", `${Math.round(el.duration)} s`);
@@ -480,11 +546,17 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
         }
         // Direct play starts at 0; a native HLS stream from Jellyfin starts at `startTicks` already, so only a
         // stream that reports a position before it needs the jump.
-        if (startSeconds > 0 && (!play.hls || el.currentTime + 1 < startSeconds)) el.currentTime = startSeconds;
-        void el.play().catch(() => undefined);
+        if (at > 0 && (!play.hls || el.currentTime + 1 < at)) el.currentTime = at;
+        reopens = false;
+        if (goOn) void el.play().catch(() => undefined);
       };
-      el.addEventListener("error", onError, { once: true });
-      el.addEventListener("loadedmetadata", onMeta, { once: true });
+      el.addEventListener("error", onError);
+      el.addEventListener("loadedmetadata", onMeta);
+      letGo = () => {
+        el.removeEventListener("error", onError);
+        el.removeEventListener("loadedmetadata", onMeta);
+        setAway(false);
+      };
       el.src = play.url;
     }
 
@@ -495,7 +567,7 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       }
     };
     const onTime = () => {
-      if (el.readyState > 0 && !r.stopped) r.pos = el.currentTime;
+      if (el.readyState > 0 && !reopens && !r.stopped) r.pos = el.currentTime;
       if (!el.paused) onPlaying();
       const now = Date.now();
       if (r.started && now - r.last > 10_000) {
@@ -503,19 +575,26 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
         void report("progress");
       }
     };
-    const onPause = () => {
+    const onPlay = () => {
+      runs = true;
+    };
+    const onPause = (e: Event) => {
+      if (e.type === "pause") runs = false;
       if (r.started) void report("progress");
     };
     const onLeave = () => void report("stop", true);
     el.addEventListener("playing", onPlaying);
     el.addEventListener("timeupdate", onTime);
+    el.addEventListener("play", onPlay);
     el.addEventListener("pause", onPause);
     el.addEventListener("seeked", onPause);
     window.addEventListener("pagehide", onLeave);
     return () => {
       cancelled = true;
+      letGo();
       el.removeEventListener("playing", onPlaying);
       el.removeEventListener("timeupdate", onTime);
+      el.removeEventListener("play", onPlay);
       el.removeEventListener("pause", onPause);
       el.removeEventListener("seeked", onPause);
       window.removeEventListener("pagehide", onLeave);
@@ -796,7 +875,7 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       />
 
       {session && !error && !switching && (
-        <StallHint video={video} hls={hls} itemId={item.id} play={session.play} offers={offers} />
+        <StallHint video={video} hls={hls} itemId={item.id} play={session.play} offers={offers} away={away} />
       )}
       {((!session && !error) || switching) && <Status text={preparing} />}
       {error && (

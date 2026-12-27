@@ -737,6 +737,22 @@ EOF
   [ "$(app_me)" = 401 ] || fail "the app's token works after it was signed out"
   pass "the app signs in with a token of its own, which is in no log, and a browser can sign it out"
 
+  # the player is away for a moment, as during an update: a page for whoever opens it, the bare status for its own requests
+  docker stop loge-player >/dev/null
+  code="$(curl -s -o "$WORK/away.html" -w '%{http_code}' -H 'Accept: text/html' http://127.0.0.1:8090/)"
+  [ "$code" = 503 ] && grep -q 'Loge is starting' "$WORK/away.html" && grep -qF 'html{color-scheme:dark;' "$WORK/away.html" || fail "without the player its address answers $code"
+  curl -s -H 'Accept: text/html' -H 'Accept-Language: de-CH,de;q=0.9' http://127.0.0.1:8090/ | grep -q 'Loge startet gerade' ||
+    fail "the page for a player that is away knows no German"
+  [ "$(curl -s -H 'Accept: text/html' -w '%{http_code}' http://127.0.0.1:8090/api/health/live)" = 502 ] || fail "the player's own requests get a page"
+  docker start loge-player >/dev/null
+  for _ in $(seq 1 60); do
+    code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8090/api/health/live)"
+    [ "$code" = 200 ] && break
+    sleep 1
+  done
+  [ "$code" = 200 ] || fail "the player does not come back ($code)"
+  pass "while the player is away its address says so"
+
   say "Loge can be found in the home network"
   # the only one on the host's own network, and with nothing to give away
   on_host="$(for ct in $(managed); do docker inspect -f '{{.HostConfig.NetworkMode}} {{.Name}}' "$ct"; done | sed -n 's|^host /||p')"

@@ -1091,6 +1091,17 @@ the internet too, but not for a slow source: a smaller picture is made from the 
 the film runs gets one try with a smaller picture. After that the player says that this server cannot do more, and offers a
 smaller version that is ready if there is one. Nothing restarts by itself.
 
+**When the server is gone** (a restart, an update, a NAS that sleeps) none of that is true, so it is asked first
+(`away.ts`): `/api/health/live` for Loge, `/api/health` for Jellyfin. No answer, or a proxy's 502, 503 or 504 in place of
+one, is "Loge can't be reached right now". The player asks every 3 seconds and goes on by itself at the same place; a film
+that was paused stays paused. Jellyfin answers some seconds before it has its films, so for a minute after it is back a
+film that does not open is asked for again, unless its address says 401, 403 or 404. Only then is it one that cannot be
+played.
+
+Whoever opens the player's address meanwhile gets a small page from Caddy, "Loge is starting", which asks again every 5
+seconds (`whileAway` in `src/access.ts`). Only a request for a page gets it (`Accept: text/html`); the player's own
+requests and an app's get the bare status. Loge Desktop has no Caddy, so it has no such page.
+
 ### 2.7f Room for conversions
 
 A device that cannot play a file as it is gets HLS segments: Jellyfin converts the film, or only repacks it, and writes the
