@@ -145,6 +145,8 @@ for (const engine of [chromium, webkit]) {
 
     it("says so and goes on at the same place once it is back", async () => {
       const page = await watch();
+      await page.waitForTimeout(500); // what was said of the beginning is through
+      const before = jf.calls.length;
       state = "gone";
       await page.evaluate("window.film.breaks(2)");
       await away(page).waitFor({ timeout: 5_000 });
@@ -154,14 +156,15 @@ for (const engine of [chromium, webkit]) {
       const { time } = await film(page);
       expect(time).toBeGreaterThanOrEqual(1200);
       expect(time).toBeLessThan(1210);
+      expect(await away(page).count()).toBe(0);
       // Jellyfin never heard of the beginning, where a film is for a moment while it opens
       await page.goto(`${base}/`);
       const said = jf.calls
+        .slice(before)
         .filter((c) => c.path.startsWith("/Sessions/Playing/"))
-        .slice(-3)
         .map((c) => JSON.parse(String(c.body)).PositionTicks);
+      expect(said.length).toBeGreaterThan(0);
       expect(Math.min(...said)).toBeGreaterThanOrEqual(12_000_000_000);
-      expect(await away(page).count()).toBe(0);
     });
 
     it("leaves a film paused that was paused before", async () => {
