@@ -173,8 +173,9 @@ publishes them on the machine's tailnet name instead: `https://<name>.<tailnet>.
 `:10443` (Audiobookshelf), `:7443` (Loge's player) and `:9443` (panel), for devices in your tailnet only. Loge adds only these entries to Serve
 (you tick that in the panel) and removes them again when you switch to another way.
 
-These host ports are fixed for now. If one is already taken, the run names the container that holds it (or tells you how
-to find the program on the host); free the port and run Apply again. A service that Docker could not start after a restart
+These host ports are fixed for now. If one is already taken, only the service it is for stays closed; everything else
+runs on. The run names the container that holds the port (or tells you how to find the program on the host); free the port
+and run Apply again, or switch that service off. A service that Docker could not start after a restart
 of the host because its port was taken for a moment is started again by the panel, which tries once a minute, ten times.
 
 **Something wrong?** `docker run --rm --network loge --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" doctor`

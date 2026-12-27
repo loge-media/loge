@@ -89,7 +89,7 @@ forget_services() {
 cleanup() {
   local code=$?
   if [ "$CLEAN" = 1 ]; then
-    docker rm -f loge-helper-smoke loge-smoke-panel loge-smoke-tailscaled >/dev/null 2>&1 || true
+    docker rm -f loge-helper-smoke loge-smoke-panel loge-smoke-tailscaled loge-smoke-holder >/dev/null 2>&1 || true
     docker rm -f -v "${FOREIGN[@]}" >/dev/null 2>&1 || true
     docker network rm homelab >/dev/null 2>&1 || true
     forget_services || true
@@ -433,6 +433,19 @@ content: [movies]
 plugins: [core, downloads]
 admin: { user: admin }
 EOF
+# Radarr's port belongs to somebody else at first: that is Radarr's problem alone, and nobody's film stops for it.
+door="$(docker inspect -f '{{.Id}}' loge-caddy)"
+docker run -d --name loge-smoke-holder -p 7878:80 "$(jq -r .images.helper "$VERSIONS")" sleep 3600 >/dev/null
+expect 1 "apply while another container has Radarr's port" loge apply
+said 'Port 7878 on this host is already in use by container "loge-smoke-holder"' "the run names who has the port"
+[ "$(grep -c FAILED "$OUT")" = 1 ] || fail "more than Radarr's port failed"
+curl -fsS -o /dev/null http://127.0.0.1:8096/health || fail "Jellyfin is closed because of Radarr's port"
+[ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9696/)" != 000 ] || fail "Prowlarr did not open"
+[ "$(docker inspect -f '{{.Id}}' loge-caddy)" != "$door" ] || fail "Caddy is still the one without Prowlarr"
+[ -z "$(docker ps -aq --filter name=loge-caddy-before)$(docker ps -aq --filter label=loge.helper=true)" ] ||
+  fail "the old Caddy or a helper was left behind"
+pass "a taken port costs only its own service"
+docker rm -f loge-smoke-holder >/dev/null
 expect 0 "apply with downloads" loge apply
 said "all green" "every step with Radarr and Prowlarr is green"
 grep -Eq '^radarr +login +(ok|done) +forms login admin; the panel signs you in' "$OUT" ||
