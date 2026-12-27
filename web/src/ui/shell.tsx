@@ -1,4 +1,5 @@
 // Page frame: a bar with the name and version, the main navigation (once set up) and the signed-in user.
+
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useState } from "react";
@@ -6,6 +7,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { SOURCE_URL } from "../../../player/src/lib/source.ts";
 import { apiToken, stateQuery } from "../lib/api.ts";
 import { authClient } from "../lib/auth.ts";
+import { docs } from "../lib/docs.ts";
 import { desktop } from "../lib/edition.ts";
 import { isLocal } from "../lib/host.ts";
 import { useWatch } from "../lib/watch.ts";
@@ -53,11 +55,7 @@ function UnnamedVolume() {
       <Notice kind="warn">
         Loge was started without <code>-v loge-data:/data</code>. Everything works, but a new Loge container would start
         empty: your settings, accounts and keys are in a volume without a name.{" "}
-        <a
-          href="https://github.com/loge-media/loge#settings-in-a-volume-without-a-name"
-          target="_blank"
-          rel="noreferrer"
-        >
+        <a href={docs("backup.md#settings-in-a-volume-without-a-name")} target="_blank" rel="noreferrer">
           How to move them
         </a>{" "}
         <button

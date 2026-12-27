@@ -3,6 +3,15 @@
 Streaming for one person on one laptop: no Docker, WSL, VM, terminal or runtime to install. State: 2026-12-26, Linux x64,
 macOS on Apple Silicon and Windows x64. Early, and not published: there is no download yet.
 
+| System | Package | Where it opens |
+|---|---|---|
+| Linux, x86-64: Debian 12, Ubuntu 22.04 or newer | `.deb` | your browser |
+| macOS 13.5 or newer, Apple Silicon | `.dmg` | a window of its own |
+| Windows 10 or 11, x64 (tried on 11 only) | installer | a window of its own |
+
+Install it, start "Loge", answer three questions and press "Watch". It can be reached from this computer only. How to make the
+package: [Packaging](#packaging). What nobody has tried yet: [Open](#open).
+
 ## Approach
 
 The server edition starts containers and wires them. The desktop edition starts Jellyfin, AIOStreams and Loge's own player as processes of
@@ -152,7 +161,7 @@ The cache is in `~/.cache/loge-desktop`. Removing the package keeps both. `LOGE_
 an install of its own.
 The folder can be moved: the next start sets the stream libraries up again at the new place; Jellyfin then treats films opened
 before as new ones, so their watch state may be lost. Backup: quit Loge and copy the folder (the panel's backup needs the server's password sign-in).
-`backup/` holds the daily copies of the settings, as on a server (README, "Backup and moving").
+`backup/` holds the daily copies of the settings, as on a server ([Backup and moving](backup.md#the-daily-copies)).
 
 On macOS: `~/Library/Application Support/Loge` and `~/Library/Caches/Loge`; the window keeps its cookies in
 `~/Library/WebKit/io.github.loge-media.desktop`. On Windows: `%LOCALAPPDATA%\Loge` (not the roaming profile), with
@@ -380,7 +389,7 @@ none is missing ([docs/release.md](release.md#notices)). Before anything is publ
 5. **Codecs.** The GPL ffmpeg includes H.264, HEVC and AAC encoders; patents are a question per country.
 6. **Names.** "Jellyfin" is used to say what is inside, not as the product's name.
 
-As with the server edition, Loge names and ships no content sources.
+As with the server edition, Loge contains no films and hosts none. Which accounts and sources are used is up to the user.
 
 ### fdk-aac: what there is to choose from
 

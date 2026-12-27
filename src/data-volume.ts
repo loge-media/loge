@@ -19,4 +19,4 @@ export async function inUnnamedVolume(
 export const unnamedVolumeNote = (dataDir: string) =>
   `Loge was started without "-v loge-data:${dataDir}", so its settings, accounts and keys are in a volume without a name. ` +
   "A new container starts empty, and `docker volume prune` can delete the old volume. Loge keeps running; how to move " +
-  "the settings to a named volume: https://github.com/loge-media/loge#settings-in-a-volume-without-a-name";
+  "the settings to a named volume: https://github.com/loge-media/loge/blob/master/docs/backup.md#settings-in-a-volume-without-a-name";

@@ -224,6 +224,8 @@ async function health(options?: CallOptions) {
 export const api = {
   config: (o?: CallOptions) => request("GET", "/api/config", PublicConfigSchema, undefined, o),
   health,
+  /** Loge's server itself, whatever is behind it */
+  live: (o?: CallOptions) => request("GET", "/api/health/live", OkSchema, undefined, o),
   me: (o?: CallOptions) => request("GET", "/api/auth/me", MeSchema, undefined, o),
   profiles: (o?: CallOptions) => request("GET", "/api/profiles", ProfilesSchema, undefined, o),
   login: (body: LoginRequest) => request("POST", "/api/auth/login", MeSchema, body),

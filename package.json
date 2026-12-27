@@ -16,6 +16,7 @@
     "test": "vitest run",
     "test:e2e": "pnpm build:web && pnpm build:player && vitest run --config vitest.e2e.config.ts",
     "check:sources": "node scripts/check-sources.ts",
+    "docs:pictures": "pnpm build:web && pnpm build:player && node --disable-warning=ExperimentalWarning scripts/pictures/main.ts",
     "serve": "node src/main.ts serve",
     "build:web": "vite build --config web/vite.config.ts",
     "desktop:build": "node scripts/desktop/build.ts",

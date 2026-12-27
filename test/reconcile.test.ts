@@ -599,7 +599,7 @@ describe("waitHealthy with a broken container", () => {
     const store = { dataDir: "/nonexistent" };
     const ctx = { docker, store, log: () => {}, url: () => base } as unknown as Ctx;
     const app: Service = { ...svc, health };
-    return waitHealthy(ctx, [app], new Map([["app", "id1"]]), 3000, 10);
+    return waitHealthy(ctx, [app], new Map([["app", "id1"]]), 3000, 10, 30);
   }
 
   const running: State = { Running: true, Status: "running", ExitCode: 0 };
