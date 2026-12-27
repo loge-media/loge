@@ -335,6 +335,29 @@ it("centres the folder picker, and leads from a saved page to Apply", async () =
   await page.close();
 });
 
+it("ticks Loge's player in a new setup only", async () => {
+  const { page, api } = await open(1280);
+  const { config, ...rest } = structuredClone(api["GET /api/config"]) as {
+    config: Record<string, unknown>;
+    touched: string[];
+  };
+  const visit = async (plugins: string[], more: object) => {
+    api["GET /api/config"] = { ...rest, config: { ...config, mode: "hybrid", plugins }, ...more };
+    await page.goto(`${url}/start`);
+    return Promise.all(["player", "requests"].map((id) => page.locator(`#plugin-${id}`).isChecked()));
+  };
+  const untouched = rest.touched.filter((x) => x !== "plugins");
+  // the first visit of a new setup, where "core" is the config's own default
+  expect(await visit(["core"], { setupDone: false, touched: untouched })).toEqual([true, true]);
+  // saved without it: in an installation, in its setup, and in a loge.yaml written by hand
+  expect(await visit(["core", "downloads", "streaming", "requests"], {})).toEqual([false, true]);
+  expect(await visit(["core", "downloads", "streaming", "requests"], { setupDone: false })).toEqual([false, true]);
+  expect(await visit(["core"], {})).toEqual([false, false]);
+  await page.locator("#network-note summary").click();
+  await page.locator("#network-note").getByText("once a day").waitFor();
+  await page.close();
+});
+
 it("links the Synology guide where Loge runs on a Synology, whatever the path looks like", async () => {
   const { page, api } = await open(390);
   const guide = page.locator("#synology-guide");

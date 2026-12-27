@@ -36,7 +36,7 @@ The films and posters in these pictures are invented.
 
 - **Films and series on every screen.** In the Jellyfin app on TVs, phones and tablets, and in any browser.
 - **A player of its own,** for the browser: continue where you stopped, pick sound and subtitles before the start, download a
-  film to watch without internet. It is a preview, and you switch it on in the setup.
+  film to watch without internet. It is a preview; a new setup has it on, and one click leaves it out.
 - **A page for requests.** The household asks for a film or a series there.
 - **A profile for everyone,** with their own history and favourites, and a PIN if they want one.
 - **Audiobooks and podcasts,** if you want them.
@@ -52,7 +52,7 @@ The same pages on a phone:
 <img src="docs/images/phones.webp" alt="Three phone screens: the start page, a series with its episodes, and the wall of film posters">
 
 **Loge contains no films and hosts none.** It works with the files you have. Which accounts and sources you use is up to you, and
-so are the rights to what you watch.
+so are the rights to what you watch. Posters, descriptions and more come from the internet: [the whole list](docs/network.md).
 
 <a id="run"></a>
 
@@ -99,8 +99,8 @@ internet connection.
 
 <img src="docs/images/setup.webp" alt="The first page of the setup: films, series, anime or audiobooks, and below it the choice between streaming, downloading or both">
 
-At the end the page tells you the address and the login for the Jellyfin app on your TV. To try Loge's own player, tick **Player**
-under "Extras" on the first page, or later under Settings → What for, and then press Apply.
+At the end the page tells you the address and the login for the Jellyfin app on your TV. "Watch now" opens Loge's own player. An
+installation from before the player was on by default has it under Settings → What for: tick **Player**, and then press Apply.
 
 > [!IMPORTANT]
 > The Docker socket makes Loge as powerful as root on that computer. Give the panel a password of its own, and do not open

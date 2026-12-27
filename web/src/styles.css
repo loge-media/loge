@@ -889,6 +889,9 @@
   details.advanced[open] > summary {
     margin-bottom: 8px;
   }
+  #network-note :is(li, p) {
+    margin-top: 6px;
+  }
   .panel details.advanced {
     border-top: 1px solid var(--line-soft);
     padding-top: 10px;

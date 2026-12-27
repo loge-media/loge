@@ -141,7 +141,9 @@ Built on 2026-12-22; how it looks from the outside is in [desktop.md](desktop.md
 The first release: everything in 0.3 except the desktop wiring (added on 2026-12-22), with unit and browser tests against fakes (no Docker, no
 real Jellyfin in CI beyond `scripts/smoke.sh`). Then on a test install and real devices: spike questions 1, 4, 7; HLS through
 the pass-through with a real library; Tailscale Serve; own domain; existing proxy; an update from the release before (no other
-container recreated, Jellyfin keeps tailnet 443); Safari/iOS native HLS and Android; then `defaultOn: true`.
+container recreated, Jellyfin keeps tailnet 443); Safari/iOS native HLS and Android. Since 2026-12-27 the player is ticked in
+a new setup (`defaultOn: true`) and still called a preview there. What an installation has saved stays as it is, and when the
+player does not start or its port is taken, the setup can go on without it.
 Music, the TV app and remote control (B2.4) attach through `Plugin.app().nav` and stay out of this branch.
 
 ## 2. Design
@@ -822,9 +824,10 @@ key, which is full control over Seerr; see 2.7.
 player: {
   kind: "optional",
   title: "Player",
-  summary: "Loge's own app for films, series and requests, in any browser",
-  defaultOn: true,                       // false until part 3 is done
+  summary: "Loge's own app for films, series and requests, in any browser (preview)",
+  defaultOn: true,                       // ticked in a new setup only
   content: ["movies", "series", "anime"],
+  skippable: ["player", "discovery"],    // the setup can go on without it
 },
 
 // src/plugins/player.ts
