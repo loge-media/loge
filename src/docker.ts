@@ -167,6 +167,12 @@ export interface ContainerSpec {
   healthcheck?: { test: string[]; intervalSeconds: number; timeoutSeconds: number; retries: number };
 }
 
+/** "/srv/media:/media" as a mount that Docker refuses when the folder is not there. */
+function existingBind(mount: string) {
+  const at = mount.lastIndexOf(":");
+  return { Type: "bind", Source: mount.slice(0, at), Target: mount.slice(at + 1) };
+}
+
 export class Docker {
   private readonly socketPath: string;
   private readonly timeoutMs: number;
@@ -382,7 +388,14 @@ export class Docker {
     | {
         Id: string;
         /** Error: why the last start failed; Docker clears it at the next one that works */
-        State: { Running: boolean; Status: string; ExitCode?: number; OOMKilled?: boolean; Error?: string };
+        State: {
+          Running: boolean;
+          Status: string;
+          ExitCode?: number;
+          OOMKilled?: boolean;
+          Error?: string;
+          StartedAt?: string;
+        };
         RestartCount?: number;
         Mounts?: { Type: string; Name?: string; Destination: string }[];
         Config: { Labels: Record<string, string> };
@@ -518,7 +531,10 @@ export class Docker {
     return { code: info.ExitCode, output };
   }
 
-  /** Run a short-lived helper container to completion and remove it. */
+  /**
+   * Run a short-lived helper container to completion and remove it. `mustExist`: a host folder in `mounts` that is not
+   * there is an error (`missingFolder` knows it); Docker would make it, empty, otherwise.
+   */
   async runOnce(
     image: string,
     cmd: string[],
@@ -526,14 +542,20 @@ export class Docker {
     network?: string,
     user?: string,
     timeoutMs = 120_000,
+    { mustExist = false, entrypoint }: { mustExist?: boolean; entrypoint?: string[] } = {},
   ): Promise<{ code: number; output: string }> {
     const name = `loge-helper-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     const res = await this.call<{ Id: string }>("POST", `/containers/create?name=${name}`, {
       Image: image,
+      ...(entrypoint ? { Entrypoint: entrypoint } : {}),
       Cmd: cmd,
       ...(user ? { User: user } : {}),
       Labels: helperLabels(timeoutMs),
-      HostConfig: { Binds: mounts, LogConfig: LOG_CONFIG, ...(network ? { NetworkMode: network } : {}) },
+      HostConfig: {
+        ...(mustExist ? { Mounts: mounts.map(existingBind) } : { Binds: mounts }),
+        LogConfig: LOG_CONFIG,
+        ...(network ? { NetworkMode: network } : {}),
+      },
     });
     try {
       await this.start(res.Id);

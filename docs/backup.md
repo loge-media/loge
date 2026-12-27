@@ -28,6 +28,7 @@ docker run --rm -v loge-data:/data -v "$PWD":/in ghcr.io/loge-media/loge-server 
 The file belongs to root and only root can read it, because every key is in it. To copy it to another computer, use `sudo`, or
 make it yours first: `sudo chown "$USER" loge-<version>-<date>-<time>.json.gz`.
 
+`export --out /out` stops when nothing is mounted at `/out` (`-v "$PWD":/out`), as the file would be gone with the container.
 Without `--out` the file goes to `/data/backup/`. An update or "Roll back" leaves that folder alone, but it only helps while the
 volume still exists.
 
@@ -74,6 +75,15 @@ Loge password again and keeps no copy on the host); restoring it still goes thro
 Start Loge as [on the first day](install.md), sign in with your Loge login and press Apply: the services are created and wired again
 with the same logins and API keys. Docker Compose warns that the volume `loge-data` exists and was not made by it; that is
 right here, and it uses the volume.
+
+What becomes of the [household profiles](profiles.md) depends on where you import:
+
+- **On the same server** they keep their Jellyfin accounts, with history, PIN and password as they are now. Someone who joined
+  after the backup is switched off, not deleted.
+- **On a new server without the old Jellyfin volumes** they get new accounts, and whoever had a PIN or password needs a new one
+  (Settings → Profiles): Loge does not know it.
+
+A user of the same name that Loge did not make is never touched; Apply says so.
 
 ## The daily copies
 

@@ -7,6 +7,7 @@ import { api, type ConfigPatch, call, errText } from "../../lib/api.ts";
 import { Choice, Field, Notice, Text } from "../../ui/form.tsx";
 import { Icon } from "../../ui/icon.tsx";
 import { PageHead, Saved, usePage } from "../../ui/page.tsx";
+import { HowToWatch } from "../../ui/watch.tsx";
 
 export const Route = createFileRoute("/_app/profiles")({ component: ProfilesPage });
 
@@ -20,6 +21,43 @@ const NEW_TITLES: { value: NewTitles; label: string }[] = [
   { value: "auto", label: "adds titles at once" },
   { value: "none", label: "only watches" },
 ];
+
+/** What each of them means here: it depends on what adds titles at all. Null when nothing does. */
+function meanings(on: {
+  requests: boolean;
+  ownSeerr: boolean;
+  favourites: boolean;
+  newcomers: NewRequesters | null;
+}): Record<NewTitles, string> | null {
+  if (!on.requests && !on.favourites) return null;
+  if (!on.requests)
+    return {
+      ask: "a film they mark as a favourite is not downloaded.",
+      auto: "a film they mark as a favourite is downloaded and kept, without you seeing it first.",
+      none: "for now the same as asking first, which only means something once Requests is on.",
+    };
+  const kept = on.favourites ? " A film they mark as a favourite is downloaded and kept, too." : "";
+  if (on.ownSeerr) {
+    // Loge gives nobody rights there, except whom it makes a user at their first request (src/player/routes/requests.ts)
+    const who =
+      on.newcomers === "admin"
+        ? "can request films and series once you have added them to your own Seerr."
+        : "can request films and series.";
+    return {
+      ask: `${who} Your own Seerr decides whether a request waits for you.`,
+      auto:
+        on.newcomers === "auto"
+          ? `what they request is downloaded without you seeing it first, unless they have a user in your own Seerr already: then its rights count.${kept}`
+          : `${who} Your own Seerr decides here, too.${kept}`,
+      none: "Loge's player offers them no requests.",
+    };
+  }
+  return {
+    ask: "can request films and series. Each request waits in Seerr until you approve it.",
+    auto: `what they request is downloaded without you seeing it first.${kept}`,
+    none: "watches what is there and cannot request anything.",
+  };
+}
 
 /** Not crypto.randomUUID: the panel is often opened over plain HTTP, where browsers leave that out. */
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => (b % 36).toString(36)).join("");
@@ -40,6 +78,15 @@ function ProfilesPage() {
   const [newRequesters, setNewRequesters] = useState<NewRequesters>(asksBefore);
   const status = useQuery({ queryKey: ["profiles"], queryFn: () => call(api.profiles.$get()) });
   const s = status.data;
+  const means = s?.newTitles
+    ? meanings({
+        requests: !!c.plugins?.includes("requests"),
+        ownSeerr: s.ownSeerr,
+        favourites: !!c.plugins?.includes("favourites"),
+        // only the player makes somebody a user there
+        newcomers: s.player ? newRequesters : null,
+      })
+    : null;
   const change = (id: string, patch: Partial<Profile>) =>
     setPeople((all) => all.map((p) => (p.id === id ? { ...p, ...patch } : p)));
 
@@ -80,6 +127,13 @@ function ProfilesPage() {
       <Saved show={page.saved} />
       <section className="card">
         <h2 id="people">People</h2>
+        {people.length && s?.newTitles ? (
+          // for the eye only: each field below names itself
+          <div className="person head" aria-hidden="true">
+            <span>Name</span>
+            <span>New titles</span>
+          </div>
+        ) : null}
         {people.length ? (
           <ul className="people" aria-labelledby="people">
             {people.map((p) => (
@@ -89,6 +143,7 @@ function ProfilesPage() {
                   {s?.newTitles ? (
                     <select
                       aria-label={`New titles: ${p.name}`}
+                      aria-describedby={means ? "new-titles" : undefined}
                       value={p.newTitles ?? "ask"}
                       onChange={(e) => change(p.id, { newTitles: e.target.value as NewTitles })}
                     >
@@ -111,10 +166,14 @@ function ProfilesPage() {
                 {saved.some((x) => x.id === p.id) && s ? (
                   <Account
                     id={p.id}
-                    name={p.name}
+                    // as saved: a name being typed is nobody's yet
+                    name={saved.find((x) => x.id === p.id)?.name ?? p.name}
                     status={s.list.find((x) => x.id === p.id)}
                     home={s.home}
                     tailnet={openProfiles === "tailnet"}
+                    open={before}
+                    hidden={s.hidden}
+                    pending={s.pending}
                     pinMin={s.pinMin}
                     passwordMin={s.passwordMin}
                   />
@@ -129,6 +188,31 @@ function ProfilesPage() {
             watched as the administrator so far stays there, and your own profile starts with an empty history.
           </p>
         )}
+        {people.length && s?.newTitles ? (
+          <div id="new-titles">
+            {means ? (
+              <>
+                <p>What someone may add, under "New titles":</p>
+                <ul className="bullets">
+                  {NEW_TITLES.map((o) => (
+                    <li key={o.value}>
+                      <b>{o.label}</b>: {means[o.value]}
+                    </li>
+                  ))}
+                </ul>
+                <p className="muted">
+                  The first person starts with "adds titles at once", because that is usually you. Everyone after that
+                  starts with "asks first".
+                </p>
+              </>
+            ) : (
+              <p className="muted">
+                "New titles" says what someone may add. It matters once Requests or Keep favourites is on, under "What
+                for".
+              </p>
+            )}
+          </div>
+        ) : null}
         <form
           className="row"
           onSubmit={(e) => {
@@ -147,12 +231,6 @@ function ProfilesPage() {
             {people.length ? "Add" : "Add me"}
           </button>
         </form>
-        {s?.ownSeerr ? (
-          <p className="muted">
-            Who may ask for titles is also set in your own Seerr. Here "adds titles at once" means: films this person
-            marks as a favourite are downloaded.
-          </p>
-        ) : null}
         {saved.some((x) => !people.some((p) => p.id === x.id)) ? (
           <p className="muted" id="removed-note">
             Removed people can no longer sign in after the next Apply. Their history stays: add the same name again to
@@ -298,7 +376,7 @@ function Rules(p: { home: boolean; open: OpenProfiles; pinMin: number; passwordM
 }
 
 interface Status {
-  state: "new" | "ready" | "locked" | "gone" | "unknown";
+  state: "new" | "restored" | "ready" | "locked" | "gone" | "unknown";
   lock: "open" | "pin" | "password" | "unset" | null;
 }
 
@@ -310,21 +388,27 @@ function Account(p: {
   status: Status | undefined;
   home: boolean;
   tailnet: boolean;
+  /** as saved: what the player does until the next Save */
+  open: OpenProfiles;
+  hidden: boolean;
+  pending: boolean;
   pinMin: number;
   passwordMin: number;
 }) {
   const qc = useQueryClient();
-  const [form, setForm] = useState<"password" | "tv" | null>(null);
+  const [form, setForm] = useState<"password" | "tv" | "watch" | null>(null);
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const st = p.status;
   if (!st || st.state === "new") return <small className="hint">Gets an account with the next Apply.</small>;
+  if (st.state === "restored")
+    return <small className="hint">Came back from a backup. The next Apply looks for the account in Jellyfin.</small>;
   if (st.state === "gone")
     return <small className="hint">The account was deleted in Jellyfin. The next Apply makes a new one.</small>;
   if (st.state === "unknown") return <small className="hint">Jellyfin does not answer right now.</small>;
 
-  const open = (f: "password" | "tv") => {
+  const open = (f: "password" | "tv" | "watch") => {
     setForm(form === f ? null : f);
     setValue("");
     setNote(null);
@@ -372,6 +456,9 @@ function Account(p: {
                 ? "PIN, at home and over Tailscale"
                 : LOCK[st.lock]}
         </small>
+        <button type="button" aria-expanded={form === "watch"} onClick={() => open("watch")}>
+          How {p.name} watches
+        </button>
         <button type="button" aria-expanded={form === "password"} onClick={() => open("password")}>
           {p.home ? (hasLock ? "Change PIN" : "Set PIN") : "Set password"}
           <span className="sr-only"> for {p.name}</span>
@@ -381,7 +468,19 @@ function Account(p: {
           <span className="sr-only"> as {p.name}</span>
         </button>
       </div>
-      {form ? (
+      {form === "watch" ? (
+        <HowToWatch
+          name={p.name}
+          lock={st.lock}
+          locked={st.state === "locked"}
+          home={p.home}
+          hidden={p.hidden}
+          open={p.open}
+          pending={p.pending}
+          passwordMin={p.passwordMin}
+        />
+      ) : null}
+      {form === "password" || form === "tv" ? (
         <form onSubmit={submit}>
           <Field
             label={

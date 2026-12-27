@@ -120,6 +120,20 @@ describe("the server's clock in doctor", () => {
   });
 });
 
+describe("what the last check found", () => {
+  const found = (version: string) => {
+    const store = new Store(tmp());
+    const latest = { version, image: `registry.example/loge:${version}`, changes: [] };
+    store.set("update.check", { at: "2026-11-14T12:00:00.000Z", repo: "registry.example/loge", latest });
+    return lastCheck(store);
+  };
+  it("is offered until it runs: after the update the same release is none to offer, before the next check too", () => {
+    expect(found("999.0.0")?.latest?.version).toBe("999.0.0");
+    expect(found(versions.loge)).toMatchObject({ repo: "registry.example/loge", latest: undefined });
+    expect(found("0.0.1")?.latest).toBeUndefined();
+  });
+});
+
 describe("the release check compares the clocks", () => {
   // checkReleases asks for Loge's own container only inside one
   const check = async (headers: () => Record<string, string>, status = 200) => {

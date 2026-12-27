@@ -345,6 +345,19 @@ it("sets up and opens the player signed in", async () => {
   expect(errors).toEqual([]);
 });
 
+it("goes on to the player when the setup ends", async () => {
+  made.store.set("panel.setupDone", false);
+  const passed = { id: "r", kind: "test", at: "2026-01-02T03:04:05Z", seconds: 1, changed: 0, failed: 0, results: [] };
+  await page.route("**/api/run", (r) => r.fulfill({ json: { running: null, id: null, last: passed } }));
+  await page.goto(`${url}/test`);
+  await page.locator("#next").click();
+  await page.waitForURL(`${playerUrl}/`);
+  expect(made.store.get("panel.setupDone")).toBe(true);
+  await page.unroute("**/api/run");
+  await page.goto(`${url}/services`);
+  expect(errors).toEqual([]);
+});
+
 it("updates itself: from the check over the download to the restart, and back", async () => {
   page.on("dialog", (d) => d.accept());
   await page.locator("#main-nav").getByRole("link", { name: "Updates" }).click();

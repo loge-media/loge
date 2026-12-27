@@ -3,6 +3,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { api, call, configQuery } from "../../lib/api.ts";
 import { desktop } from "../../lib/edition.ts";
+import { useWatch } from "../../lib/watch.ts";
 import { RunPanel } from "../../ui/run.tsx";
 import { WatchOnTv } from "../../ui/tv.tsx";
 
@@ -14,23 +15,27 @@ function Test() {
   const { data: cfg } = useSuspenseQuery(configQuery);
   // a passing test marks setup as done; keep the wizard's way out while on this page
   const [wizard] = useState(!cfg.setupDone);
-  const finish = async () => {
+  const watch = useWatch();
+  const finish = async (play: boolean) => {
     await call(api.finish.$post());
     await qc.invalidateQueries();
-    await nav({ to: "/services" });
+    // on this computer straight on to the player; a server's Services page starts with the way to watch (ui/watch.tsx)
+    if (desktop && play) watch();
+    else await nav({ to: "/services" });
   };
   return (
     <RunPanel
       kind="test"
       label="Final test"
       intro="Every service is checked, a second run must change nothing, and with streaming a public-domain film must play."
-      next={wizard ? { label: "Finish", go: finish } : undefined}
+      next={wizard ? { label: "Finish", go: () => finish(true) } : undefined}
       without={
         wizard
           ? {
               label: "Finish without streaming",
               note: "Everything else works, only streaming does not play yet. You can finish the setup now, fix streaming on Sources later and run this test again.",
-              go: finish,
+              // on the desktop there is nothing to play then
+              go: () => finish(false),
             }
           : undefined
       }

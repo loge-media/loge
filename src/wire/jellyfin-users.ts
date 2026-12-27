@@ -1,8 +1,10 @@
 // Jellyfin startup, accounts and API access.
 import { createHash } from "node:crypto";
-import { versions } from "../catalog.ts";
+import { versions, vol } from "../catalog.ts";
 import { type Ctx, done, type Outcome, ok, WARNING } from "../ctx.ts";
 import { http, json, until } from "../http.ts";
+import type { Restored } from "../jellyfin-lock.ts";
+import { resolveOwnImage } from "../own-image.ts";
 
 const auth = (token?: string) =>
   `MediaBrowser Client="Loge", Device="controller", DeviceId="loge-controller", Version="${versions.loge}"${token ? `, Token="${token}"` : ""}`;
@@ -13,15 +15,117 @@ export const jfHeaders = (token?: string) => ({ Authorization: auth(token) });
  * While Jellyfin migrates its database (first start, and after an image change) a stand-in server answers: /health and
  * /System/Info/Public say 200, every other call 503. On a slow host that lasts longer than the health wait, and the
  * wizard and every step after it failed (found by scripts/smoke.sh on a CI runner). Wait until the real API is there.
+ *
+ * The real server then loads for another moment (2 s in an empty library): it already asks for a login at
+ * /Startup/Configuration (401), while everything open, also /System/Info/Public, says 503. So both have to answer, in
+ * this order: the first tells the real server from the stand-in.
  */
 export async function ready(ctx: Pick<Ctx, "url">, timeoutMs = 300_000, everyMs = 2000): Promise<void> {
-  const url = `${ctx.url("jellyfin")}/Startup/Configuration`;
+  const loaded = async (path: string) =>
+    (await http(`${ctx.url("jellyfin")}${path}`, { headers: jfHeaders(), timeoutMs: 5000 })).status !== 503;
   await until(
     "the Jellyfin API (the server is still starting)",
-    async () => (await http(url, { headers: jfHeaders(), timeoutMs: 5000 })).status !== 503,
+    async () => (await loaded("/Startup/Configuration")) && (await loaded("/System/Info/Public")),
     timeoutMs,
     everyMs,
   );
+}
+
+/** How often Loge looks whether a Jellyfin that does not answer waits for a lock that nobody holds. */
+const LOOK_EVERY_MS = 45_000;
+
+/**
+ * Waits for Jellyfin's API like ready(). One that was cut off while it changed its database (a power cut, a kill) waits
+ * for its own lock at every later start, without an end. Loge then puts the copy back that Jellyfin made before the
+ * change (src/jellyfin-lock.ts). Returns what it did, for the user to read.
+ */
+export async function readyOrRestored(ctx: Ctx, lookEveryMs = LOOK_EVERY_MS, waitMs = 300_000, everyMs = 2000) {
+  for (let left = waitMs; ; left -= lookEveryMs) {
+    const failed = await ready(ctx, Math.min(left, lookEveryMs), everyMs).then(
+      () => undefined,
+      (e: Error) => e,
+    );
+    if (!failed) return undefined;
+    const kept = await restoreDatabase(ctx);
+    if (kept) {
+      await ready(ctx, waitMs, everyMs).catch((e: Error) => {
+        throw new Error(`${e.message}. ${CUT_OFF}, and the copy from before that does not start either. ${kept}`);
+      });
+      return `${CUT_OFF}. Loge put back Jellyfin's own copy from just before that, and Jellyfin made the change again. ${kept}; delete that folder once everything is there`;
+    }
+    if (left <= lookEveryMs) throw failed;
+  }
+}
+
+const CUT_OFF = "Jellyfin had been cut off while it changed its database";
+
+/**
+ * The folder for the database as it was. The point keeps the name readable: one as long without it is taken for a key
+ * and blackened in the log (src/scrub.ts).
+ */
+export const keepName = (now = new Date()) => `loge-copy.${now.toISOString().slice(0, 19).replace(/[-:]/g, "")}`;
+
+/** Runs src/jellyfin-lock.ts on the database of Loge's own Jellyfin. Undefined when nobody waits for an orphaned lock. */
+async function restoreDatabase(ctx: Ctx): Promise<string | undefined> {
+  // Loge Desktop looks before each start (src/desktop/services.ts); an adopted Jellyfin is not Loge's to stop
+  if (ctx.native || ctx.config.adopt?.jellyfin) return undefined;
+  const id = ctx.container("jellyfin");
+  const image = id ? await resolveOwnImage(ctx.docker) : undefined;
+  if (!id || !image) return undefined;
+  const program = async <T>(...args: string[]) => {
+    const r = await ctx.docker.runOnce(
+      image,
+      ["/app/src/jellyfin-lock.ts", ...args],
+      [`${vol("jellyfin")}:/config`],
+      "none",
+      undefined,
+      600_000, // the copy of a large library's database
+      { entrypoint: ["node", "--disable-warning=ExperimentalWarning"] },
+    );
+    const line = r.output.trim().split("\n").at(-1) ?? "";
+    if (r.code !== 0 || !line.startsWith("{")) throw new Error(`the repair ended without a result (${r.code})`);
+    return JSON.parse(line) as T & { error?: string };
+  };
+  const file = "/config/data/jellyfin.db";
+  // a Jellyfin at work may lock it for a moment: then there is nothing to say yet
+  const look = await program<{ orphaned?: string }>("look", file).catch(() => undefined);
+  if (!look?.orphaned) return undefined;
+  ctx.log("jellyfin: was cut off while it changed its database, and waits for that since; stopping it to repair that");
+  ctx.lockCheck?.();
+  const name = keepName();
+  const kept = `The database as it was is in the volume ${vol("jellyfin")}, folder data/${name}`;
+  let failed: string | undefined;
+  let restored = false;
+  try {
+    await ctx.docker.stop(id);
+    if ((await ctx.docker.inspect(id))?.State.Running !== false) throw new Error("its container did not stop");
+    const done = await program<Partial<Restored>>("restore", file, name).catch(async (e: Error) => {
+      // no answer: whether it is done says the database itself
+      const now = await program<{ lock?: string; error?: string }>("look", file).catch(() => undefined);
+      if (now && !now.error && now.lock === undefined) return { kept: name, error: undefined, from: undefined };
+      throw new Error(
+        `${e.message}. If there is a folder data/${name} in the volume ${vol("jellyfin")}, it holds the database as it was`,
+      );
+    });
+    if (done.error) throw new Error(done.error);
+    if (!done.kept) throw new Error("the lock is gone");
+    ctx.log(`jellyfin: put back its own copy ${done.from?.replace("/config/", "") ?? "from before"}. ${kept}`);
+    restored = true;
+  } catch (e) {
+    failed = (e as Error).message;
+  }
+  try {
+    await ctx.docker.start(id);
+  } catch (e) {
+    const why = `Jellyfin did not start again: ${(e as Error).message}`;
+    if (restored) throw new Error(`${CUT_OFF}. Loge repaired that, but ${why}. ${kept}`);
+    failed = `${failed}. ${why}`;
+  }
+  if (failed)
+    throw new Error(
+      `${CUT_OFF}, and waits for that since. Loge could not repair it: ${failed}. docs/updates.md says what to do by hand`,
+    );
+  return kept;
 }
 
 /**
@@ -50,9 +154,9 @@ export function uiCulture(
 
 export async function wizard(ctx: Ctx): Promise<Outcome> {
   const J = ctx.url("jellyfin");
-  await ready(ctx);
+  const restored = await readyOrRestored(ctx);
   const info = await json<{ StartupWizardCompleted: boolean }>(`${J}/System/Info/Public`);
-  if (info.StartupWizardCompleted) return ok("wizard already completed");
+  if (info.StartupWizardCompleted) return restored ? done(`${WARNING}${restored}`) : ok("wizard already completed");
   const { language, country } = ctx.config.locale;
   const h = jfHeaders();
   const cultures = await json<{ Value: string }[]>(`${J}/Localization/Options`, { headers: h }).catch(() => undefined);
@@ -80,7 +184,7 @@ export async function wizard(ctx: Ctx): Promise<Outcome> {
     body: { EnableRemoteAccess: !ctx.native, EnableAutomaticPortMapping: false },
   });
   await json(`${J}/Startup/Complete`, { headers: h, method: "POST" });
-  return done(`admin ${ctx.config.admin.user}`);
+  return done(restored ? `${WARNING}${restored}` : `admin ${ctx.config.admin.user}`);
 }
 
 /**

@@ -3,6 +3,8 @@
 - [Check the installation](#check-the-installation)
 - [Logs](#logs)
 - [A port is taken](#a-port-is-taken)
+- [The media folder is not there](#the-media-folder-is-not-there)
+- [Jellyfin stays at "starting"](#jellyfin-stays-at-starting)
 - [Docker is slow](#docker-is-slow)
 - [Two runs at once](#two-runs-at-once)
 - [A message when something breaks](#a-message-when-something-breaks)
@@ -38,12 +40,24 @@ Keys, passwords and links to files are replaced by `***` in the first two.
 
 ## A port is taken
 
-[The ports](logins-and-ports.md#ports) are fixed for now. If one is taken, the run names the container that holds it, or tells you
-how to find the program on the host. Free the port and run Apply again. A media service that holds one can perhaps
-[be used by Loge](existing-services.md) instead.
+[The ports](logins-and-ports.md#ports) are fixed for now. If one is taken, only the service it is for stays closed; everything else
+runs on. The run names the container that holds the port, or tells you how to find the program on the host. Free the port and run
+Apply again, or switch that service off. A media service that holds one can perhaps [be used by Loge](existing-services.md)
+instead.
 
 A service that Docker could not start after a restart of the host, because its port was taken for a moment, is started again by
 the panel. It tries once a minute, ten times.
+
+## The media folder is not there
+
+If the media folder's disk is not mounted, Apply stops and makes nothing in its place, and Doctor says so. Mount it and run Apply
+again: that also restarts the services that had started without it. Loge recognises the folder by its own folders in it (Movies,
+TV, …) and writes no marker into yours.
+
+## Jellyfin stays at "starting"
+
+It may have been cut off while it changed its database, by a power cut for example. The next Apply repairs that:
+[what it does, and what to do if it cannot](updates.md#when-jellyfin-was-cut-off-while-it-changed-its-database).
 
 ## Docker is slow
 

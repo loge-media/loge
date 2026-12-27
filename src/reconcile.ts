@@ -6,16 +6,21 @@ import { containerSpec, NETWORK, type Service, specHash, versions, volumesOf } f
 import { type Ctx, type StepResult, WARNING } from "./ctx.ts";
 import { DISCOVERY } from "./discovery.ts";
 import { type ContainerSummary, onSynology } from "./docker.ts";
+import { noteLeftOut, setAside, settleAside, staysUp, takeBack, takenPorts } from "./front-door.ts";
 import { http, StopWaiting, until } from "./http.ts";
 import { pullOwn } from "./images.ts";
 import { LockLostError } from "./lock.ts";
 import { hasNoted, keepNetworks, offOwnNetwork, startOnNetworks } from "./networks.ts";
+import { META } from "./plugins/meta.ts";
 import { busyPort, outgoing } from "./ports.ts";
 import { logCleaner } from "./scrub.ts";
 import {
+  blindContainers,
   checkStorage,
   dropStaleNasVolumes,
   ensureImage as ensureImageOf,
+  FOLDERS_KEY,
+  type Folders,
   missingFolder,
   STORAGE_KNOWN_KEY,
   sharedRootWarning,
@@ -51,15 +56,45 @@ export function selfId(): string {
 }
 
 export async function prepareStorage(ctx: Ctx): Promise<StepResult> {
-  const r = await checkStorage(ctx.docker, ctx.config, ctx.log);
-  if (!r.ok) return { service: "storage", step: "write test", status: "failed", detail: r.error };
+  const known = ctx.store.get<Partial<Folders>>(FOLDERS_KEY);
+  const r = await checkStorage(ctx.docker, ctx.config, ctx.log, { known });
+  if (!r.ok)
+    return { service: "storage", step: r.gone ? "media folder" : "write test", status: "failed", detail: r.error };
   // said once, in the first run on this storage; afterwards what is in the folders is also Loge's own
   const warn = sharedRootWarning(ctx.config, r, ctx.store.get<string>(STORAGE_KNOWN_KEY));
   const key = storageKey(ctx.config);
   if (key && ctx.store.get<string>(STORAGE_KNOWN_KEY) !== key) ctx.store.set(STORAGE_KNOWN_KEY, key);
-  if (warn) ctx.log(`warning: ${warn}`);
+  if (r.folders && JSON.stringify(r.folders) !== JSON.stringify(known)) ctx.store.set(FOLDERS_KEY, r.folders);
+  const emptied =
+    known?.files && known.media === r.folders?.media && !r.folders?.files
+      ? `there are no files in ${known.media} any more. If you did not delete them, its disk is not mounted, or another one is`
+      : undefined;
+  const warnings = [warn, emptied].filter((w) => w !== undefined);
+  for (const w of warnings) ctx.log(`warning: ${w}`);
   const detail = r.lines.map((l) => l.text).join("; ");
-  return { service: "storage", step: "folders", status: "ok", detail: warn ? `${WARNING}${warn} (${detail})` : detail };
+  return {
+    service: "storage",
+    step: "folders",
+    status: "ok",
+    detail: warnings.length ? `${WARNING}${warnings.join("; ")} (${detail})` : detail,
+  };
+}
+
+/** Containers that started before the disk was mounted start again, or they never see it. `ids`: those of this run. */
+export async function reopenStorage(ctx: Ctx, ids: ReadonlyMap<string, string>): Promise<StepResult[]> {
+  const out: StepResult[] = [];
+  for (const service of await blindContainers(ctx.docker, ctx.config, ids)) {
+    ctx.lockCheck?.();
+    const why = "it had started before the media folder's disk was mounted and saw an empty folder";
+    ctx.log(`${service}: restart, ${why}`);
+    try {
+      await ctx.docker.restart(ids.get(service) as string);
+      out.push({ service, step: "storage", status: "done", detail: `restarted: ${why}` });
+    } catch (e) {
+      out.push({ service, step: "storage", status: "failed", detail: `${why}. Restart: ${(e as Error).message}` });
+    }
+  }
+  return out;
 }
 
 const ensureImage = (ctx: Ctx, ref: string) => ensureImageOf(ctx.docker, ref, ctx.log);
@@ -150,9 +185,23 @@ export async function reconcile(
   const pulls = await Promise.allSettled(
     wanted.map((s) => pullOwn(ctx.docker, ctx.store.dataDir, s.spec.image, ctx.log)),
   );
+  /** why the front door cannot be touched: what an interrupted run left could not be put right */
+  let unsettled: string | undefined;
+  for (const svc of wanted)
+    if (svc.front) {
+      lockCheck();
+      await settleAside(ctx, svc, lockCheck).catch((e) => {
+        if (e instanceof LockLostError) throw e;
+        unsettled = (e as Error).message;
+      });
+    }
   const existing = await ctx.docker.listContainers("loge.managed=true");
 
-  for (const [i, svc] of wanted.entries()) {
+  /** ports of the front door that Docker refused in this run although nothing was found on them before */
+  const refused = new Map<number, string>();
+  const queue = [...wanted.entries()];
+  for (const [i, asked] of queue) {
+    let svc = asked;
     lockCheck();
     const pulled = pulls[i];
     if (pulled?.status === "rejected") {
@@ -160,8 +209,30 @@ export async function reconcile(
       continue;
     }
     const name = `loge-${svc.id}`;
+    /** the front door's old container, while the new one has to show that it runs */
+    let aside: ContainerSummary | undefined;
+    let made: string | undefined;
+    /** the services it opens without their port, said once it is settled */
+    let doorResults: StepResult[] = [];
+    let without: number[] = [];
     try {
-      const { hash, cur, change, offNetwork } = planContainer(svc, existing, (id) => hasNoted(ctx, id));
+      const plan = () => planContainer(svc, existing, (id) => hasNoted(ctx, id));
+      if (svc.front) {
+        // Everybody comes in here: look for taken ports while the old container still runs.
+        if (unsettled)
+          throw new Error(`${KEPT} An earlier run was cut short, and it cannot be put right: ${unsettled}`);
+        const door = await openPorts(ctx, svc, plan(), wanted, refused);
+        lockCheck(); // it may have waited for a port
+        doorResults = door.results;
+        svc = door.svc;
+        without = door.without;
+        if (door.stays) {
+          results.push(...doorResults);
+          ids.set(svc.id, door.stays);
+          continue;
+        }
+      }
+      const { hash, cur, change, offNetwork } = plan();
       if (cur && change !== "recreate") {
         // "created" proves the container never started. A crash or failed cleanup can leave it
         // with the right labels but incomplete files. Never reseed a previously running container.
@@ -175,7 +246,8 @@ export async function reconcile(
         }
         if (ctx.store.get(imageKey(svc.id)) !== svc.spec.image) ctx.store.set(imageKey(svc.id), svc.spec.image);
         ids.set(svc.id, cur.Id);
-        results.push({
+        if (svc.front) noteLeftOut(ctx.store, without);
+        results.push(...doorResults, {
           service: svc.id,
           step: "container",
           status: cur.State === "created" || noted ? "done" : "ok",
@@ -204,14 +276,20 @@ export async function reconcile(
       if (cur) {
         ctx.log(`recreate ${name} (${offNetwork ? "it was not on Loge's network" : "spec changed"})`);
         await keepNetworks(ctx, svc.id, cur);
-        await ctx.docker.remove(cur.Id);
+        if (svc.front && cur.State !== "created") {
+          lockCheck();
+          await setAside(ctx.docker, svc, cur);
+          aside = cur;
+        } else await ctx.docker.remove(cur.Id);
       }
       // NAS volumes come from prepareStorage with their mount options; never create them empty here.
       for (const v of volumesOf(svc).filter((v) => !v.startsWith("loge-nas-")))
         await ctx.docker.ensureVolume(v, { ...LABELS, "loge.service": svc.id });
       if (svc.ownVolumes) await chownVolumes(ctx, svc);
       ctx.store.set(imageKey(svc.id), svc.spec.image);
+      if (aside) lockCheck();
       const id = await ctx.docker.create(containerSpec(svc, hash));
+      made = id;
       try {
         await preseed(svc, id);
       } catch (e) {
@@ -219,17 +297,46 @@ export async function reconcile(
         await ctx.docker.remove(id).catch(() => {});
         throw e;
       }
+      if (aside) {
+        lockCheck();
+        await ctx.docker.stop(aside.Id); // both need the same ports
+        lockCheck();
+      }
       // A failed start keeps the container for a retry once e.g. a port is free.
       const lost = await startOnNetworks(ctx, svc.id, id);
+      if (aside) {
+        await staysUp(ctx.docker, id).catch(async (e: Error) => {
+          const line = crashLine(logCleaner(ctx.store.dataDir)(await ctx.docker.logs(id, 60).catch(() => "")));
+          throw new Error(`${e.message}${line ? ` | log: ${line}` : ""}`);
+        });
+        lockCheck();
+        const old = aside.Id;
+        aside = undefined; // from here on the new one is the front door, also when the old one cannot be removed
+        await ctx.docker.remove(old);
+      }
       ids.set(svc.id, id);
+      if (svc.front) noteLeftOut(ctx.store, without);
       const detail = withLost(cur ? "recreated" : "created", lost);
-      results.push({ service: svc.id, step: "container", status: "done", detail });
+      results.push(...doorResults, { service: svc.id, step: "container", status: "done", detail });
     } catch (e) {
       if (e instanceof LockLostError) throw e;
       const msg = (e as Error).message;
-      const hint = busyPort(msg) ? portHint(msg, await ctx.docker.listContainers().catch(() => [])) : "";
+      const port = busyPort(msg);
+      if (aside) lockCheck(); // whoever has the lock now settles this
+      const back = aside && (await reopen(ctx, svc, aside, made));
+      if (aside && !back) ids.set(svc.id, aside.Id);
+      if (port && !back && svc.front?.sites[port] && !refused.has(port)) {
+        // taken after all, or by more than a passing connection: once more without it
+        if (!aside && made) await ctx.docker.remove(made).catch(() => {});
+        refused.set(port, msg);
+        queue.push([i, asked]);
+        continue;
+      }
+      const hint = port ? portHint(msg, await ctx.docker.listContainers().catch(() => [])) : "";
       const synology = !!missingFolder(msg) && (await onSynology(ctx.docker));
-      results.push(problem(svc, missingFolder(msg, synology) ?? hint + msg));
+      const why = missingFolder(msg, synology) ?? hint + msg;
+      results.push(...doorResults);
+      results.push(problem(svc, aside ? `${back ?? KEPT} The new container did not start: ${why}` : why));
     }
   }
 
@@ -249,6 +356,64 @@ export async function reconcile(
     if (remove) await ctx.docker.remove(cur.Id);
   }
   return { results, ids };
+}
+
+const KEPT = "The front door stays as it was before this run: everything that opened then still does.";
+
+/** The front door's new container failed: the one before it opens again. Says so when that fails, too. */
+async function reopen(
+  ctx: Ctx,
+  svc: Service,
+  before: ContainerSummary,
+  made: string | undefined,
+): Promise<string | undefined> {
+  try {
+    await takeBack(ctx, svc, before, made);
+    ctx.store.set(imageKey(svc.id), before.Image);
+    await startOnNetworks(ctx, svc.id, before.Id, before);
+    ctx.log(`${svc.id}: the new container did not start, the one before it runs again`);
+    return undefined;
+  } catch (e) {
+    return `The front door is closed: the container before this run does not start again either (${(e as Error).message}). Run Apply again.`;
+  }
+}
+
+/**
+ * What the front door can open right now. A port that something else on the host has is left out, and the run fails for
+ * the service it is for and for no other. `stays`: the running container, when a port that all need is taken.
+ */
+async function openPorts(
+  ctx: Ctx,
+  svc: Service,
+  { cur, change }: Planned,
+  wanted: Service[],
+  refused: ReadonlyMap<number, string>,
+): Promise<{ svc: Service; results: StepResult[]; without: number[]; stays?: string }> {
+  const open = { svc, results: [], without: [] };
+  if (!svc.front || change === "unchanged" || change === "connect") return open;
+  // One that only has to be started waits for a passing connection itself (startWhenFree).
+  const taken = await takenPorts(ctx, svc, cur, NETWORK, (p) => change !== "start" || !outgoing(p), refused);
+  if (!taken.size) return open;
+  const all = await ctx.docker.listContainers().catch(() => []);
+  const { sites, without } = svc.front;
+  const forAll = [...taken].find(([port]) => !sites[port]);
+  if (forAll && cur?.State === "running")
+    return { svc, results: [problem(svc, `${portHint(forAll[1], all)}${KEPT}`)], without: [], stays: cur.Id };
+  const out = [...taken].filter(([port]) => sites[port]);
+  const results = out.map(([port, error]): StepResult => {
+    const id = sites[port] as string;
+    const plugin = wanted.find((w) => w.id === id)?.plugin;
+    const meta = Object.entries(META).find(([k]) => k === plugin)?.[1];
+    const off = meta?.kind === "optional" ? ` If you do not need it, switch "${meta.title}" off again.` : "";
+    return {
+      service: id === "panel" ? svc.id : id,
+      step: "port",
+      status: "failed",
+      detail: `${portHint(error, all)}Until then this service does not open on that port; everything else runs.${off}`,
+    };
+  });
+  const ports = out.map(([p]) => p);
+  return { svc: ports.length ? without(new Set(ports)) : svc, results, without: ports };
 }
 
 /** Says which networks of the user's a container that runs is no longer on. */

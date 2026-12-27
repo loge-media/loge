@@ -5,7 +5,9 @@
 - [What stays on the disk](#what-stays-on-the-disk)
 - [How it works inside](#how-it-works-inside), for people who want to know, or whose update got stuck:
   [Loge under Compose](#loge-under-compose), [the image changed outside the panel](#when-the-image-is-changed-outside-the-panel),
-  [when the helper dies](#when-the-helper-dies), [old images](#old-images), [files](#files)
+  [when the helper dies](#when-the-helper-dies),
+  [when Jellyfin was cut off while it changed its database](#when-jellyfin-was-cut-off-while-it-changed-its-database),
+  [old images](#old-images), [files](#files)
 - [Installs from before the first release](#installs-from-before-the-first-release)
 
 ## Before the first release
@@ -188,6 +190,41 @@ docker ps -a --filter name=loge --format '{{.Names}}  {{.Status}}  {{.Image}}'
 Loge then puts its settings back at its start, and after a cut short rollback also the services' data, before it starts
 them. With large volumes the panel takes a while to appear; `docker logs loge` shows what it does. After that everything is
 as before the attempt: to go on, press "Update" or **"Roll back" once more**.
+
+## When Jellyfin was cut off while it changed its database
+
+A new Jellyfin changes its database at its first start; a large library takes minutes. It copies the database first, to
+`data/SQLiteBackups/` in its volume, and puts a lock into it, as a row in a table. A power cut or a kill at that moment leaves
+the lock and half a change behind. Every later start then waits without an end: Jellyfin's page stays at "starting". Taking out
+the row is not enough, because some of the changes fail at the half that is there already.
+
+**The next Apply ("Try again") repairs that** (`src/jellyfin-lock.ts`). While Jellyfin does not answer, Loge looks every 45 seconds
+whether a copy in `SQLiteBackups` has the same lock in it. Only a start that found the lock there can have made such a copy, so
+whoever took it is gone. Without one the change may still be going on, and Loge waits and touches nothing. Then Loge stops
+Jellyfin, puts back the copy from before the change, and starts it: Jellyfin makes the whole change again. Nothing is lost,
+since Jellyfin did not run in between. If the repair fails, for example because no copy is surely the right one, the database
+stays the one it was and the run says why. Loge does nothing of this to a Jellyfin of your own that it only uses.
+
+The database as it was is kept in Jellyfin's volume, in a folder that the run names: `data/loge-copy.<date>T<time>` (UTC). Delete it
+once your films, series and watched marks are all there. Jellyfin leaves its own copies from the starts that were cut off or
+waited as well; they are as large as the database each.
+
+```
+docker exec loge-jellyfin sh -c 'ls -d /config/data/loge-copy.* /config/data/SQLiteBackups/*'
+docker exec loge-jellyfin rm -r /config/data/loge-copy.<date>T<time>
+```
+
+If the run says it could not repair it: after an update from the panel, "Roll back" returns to the release before, with
+Jellyfin's data from before the update. Otherwise put a copy back by hand. The right one is from the start that was cut off,
+not from one of the starts after it: those have the lock and the half change in them. The names are the times (UTC).
+
+```
+docker stop loge-jellyfin
+docker run --rm -v loge-jellyfin-config:/config --entrypoint sh "$(docker inspect -f '{{.Image}}' loge)" -c \
+  'cd /config/data && cp -p SQLiteBackups/<name>_jellyfin.db next.db && mkdir as-it-was && cp -p jellyfin.db* as-it-was/ &&
+   rm -f jellyfin.db-wal jellyfin.db-shm && mv next.db jellyfin.db'
+docker start loge-jellyfin
+```
 
 ## Old images
 

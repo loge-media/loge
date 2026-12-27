@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { isAdopted } from "../config.ts";
+import type { StepResult } from "../ctx.ts";
 import { acquireRunLock, LockedError } from "../lock.ts";
 import {
   connectTv,
@@ -16,8 +17,17 @@ import {
 } from "../wire/household.ts";
 import { addressesHidden, internalUrl, sync } from "../wire/player.ts";
 import { type Env, type Routes, v } from "./routes.ts";
+import type { RunSummary } from "./runner.ts";
 
-export function profileRoutes({ dataDir, desired, need, store, runner, ctxFor, requireUser }: Routes) {
+/** Whether the last Apply got the profiles and the player's rules in place; another step may have failed. */
+function reached(last: RunSummary | undefined): boolean {
+  if (!last?.failed) return true;
+  const failed = (r: StepResult) => r.status === "failed" || r.status === "skipped";
+  const people = last.results.filter((r) => r.service === "jellyfin" && r.step === "household profiles");
+  return people.length > 0 && !people.some(failed) && !last.results.some((r) => r.service === "player" && failed(r));
+}
+
+export function profileRoutes({ dataDir, desired, need, store, runner, ctxFor, requireUser, pending }: Routes) {
   const refuse = (e: unknown): never => {
     throw new HTTPException(409, { message: (e as Error).message });
   };
@@ -46,6 +56,8 @@ export function profileRoutes({ dataDir, desired, need, store, runner, ctxFor, r
         player: !!cfg?.plugins.includes("player"),
         /** Docker hides who is asking, so the player opens nothing without a real password (src/player/household.ts) */
         hidden,
+        /** the configuration was saved since the last Apply: names and rules here may not be the ones in use */
+        pending: pending() || !reached(runner.lastApply()),
       });
     })
     .post("/profiles/:id/password", requireUser, v("json", z.object({ password: z.string().max(200) })), async (c) => {
