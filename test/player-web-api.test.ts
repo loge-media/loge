@@ -103,6 +103,10 @@ describe("player API client", () => {
     const gone = await caught(api.home());
     expect(isSessionExpired(gone)).toBe(true);
     expect(lost).toHaveBeenCalledOnce();
+
+    // nobody has asked for this one yet
+    expect(isSessionExpired(await caught(api.library("films", "added", 0, { ahead: true })))).toBe(true);
+    expect(lost).toHaveBeenCalledOnce();
   });
 
   it("encodes ids and queries into the path", async () => {

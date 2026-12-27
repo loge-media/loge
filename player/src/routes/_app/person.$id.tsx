@@ -20,7 +20,8 @@ import { PosterCard, PosterGrid } from "../../ui/media.tsx";
 
 /** Someone from a title's cast and crew: who they are, what the library has with them, then what else there is. */
 export const Route = createFileRoute("/_app/person/$id")({
-  loader: ({ context, params }) => void context.queryClient.prefetchQuery(personQuery(params.id)),
+  loader: ({ context, params, preload: ahead }) =>
+    void context.queryClient.prefetchQuery(personQuery(params.id, { ahead })),
   component: PersonPage,
 });
 

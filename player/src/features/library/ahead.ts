@@ -87,7 +87,7 @@ async function loadAhead(
   let slow = false;
   for (const { kind, sort } of wanted) {
     if (signal.aborted || document.hidden || budget() === "nothing") return;
-    const query = libraryQuery(userId, kind, sort, { priority: "low" });
+    const query = libraryQuery(userId, kind, sort, { priority: "low", ahead: true });
     // A list somebody has scrolled through would be loaded anew with all its pages. From the start page it begins again
     // at its first one; next to an open list it waits until it is asked for.
     const known = qc.getQueryState(query.queryKey);

@@ -1266,7 +1266,8 @@ ten times as long as the list. And a phone needs a while to draw sixty cards. So
 - **Ahead of time** (`player/src/features/library/ahead.ts`): once the start page and the pictures on the screen are there,
   the first page of "Films" and of "Series" and the covers of their first screen, with low priority, one list after the
   other, two covers at a time. On an open list the first page of the other orders follows, then their covers. Leaving
-  the page ends it, so a film has the line and the server to itself.
+  the page ends it, so a film has the line and the server to itself. When such a request learns that the session is
+  over, the page stays: the next step of whoever uses it leads to the sign-in page, and from there to where they wanted.
 - **Holding back** (`thrift.ts`): nothing with "save data" or on 2G; the lists without covers on 3G, on mobile data, on a line
   timed below 4 Mbit/s (2.7e), or when a list itself took over a second.
 - **Another order** leaves the list on the screen until the next one is there; the button turns at once. The order is in the

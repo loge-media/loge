@@ -51,7 +51,8 @@ import { episodeLabel, metaLine, Row, WideCard } from "../../ui/media.tsx";
 
 export const Route = createFileRoute("/_app/item/$id")({
   // Not waited for: the page shows what is known already. A link that is pointed at asks too.
-  loader: ({ context, params }) => void context.queryClient.prefetchQuery(itemQuery(params.id)),
+  loader: ({ context, params, preload: ahead }) =>
+    void context.queryClient.prefetchQuery(itemQuery(params.id, { ahead })),
   component: ItemPage,
 });
 

@@ -1,14 +1,17 @@
 import { queryOptions } from "@tanstack/react-query";
-import { api } from "../../lib/api.ts";
+import { api, type CallOptions } from "../../lib/api.ts";
 import { previewOf, rememberPreview, titlePreviewKey } from "./preview.ts";
 
 export const itemKey = (id: string) => ["item", id] as const;
 
-export const itemQuery = (id: string) =>
+/** For a link that is only pointed at. */
+type Ahead = Pick<CallOptions, "ahead">;
+
+export const itemQuery = (id: string, options: Ahead = {}) =>
   queryOptions({
     queryKey: itemKey(id),
     queryFn: async ({ signal, client }) => {
-      const item = await api.item(id, { signal });
+      const item = await api.item(id, { signal, ...options });
       // A title of the catalogue gets a lasting id when it is opened first; its page moves there.
       if (item.id !== id) client.setQueryData(itemKey(item.id), item);
       return item;
@@ -19,11 +22,11 @@ export const itemQuery = (id: string) =>
   });
 
 /** Jellyfin's item for a title of the catalogue. Its search takes a second or two, so a link asks once it is pointed at. */
-export const titleQuery = (kind: string, tmdb: string) =>
+export const titleQuery = (kind: string, tmdb: string, options: Ahead = {}) =>
   queryOptions({
     queryKey: ["title", kind, tmdb] as const,
     queryFn: async ({ signal }) => {
-      const opened = await api.openTitle(kind, tmdb, { signal });
+      const opened = await api.openTitle(kind, tmdb, { signal, ...options });
       const preview = previewOf(titlePreviewKey(kind, tmdb));
       if (preview) rememberPreview(opened.id, preview);
       return opened;
@@ -34,10 +37,10 @@ export const titleQuery = (kind: string, tmdb: string) =>
     retry: false,
   });
 
-export const personQuery = (id: string) =>
+export const personQuery = (id: string, options: Ahead = {}) =>
   queryOptions({
     queryKey: ["person", id] as const,
-    queryFn: ({ signal }) => api.person(id, { signal }),
+    queryFn: ({ signal }) => api.person(id, { signal, ...options }),
     staleTime: 60_000,
     gcTime: 30 * 60_000,
   });

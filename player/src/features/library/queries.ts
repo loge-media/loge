@@ -33,7 +33,7 @@ export const libraryQuery = (
   userId: string,
   kind: LibraryKind,
   sort: LibrarySort,
-  options: Pick<CallOptions, "priority"> = {},
+  options: Pick<CallOptions, "priority" | "ahead"> = {},
 ) =>
   infiniteQueryOptions({
     queryKey: ["library", userId, kind, sort] as const,

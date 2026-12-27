@@ -13,7 +13,8 @@ import { useDocumentTitle } from "../../lib/use-document-title.ts";
 
 /** A suggested title that is not in the library: Jellyfin is asked for its item, whose page then takes this one's place. */
 export const Route = createFileRoute("/_app/title/$kind/$tmdb")({
-  loader: ({ context, params }) => void context.queryClient.prefetchQuery(titleQuery(params.kind, params.tmdb)),
+  loader: ({ context, params, preload: ahead }) =>
+    void context.queryClient.prefetchQuery(titleQuery(params.kind, params.tmdb, { ahead })),
   component: TitlePage,
 });
 
