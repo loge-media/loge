@@ -3,10 +3,10 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
-import { appLink, HOME_IPV4 } from "../../../../src/player/app-link.ts";
 import { api, type ConfigPatch, call, errText, frontQuery, targetsQuery } from "../../lib/api.ts";
 import { HOST_PLACEHOLDER, isLocal, shownHost } from "../../lib/host.ts";
 import { kindOf, PROXY_KINDS, type ProxyKind, proxyExample } from "../../lib/proxy.ts";
+import { type App, playerAddresses, playerLink } from "../../lib/watch-at.ts";
 import { CopyText } from "../../ui/copy.tsx";
 import { Checks, Choice, Field, Notice, Pairs, Spinner, Text } from "../../ui/form.tsx";
 import { PageHead, Saved, usePage } from "../../ui/page.tsx";
@@ -513,7 +513,9 @@ function AccessPage() {
         />
       ) : null}
       {player ? <Findable on={findable} set={setFindable} saved={init?.discovery ?? true} now={search.data} /> : null}
-      {player && app.data ? <OnPhone {...app.data} /> : null}
+      {player && app.data ? (
+        <OnPhone app={app.data} browser={!(init?.mode === "proxy" && page.cfg.config.player?.cookies === "always")} />
+      ) : null}
       {err ? <Notice kind="error">{err}</Notice> : null}
       <div className="actions">
         <button type="button" id="save" className="primary" onClick={save}>
@@ -664,14 +666,13 @@ function Findable(p: { on: boolean; set: (on: boolean) => void; saved: boolean; 
 const KINDS = { home: "At home", tailnet: "Tailscale", domain: "Own domain" };
 
 /** The code that brings an app, or a phone's camera, to this server (docs/player.md §2.4.4). */
-function OnPhone(p: { serverId: string; addresses: { kind: keyof typeof KINDS; url: string }[] }) {
-  const list = [...p.addresses];
-  // Docker Desktop hides the computer's address from Loge. The one this page is open at leads here all the same.
-  if (!list.some((a) => a.kind === "home") && HOME_IPV4.test(location.hostname))
-    list.unshift({ kind: "home", url: `http://${location.hostname}:8090` });
-  const domain = list.find((a) => a.kind === "domain");
-  // first the one a camera opens: with a domain it works from everywhere
-  const link = appLink(p.serverId, [...(domain ? [domain.url] : []), ...list.map((a) => a.url)]);
+function OnPhone(p: {
+  app: NonNullable<App>;
+  /** a browser can sign in at these addresses; the app can in any case, it holds no cookie */
+  browser: boolean;
+}) {
+  const list = playerAddresses(p.app, location.hostname);
+  const link = playerLink(p.app, list);
   const tailnet = list.find((a) => a.kind === "tailnet");
   const machine = tailnet ? new URL(tailnet.url).hostname.split(".")[0] : undefined;
   return (
@@ -685,8 +686,10 @@ function OnPhone(p: { serverId: string; addresses: { kind: keyof typeof KINDS; u
               Scan this code in the Loge app and confirm the address it shows. It is
               {list.length > 1 ? " one of those below" : " the one below"}. Then the app knows this server
               {list.length > 1 ? ", at home and on the way, and asks again before you sign in at another address" : ""}.
-              The phone's camera opens the player in the browser instead. There is no password in the code: everybody
-              still signs in.
+              {p.browser
+                ? "The phone's camera opens the player in the browser instead."
+                : "It is for the app only: in a browser the player takes a sign-in at your reverse proxy's address alone, as set above."}{" "}
+              There is no password in the code: everybody still signs in.
             </p>
             <Pairs rows={list.map((a) => ({ key: a.url, name: KINDS[a.kind] ?? "", value: <code>{a.url}</code> }))} />
             {tailnet && machine !== "loge" ? (

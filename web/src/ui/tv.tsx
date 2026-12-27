@@ -3,9 +3,20 @@
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { api, call, configQuery, frontQuery } from "../lib/api.ts";
-import { HOST_PLACEHOLDER, isLocal, shownHost } from "../lib/host.ts";
+import { HOST_PLACEHOLDER } from "../lib/host.ts";
 import { watchesVideo } from "../lib/steps.ts";
+import { homeHost } from "../lib/watch-at.ts";
 import { Pairs } from "./form.tsx";
+
+/** The address bar does not say it, and Loge does not know it either. */
+export function HostUnknown(p: { id: string }) {
+  return (
+    <small className="hint" id={p.id}>
+      Loge could not find this server's address on your home network. Look it up in your router or in the server's
+      network settings (it looks like 192.168.1.20) and put it in place of "{HOST_PLACEHOLDER}".
+    </small>
+  );
+}
 
 export function WatchOnTv() {
   const { data: cfg } = useSuspenseQuery(configQuery);
@@ -19,8 +30,7 @@ export function WatchOnTv() {
   // nothing to watch with (audiobooks only has its own apps), or setup has not come this far
   if (!c.storage || !jf || !watchesVideo(c)) return null;
 
-  const local = isLocal(location.hostname);
-  const host = shownHost(location.hostname, front.data?.lan);
+  const host = homeHost(location, front.data?.lan);
   // Loge's own Jellyfin is on 8096 unless told otherwise; where the user's own is published only they know when
   // Loge found no port for it
   const port = jf.port ?? (own ? null : 8096);
@@ -64,13 +74,7 @@ export function WatchOnTv() {
                 : []),
             ]}
           />
-          {home && local && !host ? (
-            <small className="hint" id="tv-address-unknown">
-              You opened this panel on the server itself, and Loge could not find the server's address on your network.
-              Look it up in your router or in the server's network settings (it looks like 192.168.1.20) and put it in
-              place of "{HOST_PLACEHOLDER}".
-            </small>
-          ) : null}
+          {home && !front.isPending && !host ? <HostUnknown id="tv-address-unknown" /> : null}
           {a?.mode === "lan" || !a ? (
             <small className="hint">
               This works at home only. Devices elsewhere need another way in: see Settings → Access.

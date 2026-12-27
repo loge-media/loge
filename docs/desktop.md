@@ -67,7 +67,8 @@ What the window does:
   `src/desktop/update/handover.ts`): the page then says which version is checked, which one comes back if it does not
   work, what it waits for and for how long; after two minutes, that this takes too long and in how many minutes the old
   version is back at the latest.
-- Once the wizard is through, a start goes straight on to the player (`/open#to=watch`, above). Before that, the wizard.
+- Once the wizard is through, a start goes straight on to the player (`/open#to=watch`, above), in the window as in the
+  browser on Linux. So does "Finish" at the end of the wizard. Before that, a start opens the wizard.
 - **The bar** at the top belongs to the pages: "Watch | Settings" is part of the panel's (`web/src/ui/shell.tsx`) and of the
   player's (`player/src/features/shell/window-mode.tsx`), at the same place in both, also in a browser on Linux. ⌘1, ⌘2 and
   ⌘, in the Mac's menu, Ctrl+1, Ctrl+2 and Ctrl+, in the Windows window (`web/src/lib/window-bar.ts`); a browser keeps
@@ -103,8 +104,8 @@ the web engine does not play.
 
 ### Life cycle
 
-Linux: `loge-desktop` (menu entry "Loge") starts the background process unless it runs, and opens the browser. Closing the
-browser leaves Loge running. "Quit Loge" in the panel or in the entry's context menu ends everything. `loge-desktop
+Linux: `loge-desktop` (menu entry "Loge") starts the background process unless it runs, and opens the player in the browser
+(the wizard until Loge is set up). Closing the browser leaves Loge running. "Quit Loge" in the panel or in the entry's context menu ends everything. `loge-desktop
 start|stop|restart|status` do the same in a terminal; on the Mac `Loge.app/Contents/MacOS/Loge start|…`, on Windows
 `loge-desktop.cmd` in the install folder. macOS and Windows: the window, see above.
 

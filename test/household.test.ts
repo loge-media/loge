@@ -79,7 +79,10 @@ async function media() {
           Policy: { IsAdministrator: false, IsDisabled: false, EnableRemoteAccess: true, MaxParentalRating: null },
           Configuration: { SubtitleMode: "Default", PlayDefaultAudioTrack: true },
         };
+        if (users.some((x) => x.Name.toLowerCase() === n.Name.toLowerCase())) return send(400, "name taken");
+        if (fail.has("password in /Users/New")) n.password = ""; // Jellyfin saves the account first, then its password
         users.push(n);
+        if (fail.has("password in /Users/New")) return res.destroy();
         if (fail.has("answer to /Users/New")) return res.destroy();
         return send(200, n);
       }
@@ -231,7 +234,98 @@ describe("Jellyfin accounts", () => {
     m.fail.clear();
     expect(await hh.profiles(ctx)).toMatchObject({ status: "done", detail: "Mia added" });
     expect(m.users).toHaveLength(2);
+    expect(m.named("Mia").Policy).toMatchObject({ EnableRemoteAccess: false });
     expect(await hh.profiles(ctx)).toMatchObject({ status: "ok" });
+  });
+
+  it("is never somebody else's of that name, also not when an Apply broke off while it was made", async () => {
+    for (const lost of ["answer to /Users/New", "/Users/New"]) {
+      const m = await media();
+      const ctx = m.ctx(conf([mia]));
+      m.fail.add(lost);
+      await expect(hh.profiles(ctx)).rejects.toThrow();
+      m.fail.clear();
+      // before the next Apply somebody makes a user of that name in Jellyfin
+      const theirs = {
+        Id: "f".repeat(32),
+        Name: "Mia",
+        password: "their own",
+        Policy: { IsAdministrator: false, IsDisabled: false, EnableRemoteAccess: true },
+        Configuration: { SubtitleMode: "Always" },
+      };
+      m.users.push(structuredClone(theirs));
+      for (let i = 0; i < 2; i++)
+        await expect(hh.profiles(ctx)).rejects.toThrow("Jellyfin already has a user Mia that Loge did not make");
+      expect(m.users.find((u) => u.Id === theirs.Id)).toEqual(theirs);
+      expect((await hh.status(ctx))[0]?.state).toBe("new");
+      // with another name Loge goes on with the account it had made
+      await hh.profiles(m.ctx(conf([{ ...mia, name: "Mia B" }])));
+      expect(m.users.map((u) => u.Name).sort()).toEqual(["Mia", "Mia B", "admin"]);
+      expect(m.users.find((u) => u.Id === theirs.Id)).toEqual(theirs);
+    }
+  });
+
+  it("never stays without a password when Jellyfin stopped halfway through making it", async () => {
+    // behind the user's own proxy nobody is "at home": the account must not open without asking
+    const away = { access: { mode: "proxy", domain: "example.org" } };
+    for (const removed of [false, true]) {
+      const m = await media();
+      const ctx = m.ctx(conf([mia], away));
+      m.fail.add("password in /Users/New");
+      await expect(hh.profiles(ctx)).rejects.toThrow();
+      m.fail.clear();
+      expect(m.users[1]?.password).toBe("");
+      if (removed) await hh.profiles(m.ctx(conf([], away)));
+      await hh.profiles(ctx);
+      expect(m.users).toHaveLength(2);
+      expect(m.named("Mia").password.length).toBeGreaterThan(20);
+      expect((await hh.status(ctx))[0]).toMatchObject({ lock: "unset" });
+    }
+  });
+
+  it("is made only once when Jellyfin answers late, and an administrator is never taken for it", async () => {
+    const m = await media();
+    const ctx = m.ctx(conf([mia]));
+    m.fail.add("/Users/New");
+    await expect(hh.profiles(ctx)).rejects.toThrow();
+    const as = hh.accountsOf(m.store)[mia.id]?.as;
+    expect(as).toMatch(/^Mia [0-9a-f]{12}$/);
+    await expect(hh.profiles(ctx)).rejects.toThrow();
+    expect(hh.accountsOf(m.store)[mia.id]?.as).toBe(as);
+    m.fail.clear();
+    const boss = { Id: "e".repeat(32), Name: as ?? "", password: "x", Policy: { IsAdministrator: true } };
+    m.users.push({ ...structuredClone(boss), Configuration: {} });
+    await hh.profiles(ctx);
+    expect(m.users.find((u) => u.Id === boss.Id)).toMatchObject(boss);
+    expect(m.named("Mia").Id).not.toBe(boss.Id);
+  });
+
+  it("comes to Seerr only under its real name", async () => {
+    const m = await media();
+    const ctx = m.ctx(conf([mia]));
+    m.fail.add("answer to /Users/New");
+    await expect(hh.profiles(ctx)).rejects.toThrow();
+    m.fail.clear();
+    m.users.push({ Id: "f".repeat(32), Name: "Mia", password: "own", Policy: {}, Configuration: {} });
+    await expect(hh.profiles(ctx)).rejects.toThrow(/did not make/);
+    expect(await hh.requesters(ctx)).toMatchObject({ status: "ok", detail: "none" });
+    expect(m.seerr).toHaveLength(1);
+    const other = m.ctx(conf([{ ...mia, name: "Mia B" }]));
+    await hh.profiles(other);
+    await hh.requesters(other);
+    expect(m.seerr.map((x) => x.jellyfinUsername)).toEqual(["admin", "Mia B"]);
+  });
+
+  it("is switched off when the profile goes before its account was finished", async () => {
+    const m = await media();
+    m.fail.add("answer to /Users/New");
+    await expect(hh.profiles(m.ctx(conf([mia])))).rejects.toThrow();
+    m.fail.clear();
+    await hh.profiles(m.ctx(conf([])));
+    expect(m.users[1]?.Policy.IsDisabled).toBe(true);
+    await hh.profiles(m.ctx(conf([mia])));
+    expect(m.users.map((u) => u.Name)).toEqual(["admin", "Mia"]);
+    expect(m.named("Mia").Policy.IsDisabled).toBe(false);
   });
 
   it("let two people swap names, and one take the name of someone who left", async () => {
@@ -440,6 +534,19 @@ describe("settings restored from a backup", () => {
     importBundle(m.store.dataDir, path, { force: true });
     await expect(hh.profiles(ctx)).rejects.toThrow(/did not make/);
     expect(m.named("Mia").password).toBe("own");
+  });
+
+  it("an account Jellyfin made and Loge never heard of is found again after a restore", async () => {
+    const m = await media();
+    const ctx = m.ctx(conf([mia]));
+    m.fail.add("answer to /Users/New");
+    await expect(hh.profiles(ctx)).rejects.toThrow();
+    m.fail.clear();
+    writeFileSync(join(m.store.dataDir, "loge.yaml"), "version: 1\n");
+    const { path } = exportBundle(m.store.dataDir);
+    importBundle(m.store.dataDir, path, { force: true });
+    await hh.profiles(ctx);
+    expect(m.users.map((u) => u.Name)).toEqual(["admin", "Mia"]);
   });
 
   for (const lost of [false, true])
