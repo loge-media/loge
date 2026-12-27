@@ -402,6 +402,28 @@ describe("the Loge player in a browser", () => {
     await closeAll();
   });
 
+  it("keeps the account menu under the finger while the page behind it scrolls (2026-12-27)", async () => {
+    await configure({ features: ALL });
+    const { page } = await signedIn("ada", { viewport: { width: 390, height: 844 }, hasTouch: true });
+    // A menu opened by touch leaves the page scrollable, and a flick may still be running out.
+    await page.getByRole("heading", { name: "Continue watching" }).waitFor();
+    await page.getByRole("button", { name: "Account of ada" }).tap();
+    const about = page.getByRole("menuitem", { name: "About Loge" });
+    await about.click({ trial: true }); // it has finished opening
+    // Measured in the same breath as the scroll: a menu that catches up a frame later has lost the tap by then.
+    const [scrolled, moved] = (await page.evaluate(`(() => {
+      const top = () => document.querySelector('[role="menu"]').getBoundingClientRect().top;
+      const before = [scrollY, top()];
+      scrollBy({ top: 107, behavior: "instant" });
+      return [scrollY - before[0], top() - before[1]];
+    })()`)) as [number, number];
+    expect(scrolled).toBe(107);
+    expect(moved).toBe(0);
+    await about.tap();
+    await page.getByRole("dialog", { name: "About Loge" }).waitFor();
+    await closeAll();
+  });
+
   it("keeps the way back and the title below a phone's status bar", async () => {
     await configure({ features: ALL });
     const { page } = await signedIn("ada", { viewport: { width: 390, height: 844 } });

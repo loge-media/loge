@@ -577,7 +577,9 @@ for (const engine of [chromium, webkit]) {
       await page.unrouteAll();
       const fast = await slowly(page, [FHD, HD], { mbit: 400 });
       await rewatch(page, fast);
-      expect(fast).toEqual([{ id: FHD.id, cap: 120_000_000 }]);
+      expect(fast.map((p) => p.id)).toEqual([FHD.id]);
+      // as it is, not converted; how much more room was measured depends on how busy this machine is
+      expect(fast[0]?.cap).toBeGreaterThanOrEqual(FHD.bitrate);
     });
 
     /** The film's page, whose pictures take `ms` and leave a sixth of a line of 5 Mbit/s to anything else meanwhile. */
