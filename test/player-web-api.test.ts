@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, api, isSessionExpired, setSessionLostHandler } from "../player/src/lib/api.ts";
+import { isOffline } from "../player/src/lib/errors.ts";
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
@@ -83,6 +84,41 @@ describe("player API client", () => {
       }),
     );
     expect(await caught(api.me())).toMatchObject({ status: 0, code: "network" });
+  });
+
+  it("ends a request when its page is left or its time is over, also without AbortSignal.any", async () => {
+    vi.stubGlobal("AbortSignal", { timeout: AbortSignal.timeout.bind(AbortSignal) });
+    let signal: AbortSignal | undefined;
+    const fetch = vi.fn(async (_url: string, init?: RequestInit): Promise<Response> => {
+      signal = init?.signal ?? undefined;
+      signal?.throwIfAborted();
+      return new Promise((_, no) => signal?.addEventListener("abort", () => no(signal?.reason)));
+    });
+    vi.stubGlobal("fetch", fetch);
+    // the page's own end is not a failed connection
+    const page = new AbortController();
+    const left = api.me({ signal: page.signal }).catch((e: unknown) => e);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    expect(signal?.aborted).toBe(false);
+    page.abort(new Error("left"));
+    expect(await left).toEqual(new Error("left"));
+    // left before it began
+    await expect(api.me({ signal: page.signal })).rejects.toThrow("left");
+    expect(await caught(api.me({ signal: new AbortController().signal, timeoutMs: 5 }))).toMatchObject({
+      status: 0,
+      code: "network",
+    });
+  });
+
+  it("does not call a mistake of its own a missing connection", async () => {
+    const fetch = vi.fn(async () => json(me));
+    vi.stubGlobal("fetch", fetch);
+    // what an older browser says about something it does not have
+    vi.stubGlobal("AbortController", undefined);
+    const err = await api.me({ signal: AbortSignal.timeout(1000) }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(TypeError);
+    expect(isOffline(err)).toBe(false);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("reports a lost session, but not a wrong password", async () => {

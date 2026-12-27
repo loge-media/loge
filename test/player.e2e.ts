@@ -20,6 +20,7 @@ import { createPlayer, DEFAULT_DIST } from "../src/player/server.ts";
 import { CATALOG_URL, fakeCatalogue } from "./fakes/catalogue.ts";
 import { fakeJellyfin, hex, IDS, TOKEN, testSettings, USERS } from "./fakes/jellyfin.ts";
 import { readMp4 } from "./fakes/mp4.ts";
+import { olderBrowser } from "./fakes/older-browser.ts";
 import { fakeSeerr } from "./fakes/seerr.ts";
 
 const ALL: Feature[] = ["films", "series", "streaming", "requests", "keep"];
@@ -1250,6 +1251,34 @@ describe("the Loge player in a browser", () => {
       small = null;
       await closeAll();
     }
+  });
+
+  it("works in the oldest browsers the build is made for, from the sign-in to the film", async () => {
+    const { page } = await open();
+    await page.addInitScript(await olderBrowser("player/vite.config.ts"));
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await signIn(page);
+    await page.getByRole("heading", { name: "Continue watching" }).waitFor();
+    // the first of what they lack that Loge used without asking (2026-12-27): it said "not connected" on every page
+    expect(await page.evaluate("typeof AbortSignal.any")).toBe("undefined");
+    await mainNav(page).getByRole("link", { name: "Films" }).click();
+    await page.getByRole("link", { name: "Invented Film" }).first().waitFor();
+    await mainNav(page).getByRole("link", { name: "Series" }).click();
+    await page.getByRole("link", { name: "Invented Series" }).first().waitFor();
+    await page.goto(`${base}/search`);
+    await page.getByRole("combobox").fill("invented");
+    await page.getByRole("option", { name: "Invented Film" }).first().waitFor();
+    await page.goto(`${base}/history`);
+    await page.getByRole("heading", { level: 1 }).waitFor();
+    await page.locator("header button").last().click();
+    await page.getByRole("menuitem").first().waitFor();
+    await playFilm(page);
+    await expect.poll(() => playedSeconds(page)).toBeGreaterThan(0);
+    await page.getByRole("button", { name: "Back" }).first().click();
+    await page.getByRole("heading", { name: "Invented Film", level: 1 }).waitFor();
+    expect(errors).toEqual([]);
+    await closeAll();
   });
 
   it("tells Jellyfin nothing about a clip that plays instead of the film", async () => {
