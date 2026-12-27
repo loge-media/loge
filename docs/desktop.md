@@ -380,7 +380,7 @@ none is missing ([docs/release.md](release.md#notices)). Before anything is publ
 5. **Codecs.** The GPL ffmpeg includes H.264, HEVC and AAC encoders; patents are a question per country.
 6. **Names.** "Jellyfin" is used to say what is inside, not as the product's name.
 
-As with the server edition, Loge names and ships no content sources.
+As with the server edition, Loge contains no films and hosts none. Which accounts and sources are used is up to the user.
 
 ### fdk-aac: what there is to choose from
 

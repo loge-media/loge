@@ -115,8 +115,8 @@ After that:
 7. **Existing stack:** only when media containers already run on this host, or one of them holds a port Loge needs.
    [More on this](existing-services.md).
 8. **Install:** Loge gets the images, creates the containers and connects them.
-9. **Sources:** you choose from the catalogs of Prowlarr and AIOStreams, or say that you only have files of your own. Loge
-   ships none and preselects no account.
+9. **Sources:** which accounts and sources you use is up to you. You can choose from the catalogs of Prowlarr and AIOStreams, or
+   say that you only have files of your own. No account is needed for downloads.
 10. **Test:** every service is checked. With streaming on, a public-domain film has to play; without any stream add-on
     the test fails instead of passing unchecked.
 

@@ -14,7 +14,7 @@ locale: { language: en, country: CH }
 presets:
   language: { require: [en, de, unknown], prefer: [original, en] }
   quality: balanced-1080p           # 4k | balanced-1080p | compatible
-sources:                            # bring your own; nothing is pre-filled
+sources:                            # which ones you use is up to you
   debrid: { provider: torbox, keyFile: /data/secrets/debrid.key }
   indexers: []                      # Prowlarr definition names, e.g. picked from /api/v1/indexer/schema
   streamAddons: []                  # AIOStreams preset types (or {type, options})

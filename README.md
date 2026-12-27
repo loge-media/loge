@@ -51,8 +51,8 @@ The same pages on a phone:
 
 <img src="docs/images/phones.webp" alt="Three phone screens: the start page, a series with its episodes, and the wall of film posters">
 
-**Loge brings no films and no sources.** It works with the files you have. Everything else is yours to add: your accounts, your
-sources, and the rights to what you watch.
+**Loge contains no films and hosts none.** It works with the files you have. Which accounts and sources you use is up to you, and
+so are the rights to what you watch.
 
 <a id="run"></a>
 
