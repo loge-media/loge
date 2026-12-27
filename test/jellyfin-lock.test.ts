@@ -1,31 +1,38 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Ctx } from "../src/ctx.ts";
-import { freeLock, lockTaken } from "../src/jellyfin-lock.ts";
+import { repairDatabase } from "../src/desktop/services.ts";
+import { lockIn, orphaned, restore } from "../src/jellyfin-lock.ts";
 import { setOwnImageForTest } from "../src/own-image.ts";
 import { scrub, scrubLog } from "../src/scrub.ts";
-import { readyOrFreed } from "../src/wire/jellyfin.ts";
+import { readyOrRestored } from "../src/wire/jellyfin.ts";
 
-const TAKEN = "2026-01-31 03:30:40.3772415+00:00";
-const at = (iso: string) => Date.parse(iso);
+const LOCK = "2026-01-31 03:30:40.3772415+00:00";
+const NAME = "loge-copy.20260131T033500";
 let dir: string;
 let file: string;
+const own = (name: string) => join(dir, "SQLiteBackups", `${name}_jellyfin.db`);
 
-/** Jellyfin's database as a start that was cut off leaves it, with films in it. */
-function database(lock?: string) {
-  const db = new DatabaseSync(file);
-  db.exec("PRAGMA journal_mode = WAL");
-  db.exec(`CREATE TABLE "__EFMigrationsLock" ("Id" INTEGER PRIMARY KEY, "Timestamp" TEXT NOT NULL)`);
-  db.exec("CREATE TABLE Films (Name TEXT)");
-  for (let i = 0; i < 500; i++) db.prepare("INSERT INTO Films VALUES (?)").run(`Film ${i}`);
-  if (lock) db.prepare(`INSERT INTO "__EFMigrationsLock" VALUES (1, ?)`).run(lock);
+const sql = (path: string, run: string) => {
+  const db = new DatabaseSync(path);
+  db.exec(run);
   db.close();
-}
+};
 const films = (path = file) => {
   const db = new DatabaseSync(path);
   try {
@@ -34,159 +41,255 @@ const films = (path = file) => {
     db.close();
   }
 };
-const copies = () => readdirSync(dir).filter((f) => f.startsWith("loge-copy."));
+/** half of a change, as Jellyfin leaves it: a column that the next try stumbles over */
+const half = (path = file) => {
+  const db = new DatabaseSync(path);
+  try {
+    return (db.prepare("SELECT count(*) n FROM pragma_table_info('Films') WHERE name = 'Half'").get() as { n: number })
+      .n;
+  } finally {
+    db.close();
+  }
+};
+
+/** A start of Jellyfin that copies its database, and is cut off in the middle of the change. */
+function cutOff() {
+  sql(
+    file,
+    `PRAGMA journal_mode = WAL; CREATE TABLE "__EFMigrationsLock" ("Id" INTEGER PRIMARY KEY, "Timestamp" TEXT NOT NULL);
+     CREATE TABLE Films (Name TEXT); INSERT INTO Films VALUES ('a'), ('b'), ('c')`,
+  );
+  mkdirSync(join(dir, "SQLiteBackups"));
+  copyFileSync(file, own("20260131033036"));
+  sql(file, `INSERT INTO "__EFMigrationsLock" VALUES (1, '${LOCK}'); ALTER TABLE Films ADD COLUMN Half TEXT`);
+}
+/** The next start: copies the database as well, and waits for the lock. */
+const nextStart = () => copyFileSync(file, own("20260131033210"));
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "loge-jf-lock-"));
-  mkdirSync(join(dir, "data"));
-  dir = join(dir, "data");
+  dir = mkdtempSync(join(tmpdir(), "loge-jellyfin-lock-"));
   file = join(dir, "jellyfin.db");
 });
 afterEach(() => {
-  rmSync(join(dir, ".."), { recursive: true, force: true });
-  vi.unstubAllGlobals();
+  rmSync(dir, { recursive: true, force: true });
   setOwnImageForTest(undefined);
+  vi.unstubAllGlobals();
 });
 
-describe("a lock in Jellyfin's database", () => {
-  it("goes when it is older than the last start, after a copy of the database with the lock in it", () => {
-    database(TAKEN);
-    const freed = freeLock(file, at("2026-01-31T03:32:00Z"), new Date("2026-01-31T03:35:00Z"));
-    expect(freed).toEqual({ copy: join(dir, "loge-copy.20260131T033500"), taken: "2026-01-31T03:30:40.377Z" });
-    expect(lockTaken(file)).toBeUndefined();
-    expect(films()).toBe(500);
-    const copy = join(dir, "loge-copy.20260131T033500", "jellyfin.db");
-    expect(lockTaken(copy)).toBe(at("2026-01-31T03:30:40.377Z"));
-    expect(films(copy)).toBe(500);
+describe("a lock that a cut-off Jellyfin left in its database", () => {
+  it("is known for one only once a later start has found it, whatever the clock says", () => {
+    expect(orphaned(file)).toBeUndefined(); // no database yet
+    cutOff();
+    expect(lockIn(file)).toBe(LOCK);
+    expect(orphaned(file)).toBeUndefined(); // could be a change that is still going on
+    writeFileSync(own("20260131033210"), readFileSync(file).subarray(0, 5000)); // its copy is still being written
+    expect(orphaned(file)).toBeUndefined();
+    nextStart();
+    expect(orphaned(file)).toBe(LOCK);
   });
 
-  it("stays when it was taken after the last start: a large library takes its time", () => {
-    database(TAKEN);
-    expect(freeLock(file, at("2026-01-31T03:30:35Z"))).toBeUndefined();
-    expect(lockTaken(file)).toBe(at("2026-01-31T03:30:40.377Z"));
-    expect(copies()).toEqual([]);
+  it("goes with the half change: Jellyfin's copy from before is back, and the database as it was is kept", () => {
+    cutOff();
+    nextStart();
+    expect(restore(file, NAME)).toEqual({ kept: join(dir, NAME), from: own("20260131033036") });
+    expect([lockIn(file), films(), half()]).toEqual([undefined, 3, 0]);
+    const kept = join(dir, NAME, "jellyfin.db");
+    expect([lockIn(kept), films(kept), half(kept)]).toEqual([LOCK, 3, 1]);
+    expect(readdirSync(dir).sort()).toEqual(["SQLiteBackups", "jellyfin.db", NAME].sort());
+    expect(readdirSync(join(dir, "SQLiteBackups"))).toHaveLength(2);
+    expect(restore(file, NAME)).toBeUndefined();
   });
 
-  it("is not there: nothing happens, also without the table or the database", () => {
-    expect(freeLock(file, Date.now())).toBeUndefined();
-    expect(existsSync(file)).toBe(false);
-    new DatabaseSync(file).close();
-    expect(freeLock(file, Date.now())).toBeUndefined();
-    rmSync(file);
-    database();
-    expect(freeLock(file, Date.now())).toBeUndefined();
-    expect(copies()).toEqual([]);
-  });
-
-  it("stays while another process has the database open", async () => {
-    database(TAKEN);
-    const other = spawn(process.execPath, [
+  it("keeps what was only in the -wal, and leaves none beside the copy that is put back", async () => {
+    cutOff();
+    // a writer that is killed: its last change is in the -wal alone
+    const writer = spawn(process.execPath, [
+      "--input-type=module",
       "-e",
-      `const { DatabaseSync } = require("node:sqlite");
-       const db = new DatabaseSync(process.argv[1]); db.prepare("SELECT count(*) FROM Films").get();
-       console.log("open"); setInterval(() => db, 1000);`,
-      file,
+      `import { DatabaseSync } from "node:sqlite"; const d = new DatabaseSync(${JSON.stringify(file)});
+       d.exec("INSERT INTO Films (Name) VALUES ('late')"); console.log("in"); setInterval(() => d, 1000);`,
+    ]);
+    await once(writer.stdout, "data");
+    writer.kill("SIGKILL");
+    await once(writer, "exit");
+    expect(existsSync(`${file}-wal`)).toBe(true);
+    restore(file, NAME);
+    expect(existsSync(`${file}-wal`)).toBe(false);
+    expect([films(), films(join(dir, NAME, "jellyfin.db"))]).toEqual([3, 4]);
+  });
+
+  it("changes nothing without a good copy from before the change", () => {
+    cutOff();
+    nextStart();
+    const refuses = (why: RegExp) => {
+      expect(() => restore(file, NAME)).toThrow(why);
+      expect([lockIn(file), half(), existsSync(join(dir, NAME)), existsSync(`${file}.loge-next`)]).toEqual([
+        LOCK,
+        1,
+        false,
+        false,
+      ]);
+    };
+    const good = readFileSync(own("20260131033036"));
+    rmSync(own("20260131033036"));
+    refuses(/no copy from before/);
+    writeFileSync(own("20260129033036"), good); // of a start two days earlier
+    refuses(/no copy from before/);
+    writeFileSync(own("20260131033036"), good);
+    truncateSync(own("20260131033036"), 5000); // cut off itself
+    refuses(/no copy from before|damaged/);
+  });
+
+  it("changes nothing while another process has the database open", async () => {
+    cutOff();
+    const other = spawn(process.execPath, [
+      "--input-type=module",
+      "-e",
+      `import { DatabaseSync } from "node:sqlite"; const d = new DatabaseSync(${JSON.stringify(file)});
+       d.prepare("SELECT count(*) FROM Films").get(); console.log("open"); setInterval(() => d, 1000);`,
     ]);
     try {
       await once(other.stdout, "data");
-      expect(() => freeLock(file, Date.now())).toThrow(/locked/);
-      expect(lockTaken(file)).toBeDefined();
-      expect(copies()).toEqual([]);
+      expect(() => restore(file, NAME)).toThrow(/locked|in use/);
+      expect([lockIn(file), half(), existsSync(join(dir, NAME))]).toEqual([LOCK, 1, false]);
     } finally {
       other.kill("SIGKILL");
       await once(other, "exit");
     }
-    expect(freeLock(file, Date.now())).toBeDefined();
+    expect(restore(file, NAME)).toBeDefined();
+  });
+
+  it("is looked for by Loge Desktop before each start, which says why when it cannot be repaired", () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    repairDatabase(file); // the first start of all
+    writeFileSync(file, "no database at all, but that is for Jellyfin to say");
+    repairDatabase(file);
+    rmSync(file);
+    expect(log).not.toHaveBeenCalled();
+    cutOff();
+    repairDatabase(file);
+    expect([lockIn(file), half()]).toEqual([undefined, 0]);
+    expect(log.mock.calls[0]?.[0]).toContain(join(dir, "loge-copy."));
+    sql(file, `INSERT INTO "__EFMigrationsLock" VALUES (1, '${LOCK}')`);
+    rmSync(join(dir, "SQLiteBackups"), { recursive: true });
+    expect(() => repairDatabase(file)).toThrow(/cut off.*could not repair it: there is no copy.*jellyfin\.db/);
+    log.mockRestore();
   });
 });
 
 describe("Apply with a Jellyfin that waits for a lock", () => {
+  type Helper = { code: number; output: string };
   /** Docker with Jellyfin's container; the helper's program runs here, on the test's folder. */
-  const setup = (o: { started: string; adopted?: boolean; stops?: boolean; free?: () => unknown }) => {
+  const setup = (
+    o: { adopted?: boolean; stops?: boolean; starts?: boolean; helper?: (what: string) => Helper | undefined } = {},
+  ) => {
     const did: string[] = [];
     const logs: string[] = [];
-    const state = { Running: true, Status: "running", StartedAt: o.started };
-    const docker = {
-      inspect: async () => ({ Id: "jf", State: { ...state } }),
-      stop: async () => {
-        did.push("stop");
-        state.Running = o.stops === false;
-      },
-      start: async () => {
-        did.push("start");
-        state.Running = true;
-      },
-      runOnce: async (_image: string, [, what, , before]: string[]) => {
-        did.push(what as string);
-        const answer =
-          what === "free" ? (o.free?.() ?? freeLock(file, Date.parse(before as string))) : { taken: lockTaken(file) };
-        return { code: 0, output: `${JSON.stringify(answer ?? {})}\n` };
-      },
+    let running = true;
+    const answer = (what: string, name: string) => {
+      try {
+        return what === "restore" ? (restore(file, name) ?? {}) : { orphaned: orphaned(file) };
+      } catch (e) {
+        return { error: (e as Error).message };
+      }
     };
     const ctx = {
       url: () => "http://jellyfin:8096",
       config: { adopt: o.adopted ? { jellyfin: { container: "mine" } } : {} },
       container: () => "jf",
-      docker,
       log: (m: string) => logs.push(m),
+      docker: {
+        inspect: async () => ({ Id: "jf", State: { Running: running, Status: "" } }),
+        stop: async () => {
+          did.push("stop");
+          running = o.stops === false;
+        },
+        start: async () => {
+          did.push("start");
+          if (o.starts === false) throw new Error("port is taken");
+          running = true;
+        },
+        runOnce: async (_image: string, [, what = "", , name = ""]: string[]) => {
+          did.push(what);
+          return o.helper?.(what) ?? { code: 0, output: `${JSON.stringify(answer(what, name))}\n` };
+        },
+      },
     } as unknown as Ctx;
     setOwnImageForTest("sha256:loge");
-    // Jellyfin answers once nothing is locked in its database and it was started again
+    // Jellyfin answers once no lock and no half change is in its database and it was started again
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response("", { status: did.at(-1) === "start" && !lockTaken(file) ? 401 : 503 })),
+      vi.fn(async () => new Response("", { status: did.at(-1) === "start" && !lockIn(file) && !half() ? 401 : 503 })),
     );
     return { ctx, did, logs };
   };
+  const folders = () => readdirSync(dir).filter((f) => f.startsWith("loge-copy."));
 
-  it("stops it, copies the database, removes the lock, starts it, and says where the copy is", async () => {
-    database(TAKEN);
-    const { ctx, did, logs } = setup({ started: "2026-01-31T03:32:05.1Z" });
-    const said = await readyOrFreed(ctx, 5, 1000, 1);
-    expect(did).toEqual(["look", "stop", "free", "start"]);
-    expect(said).toContain("the volume loge-jellyfin-config, folder ");
-    expect(said).toContain(copies()[0]);
-    expect(logs.join("\n")).toContain("removed the lock of 2026-01-31T03:30:40.377Z");
+  it("stops it, puts its copy back, starts it, and says where the database as it was is", async () => {
+    cutOff();
+    nextStart();
+    const { ctx, did, logs } = setup();
+    const said = await readyOrRestored(ctx, 5, 1000, 1);
+    expect(did).toEqual(["look", "stop", "restore", "start"]);
+    expect(said).toContain(`the volume loge-jellyfin-config, folder data/${folders()[0]}`);
     // readable in the log as well, not blackened like a key
-    expect(scrubLog(logs.join("\n"), [])).toContain(copies()[0]);
+    expect(scrubLog(logs.join("\n"), [])).toContain(folders()[0]);
     expect(scrub(said ?? "", [])).toBe(said);
   });
 
-  it("leaves one alone that is still changing its database", async () => {
-    database(TAKEN);
-    const { ctx, did } = setup({ started: "2026-01-31T03:30:30Z" });
-    await expect(readyOrFreed(ctx, 5, 20, 1)).rejects.toThrow(/still starting/);
-    expect(did).toEqual(["look"]);
+  it("leaves a change alone that is still going on, for as long as it waits", async () => {
+    cutOff();
+    const { ctx, did } = setup();
+    await expect(readyOrRestored(ctx, 5, 20, 1)).rejects.toThrow(/still starting/);
+    expect(new Set(did)).toEqual(new Set(["look"]));
+    expect(did.length).toBeGreaterThan(1); // a later start may still be making its copy at the first look
   });
 
-  it("judges nothing by a clock that was set back, and touches no adopted Jellyfin", async () => {
-    database(TAKEN);
-    const ahead = setup({ started: new Date(Date.now() + 3_600_000).toISOString() });
-    await expect(readyOrFreed(ahead.ctx, 5, 20, 1)).rejects.toThrow(/still starting/);
-    expect(ahead.did).toEqual([]);
-    const adopted = setup({ started: "2026-01-31T03:32:05Z", adopted: true });
-    await expect(readyOrFreed(adopted.ctx, 5, 20, 1)).rejects.toThrow(/still starting/);
-    expect(adopted.did).toEqual([]);
+  it("does not touch an adopted Jellyfin", async () => {
+    cutOff();
+    nextStart();
+    const { ctx, did } = setup({ adopted: true });
+    await expect(readyOrRestored(ctx, 5, 20, 1)).rejects.toThrow(/still starting/);
+    expect(did).toEqual([]);
   });
 
-  it("changes nothing when the container does not stop or the check fails, starts it again and says why", async () => {
-    database(TAKEN);
-    const runs = setup({ started: "2026-01-31T03:32:05Z", stops: false });
-    await expect(readyOrFreed(runs.ctx, 5, 20, 1)).rejects.toThrow(/did not repair it: its container did not stop/);
+  it("starts it again and says why when it cannot repair it", async () => {
+    cutOff();
+    nextStart();
+    const runs = setup({ stops: false });
+    await expect(readyOrRestored(runs.ctx, 5, 20, 1)).rejects.toThrow(
+      /could not repair it: its container did not stop/,
+    );
     expect(runs.did).toEqual(["look", "stop", "start"]);
-    const damaged = setup({ started: "2026-01-31T03:32:05Z", free: () => ({ error: "its database is damaged: x" }) });
-    await expect(readyOrFreed(damaged.ctx, 5, 20, 1)).rejects.toThrow(/did not repair it: its database is damaged/);
-    expect(damaged.did.at(-1)).toBe("start");
-    expect(lockTaken(file)).toBeDefined();
+    rmSync(own("20260131033036"));
+    const none = setup();
+    await expect(readyOrRestored(none.ctx, 5, 20, 1)).rejects.toThrow(/no copy from before.*updates\.md/);
+    expect(none.did.at(-1)).toBe("start");
+    expect([lockIn(file), folders()]).toEqual([LOCK, []]);
   });
 
-  it("names the copy when Jellyfin does not come up afterwards either", async () => {
-    database(TAKEN);
-    const { ctx } = setup({ started: "2026-01-31T03:32:05Z" });
+  it("names the folder also when the helper dies without an answer or Jellyfin does not start again", async () => {
+    cutOff();
+    nextStart();
+    const lost = setup({ helper: (what) => (what === "restore" ? { code: 137, output: "" } : undefined) });
+    await expect(readyOrRestored(lost.ctx, 5, 20, 1)).rejects.toThrow(
+      /without a result \(137\).*folder data\/loge-copy\./,
+    );
+    expect(lost.did.at(-1)).toBe("start");
+    const down = setup({ starts: false });
+    await expect(readyOrRestored(down.ctx, 5, 20, 1)).rejects.toThrow(
+      /folder data\/loge-copy\..*did not start again: port/,
+    );
+  });
+
+  it("names the folder when Jellyfin does not come up afterwards either", async () => {
+    cutOff();
+    nextStart();
+    const { ctx } = setup();
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response("", { status: 503 })),
     );
-    await expect(readyOrFreed(ctx, 5, 20, 1)).rejects.toThrow(/does not get on with it.*loge-copy\..*updates\.md/);
+    await expect(readyOrRestored(ctx, 5, 20, 1)).rejects.toThrow(/does not start either.*folder data\/loge-copy\./);
   });
 });

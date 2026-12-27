@@ -145,38 +145,37 @@ as before the attempt: to go on, press "Update" or **"Roll back" once more**.
 
 ## When Jellyfin was cut off while it changed its database
 
-A new Jellyfin changes its database at its first start; a large library takes minutes. Before that it puts a lock into the
-database, as a row in a table. A power cut or a kill at that moment leaves the row behind, and every later start waits for it
-without an end: Jellyfin's page stays at "starting".
+A new Jellyfin changes its database at its first start; a large library takes minutes. It copies the database first, to
+`data/SQLiteBackups/` in its volume, and puts a lock into it, as a row in a table. A power cut or a kill at that moment leaves
+the lock and half a change behind. Every later start then waits without an end: Jellyfin's page stays at "starting". Taking out
+the row is not enough, because some of the changes fail at the half that is there already.
 
-The next Apply ("Try again") finds that (`src/jellyfin-lock.ts`). When Jellyfin does not answer for 45 seconds, Loge reads the
-lock. One taken after the container's last start belongs to a change that is still going on: Loge waits and touches nothing,
-however long it takes. One from before that start is held by nobody. Then Loge stops Jellyfin, copies the database, opens it
-for itself alone (SQLite refuses that while anything else has it open), checks it, removes the row and starts Jellyfin, which
-goes on where it was cut off. When a step fails, nothing is changed and the run says why. It does nothing to a Jellyfin of
-your own that Loge only uses, and nothing when the clock was set back since the start.
+**The next Apply ("Try again") repairs that** (`src/jellyfin-lock.ts`). While Jellyfin does not answer, Loge looks every 45 seconds
+whether a copy in `SQLiteBackups` has the same lock in it. Only a start that found the lock there can have made such a copy, so
+whoever took it is gone. Without one the change may still be going on, and Loge waits and touches nothing. Then Loge stops
+Jellyfin, puts back the copy from before the change, and starts it: Jellyfin makes the whole change again. Nothing is lost,
+since Jellyfin did not run in between. When a step fails, the database stays the one it was and the run says why. Loge does
+nothing of this to a Jellyfin of your own that it only uses.
 
-The copy is a folder in Jellyfin's volume, `data/loge-copy.<date>T<time>` (UTC); the run names it. Delete it once your films, series
-and watched marks are all there:
+The database as it was is kept in Jellyfin's volume, in a folder that the run names: `data/loge-copy.<date>T<time>` (UTC). Delete it
+once your films, series and watched marks are all there. Jellyfin leaves its own copies from the starts that were cut off or
+waited as well; they are as large as the database each.
 
 ```
-docker exec loge-jellyfin sh -c 'ls -d /config/data/loge-copy.*'
+docker exec loge-jellyfin sh -c 'ls -d /config/data/loge-copy.* /config/data/SQLiteBackups/*'
 docker exec loge-jellyfin rm -r /config/data/loge-copy.<date>T<time>
 ```
 
-If Jellyfin does not get on with it:
+If the run says it could not repair it: after an update from the panel, "Roll back" returns to the release before, with
+Jellyfin's data from before the update. Otherwise put a copy back by hand. The right one is the newest that was made before the
+change was cut off; the later ones have the lock in them.
 
-- **After an update of Loge from the panel,** "Roll back" returns to the release before with Jellyfin's data from before the
-  change. That is the better way back.
-- **Otherwise** put the copy back. It is the database as it was cut off, lock included, so this helps for another attempt (the
-  next Apply removes the lock again) or for a report, not for an older Jellyfin:
-
-  ```
-  docker stop loge-jellyfin
-  docker run --rm -v loge-jellyfin-config:/config --entrypoint sh "$(docker inspect -f '{{.Image}}' loge)" -c \
-    'cd /config/data && rm -f jellyfin.db jellyfin.db-wal jellyfin.db-shm && cp -p loge-copy.<date>T<time>/* .'
-  docker start loge-jellyfin
-  ```
+```
+docker stop loge-jellyfin
+docker run --rm -v loge-jellyfin-config:/config --entrypoint sh "$(docker inspect -f '{{.Image}}' loge)" -c \
+  'cd /config/data && cp -p SQLiteBackups/<name>_jellyfin.db next.db && mkdir as-it-was && mv jellyfin.db* as-it-was/ && mv next.db jellyfin.db'
+docker start loge-jellyfin
+```
 
 ## Old images
 
