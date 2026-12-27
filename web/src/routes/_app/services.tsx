@@ -290,7 +290,7 @@ function ServicesPage() {
     onSettled: () => list.refetch(),
   });
   const wanted = list.data?.filter((s) => s.wanted) ?? [];
-  const up = wanted.filter((s) => s.state === "running" && s.healthy !== false);
+  const up = wanted.filter((s) => s.state === "running" && s.healthy !== false && !s.portTaken);
   const down = wanted.filter((s) => !up.includes(s));
   const off = (list.data?.length ?? 0) - wanted.length;
   return (
@@ -335,7 +335,13 @@ function ServicesPage() {
       {list.data ? (
         <div className="rows services">
           {list.data.map((s) => {
-            const dot = !s.wanted ? "" : s.state !== "running" ? "bad" : s.healthy === false ? "warn" : "ok";
+            const dot = !s.wanted
+              ? ""
+              : s.state !== "running"
+                ? "bad"
+                : s.healthy === false || s.portTaken
+                  ? "warn"
+                  : "ok";
             const busy = restart.isPending && restart.variables === s.id;
             return (
               <Fragment key={s.id}>
@@ -355,6 +361,7 @@ function ServicesPage() {
                       <span className={`dot ${dot}`} title={s.healthy === false ? "not answering" : s.state} />
                       {s.state}
                       {s.healthy === false ? " · not answering" : ""}
+                      {s.portTaken ? ` · port ${s.port} is taken` : ""}
                     </span>
                     <small>{s.status}</small>
                   </div>

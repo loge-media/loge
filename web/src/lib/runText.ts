@@ -5,6 +5,7 @@ import { serviceName } from "../../../src/plugins/meta.ts";
 const STEPS: Record<string, string> = {
   health: "starts and answers",
   container: "container",
+  port: "port",
   adopt: "your own container",
   version: "Docker version",
   cleanup: "clean up",

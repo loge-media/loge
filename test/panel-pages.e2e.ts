@@ -1348,7 +1348,7 @@ it("suggests a media folder that fits this host, and keeps what the user chose",
 it("shows a pasted Jellyfin key as saved, and a port one of Loge's services needs as taken", async () => {
   const { page, api, seen } = await open(1280);
   const clash =
-    "Port 5055 on this host is taken by the container wiki. Loge's own Seerr needs that port, so Install would stop there.";
+    "Port 5055 on this host is taken by the container wiki. Loge's own Seerr needs that port, so Install would fail for it.";
   const report = {
     found: [{ ...found("my-jellyfin"), key: { ok: false, detail: "saved in Loge (you pasted it)", saved: true } }],
     configured: { jellyfin: { container: "my-jellyfin", connect: true } },

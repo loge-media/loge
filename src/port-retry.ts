@@ -8,11 +8,13 @@ import { type Config, loadConfig } from "./config.ts";
 import type { Ctx } from "./ctx.ts";
 import type { ContainerSummary, Docker } from "./docker.ts";
 import { makeCtx } from "./engine.ts";
+import { asMade, leftOut } from "./front-door.ts";
 import { acquireRunLock, LockedError, lockHolder } from "./lock.ts";
 import { putOnOwnNetwork } from "./networks.ts";
 import { services } from "./plugins/index.ts";
 import { busyPort } from "./ports.ts";
 import { portHint } from "./reconcile.ts";
+import { Store } from "./secrets.ts";
 import { applyProblem, readPlan } from "./update.ts";
 
 /** One try a minute. What is still taken then is not a connection that is about to end. */
@@ -64,9 +66,10 @@ export async function retryPorts(
   // Only what the next Apply would start as it is: not a service that was switched off or adopted, nor an old container.
   const ctx = await ctxOf(dataDir, loadConfig(path), () => {});
   const wanted = services(ctx.config, ctx.secrets);
+  const without = leftOut(new Store(dataDir, { readOnly: true }));
   const ours = due.flatMap((c) => {
     const svc = wanted.find((w) => c.Names.includes(`/loge-${w.id}`));
-    return svc && c.Labels["loge.spec-hash"] === specHash(svc) ? [{ id: c.Id, name: svc.id }] : [];
+    return svc && c.Labels["loge.spec-hash"] === specHash(asMade(svc, without)) ? [{ id: c.Id, name: svc.id }] : [];
   });
   if (!ours.length) return;
 
