@@ -1,6 +1,6 @@
 # Working on Loge
 
-Loge is a Docker controller with a setup panel. Keep the CLI and panel on the same configuration, planning and execution path. The README describes the installation. The design notes in `docs/` also contain proposals, so check the implementation and tests before assuming a feature ships.
+Loge is a Docker controller with a setup panel. Keep the CLI and panel on the same configuration, planning and execution path. The README is the short way in, and `docs/README.md` lists the pages for users and the design notes. When a command or a page of the panel changes, change them there. The design notes in `docs/` also contain proposals, so check the implementation and tests before assuming a feature ships.
 
 ## Where changes belong
 
@@ -23,6 +23,7 @@ Use Node 24 or newer and the pnpm version pinned in `package.json`. The producti
 - For a bug fix, first reproduce the failure with a focused test. Check the retry and persisted state as well as the initial error.
 - Run `pnpm typecheck`, `pnpm lint`, `pnpm check:sources` and `pnpm test`. Biome formats the code. Use `pnpm exec biome check --write <paths>` on the files you changed.
 - For panel changes install Chromium once with `pnpm exec playwright install --only-shell chromium`, then run `pnpm test:e2e`. This builds the SPA and exercises it against a temporary panel on loopback. Provisioning and external services are simulated. The player's touch tests also run in WebKit, the engine of every iPhone, where `playwright install webkit` works; elsewhere they are skipped, and CI runs them.
+- After a change to the look of the player or the panel, make the README's pictures again with `pnpm docs:pictures` and look at them (docs/development.md).
 - CI also runs `scripts/smoke.sh` and `scripts/smoke-nas.sh` against the built Docker image. Use a disposable Docker environment for those tests. Their cleanup removes containers and volumes by name and label.
 
 - For changes that reach Loge Desktop (its folder, the wiring of Jellyfin and AIOStreams, the panel's shared routes) run `pnpm desktop:build --no-package` and `pnpm desktop:smoke` on Linux x64: the real services from the bundle in a temporary folder, no Docker, about a minute each. A change to what differs on macOS (`proc-macos.ts`, `system.ts`, the launcher, `scripts/desktop/build.ts`) needs the same on a Mac: `--target macos-arm64 --mac SSH_HOST`, then `smoke.ts` there.
