@@ -333,6 +333,12 @@ docker run --rm --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" imp
 docker start loge   # then press Apply
 ```
 
+- **Household profiles**: on the same server they keep their Jellyfin accounts with history, PIN and password as they are
+  now; someone who joined after the backup is switched off, not deleted. On a new server without the old Jellyfin volumes
+  they get new accounts, and whoever had a PIN or password needs a new one (page Profiles): Loge does not know it. A
+  user of the same name that Loge did not make is never touched; Apply says so.
+- `export --out /out` stops when nothing is mounted at `/out` (`-v "$PWD":/out`), as the file would be gone with the
+  container.
 - The file holds `loge.yaml`, everything in `/data/secrets/`, `state.json` and the panel accounts (`panel.db`), so **every
   secret of the install** is in it: the services' password, API keys, debrid key (your Loge password only as a hash). It is written with mode 0600 and belongs to
   root; keep it as safe as a password.

@@ -6,8 +6,10 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,6 +23,7 @@ import {
   backupJob,
   exportBundle,
   exportCommand,
+  goesWithContainer,
   importBundle,
   importCommand,
   pathProblem,
@@ -222,6 +225,30 @@ describe("loge import", () => {
     restored.close();
   });
 
+  it("takes the profiles' accounts along, to be looked for, also from a backup without the settings of today", () => {
+    const { dir, db } = install();
+    db.close();
+    const mia = { userId: "a1", lock: "pin" };
+    const state = (profiles: unknown) =>
+      writeFileSync(join(dir, "state.json"), JSON.stringify({ "jellyfin.profiles": profiles }));
+    state({ mia, half: { userId: "", lock: "unset", half: true }, odd: 3 });
+    const { path } = exportBundle(dir);
+    const accounts = (to: string) => JSON.parse(readFileSync(join(to, "state.json"), "utf8"))["jellyfin.profiles"];
+    const to = join(tmp(), "data");
+    importBundle(to, path);
+    expect(accounts(to)).toEqual({ mia: { ...mia, restored: true } });
+    // what today's settings know is newer, and a damaged state.json is no reason not to import
+    state({ mia: { userId: "a2", lock: "open", off: true }, tom: { userId: "b1", lock: "open" } });
+    importBundle(dir, path, { force: true });
+    expect(accounts(dir)).toEqual({
+      mia: { userId: "a2", lock: "open", off: true, restored: true },
+      tom: { userId: "b1", lock: "open", restored: true },
+    });
+    writeFileSync(join(dir, "state.json"), '{"jellyfin.pro');
+    importBundle(dir, path, { force: true });
+    expect(accounts(dir)).toEqual({ mia: { ...mia, restored: true } });
+  });
+
   it("refuses an existing config without --force and leaves it alone", () => {
     const { dir, db } = install();
     const { path } = exportBundle(dir);
@@ -406,6 +433,37 @@ describe("loge import", () => {
 });
 
 const copies = (dir: string) => readdirSync(join(dir, "backup")).filter((n) => n.includes("before-import"));
+
+describe("where an export goes", () => {
+  const dir = realpathSync(tmp());
+  const mounts = (...points: string[]) =>
+    ["/", "/proc", "/etc/hosts", ...points]
+      .map((p, i) => `${i} 1 0:1 / ${p.replaceAll(" ", "\\040")} rw - ext4 x rw`)
+      .join("\n");
+  const at = (points: string[], over = {}) => ({
+    contained: true,
+    main: true,
+    mounts: () => mounts(...points),
+    ...over,
+  });
+
+  it("is lost with the container unless a folder is mounted there", () => {
+    expect(goesWithContainer(join(dir, "not-there", "x.json.gz"), at([]))).toBe(true);
+    expect(goesWithContainer(dir, at([`${dir}-other`]))).toBe(true);
+    expect(goesWithContainer(dir, at([dir]))).toBe(false);
+    expect(goesWithContainer(join(dir, "new", "x.json.gz"), at([dir]))).toBe(false);
+    mkdirSync(join(dir, "my backups"));
+    expect(goesWithContainer(join(dir, "my backups"), at([join(dir, "my backups")]))).toBe(false);
+    // a link out of the mounted folder
+    symlinkSync(tmpdir(), join(dir, "link"));
+    expect(goesWithContainer(join(dir, "link", "x"), at([dir]))).toBe(true);
+  });
+
+  it("is up to the user outside a container and with docker exec", () => {
+    expect(goesWithContainer(dir, at([], { contained: false }))).toBe(false);
+    expect(goesWithContainer(dir, at([], { main: false }))).toBe(false);
+  });
+});
 
 describe("the settings an import replaces", () => {
   /** An install, and an export of another one. */

@@ -13,6 +13,7 @@ it("stops before the next step once the lock is gone, keeping the steps before i
   let checks = 0;
   const ctx = {
     config,
+    store: { get: () => undefined },
     log: () => {},
     lockCheck: () => {
       if (++checks === 3) throw new LockLostError(undefined);
