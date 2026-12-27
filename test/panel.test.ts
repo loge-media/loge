@@ -276,6 +276,25 @@ describe("run events", () => {
   });
 });
 
+describe("profiles", () => {
+  it("says when what is saved is not applied yet", async () => {
+    const d = mkdtempSync(join(tmpdir(), "loge-pending-"));
+    const store = new Store(d);
+    const runner = new Runner(store);
+    const auth = { apiUser: async () => "admin" } as unknown as PanelAuth;
+    const api = buildApi({ dataDir: d, store, docker: fakeDocker, auth, clientIp: async () => "x", runner });
+    const pending = async () =>
+      ((await (await api.request("/profiles", { headers: H })).json()) as { pending: boolean }).pending;
+    expect(await pending()).toBe(false);
+    const last = { kind: "apply", at: "2026-01-01T00:00:00Z", seconds: 0, failed: 0, changed: 0, results: [] };
+    store.set("panel.rev", 2);
+    store.set("panel.lastApply", { ...last, rev: 1 });
+    expect(await pending()).toBe(true);
+    store.set("panel.lastApply", { ...last, rev: 2 });
+    expect(await pending()).toBe(false);
+  });
+});
+
 describe("rate limit", () => {
   it("rate-limits sign-in attempts", async () => {
     let last = 0;

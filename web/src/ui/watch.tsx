@@ -32,7 +32,15 @@ function useWatchAt(): WatchAt | null | undefined {
 }
 
 function Addresses(p: { id: string; at: WatchAt; list: At[] }) {
-  if (p.at.own && !p.list.length) return <p id={`${p.id}-own`}>Open Jellyfin at the address you already use for it.</p>;
+  // only the user knows it
+  if (p.at.theirs && !p.list.length)
+    return (
+      <p id={`${p.id}-own`}>
+        {p.at.theirs === "proxy"
+          ? "The player's address at your reverse proxy. Only there does it take a sign-in, as set under Access."
+          : "The address you already use for your Jellyfin."}
+      </p>
+    );
   const port = p.at.app === "player" ? 8090 : 8096;
   const rows = p.list.length ? p.list : [{ kind: "home" as const, url: `http://${HOST_PLACEHOLDER}:${port}` }];
   return (
@@ -70,6 +78,7 @@ export function Watch() {
       <p>
         {player ? "Your films and series are in Loge's player." : "Your films and series are in Jellyfin."}{" "}
         {at.running ? "It opens in any browser." : "It is not running right now: its line below says more."}
+        {at.ownLogin ? " Sign in there with a user of your own Jellyfin." : ""}
       </p>
       <p className="muted">On another computer, a tablet or a phone, open:</p>
       <Addresses id="watch" at={at} list={at.addresses} />
@@ -77,7 +86,7 @@ export function Watch() {
         <small className="hint">
           This works at home only. For a way in from elsewhere see <Link to="/access">Settings → Access</Link>.
         </small>
-      ) : mode === "proxy" ? (
+      ) : mode === "proxy" && !at.theirs ? (
         <small className="hint">
           From outside, use the name your reverse proxy serves {player ? "the player" : "Jellyfin"} under.
         </small>
@@ -103,11 +112,18 @@ export type Lock = "open" | "pin" | "password" | "unset" | null;
 
 /** Whether this person gets in at all, and if so, how. In the words of the page they see. */
 function signIn(p: Person, at: WatchAt): { ready: boolean; atHomeOnly: boolean; text: ReactNode } {
-  const no = (text: string) => ({ ready: false, atHomeOnly: true, text });
+  const no = (text: ReactNode) => ({ ready: false, atHomeOnly: true, text });
   const real = p.lock === "password";
   if (p.locked) return no(`${p.name} is locked out after too many wrong tries. Set a new PIN or password first.`);
   if (!p.lock || p.lock === "unset" || (!real && !p.home)) return no(`Set a password for ${p.name} first.`);
   const player = at.app === "player";
+  if (p.pending)
+    return no(
+      <>
+        You have saved changes that are not applied yet. <Link to="/apply">Apply</Link> them first: then this box says
+        how {p.name} gets in.
+      </>,
+    );
   if (player && p.hidden && !real)
     return no(`Set a password with at least ${p.passwordMin} characters for ${p.name} first: the note below says why.`);
   if (player && p.open === "never" && p.lock === "open")
@@ -144,6 +160,8 @@ interface Person {
   hidden: boolean;
   open: "never" | "home" | "tailnet";
   passwordMin: number;
+  /** what is saved is not what runs: names and rules may still be the old ones */
+  pending: boolean;
 }
 
 /** What to tell one person: where to go, and what to do there. */

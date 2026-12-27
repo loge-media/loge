@@ -222,16 +222,17 @@ export function buildApi(d: Deps) {
     }
   };
 
+  const pending = () => (runner.lastApply()?.rev ?? configRev()) !== configRev();
   const stack = stackHealth({
     dataDir,
     store,
     docker: d.docker,
     desired,
     busy: () => runner.running || swapping(),
-    pending: () => (runner.lastApply()?.rev ?? configRev()) !== configRev(),
+    pending,
   });
 
-  const routes = { ...d, desired, runner, requireUser, need, ctxFor, notLocked };
+  const routes = { ...d, desired, runner, requireUser, need, ctxFor, notLocked, pending };
 
   return (
     new Hono<Env>()

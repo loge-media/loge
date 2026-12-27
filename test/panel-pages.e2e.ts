@@ -91,6 +91,7 @@ const answers = (): Record<string, unknown> => ({
     ownSeerr: false,
     player: true,
     hidden: false,
+    pending: false,
   },
   "GET /api/access/front": { taken: [], proxy: null, lan: null },
   "GET /api/access/targets": [
@@ -1686,6 +1687,16 @@ it("shows how each person watches: the address, a code, and what to do there", a
   expect(await ask("Tom")).toMatch(/Sign in as Tom with the password/);
   status.hidden = false;
 
+  // a name being typed is nobody's yet, and what is saved only is not there either
+  await page.reload();
+  await person("Mia").locator("input").first().fill("Maja");
+  expect(await page.locator('[data-profile="Maja"]').getByRole("button", { name: "How Mia watches" }).count()).toBe(1);
+  status.pending = true;
+  await page.reload();
+  expect(await ask("Mia")).toMatch(/not applied yet.*Apply/s);
+  expect(await person("Mia").locator("svg.qr").count()).toBe(0);
+  status.pending = false;
+
   // the player always asks
   config.player = { newRequesters: "import", openProfiles: "never" };
   await page.reload();
@@ -1717,6 +1728,25 @@ it("says what a person may add, in words that fit what is switched on", async ()
   const select = await page.getByLabel("New titles: Mia").boundingBox();
   expect(Math.abs((head?.x ?? 0) - (select?.x ?? 99))).toBeLessThan(2);
   expect(await overflow(page)).toBe(0);
+
+  // the user's own Seerr decides itself, except about whom Loge makes a user there at their first request
+  const status = api["GET /api/profiles"] as { newTitles: boolean; ownSeerr: boolean };
+  status.ownSeerr = true;
+  for (const [newRequesters, says] of [
+    ["import", "Your own Seerr decides here, too"],
+    ["auto", "is downloaded without you seeing it first, unless they have a user in your own Seerr already"],
+    ["admin", "once you have added them to your own Seerr"],
+  ]) {
+    config.player = { newRequesters };
+    config.plugins = ["core", "downloads", "requests", "player"];
+    await page.reload();
+    await note
+      .getByText(says ?? "")
+      .first()
+      .waitFor();
+    expect(await overflow(page)).toBe(0);
+  }
+  status.ownSeerr = false;
 
   config.plugins = ["core", "downloads", "favourites"];
   await page.reload();

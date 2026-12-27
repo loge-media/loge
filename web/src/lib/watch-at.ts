@@ -65,6 +65,10 @@ export interface WatchAt {
   addresses: At[];
   /** the server's address at home is not known, though there is one */
   noHome: boolean;
+  /** only the user knows the address: their proxy's name for the player, or where their own Jellyfin is published */
+  theirs: "proxy" | "jellyfin" | null;
+  /** the button leads to a sign-in with an account of the user's own Jellyfin, where Loge has none itself */
+  ownLogin: boolean;
   /** what a code for a phone says; `homeFirst` for somebody who may watch at home only */
   code: (homeFirst: boolean) => string | null;
 }
@@ -86,6 +90,10 @@ export function watchAt(p: {
   // switched on and not applied yet, or switched off and still around: not the way to watch
   const player = p.services.find((s) => s.id === "player" && s.wanted && s.state === "running");
 
+  const proxy = c.access?.mode === "proxy";
+  // "My proxy does not say that it serves HTTPS": the player's sign-in then holds at the proxy's address only
+  const proxyOnly = !!player && proxy && c.player?.cookies === "always";
+
   const known = player && p.app ? playerAddresses(p.app, here.hostname) : [];
   // Loge's own Jellyfin is on 8096 unless told otherwise; where the user's own is published only they know when Loge
   // found no port for it
@@ -93,19 +101,32 @@ export function watchAt(p: {
   const home = known.filter((a) => a.kind === "home");
   // several network cards: the one this page came over leads the list
   home.sort((a, b) => Number(on(b, here.hostname)) - Number(on(a, here.hostname)));
-  if (!home.length && port && host) home.push({ kind: "home", url: `http://${host}:${port}` });
+  if (proxyOnly) home.length = 0;
+  else if (!home.length && port && host) home.push({ kind: "home", url: `http://${host}:${port}` });
   const away = player ? known.filter((a) => a.kind !== "home") : jellyfinAway(c, jf.tailnet);
 
   const it = player ?? jf;
   const tailnet = it.tailnet && new URL(it.tailnet).hostname === here.hostname ? it.tailnet : null;
   const addresses = [...home, ...away];
+  // the way there without the panel signing in
+  const direct =
+    tailnet ??
+    (here.protocol === "https:" ? away.find((a) => a.kind === "domain")?.url : undefined) ??
+    home[0]?.url ??
+    (port && !proxyOnly && here.protocol === "http:" ? `http://${here.hostname}:${port}` : null);
+  // The panel's own way signs in as Loge's user. An adopted Jellyfin has one only for Loge's Seerr (src/plugins/core.ts);
+  // and from a page behind the user's proxy it would lead to the player's port on the proxy's name.
+  const ownLogin = !!player && own && !(c.plugins?.includes("requests") && !c.adopt?.seerr);
+  const signsIn = !ownLogin && !proxyOnly && !(proxy && here.protocol === "https:");
   return {
     app: player ? "player" : "jellyfin",
     own,
     running: it.state === "running",
-    open: it.open ?? tailnet ?? home[0]?.url ?? (port ? `http://${here.hostname}:${port}` : null),
+    open: (signsIn && it.open) || direct,
     addresses,
-    noHome: !home.length && port !== null,
+    noHome: !home.length && port !== null && !proxyOnly,
+    theirs: proxyOnly ? "proxy" : port === null ? "jellyfin" : null,
+    ownLogin,
     code: (homeFirst) => {
       const first = ((homeFirst ? undefined : away.find((a) => a.kind === "domain")) ?? home[0] ?? away[0])?.url;
       const link = player && p.app ? playerLink(p.app, addresses, homeFirst) : null;

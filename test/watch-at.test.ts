@@ -116,4 +116,36 @@ describe("where to watch", () => {
     expect(named?.code(true)).toBe("http://nas:8090");
     expect(look({ services: [service("jellyfin")], app: null })?.code(true)).toBe("http://192.168.1.10:8096");
   });
+
+  it("behind the user's own proxy: no way in that their setting or the page rules out", () => {
+    const access = { mode: "proxy" };
+    // the page came through the proxy: the player's port is not there under that name
+    const proxied = { hostname: "loge.example.org", protocol: "https:" };
+    expect(look({ config: { access }, here: proxied })?.open).toBe(home.url);
+    expect(look({ config: { access } })?.open).toBe("/api/open/player");
+    // the sign-in goes over HTTPS only: plain http at home would show the page and let nobody in
+    const always = { access, player: { cookies: "always" } };
+    for (const here of [LAN, proxied]) {
+      const r = look({ config: always, here });
+      expect(r).toMatchObject({ app: "player", open: null, addresses: [], noHome: false, theirs: "proxy" });
+      expect(r?.code(true)).toBeNull();
+    }
+    // Jellyfin takes a sign-in over both, and in the other modes Loge knows itself what serves HTTPS
+    const jellyfin = [service("jellyfin")];
+    expect(urls({ services: jellyfin, app: null, config: always })).toEqual(["http://192.168.1.10:8096"]);
+    expect(urls({ config: { player: always.player } })).toEqual([home.url]);
+  });
+
+  it("does not promise a sign-in where the user's own Jellyfin has no user for Loge", () => {
+    const jellyfin = service("jellyfin", { adopted: true, open: null });
+    const services = [jellyfin, service("player")];
+    const adopt = { jellyfin: { container: "mine" } };
+    const plain = { adopt, plugins: ["core", "player"] };
+    expect(look({ services, config: plain })).toMatchObject({ open: home.url, ownLogin: true });
+    // Loge's own Seerr needs that user, so then there is one
+    const requests = { adopt, plugins: ["core", "player", "requests"] };
+    expect(look({ services, config: requests })).toMatchObject({ open: "/api/open/player", ownLogin: false });
+    const seerr = { ...requests, adopt: { ...adopt, seerr: { container: "theirs" } } };
+    expect(look({ services, config: seerr })).toMatchObject({ open: home.url, ownLogin: true });
+  });
 });

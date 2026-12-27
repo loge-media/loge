@@ -23,7 +23,12 @@ const NEW_TITLES: { value: NewTitles; label: string }[] = [
 ];
 
 /** What each of them means here: it depends on what adds titles at all. Null when nothing does. */
-function meanings(on: { requests: boolean; ownSeerr: boolean; favourites: boolean }): Record<NewTitles, string> | null {
+function meanings(on: {
+  requests: boolean;
+  ownSeerr: boolean;
+  favourites: boolean;
+  newcomers: NewRequesters | null;
+}): Record<NewTitles, string> | null {
   if (!on.requests && !on.favourites) return null;
   if (!on.requests)
     return {
@@ -32,17 +37,26 @@ function meanings(on: { requests: boolean; ownSeerr: boolean; favourites: boolea
       none: "for now the same as asking first, which only means something once Requests is on.",
     };
   const kept = on.favourites ? " A film they mark as a favourite is downloaded and kept, too." : "";
-  return on.ownSeerr
-    ? {
-        ask: "can request films and series. Your own Seerr decides whether a request waits for you.",
-        auto: `the same for requests.${kept}`,
-        none: "Loge's player offers them no requests.",
-      }
-    : {
-        ask: "can request films and series. Each request waits in Seerr until you approve it.",
-        auto: `what they request is downloaded without you seeing it first.${kept}`,
-        none: "watches what is there and cannot request anything.",
-      };
+  if (on.ownSeerr) {
+    // Loge gives nobody rights there, except whom it makes a user at their first request (src/player/routes/requests.ts)
+    const who =
+      on.newcomers === "admin"
+        ? "can request films and series once you have added them to your own Seerr."
+        : "can request films and series.";
+    return {
+      ask: `${who} Your own Seerr decides whether a request waits for you.`,
+      auto:
+        on.newcomers === "auto"
+          ? `what they request is downloaded without you seeing it first, unless they have a user in your own Seerr already: then its rights count.${kept}`
+          : `${who} Your own Seerr decides here, too.${kept}`,
+      none: "Loge's player offers them no requests.",
+    };
+  }
+  return {
+    ask: "can request films and series. Each request waits in Seerr until you approve it.",
+    auto: `what they request is downloaded without you seeing it first.${kept}`,
+    none: "watches what is there and cannot request anything.",
+  };
 }
 
 /** Not crypto.randomUUID: the panel is often opened over plain HTTP, where browsers leave that out. */
@@ -69,6 +83,8 @@ function ProfilesPage() {
         requests: !!c.plugins?.includes("requests"),
         ownSeerr: s.ownSeerr,
         favourites: !!c.plugins?.includes("favourites"),
+        // only the player makes somebody a user there
+        newcomers: s.player ? newRequesters : null,
       })
     : null;
   const change = (id: string, patch: Partial<Profile>) =>
@@ -150,12 +166,14 @@ function ProfilesPage() {
                 {saved.some((x) => x.id === p.id) && s ? (
                   <Account
                     id={p.id}
-                    name={p.name}
+                    // as saved: a name being typed is nobody's yet
+                    name={saved.find((x) => x.id === p.id)?.name ?? p.name}
                     status={s.list.find((x) => x.id === p.id)}
                     home={s.home}
                     tailnet={openProfiles === "tailnet"}
                     open={before}
                     hidden={s.hidden}
+                    pending={s.pending}
                     pinMin={s.pinMin}
                     passwordMin={s.passwordMin}
                   />
@@ -373,6 +391,7 @@ function Account(p: {
   /** as saved: what the player does until the next Save */
   open: OpenProfiles;
   hidden: boolean;
+  pending: boolean;
   pinMin: number;
   passwordMin: number;
 }) {
@@ -455,6 +474,7 @@ function Account(p: {
           home={p.home}
           hidden={p.hidden}
           open={p.open}
+          pending={p.pending}
           passwordMin={p.passwordMin}
         />
       ) : null}
