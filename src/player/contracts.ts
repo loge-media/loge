@@ -456,6 +456,8 @@ export const LibraryPageSchema = z.object({
   items: z.array(MediaCardSchema),
   total: z.number().int(),
   start: z.number().int(),
+  /** Jellyfin is converting a film for somebody right now: only what one sees is worth its time, nothing ahead of that */
+  busy: z.boolean().optional(),
 });
 export type LibraryPage = z.infer<typeof LibraryPageSchema>;
 
