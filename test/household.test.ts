@@ -1,10 +1,11 @@
 // The household's profiles: their Jellyfin accounts and Seerr rights, what the panel sets at once, and who may use them
 // from where in the player. Invented names only.
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { exportBundle, importBundle } from "../src/backup.ts";
 import { type Config, parseConfig } from "../src/config.ts";
 import { type Ctx, Secrets } from "../src/ctx.ts";
 import type { Docker } from "../src/docker.ts";
@@ -12,6 +13,7 @@ import type { PlayerSettings } from "../src/player/contracts.ts";
 import { steps } from "../src/plugins/index.ts";
 import { Store } from "../src/secrets.ts";
 import * as hh from "../src/wire/household.ts";
+import { wire } from "../src/wire/index.ts";
 import { settingsFor } from "../src/wire/player.ts";
 import { harness, USERS } from "./fakes/jellyfin.ts";
 
@@ -52,10 +54,23 @@ async function media() {
       const u = users.find((x) => x.Id === (url.searchParams.get("userId") ?? path.split("/")[2]));
       if (req.method === "POST") {
         writes.push(path);
+        if (path === "/Users/AuthenticateByName") writes.pop(); // changes nothing
         for (const f of fail) if (path.includes(f)) return send(500, { message: "no" });
       }
       if (path === "/System/Info") return send(200, {});
       if (path === "/Users" && req.method === "GET") return send(200, users);
+      if (path === "/Users/AuthenticateByName") {
+        const who = users.find((x) => x.Name === body.Username);
+        if (!who || who.Policy.IsDisabled) return send(401);
+        if (who.password === body.Pw) return send(200, { User: who });
+        const tries = Number(who.Policy.InvalidLoginAttemptCount ?? 0) + 1;
+        who.Policy = {
+          ...who.Policy,
+          InvalidLoginAttemptCount: tries,
+          IsDisabled: tries === who.Policy.LoginAttemptsBeforeLockout,
+        };
+        return send(401);
+      }
       if (path === "/Users/New") {
         const n = {
           Id: String(users.length).padStart(32, "a"),
@@ -324,6 +339,193 @@ describe("Jellyfin accounts", () => {
     await hh.profiles(ctx);
     await hh.connectTv(ctx, mia.id, "123456");
     await expect(hh.connectTv(ctx, mia.id, "999999")).rejects.toThrow(/does not know this code/);
+  });
+});
+
+describe("settings restored from a backup", () => {
+  /** Mia with a PIN and Tom without, as an install leaves them, and a backup of it. */
+  async function saved() {
+    const m = await media();
+    const ctx = m.ctx(conf([mia, tom]));
+    await hh.profiles(ctx);
+    await hh.setPassword(ctx, mia.id, "4711");
+    writeFileSync(join(m.store.dataDir, "loge.yaml"), "version: 1\n");
+    const { path } = exportBundle(m.store.dataDir, mkdtempSync(join(tmpdir(), "loge-household-out-")));
+    // one more and Jellyfin locks Mia out
+    m.named("Mia").Policy.InvalidLoginAttemptCount = 9;
+    m.writes.length = 0;
+    /** `lost`: the data folder is gone, too, only the backup is left */
+    const restore = (to = m, lost = false) => {
+      if (lost)
+        for (const f of ["loge.yaml", "state.json", "secrets"]) rmSync(join(to.store.dataDir, f), { recursive: true });
+      importBundle(to.store.dataDir, path, { force: true });
+    };
+    return { m, ctx, restore };
+  }
+
+  for (const lost of [false, true])
+    it(`on the same server the profiles keep their accounts${lost ? ", also when the data folder was lost" : ""}`, async () => {
+      const { m, ctx, restore } = await saved();
+      const before = structuredClone(m.users);
+      restore(m, lost);
+      // nobody is let in by what a backup says; first Loge looks
+      expect(settingsFor(ctx).profiles).toEqual([]);
+      expect((await hh.status(ctx)).map((s) => s.state)).toEqual(["restored", "restored"]);
+      await expect(hh.setPassword(ctx, mia.id, "")).rejects.toThrow(/Apply first/);
+      expect(await hh.profiles(ctx)).toEqual({ status: "ok", detail: "Mia, Tom" });
+      expect(m.users).toEqual(before);
+      expect(m.writes).toEqual([`/Users/${m.named("Mia").Id}/Policy`]); // the count of wrong tries
+      expect(await hh.profiles(ctx)).toMatchObject({ status: "ok" });
+      expect(m.writes).toHaveLength(1);
+      expect((await hh.status(ctx)).map((s) => s.lock)).toEqual(["pin", "open"]);
+      expect(settingsFor(ctx).profiles.map((p) => p.lock)).toEqual(["pin", "open"]);
+      await hh.setPassword(ctx, mia.id, "0815");
+      expect(m.named("Mia").password).toBe("0815");
+    });
+
+  it("on a new server with an empty Jellyfin they get new accounts, and who had a PIN needs a new one", async () => {
+    const { restore } = await saved();
+    const fresh = await media();
+    restore(fresh);
+    const ctx = fresh.ctx(conf([mia, tom]));
+    expect(await hh.profiles(ctx)).toMatchObject({
+      status: "done",
+      detail: expect.stringMatching(/^Mia added again, without the PIN .*, Tom added; .*Mia: set a password/),
+    });
+    expect(fresh.users.map((u) => u.Name)).toEqual(["admin", "Mia", "Tom"]);
+    expect(fresh.named("Mia").password.length).toBeGreaterThan(20);
+    expect(fresh.named("Tom").password).toBe("");
+    expect(settingsFor(ctx).profiles.map((p) => p.name)).toEqual(["Tom"]);
+    await hh.setPassword(ctx, mia.id, "4711");
+    expect(await hh.profiles(ctx)).toEqual({ status: "ok", detail: "Mia, Tom" });
+  });
+
+  it("the PIN is still asked for when making the new account breaks off", async () => {
+    const { restore } = await saved();
+    const fresh = await media();
+    restore(fresh);
+    const ctx = fresh.ctx(conf([mia]));
+    for (const f of ["/Users/New", "answer to /Users/New", "/Policy"]) {
+      fresh.fail.clear();
+      fresh.fail.add(f);
+      await expect(hh.profiles(ctx), f).rejects.toThrow();
+    }
+    fresh.fail.clear();
+    await hh.profiles(ctx);
+    expect(fresh.users).toHaveLength(2);
+    expect(fresh.named("Mia").password.length).toBeGreaterThan(20);
+    expect((await hh.status(ctx))[0]).toMatchObject({ lock: "unset" });
+  });
+
+  it("somebody else's user of the same name on the new server is left alone", async () => {
+    const { restore } = await saved();
+    const fresh = await media();
+    fresh.users.push({ Id: "f".repeat(32), Name: "Mia", password: "own", Policy: {}, Configuration: {} });
+    const before = structuredClone(fresh.users);
+    restore(fresh);
+    await expect(hh.profiles(fresh.ctx(conf([mia])))).rejects.toThrow(/already has a user Mia that Loge did not make/);
+    expect(fresh.users).toEqual(before);
+    expect(fresh.writes).toEqual([]);
+  });
+
+  it("an account that was only asked for is not taken over by its name", async () => {
+    const m = await media();
+    const ctx = m.ctx(conf([mia]));
+    m.fail.add("/Users/New");
+    await expect(hh.profiles(ctx)).rejects.toThrow();
+    m.fail.clear();
+    writeFileSync(join(m.store.dataDir, "loge.yaml"), "version: 1\n");
+    const { path } = exportBundle(m.store.dataDir);
+    m.users.push({ Id: "f".repeat(32), Name: "Mia", password: "own", Policy: {}, Configuration: {} });
+    importBundle(m.store.dataDir, path, { force: true });
+    await expect(hh.profiles(ctx)).rejects.toThrow(/did not make/);
+    expect(m.named("Mia").password).toBe("own");
+  });
+
+  for (const lost of [false, true])
+    it(`how a profile opens is what Jellyfin says now, not the backup${lost ? " (data folder lost)" : ""}`, async () => {
+      const { m, ctx, restore } = await saved();
+      await hh.setPassword(ctx, mia.id, "long enough");
+      await hh.setPassword(ctx, tom.id, "1234");
+      restore(m, lost);
+      await hh.profiles(ctx);
+      expect((await hh.status(ctx)).map((s) => s.lock)).toEqual(["password", "pin"]);
+      expect([m.named("Mia").password, m.named("Tom").password]).toEqual(["long enough", "1234"]);
+      // and the other way round
+      await hh.setPassword(ctx, mia.id, "");
+      restore(m, lost);
+      await hh.profiles(ctx);
+      expect((await hh.status(ctx)).map((s) => s.lock)).toEqual(["open", "pin"]);
+    });
+
+  it("someone who joined after the backup is switched off, and back with the account when added again", async () => {
+    const { m, ctx, restore } = await saved();
+    const eva = { id: "evaevaeva", name: "Eva" };
+    await hh.profiles(m.ctx(conf([mia, tom, eva])));
+    const id = m.named("Eva").Id;
+    restore();
+    expect(await hh.profiles(ctx)).toMatchObject({ detail: "Eva switched off" });
+    expect(await hh.profiles(m.ctx(conf([mia, tom, { ...eva, id: "newnewnew" }])))).toMatchObject({
+      detail: "Eva is back",
+    });
+    expect(m.named("Eva")).toMatchObject({ Id: id, Policy: { IsDisabled: false } });
+    expect((await hh.status(m.ctx(conf([{ ...eva, id: "newnewnew" }]))))[0]).toMatchObject({ lock: "open" });
+  });
+
+  it("someone taken out and added again since the backup keeps the account, now under the id of the backup", async () => {
+    const { m, ctx, restore } = await saved();
+    const id = m.named("Mia").Id;
+    await hh.profiles(m.ctx(conf([tom])));
+    await hh.profiles(m.ctx(conf([tom, { id: "newnewnew", name: "Mia" }])));
+    restore();
+    expect(await hh.profiles(ctx)).toEqual({ status: "ok", detail: "Mia, Tom" });
+    expect(m.named("Mia")).toMatchObject({ Id: id, password: "4711", Policy: { IsDisabled: false } });
+    expect(Object.keys(hh.accountsOf(m.store)).sort()).toEqual([mia.id, tom.id]);
+  });
+
+  it("a backup from before there were profiles switches off all that were added since", async () => {
+    const m = await media();
+    writeFileSync(join(m.store.dataDir, "loge.yaml"), "version: 1\n");
+    const { path } = exportBundle(m.store.dataDir);
+    await hh.profiles(m.ctx(conf([mia])));
+    importBundle(m.store.dataDir, path, { force: true });
+    const all = new Set(["jellyfin", "caddy"]);
+    const step = async () =>
+      (await wire(m.ctx(conf(undefined)), all, all)).find((r) => r.step === "household profiles");
+    expect(await step()).toMatchObject({ status: "done", detail: "Mia switched off" });
+    expect(m.named("Mia").Policy.IsDisabled).toBe(true);
+    expect(await step()).toMatchObject({ status: "ok", detail: "none" });
+  });
+
+  it("no administrator is switched off, whatever the file says", async () => {
+    const m = await media();
+    m.store.set(
+      hh.ACCOUNTS_KEY,
+      hh.restoredAccounts({ gonegone: { userId: "0".repeat(32), lock: "open" } }, undefined),
+    );
+    expect(await hh.profiles(m.ctx(conf([])))).toMatchObject({ status: "ok" });
+    expect(m.writes).toEqual([]);
+    expect(hh.accountsOf(m.store)).toEqual({});
+  });
+
+  it("someone who left after the backup is back with the account", async () => {
+    const { m, ctx, restore } = await saved();
+    const id = m.named("Mia").Id;
+    await hh.profiles(m.ctx(conf([tom])));
+    restore();
+    expect(await hh.profiles(ctx)).toMatchObject({ detail: "Mia is back" });
+    expect(m.named("Mia")).toMatchObject({ Id: id, password: "4711", Policy: { IsDisabled: false } });
+    expect((await hh.status(ctx))[0]).toEqual({ id: mia.id, state: "ready", lock: "pin" });
+  });
+
+  it("while Jellyfin does not answer the question the profile stays shut, and the next Apply asks again", async () => {
+    const { m, ctx, restore } = await saved();
+    restore();
+    m.fail.add("AuthenticateByName");
+    await expect(hh.profiles(ctx)).rejects.toThrow(/whether Mia has a PIN/);
+    expect(settingsFor(ctx).profiles).toEqual([]);
+    m.fail.clear();
+    expect(await hh.profiles(ctx)).toMatchObject({ status: "ok" });
   });
 });
 

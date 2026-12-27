@@ -96,7 +96,7 @@ export function settingsFor(
     // tiles only where the player can tell who is at home, like the accounts behind them
     profiles: (c.profiles ?? []).flatMap((p) => {
       const a = accountsOf(ctx.store)[p.id];
-      if (!a || a.lock === "unset" || a.half || a.off) return [];
+      if (!a || a.lock === "unset" || a.half || a.off || a.restored) return [];
       return [
         {
           userId: a.userId.replaceAll("-", "").toLowerCase(),
