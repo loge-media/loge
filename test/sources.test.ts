@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AUTO_ADDONS, addonFits, indexerFits, pickAddons, sourceLanguages } from "../src/sources.ts";
+import { addonFits, indexerFits, sourceLanguages } from "../src/sources.ts";
 
 describe("which sources fit", () => {
   const langs = sourceLanguages({
@@ -61,14 +61,5 @@ describe("which sources fit", () => {
     expect(addonFits({ types: ["usenet"], services: ["premiumize"], setup: false, text: "" }, "premiumize")).toBe(
       false,
     );
-  });
-
-  it("picks at most AUTO_ADDONS, debrid ones first", () => {
-    const mk = (i: number, types: string[]) => ({ id: String(i), types, services: [], setup: false, text: "" });
-    const list = [mk(0, ["http"]), ...Array.from({ length: 12 }, (_, i) => mk(i + 1, ["debrid"]))];
-    const p = pickAddons(list);
-    expect(p).toHaveLength(AUTO_ADDONS);
-    expect(p.every((a) => a.types.includes("debrid"))).toBe(true);
-    expect(pickAddons([mk(0, ["http"]), mk(1, ["debrid"])]).map((a) => a.id)).toEqual(["1", "0"]);
   });
 });

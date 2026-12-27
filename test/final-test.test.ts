@@ -64,30 +64,19 @@ beforeAll(async () => {
 });
 
 describe("the final test with streaming", () => {
-  it("fails when streaming is on and there is no stream add-on, and says what to do", async () => {
-    vi.mocked(streamProbe).mockClear();
-    const last = await finalTest({ ...streaming, sources: { indexers: [], streamAddons: [] } });
-    const check = last.checks.find((x) => /stream/i.test(x.name));
-    expect(check?.ok).toBe(false);
-    expect(check).toMatchObject({ optional: true });
-    expect(check?.detail).toMatch(/Sources/);
-    expect(check?.detail).toMatch(/Download only/);
-    expect(check?.detail).not.toMatch(/skipped/);
-    expect(last.failed).toBe(1);
-    expect(streamProbe).not.toHaveBeenCalled();
-    expect(done()).toBe(false);
-  });
-
-  it("does not ask for a debrid account that is there already", async () => {
-    const last = await finalTest({
-      ...streaming,
-      sources: { indexers: [], streamAddons: [], debrid: { provider: "fixture-debrid" } },
-    });
-    const check = last.checks.find((x) => x.name === "streaming has a source");
-    expect(check?.ok).toBe(false);
-    expect(check?.detail).toMatch(/Pick at least one stream add-on on Sources/);
-    expect(check?.detail).not.toMatch(/Add a debrid account/);
-  });
+  it.each([undefined, { provider: "fixture-debrid" }])(
+    "passes without a source and says that nothing was played (debrid: %o)",
+    async (debrid) => {
+      vi.mocked(streamProbe).mockClear();
+      const last = await finalTest({ ...streaming, sources: { indexers: [], streamAddons: [], debrid } });
+      const check = last.checks.find((x) => /stream/i.test(x.name));
+      expect(check).toMatchObject({ name: "streaming not tested", ok: true });
+      expect(check?.detail).toMatch(/pick one on Sources/);
+      expect(last.failed).toBe(0);
+      expect(streamProbe).not.toHaveBeenCalled();
+      expect(done()).toBe(true);
+    },
+  );
 
   it("does not blame the debrid account when no title was found at all", async () => {
     const why = "Jellyfin does not know the stream library yet, so Gelato skips every search";

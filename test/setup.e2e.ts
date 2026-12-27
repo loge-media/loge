@@ -281,6 +281,9 @@ it.each(["download", "books", "hybrid"])("completes and persists the %s wizard",
       await page.locator("#run").click();
       if (video) {
         await next("sources", "#next");
+        await page.locator("#indexers").waitFor();
+        expect(await page.locator("#indexers input:checked, #addons input:checked").count()).toBe(0);
+        if (mode === "download") await page.locator('input[name="hasdebrid"][value="no"]').check();
         if (mode === "hybrid") {
           // streaming: the debrid question has no answer until the user gives one
           expect(await page.locator("#save").isDisabled()).toBe(true);
@@ -297,6 +300,9 @@ it.each(["download", "books", "hybrid"])("completes and persists the %s wizard",
             results: [{ service: "radarr", step: "health", status: "failed" }],
           });
         }
+        // nothing was ticked before
+        expect(await page.locator("#save").isDisabled()).toBe(true);
+        for (const list of await page.locator("#indexers, #addons").all()) await list.locator("input").first().check();
         // Sources applies on the same page
         await page.locator("#save").click();
         await page.locator("#run-card").waitFor();
@@ -441,25 +447,21 @@ it("gets through with an optional service that does not start, and with no sourc
     expect(run).toHaveBeenCalledTimes(3);
     expect(vi.mocked(run).mock.lastCall?.[1].plugins).not.toContain("audiobooks");
 
-    // no source, by accident: it says so and does not go on
-    await page.locator("#custom").click();
-    await page.locator("#indexers input").first().uncheck();
-    await page.getByText(/Nothing to watch from yet/).waitFor();
+    // no source: nothing is ticked, and only the button that says so goes on, without an answer about a debrid account
+    await page.locator("#indexers input").first().waitFor();
+    expect(await page.locator("#indexers input:checked").count()).toBe(0);
     expect(await page.locator("#save").isDisabled()).toBe(true);
-    // on purpose
-    await page.locator('input[name="hasdebrid"][value="own"]').check();
     await page
-      .locator("#own-files")
+      .locator("#no-source")
       .getByText(/Movies and TV/)
       .waitFor();
-    expect(await page.locator("#indexers, #torrentupload").count()).toBe(0);
-    await page.locator("#save").click();
+    await page.locator("#nosource").click();
     await page.locator("#run-card #next").waitFor();
-    await page.getByText("Only your own files for now").waitFor();
+    await page.getByText("No source for now").waitFor();
     expect(loadConfig(join(dir, "loge.yaml")).sources).toEqual({ indexers: [], streamAddons: [] });
-    // still the answer when coming back to change it
+    // the same choice when coming back to change it
     await page.locator("#back").click();
-    expect(await page.locator('input[name="hasdebrid"][value="own"]').isChecked()).toBe(true);
+    expect(await page.locator("#nosource").isEnabled()).toBe(true);
     await page.reload();
     await page.locator("#run-card #next").click();
     await page.waitForURL("**/test");

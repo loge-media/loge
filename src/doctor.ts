@@ -982,19 +982,13 @@ function sourcesCheck(config: Config): DoctorCheck | undefined {
   const bad: string[] = [];
   if (s.debrid && !existsSync(s.debrid.keyFile))
     bad.push("the debrid account's key file is missing: enter the key again");
-  if (streaming && !s.streamAddons.length)
-    bad.push("streaming is on, but no stream add-on is set up, so nothing would play");
-  // "Only my own files for now" on Sources: chosen, so nothing is wrong
-  const ownFiles = !streaming && !ownIndexers && !s.debrid && !s.indexers.length;
-  if (ownFiles)
-    return {
-      name: "Sources",
-      area: "sources",
-      ok: true,
-      detail: "none: only your own files are shown. Downloads and requests find nothing until you add one on Sources",
-    };
-  if (downloads && !ownIndexers && !s.indexers.length)
-    bad.push("downloads are on, but no indexer is set up, so nothing is found");
+  // no source is a choice (Sources, "Continue without a source"), so it is said, not wrong
+  const noAddon = streaming && !s.streamAddons.length;
+  const noIndexer = downloads && !ownIndexers && !s.indexers.length;
+  const none = [
+    ...(noAddon ? ["no stream add-on is picked, so nothing streams"] : []),
+    ...(noIndexer ? ["no indexer is picked, so downloads and requests find nothing"] : []),
+  ];
   const counts = [
     downloads ? (ownIndexers ? "indexers in your own Sonarr or Radarr" : `${s.indexers.length} indexers`) : "",
     streaming ? `${s.streamAddons.length} stream add-ons` : "",
@@ -1010,7 +1004,12 @@ function sourcesCheck(config: Config): DoctorCheck | undefined {
         detail: `${bad.join("; ")}. Set up: ${counts}`,
         fix: { kind: "page", to: "/sources" },
       }
-    : { name: "Sources", area: "sources", ok: true, detail: counts };
+    : {
+        name: "Sources",
+        area: "sources",
+        ok: true,
+        detail: none.length ? `${none.join("; ")}. Set up: ${counts}. You can add one on Sources` : counts,
+      };
 }
 
 /** The login Loge gives the services (TV and phone apps). Its value is never read here, only whether it is in place. */
@@ -1048,6 +1047,8 @@ function playbackCheck(config: Config, last: RunSummary | undefined, now: number
       ok: true,
       detail: "streaming is off: the final test only checks the services, it plays nothing",
     };
+  if (!config.sources.streamAddons.length)
+    return { name, area, ok: true, detail: "no stream add-on is picked yet: the final test plays nothing" };
   const probe = last?.checks?.find((c) => c.name === PROBE);
   if (last && probe)
     return probe.ok

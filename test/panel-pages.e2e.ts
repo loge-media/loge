@@ -819,7 +819,7 @@ it("does not wait for a source that the user's own Sonarr and Radarr bring", asy
   await page.goto(`${url}/sources`);
   await page.getByText(/your own Sonarr and Radarr keep theirs/).waitFor();
   expect(await page.locator("#save").isEnabled()).toBe(true);
-  expect(await page.getByText(/Nothing to watch from yet/).count()).toBe(0);
+  expect(await page.locator("#no-source, #nosource").count()).toBe(0);
   await page.close();
 });
 
@@ -874,6 +874,13 @@ it("leads to a debrid account step by step, on a phone too", async () => {
   await page.locator("#save").click();
   await page.locator("#keyverdict").getByText("Accepted").waitFor();
   expect(seen.filter((x) => x === "PUT /api/config").length).toBe(0);
+  // nothing is picked for the user, who picks or goes on without
+  expect(await page.locator("#addons input:checked").count()).toBe(0);
+  expect(await page.locator("#save").isDisabled()).toBe(true);
+  expect(await page.locator("#nosource").isEnabled()).toBe(true);
+  expect(await overflow(page)).toBe(0);
+  await page.locator("#addons input").first().check();
+  expect(await page.locator("#nosource").count()).toBe(0);
   await page.locator("#save").click();
   await expect.poll(() => seen.filter((x) => x === "PUT /api/config").length).toBe(1);
   await page.close();
