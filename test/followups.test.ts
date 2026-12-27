@@ -152,8 +152,9 @@ describe("the top of a share that already holds Movies or TV", () => {
     expect(r.ok).toBe(true);
     expect(r.existing).toEqual(["Movies", "TV"]);
     // looked at first, then created: an empty folder Loge made itself is not "a library that was there"
-    expect(top.scripts[0]).toMatch(/^for d in '\/media\/Movies' '\/media\/TV'; do \[ -d "\$d" \] && \[ -n "\$\(ls -A/);
-    expect(top.scripts[1]).toMatch(/^mkdir -p/);
+    expect(top.scripts[0]).not.toMatch(/mkdir/);
+    expect(top.scripts[1]).toMatch(/^for d in '\/media\/Movies' '\/media\/TV'; do \[ -d "\$d" \] && \[ -n "\$\(ls -A/);
+    expect(top.scripts[2]).toMatch(/mkdir -p/);
     // a folder of Loge's own on the share: nothing to look for
     const sub = docker(["/media/Movies"]);
     const own = await checkStorage(sub.docker, nas("/loge", "/loge/downloads"));

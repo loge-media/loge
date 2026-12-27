@@ -18,7 +18,10 @@ const GROUPS: { id: string; title: string; has: (r: Row) => boolean; sum: (rows:
     id: "storage",
     title: "Storage",
     has: (r) => r.service === "storage",
-    sum: (rows) => (rows.some((r) => r.status === "failed") ? "cannot write" : "folders ready, write test passed"),
+    sum: (rows) => {
+      const bad = rows.find((r) => r.status === "failed");
+      return !bad ? "folders ready, write test passed" : bad.step === "media folder" ? "not there" : "cannot write";
+    },
   },
   {
     id: "containers",
@@ -456,8 +459,9 @@ export function RunPanel(p: {
         {failed && p.kind === "apply" ? (
           <Notice kind="warn">
             <p id="run-failed">
-              Something did not work: the red rows below say what. Run it again first; a service that was still starting
-              often answers the second time. If it fails again, open Services and read that service's log.
+              {summary?.results.some((r) => r.service === "storage" && r.status === "failed")
+                ? "Loge cannot use the media folder, so it stopped before it changed any service. The red row below says why."
+                : "Something did not work: the red rows below say what. Run it again first; a service that was still starting often answers the second time. If it fails again, open Services and read that service's log."}
             </p>
           </Notice>
         ) : null}

@@ -24,6 +24,46 @@ export interface StorageCheck {
    * alone (paths as on the host). See `foreignOwnerWarning`.
    */
   foreign?: { path: string; owner: string }[];
+  /** The folders of the last Apply are no longer there; nothing was made. */
+  gone?: true;
+  /** Folders for media or downloads that were not there at all before this check (as on the host or the NAS). */
+  absent?: string[];
+  /** What an Apply keeps of a check that passed, for the next one. See `gone`. */
+  folders?: Folders;
+}
+
+/**
+ * state.json: the folders the last Apply used. A disk that is not mounted leaves an empty folder, or none, and Docker
+ * makes a missing one when it starts a container: only that Loge's own folders are no longer in it tells the two apart.
+ * Kept here and not as a file on the disk, which would lie among the user's films, and which a tidy person deletes.
+ */
+export const FOLDERS_KEY = "storage.folders";
+export interface Folders {
+  /** as on this host or on the NAS; another path is another storage and starts anew */
+  media: string;
+  /** only when it is not below the media folder */
+  downloads?: string;
+  /** paths in the containers: the libraries, or the downloads folder where there is none */
+  own: string[];
+  /** there were files in them */
+  files: boolean;
+}
+
+/** The media (or downloads) folder has none of what the last Apply left there. `own`: relative to it. */
+function goneText(path: string, own: string[]): string {
+  const lost = own.length
+    ? `has lost the folders of the last Apply (${own.join(", ")})`
+    : "is empty since the last Apply";
+  const again = `${path.replace(/\/+$/, "")}/${own[0] ?? DOWNLOAD_CATEGORY.radarr}`;
+  return `${path} ${lost}. Mount the disk or share it is on, then run Apply again: Loge makes nothing in its place. If you emptied it on purpose, make the folder ${again} yourself, and Loge goes on with it.`;
+}
+
+/** For a storage test: Loge makes the folder, which is wrong only when there should be one already. */
+export function absentWarning(r: Pick<StorageCheck, "absent">): string | undefined {
+  const a = r.absent;
+  if (!a?.length) return undefined;
+  const one = a.length === 1;
+  return `${a.join(" and ")} ${one ? "is" : "are"} not there yet; Apply makes ${one ? "it" : "them"}, empty. If you have films there already, check the spelling, and that the disk is mounted.`;
 }
 
 /** Marks a storage whose library folders Loge has used in a run: from then on what is in them is (also) Loge's. */
@@ -120,6 +160,146 @@ function shownPath(c: Config, mounts: string[]): (p: string) => string {
 
 const helper = () => versions.images.helper as string;
 
+/** For a script: `new DIR` says which folders `mkdir -p DIR` is about to make. */
+const SAY_NEW = 'new() { p=$1; while [ "$p" != / ] && [ ! -d "$p" ]; do echo "NEW $p"; p=$(dirname "$p"); done; }; ';
+/** The folders such a script made, deepest first, and what else it said. */
+function splitNew(output: string): { made: string[]; rest: string } {
+  const lines = output.split("\n");
+  const made = lines.filter((l) => l.startsWith("NEW ")).map((l) => l.slice(4));
+  return { made: deepestFirst(made), rest: lines.filter((l) => !l.startsWith("NEW ")).join("\n") };
+}
+const deepestFirst = (dirs: string[]) => [...new Set(dirs)].sort((a, b) => b.split("/").length - a.split("/").length);
+
+const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
+
+interface Seen {
+  /** mounts whose folder on the host (or the NAS) does not exist */
+  absent: string[];
+  /** which of the folders in `own` exist */
+  have: Set<string>;
+  /** there are files in `own` */
+  files: boolean;
+  /** mounts that hold nothing and are root's, as Docker makes them */
+  bare: string[];
+  /** mounts the services' user may not look into, or that gave no whole answer: nothing is known about them */
+  closed: string[];
+}
+
+/** What is there before a check makes anything. Looks as the services' user: root may see nothing on a NAS. */
+async function lookAt(
+  docker: Pick<Docker, "runOnce">,
+  c: Config,
+  own: string[],
+  { files = true, timeoutMs = 60_000 } = {},
+): Promise<Seen> {
+  const seen: Seen = { absent: [], have: new Set(), files: false, bare: [], closed: [] };
+  const local = !c.storage.nas;
+  for (const m of storageLayout(c).mounts) {
+    const at = m.slice(m.lastIndexOf(":") + 1);
+    const here = own.filter((d) => d === at || d.startsWith(`${at}/`));
+    const script = [
+      `cd ${q(at)} 2>/dev/null && ls -A . >/dev/null 2>&1 || exit 4`,
+      `[ -z "$(ls -A .)" ] && [ "$(stat -c %u .)" = 0 ] && echo BARE`,
+      ...here.map((d) => `[ -d ${q(d)} ] && echo ${q(`HAVE ${d}`)}`),
+      ...(files ? here : []).map(
+        (d) => `[ -n "$(find ${q(d)} ! -type d ! -name '.loge-*' 2>/dev/null | head -n 1)" ] && echo FILES`,
+      ),
+      "echo SEEN",
+    ].join("; ");
+    try {
+      const user = `${c.storage.uid}:${c.storage.gid}`;
+      const r = await docker.runOnce(helper(), ["sh", "-c", script], [m], "none", user, timeoutMs, {
+        mustExist: local,
+      });
+      const lines = r.output.split("\n");
+      // refused, or a helper that was stopped half way: half an answer must not pass for a missing folder
+      if (r.code !== 0 || !lines.includes("SEEN")) {
+        seen.closed.push(at);
+        continue;
+      }
+      if (lines.includes("BARE")) seen.bare.push(at);
+      if (lines.includes("FILES")) seen.files = true;
+      for (const l of lines) if (l.startsWith("HAVE ")) seen.have.add(l.slice(5));
+    } catch (e) {
+      const msg = (e as Error).message;
+      if (local ? !missingFolder(msg) : !isMissingMountPath(msg)) throw e;
+      seen.absent.push(at);
+    }
+  }
+  return seen;
+}
+
+/** Why `before` cannot be the storage `known` describes, or undefined; also when `known` is about other folders. */
+function gone(known: Folders | undefined, now: Folders, before: Seen): string | undefined {
+  if (!known) return undefined;
+  if (known.media === now.media && !before.closed.includes("/media") && !known.own.some((d) => before.have.has(d)))
+    return goneText(
+      now.media,
+      known.own.map((d) => posix.relative("/media", d)),
+    );
+  if (!known.downloads || known.downloads !== now.downloads) return undefined;
+  // nothing is asked of the folders in it: people and download clients clear them away
+  return before.absent.includes("/downloads") || before.bare.includes("/downloads")
+    ? goneText(now.downloads, [])
+    : undefined;
+}
+
+const isFolders = (v: unknown): v is Folders =>
+  !!v && typeof (v as Folders).media === "string" && Array.isArray((v as Folders).own) && (v as Folders).own.length > 0;
+
+/** For doctor: the same question, and nothing is made or changed. Undefined when all is well or nothing is known. */
+export async function storageGone(
+  docker: Pick<Docker, "runOnce" | "hasImage" | "listVolumes">,
+  c: Config,
+  stored: unknown,
+): Promise<string | undefined> {
+  if (!isFolders(stored) || !(await docker.hasImage(helper()))) return undefined;
+  if (c.storage.nas) {
+    // Docker would make a missing volume, empty and on this host
+    const have = new Set((await docker.listVolumes("loge.nas=true")).map((v) => v.Name));
+    if (nasVolumesFor(c).some((v) => !have.has(v.name))) return undefined;
+  }
+  const shown = shownPath(c, storageLayout(c).mounts);
+  const now = { ...stored, media: shown("/media"), downloads: shown("/downloads") };
+  return gone(stored, now, await lookAt(docker, c, stored.own, { files: false, timeoutMs: 15_000 }));
+}
+
+/**
+ * Which of these running containers (service → id) see an empty media folder. One that started before the disk was
+ * mounted keeps the folder that was there then, whatever is mounted on it later. Only to be asked when the folder is not
+ * empty.
+ */
+export async function blindContainers(
+  docker: Pick<Docker, "exec">,
+  c: Config,
+  ids: ReadonlyMap<string, string>,
+): Promise<string[]> {
+  if (c.storage.nas) return []; // a volume, which Docker mounts for each start and does not start without
+  // an error is no answer: then `ls` says something, too
+  const look = 'grep -q " /media " /proc/mounts && [ -z "$(ls -A /media 2>&1)" ] && echo EMPTY';
+  const blind = await Promise.all(
+    [...ids].map(async ([service, id]) => {
+      const r = await docker.exec(id, ["sh", "-c", look]).catch(() => undefined);
+      return r?.output.trim() === "EMPTY" ? [service] : [];
+    }),
+  );
+  return blind.flat();
+}
+
+/** The nearest folder above `path` that is there on this host. */
+async function existingAbove(docker: Docker, path: string): Promise<string> {
+  let p = posix.dirname(path);
+  for (; p !== "/"; p = posix.dirname(p)) {
+    try {
+      await docker.runOnce(helper(), ["true"], [`${p}:/at`], "none", undefined, 60_000, { mustExist: true });
+      break;
+    } catch (e) {
+      if (!missingFolder((e as Error).message)) throw e;
+    }
+  }
+  return p;
+}
+
 /** What a failed pull means: worth another try, Docker Hub's limit for pulls without a login, or nothing a retry changes. */
 export function pullErrorKind(message: string): "transient" | "rate-limit" | "final" {
   if (/pull rate limit|increase-rate-limit/i.test(message)) return "rate-limit";
@@ -185,12 +365,41 @@ export async function dropStaleNasVolumes(docker: Docker, keep: string[]): Promi
   }
 }
 
+export interface StorageOpts {
+  /** FOLDERS_KEY of state.json: with it the check stops when those folders are gone */
+  known?: unknown;
+  /**
+   * For a test: afterwards the folders it made are removed again, those that are still empty. Only with the run lock
+   * held all the while, or an Apply could have found them and count on them.
+   */
+  tidy?: boolean;
+}
+
 /**
  * Create Movies/, TV/ and the downloads folder and prove that uid:gid can write, read and delete there. Local folders are
  * created as root and handed to uid:gid; on a NAS root has no special rights (root squash, cifs uid=), so they are created
  * as uid:gid directly.
  */
-export async function checkStorage(docker: Docker, c: Config, log?: (m: string) => void): Promise<StorageCheck> {
+export async function checkStorage(
+  docker: Docker,
+  c: Config,
+  log?: (m: string) => void,
+  opts: StorageOpts = {},
+): Promise<StorageCheck> {
+  const undo: (() => Promise<unknown>)[] = [];
+  const r = await check(docker, c, log, opts.known, opts.tidy ? undo : undefined);
+  for (const f of undo.reverse()) await f().catch(() => {}); // an empty folder that stays is no reason to fail
+  return r;
+}
+
+async function check(
+  docker: Docker,
+  c: Config,
+  log: ((m: string) => void) | undefined,
+  known: unknown,
+  /** filled with how to remove what the check makes */
+  undo: (() => Promise<unknown>)[] | undefined,
+): Promise<StorageCheck> {
   const lines: StorageCheck["lines"] = [];
   const own = `${c.storage.uid}:${c.storage.gid}`;
   try {
@@ -211,9 +420,45 @@ export async function checkStorage(docker: Docker, c: Config, log?: (m: string) 
         : []),
       ...extra,
     ];
-    const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
     const run = (script: string, user?: string) =>
       docker.runOnce(helper(), ["sh", "-c", script], st.mounts, "none", user, 60_000);
+
+    const shown = shownPath(c, st.mounts);
+    const library = [
+      ...(apps.includes("radarr") ? [st.movies] : []),
+      ...(apps.includes("sonarr") ? [st.tv] : []),
+      ...extra,
+    ];
+    const folders: Folders = {
+      media: shown("/media"),
+      ...(st.mounts.length > 1 ? { downloads: shown("/downloads") } : {}),
+      own: library.length ? library : [st.downloads],
+      files: false,
+    };
+    const last = isFolders(known) ? known : undefined;
+    const before = await lookAt(docker, c, [...new Set([...folders.own, ...(last?.own ?? [])])]);
+    const why = gone(last, folders, before);
+    if (why) return { ...fail(lines, why), gone: true };
+    // not known is not "none": then it stays as it was
+    folders.files = before.closed.length ? !!last?.files : before.files;
+    const absent = before.absent.map(shown);
+    if (undo && !c.storage.nas)
+      for (const path of absent) {
+        const above = await existingAbove(docker, path);
+        const rel = posix.relative(above, path).split("/");
+        const parts = deepestFirst(rel.map((_, i) => `/at/${rel.slice(0, i + 1).join("/")}`));
+        undo.push(() =>
+          docker.runOnce(
+            helper(),
+            ["sh", "-c", `rmdir ${parts.map(q).join(" ")}`],
+            [`${above}:/at`],
+            "none",
+            undefined,
+            60_000,
+            { mustExist: true },
+          ),
+        );
+      }
 
     // The top of a share as media folder: are there library folders with files already, before Loge makes its own?
     let existing: string[] | undefined;
@@ -229,7 +474,6 @@ export async function checkStorage(docker: Docker, c: Config, log?: (m: string) 
         .map((l) => posix.basename(l));
     }
 
-    const shown = shownPath(c, st.mounts);
     const foreign: NonNullable<StorageCheck["foreign"]> = [];
     // write, read back, delete: as the user the services run as. The shell's own complaint names the path inside the
     // helper, so it is dropped: the line below names the folder as it is on the host.
@@ -270,6 +514,12 @@ export async function checkStorage(docker: Docker, c: Config, log?: (m: string) 
       return theirs ? { ...failed, foreign: [theirs] } : failed;
     };
 
+    /** what a script with SAY_NEW said besides that; the folders it made go again after a test */
+    const noted = (output: string) => {
+      const { made, rest } = splitNew(output);
+      if (made.length) undo?.push(() => run(`rmdir ${made.map(q).join(" ")}`, c.storage.nas ? own : undefined));
+      return rest;
+    };
     if (!c.storage.nas) {
       // A folder that already has files keeps its owner: it may be somebody's library, which other programs and the
       // NAS's own users work with. Only what Loge makes here, or finds without files, is handed to the services' user.
@@ -295,10 +545,11 @@ export async function checkStorage(docker: Docker, c: Config, log?: (m: string) 
       const make = [...new Set(dirs.filter((d) => !settled.has(d)))];
       if (make.length) {
         const mk = await run(
-          `for d in ${make.map(q).join(" ")}; do e=$(mkdir -p "$d" 2>&1 && chown ${own} "$d" 2>&1) || { echo "FAIL $d"; echo "$e"; exit 3; }; done`,
+          `${SAY_NEW}for d in ${make.map(q).join(" ")}; do new "$d"; e=$(mkdir -p "$d" 2>&1 && chown ${own} "$d" 2>&1) || { echo "FAIL $d"; echo "$e"; exit 3; }; done`,
         );
+        const said = noted(mk.output);
         if (mk.code !== 0) {
-          const out = mk.output.split("\n");
+          const out = said.split("\n");
           const at = out.findIndex((l) => l.startsWith("FAIL "));
           const d = at < 0 ? undefined : out[at]?.slice(5);
           const why = (at < 0 ? out : out.slice(at + 1)).join("\n").trim();
@@ -309,17 +560,26 @@ export async function checkStorage(docker: Docker, c: Config, log?: (m: string) 
         }
       }
     } else {
-      const mkdirs = () => run(`mkdir -p ${dirs.map(q).join(" ")}`, own);
+      const mkdirs = () =>
+        run(`${SAY_NEW}for d in ${dirs.map(q).join(" ")}; do new "$d"; done; mkdir -p ${dirs.map(q).join(" ")}`, own);
       const mk = await mkdirs().catch(async (e: Error) => {
         // a NAS volume mounts its folder on the share directly, which fails while that folder does not exist yet
         if (!isMissingMountPath(e.message)) throw e;
-        const made = await createNasFolders(docker, c);
-        if (!made.length) throw e;
-        lines.push({ ok: true, text: `created ${made.join(", ")} on the share` });
+        const asked = await createNasFolders(docker, c, undefined, (made) => {
+          if (made.length) undo?.unshift(() => onNasRoot(docker, c, 'for d; do rmdir "$d"; done', made));
+        });
+        if (!asked.length) throw e;
+        lines.push({ ok: true, text: `created ${asked.join(", ")} on the share` });
         return mkdirs();
       });
-      if (mk.code !== 0) return fail(lines, `uid ${own} cannot create folders on the share: ${mk.output.trim()}`);
+      const said = noted(mk.output);
+      if (mk.code !== 0) return fail(lines, `uid ${own} cannot create folders on the share: ${said.trim()}`);
     }
+    if (absent.length && !c.storage.nas && !undo)
+      lines.push({
+        ok: true,
+        text: `${absent.join(" and ")} ${absent.length === 1 ? "was" : "were"} not there before`,
+      });
     lines.push({ ok: true, text: `folders ${dirs.map(shown).join(", ")}` });
     for (const f of foreign)
       lines.push({
@@ -333,12 +593,12 @@ export async function checkStorage(docker: Docker, c: Config, log?: (m: string) 
 
     // hardlinks from downloads into the library: instant imports without a second copy. Tried in a library folder made
     // above, and only when something is imported at all.
-    const library = apps.includes("radarr") ? st.movies : apps.includes("sonarr") ? st.tv : undefined;
+    const target = apps.includes("radarr") ? st.movies : apps.includes("sonarr") ? st.tv : undefined;
     let hardlinks: boolean | undefined;
-    if (c.plugins.includes("downloads") && library) {
+    if (c.plugins.includes("downloads") && target) {
       if (st.mounts.length === 1) {
         const hl = await run(
-          `a=${q(`${st.downloads}/.loge-hl`)}; b=${q(`${library}/.loge-hl`)}; echo x > "$a" && ln "$a" "$b" 2>&1; r=$?; rm -f "$a" "$b"; exit $r`,
+          `a=${q(`${st.downloads}/.loge-hl`)}; b=${q(`${target}/.loge-hl`)}; echo x > "$a" && ln "$a" "$b" 2>&1; r=$?; rm -f "$a" "$b"; exit $r`,
           own,
         );
         hardlinks = hl.code === 0;
@@ -358,6 +618,8 @@ export async function checkStorage(docker: Docker, c: Config, log?: (m: string) 
     return {
       ok: true,
       lines,
+      folders,
+      ...(absent.length ? { absent } : {}),
       ...(hardlinks === undefined ? {} : { hardlinks }),
       ...(existing?.length ? { existing } : {}),
       ...(foreign.length ? { foreign } : {}),
@@ -376,10 +638,16 @@ const isMissingMountPath = (error: string) =>
 
 /**
  * Create the media and downloads folders on the NAS itself, as uid:gid, through a throwaway volume on the share's (or
- * export's) root. Returns the folders it was asked to create (none when both are the root). Not in the folder picker's
- * queue (`oneProbeAtATime`): an Apply does not wait for somebody's listing.
+ * export's) root. Returns the folders it was asked to create (none when both are the root). `onMade` gets those that
+ * were not there (paths in the helper), also when it fails half way. Not in the folder picker's queue
+ * (`oneProbeAtATime`): an Apply does not wait for somebody's listing.
  */
-export async function createNasFolders(docker: Docker, c: Config, timeoutMs = 60_000): Promise<string[]> {
+export async function createNasFolders(
+  docker: Docker,
+  c: Config,
+  timeoutMs = 60_000,
+  onMade?: (made: string[]) => void,
+): Promise<string[]> {
   if (!c.storage.nas) return [];
   const subs = [
     ...new Set(
@@ -389,16 +657,29 @@ export async function createNasFolders(docker: Docker, c: Config, timeoutMs = 60
     ),
   ];
   if (!subs.length) return [];
+  const script = `${SAY_NEW}for d; do new "/nas$d"; mkdir -p "/nas$d" || exit 3; done`;
+  const r = await onNasRoot(docker, c, script, subs, timeoutMs);
+  const { made, rest } = splitNew(r.output);
+  onMade?.(made);
+  if (r.code !== 0)
+    throw new Error(
+      `uid ${c.storage.uid}:${c.storage.gid} cannot create ${subs.join(", ")} on the share: ${rest.trim()}`,
+    );
+  return subs;
+}
+
+/** A script with the top of the share (or export) at /nas, as uid:gid, through a throwaway volume. */
+function onNasRoot(docker: Docker, c: Config, script: string, args: string[], timeoutMs = 60_000) {
   const root = nasVolume(c, "/", "media");
   const name = probeVolumeName(root.name);
-  const r = await inProbeVolume(
+  return inProbeVolume(
     docker,
     name,
     root.driverOpts,
     () =>
       docker.runOnce(
         helper(),
-        ["sh", "-c", 'for d; do mkdir -p "/nas$d" || exit 3; done', "sh", ...subs],
+        ["sh", "-c", script, "sh", ...args],
         [`${name}:/nas`],
         "none",
         `${c.storage.uid}:${c.storage.gid}`,
@@ -406,11 +687,6 @@ export async function createNasFolders(docker: Docker, c: Config, timeoutMs = 60
       ),
     timeoutMs,
   );
-  if (r.code !== 0)
-    throw new Error(
-      `uid ${c.storage.uid}:${c.storage.gid} cannot create ${subs.join(", ")} on the share: ${r.output.trim()}`,
-    );
-  return subs;
 }
 
 // ------------------------------------------------------------------ throwaway volumes that mount the NAS
