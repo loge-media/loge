@@ -713,3 +713,60 @@ describe("loge doctor", () => {
     expect(find(checks, "Services")?.detail).toContain(`${join(s.dir, "secrets", "radarr.apikey")} is empty`);
   });
 });
+
+describe("the media folder right now", () => {
+  const known = { media: "/srv/media", own: ["/media/Movies", "/media/TV"], files: true };
+  /** `seen`: what the helper finds; `inside`: what a service's container says about its /media */
+  async function look(seen: { code: number; output: string } | "missing" | "hangs", inside = "") {
+    const { dir, store, containers } = setup();
+    store.setAll({ "storage.folders": known, "panel.lastRun": lastRun() });
+    const { docker } = fakeDocker(containers);
+    const mounts: unknown[] = [];
+    const more = {
+      hasImage: async () => true,
+      listVolumes: async () => [],
+      exec: async () => ({ code: 0, output: inside }),
+      runOnce: async (...a: unknown[]) => {
+        mounts.push(a[6]);
+        if (seen === "missing")
+          throw new Error('invalid mount config for type "bind": bind source path does not exist: /srv/media');
+        if (seen === "hangs") return new Promise(() => {});
+        return seen;
+      },
+    };
+    const both = new Proxy(more, {
+      get: (t, k) => t[k as keyof typeof t] ?? (docker as unknown as Record<PropertyKey, unknown>)[k],
+    }) as unknown as Docker;
+    const check = find(await run(dir, containers, { docker: both }), "Storage");
+    // a folder that is not there must not come into being by looking at it
+    for (const m of mounts) expect(m).toEqual({ mustExist: true });
+    return check;
+  }
+
+  it("is a failure when the folders of the last Apply are gone, whatever that run said", async () => {
+    for (const seen of ["missing", { code: 0, output: "BARE\nSEEN\n" }] as const)
+      expect(await look(seen)).toMatchObject({
+        ok: false,
+        detail: expect.stringMatching(/\/srv\/media has lost the folders of the last Apply \(Movies, TV\)/),
+      });
+    const there = { code: 0, output: "HAVE /media/TV\nSEEN\n" };
+    expect((await look(there))?.detail).not.toMatch(/has lost|started before/);
+    expect((await look({ code: 137, output: "" }))?.detail).not.toMatch(/has lost/);
+    expect(await look(there, "EMPTY\n")).toMatchObject({
+      ok: false,
+      detail: expect.stringMatching(/jellyfin.* started before its disk was mounted/),
+    });
+  });
+
+  it("is a failure when it does not answer", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const r = look("hangs");
+      await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
+      for (let i = 0; i < 50; i++) await vi.advanceTimersByTimeAsync(1000);
+      expect(await r).toMatchObject({ ok: false, detail: expect.stringMatching(/did not answer within 20 s/) });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

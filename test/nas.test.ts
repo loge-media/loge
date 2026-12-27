@@ -493,7 +493,7 @@ describe("storage test on a folder that is not on the share yet", () => {
             );
         }
         runs.push({ cmd, mounts, user });
-        if (cmd[2]?.startsWith("for d;")) for (const p of cmd.slice(4)) existing.add(p);
+        if (cmd[2]?.includes("for d;")) for (const p of cmd.slice(4)) existing.add(p);
         return { code: 0, output: "" };
       },
     };
@@ -506,7 +506,7 @@ describe("storage test on a folder that is not on the share yet", () => {
     const r = await checkStorage(f.docker, cfg("/test", "/test/downloads"));
     expect(r.ok).toBe(true);
     expect(r.lines.map((l) => l.text)).toContain("created /test, /test/downloads on the share");
-    const mk = f.runs.find((x) => x.cmd[2]?.startsWith("for d;"));
+    const mk = f.runs.find((x) => x.cmd[2]?.includes("for d;"));
     expect(mk?.mounts[0]).toMatch(/^loge-probe-[0-9a-f]{8}-[0-9a-f]{6}:\/nas$/);
     expect(mk?.user).toBe("1000:1000");
     expect([...f.volumes.keys()].some((v) => v.startsWith("loge-probe-"))).toBe(false);
@@ -517,7 +517,7 @@ describe("storage test on a folder that is not on the share yet", () => {
     const f = shareDocker(new Set(["/", "/test"]));
     const r = await checkStorage(f.docker, cfg("/test", "/test/downloads"));
     expect(r.ok).toBe(true);
-    expect(f.runs.some((x) => x.cmd[2]?.startsWith("for d;"))).toBe(false);
+    expect(f.runs.some((x) => x.cmd[2]?.includes("for d;"))).toBe(false);
   });
 
   it("still says the share does not exist when even its root does not mount", async () => {

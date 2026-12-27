@@ -80,7 +80,7 @@ async function restoreDatabase(ctx: Ctx): Promise<string | undefined> {
       "none",
       undefined,
       600_000, // the copy of a large library's database
-      ["node", "--disable-warning=ExperimentalWarning"],
+      { entrypoint: ["node", "--disable-warning=ExperimentalWarning"] },
     );
     const line = r.output.trim().split("\n").at(-1) ?? "";
     if (r.code !== 0 || !line.startsWith("{")) throw new Error(`the repair ended without a result (${r.code})`);

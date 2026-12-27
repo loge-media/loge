@@ -59,6 +59,10 @@ them, "Check the download apps", turns red once an hour when Prowlarr, Sonarr or
 (download client unreachable, root folder missing, ...) or the media folder has less than 5 % or 10 GiB free (a
 warning below 15 %).
 
+If the media folder's disk is not mounted, Apply stops and makes nothing in its place, and Doctor says so. Once it is
+mounted, Apply also restarts the services that had started without it. Loge recognises this by its own folders (Movies,
+TV, ...) and writes no marker into yours.
+
 Optional plugins are switched on under "Mode & presets": Requests (Seerr), Subtitles (Bazarr, with downloads), Audiobooks
 and podcasts (Audiobookshelf) and, in hybrid mode, Keep favourites (a film marked as favourite in Jellyfin is downloaded and
 kept, unless Jellyfin has it as a file already). Switching one off stops its containers and keeps their data.

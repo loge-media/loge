@@ -15,9 +15,12 @@ import { META } from "./plugins/meta.ts";
 import { busyPort, outgoing } from "./ports.ts";
 import { logCleaner } from "./scrub.ts";
 import {
+  blindContainers,
   checkStorage,
   dropStaleNasVolumes,
   ensureImage as ensureImageOf,
+  FOLDERS_KEY,
+  type Folders,
   missingFolder,
   STORAGE_KNOWN_KEY,
   sharedRootWarning,
@@ -53,15 +56,45 @@ export function selfId(): string {
 }
 
 export async function prepareStorage(ctx: Ctx): Promise<StepResult> {
-  const r = await checkStorage(ctx.docker, ctx.config, ctx.log);
-  if (!r.ok) return { service: "storage", step: "write test", status: "failed", detail: r.error };
+  const known = ctx.store.get<Partial<Folders>>(FOLDERS_KEY);
+  const r = await checkStorage(ctx.docker, ctx.config, ctx.log, { known });
+  if (!r.ok)
+    return { service: "storage", step: r.gone ? "media folder" : "write test", status: "failed", detail: r.error };
   // said once, in the first run on this storage; afterwards what is in the folders is also Loge's own
   const warn = sharedRootWarning(ctx.config, r, ctx.store.get<string>(STORAGE_KNOWN_KEY));
   const key = storageKey(ctx.config);
   if (key && ctx.store.get<string>(STORAGE_KNOWN_KEY) !== key) ctx.store.set(STORAGE_KNOWN_KEY, key);
-  if (warn) ctx.log(`warning: ${warn}`);
+  if (r.folders && JSON.stringify(r.folders) !== JSON.stringify(known)) ctx.store.set(FOLDERS_KEY, r.folders);
+  const emptied =
+    known?.files && known.media === r.folders?.media && !r.folders?.files
+      ? `there are no files in ${known.media} any more. If you did not delete them, its disk is not mounted, or another one is`
+      : undefined;
+  const warnings = [warn, emptied].filter((w) => w !== undefined);
+  for (const w of warnings) ctx.log(`warning: ${w}`);
   const detail = r.lines.map((l) => l.text).join("; ");
-  return { service: "storage", step: "folders", status: "ok", detail: warn ? `${WARNING}${warn} (${detail})` : detail };
+  return {
+    service: "storage",
+    step: "folders",
+    status: "ok",
+    detail: warnings.length ? `${WARNING}${warnings.join("; ")} (${detail})` : detail,
+  };
+}
+
+/** Containers that started before the disk was mounted start again, or they never see it. `ids`: those of this run. */
+export async function reopenStorage(ctx: Ctx, ids: ReadonlyMap<string, string>): Promise<StepResult[]> {
+  const out: StepResult[] = [];
+  for (const service of await blindContainers(ctx.docker, ctx.config, ids)) {
+    ctx.lockCheck?.();
+    const why = "it had started before the media folder's disk was mounted and saw an empty folder";
+    ctx.log(`${service}: restart, ${why}`);
+    try {
+      await ctx.docker.restart(ids.get(service) as string);
+      out.push({ service, step: "storage", status: "done", detail: `restarted: ${why}` });
+    } catch (e) {
+      out.push({ service, step: "storage", status: "failed", detail: `${why}. Restart: ${(e as Error).message}` });
+    }
+  }
+  return out;
 }
 
 const ensureImage = (ctx: Ctx, ref: string) => ensureImageOf(ctx.docker, ref, ctx.log);
