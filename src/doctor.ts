@@ -351,7 +351,7 @@ async function collect(
 
   // 5. Last run, 6. Jobs (both from state.json)
   try {
-    checks.push(...lastRunChecks(store.get<RunSummary>("panel.lastRun"), now));
+    checks.push(...lastRunChecks(store.get<RunSummary>("panel.lastRun"), now, checks));
     checks.push(...jobChecks(jobStates(store), config ? jobs(config) : undefined, now));
     // where to is not said: the address often holds a topic or a token
     const sent = config?.notify ? notifyState(store).last : undefined;
@@ -700,10 +700,20 @@ function stepArea(r: { service: string; step: string }): Area {
   return "runs";
 }
 
-function lastRunChecks(last: RunSummary | undefined, now: number): DoctorCheck[] {
+/**
+ * `down`: the services that do not work right now. Their own row says so already, and gets the reason the last run found
+ * instead of a second row for the same cause.
+ */
+function lastRunChecks(last: RunSummary | undefined, now: number, down: DoctorCheck[] = []): DoctorCheck[] {
   if (!last) return [{ name: "Last run", area: "runs", ok: true, detail: "no Apply or Test has been recorded yet" }];
   // the storage steps belong to "Storage", the playback probe to "Playback test"
-  const steps = (last.results ?? []).filter((r) => r.status === "failed" && r.service !== "storage");
+  const steps = (last.results ?? []).filter((r) => {
+    if (r.status !== "failed" || r.service === "storage") return false;
+    const row = r.step === "health" && down.find((c) => !c.ok && c.name === `Service ${r.service}`);
+    if (!row) return true;
+    if (r.detail) row.detail += `. The last run said: ${r.detail}`;
+    return false;
+  });
   const tests = (last.checks ?? []).filter((c) => !c.ok && c.name !== PROBE);
   const failedAny =
     !!last.failed || (last.results ?? []).some((r) => r.status === "failed") || (last.checks ?? []).some((c) => !c.ok);

@@ -1,10 +1,12 @@
 // Storage as connection dialogs: a folder on this host (folder picker), or a NAS: SMB (server + login → shares → the
 // version that mounts → folders) or NFS (server → exports → version → folders). Every value stays editable under
 // "Advanced"; then the write test as uid:gid.
+
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { api, type Cfg, call, errText } from "../../lib/api.ts";
+import { docs } from "../../lib/docs.ts";
 import { FolderPicker, type Listing, normPath } from "../../ui/folder-picker.tsx";
 import { Checks, Choice, Field, Notice, Spinner, Text } from "../../ui/form.tsx";
 import { PageHead, Saved, usePage } from "../../ui/page.tsx";
@@ -30,7 +32,7 @@ type Secrets = { nasPassword: string } | undefined;
 const foldersOf = (s: Storage): Folders => ({ media: s.media, downloads: s.downloads });
 /** the default downloads folder, below the media folder */
 const downloadsIn = (media: string) => (media ? `${media.replace(/\/+$/, "")}/downloads` : "");
-const SYNOLOGY_GUIDE = "https://github.com/loge-media/loge/blob/master/docs/synology.md";
+const SYNOLOGY_GUIDE = docs("synology.md");
 const listHost = (path: string) => call(api.browse.$get({ query: { path } }));
 const listNas = (storage: Storage, secrets: Secrets, path: string, findVersion = false) =>
   call(api.storage.nas.list.$post({ json: { storage, secrets, path, findVersion } }));

@@ -471,6 +471,7 @@ export const de: Catalog = {
   "tracks.forSeries": "Für diese Serie, auf diesem Gerät",
 
   "stall.offline.title": "Kein Internet",
+  "stall.away.title": "Loge ist gerade nicht erreichbar",
   "stall.source.title": "Die Quelle liefert zu langsam",
   "stall.server.title": "Der Server kommt nicht nach",
   "stall.first.title": "Der Server bereitet den Film vor …",
@@ -479,6 +480,7 @@ export const de: Catalog = {
   "stall.detail.server-first":
     "Er rechnet schon um. Bis die ersten Bilder da sind, kann es eine Minute dauern, und länger, wenn noch jemand schaut.",
   "stall.detail.offline": "Dieses Gerät hat gerade keine Verbindung.",
+  "stall.detail.server-away": "Der Film läuft weiter, sobald der Server wieder da ist.",
   "stall.detail.source-slow-to-server":
     "Der Server bekommt diese Version nur mit {speed} Echtzeit von ihrer Quelle. Eine andere Version hilft meist.",
   "stall.detail.source-slow":

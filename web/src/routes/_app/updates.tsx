@@ -1,9 +1,11 @@
 // Updates: newer Loge releases and what they change, the update itself (Loge restarts, the services follow), rollback,
 // and a backup of the settings to download.
+
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { api, call, errText, type RunSummary } from "../../lib/api.ts";
+import { docs } from "../../lib/docs.ts";
 import { Field, Notice, Spinner, Text } from "../../ui/form.tsx";
 import { PageHead } from "../../ui/page.tsx";
 import { Results, RunLog } from "../../ui/run.tsx";
@@ -47,8 +49,11 @@ function BackupCard() {
       <h2>Backup</h2>
       <p>
         One file with the settings of this install: <code>loge.yaml</code>, the secrets, the panel accounts. Restore it
-        with <code>loge import</code> (see "Backup and moving" in the README). The services' own data and your media are
-        not in it.
+        with <code>loge import</code> (
+        <a href={docs("backup.md")} target="_blank" rel="noreferrer">
+          how that works
+        </a>
+        ). The services' own data and your media are not in it.
       </p>
       <Notice kind="warn">
         The file holds every secret of the install (the services' password, API keys, the debrid key). Keep it as safe

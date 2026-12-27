@@ -1440,8 +1440,12 @@
     margin-left: auto;
     text-align: right;
   }
-  details.group td {
+  /* the explanation gives way, never the words before it */
+  details.group td.detail {
     overflow-wrap: anywhere;
+  }
+  .steps-done .badge {
+    white-space: nowrap;
   }
   details.group tr:last-child td {
     border-bottom: 0;

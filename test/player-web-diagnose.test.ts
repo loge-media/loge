@@ -15,6 +15,13 @@ describe("stall diagnosis", () => {
     expect(diagnose({ ...base, online: false })).toMatchObject({ cause: "offline", lower: false, other: false });
   });
 
+  it("says that the server is away, whatever else was measured, and offers no other version", () => {
+    const facts = { ...base, bandwidth: 1_000_000, fillRate: 0, away: true };
+    expect(diagnose(facts)).toMatchObject({ cause: "away", reason: "server-away", lower: false, other: false });
+    // this device without a network cannot know about the server
+    expect(diagnose({ ...facts, online: false })).toMatchObject({ cause: "offline" });
+  });
+
   it("names the server when its encoder runs below real time, with the speed and hardware flag", () => {
     const d = diagnose({ ...base, server: { speed: 0.6, videoDirect: false, hardware: false } });
     expect(d).toMatchObject({
