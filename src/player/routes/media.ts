@@ -174,6 +174,7 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
         items: items.map((d) => toCard(d)),
         total: page.TotalRecordCount ?? items.length,
         start,
+        ...(s.playing.blocks(false) ? { busy: true } : {}),
       };
       return c.json(body);
     } catch (err) {

@@ -177,6 +177,39 @@ describe("the library", () => {
     expect(await page.locator("main ul.grid .animate-pulse").count()).toBe(0);
   });
 
+  it("leaves the covers until they are wanted while Jellyfin converts a film for somebody", async () => {
+    const other = await browser.newContext();
+    const post = async (path: string, data: object) =>
+      expect((await other.request.post(`${base}${path}`, { headers: { Origin: base }, data })).status()).toBe(200);
+    const report = (event: "start" | "stop") =>
+      post(`/api/items/${film(1).id}/progress`, {
+        event,
+        method: "Transcode",
+        mediaSourceId: film(1).id,
+        playSessionId: "d".repeat(32),
+        positionTicks: 0,
+        isPaused: false,
+        audioIndex: null,
+        subtitleIndex: -1,
+      });
+    await post("/api/auth/login", { username: USERS.ben.name, password: USERS.ben.password });
+    await report("start");
+    try {
+      const page = await signedIn();
+      await soon(lists).toHaveLength(2);
+      await page.waitForTimeout(1_500);
+      expect(covers()).toEqual([]);
+
+      // what one looks at comes as always
+      await tab(page, "Films").click();
+      await soon(() => names(page)).toEqual(NEWEST);
+      await soon(() => covers().length).toBeGreaterThanOrEqual(9);
+    } finally {
+      await report("stop");
+      await other.close();
+    }
+  });
+
   it("loads nothing ahead where data is saved", async () => {
     await context.addInitScript("Object.defineProperty(navigator, 'connection', { value: { saveData: true } })");
     const page = await signedIn();

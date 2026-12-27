@@ -1270,6 +1270,9 @@ ten times as long as the list. And a phone needs a while to draw sixty cards. So
   the page ends it, so a film has the line and the server to itself.
 - **Holding back** (`thrift.ts`): nothing with "save data" or on 2G; the lists without covers on 3G, on mobile data, on a line
   timed below 4 Mbit/s (2.7e), or when a list itself took over a second.
+- **Making way** for a film Jellyfin is converting: a list then says `"busy": true`, and its covers wait until somebody opens
+  it. A cover that is new to Jellyfin takes the processor the film needs. The player knows of the films that it plays
+  itself (2.4.6), not of those in Jellyfin's other apps.
 - **Another order** leaves the list on the screen until the next one is there; the button turns at once. The order is in the
   address (`/films?sort=name`), so going back finds it, and the place in the list with it.
 - **A list that was kept** is shown at once and asked for again behind that if it is older than five seconds. One of more than
