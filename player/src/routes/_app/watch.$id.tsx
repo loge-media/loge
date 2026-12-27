@@ -584,14 +584,27 @@ function Player({
     };
   }, [session, item, qc]);
 
-  // Text subtitles are <track>s; only the chosen one shows. Switching them needs no new stream.
+  // Text subtitles are <track>s; only the chosen one shows. Switching them needs no new stream. While a film loads, the
+  // browser sets them by rules of its own: Chromium adds the one in its language, WebKit turns the chosen one off.
   useEffect(() => {
     const el = video.current;
     if (!el || !session) return;
-    for (const track of Array.from(el.textTracks)) {
-      track.mode = track.id === `sub-${subtitleIndex}` ? "showing" : "disabled";
-    }
-  });
+    const settle = () => {
+      // an iPhone's own full screen has a menu of its own for them
+      if ((el as HTMLVideoElement & { webkitDisplayingFullscreen?: boolean }).webkitDisplayingFullscreen) return;
+      for (const track of Array.from(el.textTracks)) {
+        const mode = track.id === `sub-${subtitleIndex}` ? "showing" : "disabled";
+        if (track.mode !== mode) track.mode = mode;
+      }
+    };
+    settle();
+    el.addEventListener("loadedmetadata", settle);
+    el.textTracks.addEventListener("change", settle);
+    return () => {
+      el.removeEventListener("loadedmetadata", settle);
+      el.textTracks.removeEventListener("change", settle);
+    };
+  }, [session, subtitleIndex]);
 
   // After an episode comes the next one, after the last one the series, after a film its page. A clip that a debrid
   // service sends in place of an episode is none: back to where another version can be picked.

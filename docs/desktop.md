@@ -83,8 +83,9 @@ What the window does:
   Loge again (the Dock, the start menu) shows it with what it waits for, and once the start is over the window ends Loge,
   unless it was opened again. It stops its own Loge only (`stop --pid N --version V`): a window of a version that did not
   work leaves the old one running that has come back meanwhile, and so does a window whose Loge was restarted elsewhere
-  (`loge-desktop restart` in a terminal). Quitting the app on the Mac (⌘Q) during a start still waits for its end, without
-  the window. Windows
+  (`loge-desktop restart` in a terminal). Quitting the app on the Mac (⌘Q) during a start calls the start off: the window
+  writes a line to the launcher, which ends the Loge it has started (`src/desktop/calloff.ts`). Only the first start after
+  an update still goes on to its end, without the window: cut short, it would count as a version that does not work. Windows
   shutting down is never held up: Loge gets four seconds, then the job ends the rest. The panel leaves out its "Quit Loge" there: it tells
   the window by ` LogeDesktop/<version>` at the end of the user agent (`web/src/lib/edition.ts`). In the browser (Linux, or
   an address typed elsewhere) nothing changes.
@@ -234,7 +235,9 @@ a path longer than 190 characters (the install folder adds some 60 to Windows' o
 - The installer is for the user only: no administrator, no UAC prompt. `%LOCALAPPDATA%\Programs\Loge`, a start menu and a
   desktop shortcut, an entry in "Installed apps". Installing over an older version closes its window and ends Loge first,
   and keeps the data; when Loge does not end, the installer stops without changing anything. Uninstalling removes the
-  installer's files only and asks whether to remove the data too.
+  installer's files only and asks whether to delete the data too. "No" is what Enter picks, and a silent uninstall (`/S`)
+  keeps the data without asking; the last page says where it is. The installer speaks German where Windows does, and
+  English elsewhere, and so does the page of the window while Loge starts (`splash.html`).
 - Unsigned: SmartScreen shows "Windows protected your PC" for a downloaded installer until "More info → Run anyway". For
   others it needs a code signing certificate (an EV or Azure Trusted Signing identity, some 10 USD a month and up).
 - `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe` is the C# 5 compiler of .NET Framework 4.8, which Windows 10

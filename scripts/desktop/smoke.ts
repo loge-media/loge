@@ -6,7 +6,7 @@
 //
 // It works in a temporary folder and leaves an installed Loge Desktop alone. On Windows, FOLDER is the installed one
 // (%LOCALAPPDATA%\\Programs\\Loge) or dist\\desktop\\windows\\Loge.
-import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdtempSync,
@@ -22,6 +22,7 @@ import { createServer as createNet } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CALL_OFF } from "../../src/desktop/calloff.ts";
 import { helper, processes } from "../../src/desktop/proc-windows.ts";
 import type {
   Home,
@@ -267,6 +268,38 @@ async function main(): Promise<void> {
       "stop before the first start makes no data folder (the uninstaller asks it)",
       before,
     );
+
+    // ---------------------------------------------------------------- the Mac's window quits while Loge starts
+    for (const [when, begun] of win
+      ? []
+      : ([
+          ["at once", async () => true],
+          ["once Loge is there", async (dir: string) => (await logeIn(dir, "status")).code === 0],
+        ] as const)) {
+      const dir = join(work, `called off ${when}`);
+      const window = spawn(launcher, [...launcherArgs, "start", "--window"], {
+        env: { ...env, LOGE_DESKTOP_DATA: dir },
+        stdio: ["pipe", "pipe", "inherit"],
+      });
+      let answer = "";
+      window.stdout.on("data", (d) => {
+        answer += d;
+      });
+      const ended = new Promise((r) => window.once("close", r));
+      const t = Date.now();
+      while (!(await begun(dir)) && Date.now() - t < 30_000) await sleep(20);
+      // it may have answered and ended a moment ago; then the window stops its Loge as after any start
+      window.stdin.on("error", () => {});
+      window.stdin.write(CALL_OFF);
+      await ended;
+      const after = await logeIn(dir, "status");
+      // only a launcher that has answered leaves its Loge to the window
+      const stopped = after.code === 3 || (answer.includes('"pid"') && (await logeIn(dir, "stop")).code === 0);
+      const left = execFileSync("ps", ["-A", "-ww", "-o", "args="], { encoding: "utf8" })
+        .split("\n")
+        .filter((l) => l.includes(dir));
+      check(stopped && !left.length, `a start is called off ${when}`, { after, answer, left });
+    }
 
     // ---------------------------------------------------------------- start, one instance, sign-in
     const starts = await Promise.all([loge("start", "--no-browser"), loge("start", "--no-browser")]);
