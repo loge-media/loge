@@ -264,6 +264,13 @@ describe("the LocalAPI socket", () => {
     expect(fake.writes).toBe(1);
     expect(store.get<Owned>(OWNED_KEY)?.name).toBe(N);
 
+    // something else has the port Serve would send Jellyfin's visitors to: that entry goes until the port is Loge's again
+    store.set("front.leftOut", [48096]);
+    expect((await run(c)).detail).toContain(`removed https://${N} → http://127.0.0.1:48096`);
+    expect(readFileSync(join(dir, "serve.json"), "utf8")).not.toContain("127.0.0.1:48096");
+    store.set("front.leftOut", undefined);
+    expect((await run(c)).detail).toContain(`added https://${N} → http://127.0.0.1:48096`);
+
     // back to LAN, settings kept: Loge's entries go, the user's stay
     const lan = parseConfig({ ...raw, access: { mode: "lan", tailscale: { socket: fake.socket } } });
     expect((await run(lan)).status).toBe("done");

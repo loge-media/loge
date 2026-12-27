@@ -164,6 +164,26 @@ describe("loge apply --dry-run", () => {
     expect(lines(p).caddy).toEqual(["unchanged", undefined]);
   });
 
+  it("warns of a port that another container has, and shows that everything else stays", async () => {
+    yaml();
+    containers = applied();
+    yaml({ plugins: ["core", "downloads", "streaming", "audiobooks"] });
+    containers.push({
+      Id: "id-wiki",
+      Names: ["/wiki"],
+      Image: "example/wiki:1",
+      State: "running",
+      Labels: {},
+      Ports: [{ PrivatePort: 80, PublicPort: 13378, Type: "tcp", IP: "0.0.0.0" }],
+    });
+    const p = await look();
+    expect(lines(p).caddy).toEqual(["unchanged", undefined]);
+    expect(lines(p).audiobookshelf?.[0]).toBe("create");
+    expect(formatPreview(p)).toContain(
+      'Port 13378 on this host is in use by container "wiki": `loge apply` would fail for audiobookshelf and leave everything else running. Stop that container or free the port first.',
+    );
+  });
+
   it("leaves an adopted service alone and stops Loge's own one", async () => {
     yaml();
     containers = applied();

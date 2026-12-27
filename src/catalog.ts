@@ -30,6 +30,13 @@ export interface Service {
   hostNetwork?: boolean;
   /** Loge runs without it: whatever goes wrong with its container is a warning, never a failed run */
   optional?: boolean;
+  /** Caddy: the way in to all others. Its old container goes only once the new one runs (src/front-door.ts) */
+  front?: {
+    /** host port → the service it is for ("panel" for the panel's); none for 80 and 443, which are for all */
+    sites: Record<number, string>;
+    /** the same without these host ports, for as long as something else on the host has them */
+    without: (ports: ReadonlySet<number>) => Service;
+  };
   spec: Omit<ContainerSpec, "labels" | "network" | "aliases" | "name">;
 }
 

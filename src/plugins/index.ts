@@ -25,38 +25,45 @@ const access: Plugin = {
   title: "Front door",
   summary: "Caddy in front of the services: sign-in through Loge, certificates for an own domain",
   active: (c) => c.access.mode === "domain" || fronted(c),
-  services: (c, s) => {
-    const lan = frontServices(c, others(c, s)).sites;
-    const ts = tailnetSites(c, lan);
-    const file = caddyfile(c, siteHosts(c), lan, ts);
-    const domain = c.access.mode === "domain";
-    return [
-      {
-        id: "caddy",
-        plugin: "access",
-        ports: Object.fromEntries([
-          ...(domain ? [80, 443] : []).map((p) => [p, `${p}/tcp`]),
-          ...lan.map((l) => [lanPort(l.port), `${l.port}/tcp`]),
-          // only a program on the host itself (Tailscale Serve) reaches these
-          ...ts.map((t) => [`127.0.0.1:${t.port}`, `${t.port}/tcp`]),
-        ]) as Record<string, string>,
-        spec: {
-          image: need("caddy"),
-          // The Caddyfile travels in the environment, so a change shows up in the spec hash and recreates the container;
-          // certificates stay in the data volume.
-          env: { CADDYFILE: file.text, ...(file.caRoot ? { ACME_CA_ROOT: file.caRoot } : {}) },
-          entrypoint: ["sh", "-c"],
-          cmd: [
-            // with listeners for Tailscale Serve: the loge network's gateway, the one peer they believe (never empty,
-            // or Caddy would not start; 127.0.0.1 never connects from outside the container)
-            `${ts.length ? `g="$(ip -4 route show default 2>/dev/null | awk '{ print $3; exit }')"; export ${GATEWAY_ENV}="\${g:-127.0.0.1}"; ` : ""}printf "%s" "$CADDYFILE" > /etc/caddy/Caddyfile && { [ -z "$ACME_CA_ROOT" ] || printf "%s" "$ACME_CA_ROOT" > /etc/caddy/ca-root.pem; } && exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile`,
-          ],
-          mounts: [`${vol("caddy", "data")}:/data`, `${vol("caddy")}:/config`],
-        },
-      },
-    ];
-  },
+  services: (c, s) => [caddy(c, s)],
 };
+
+/** `without`: host ports that something else has now; their sites stay out of the Caddyfile (src/front-door.ts). */
+function caddy(c: Config, s: Secrets, without: ReadonlySet<number> = new Set()): Service {
+  const allLan = frontServices(c, others(c, s)).sites;
+  const allTs = tailnetSites(c, allLan);
+  const lan = allLan.filter((l) => !without.has(l.port));
+  const ts = allTs.filter((t) => !without.has(t.port));
+  const file = caddyfile(c, siteHosts(c), lan, ts);
+  const domain = c.access.mode === "domain";
+  return {
+    id: "caddy",
+    plugin: "access",
+    ports: Object.fromEntries([
+      ...(domain ? [80, 443] : []).map((p) => [p, `${p}/tcp`]),
+      ...lan.map((l) => [lanPort(l.port), `${l.port}/tcp`]),
+      // only a program on the host itself (Tailscale Serve) reaches these
+      ...ts.map((t) => [`127.0.0.1:${t.port}`, `${t.port}/tcp`]),
+    ]) as Record<string, string>,
+    spec: {
+      image: need("caddy"),
+      // The Caddyfile travels in the environment, so a change shows up in the spec hash and recreates the container;
+      // certificates stay in the data volume.
+      env: { CADDYFILE: file.text, ...(file.caRoot ? { ACME_CA_ROOT: file.caRoot } : {}) },
+      entrypoint: ["sh", "-c"],
+      cmd: [
+        // with listeners for Tailscale Serve: the loge network's gateway, the one peer they believe (never empty,
+        // or Caddy would not start; 127.0.0.1 never connects from outside the container)
+        `${ts.length ? `g="$(ip -4 route show default 2>/dev/null | awk '{ print $3; exit }')"; export ${GATEWAY_ENV}="\${g:-127.0.0.1}"; ` : ""}printf "%s" "$CADDYFILE" > /etc/caddy/Caddyfile && { [ -z "$ACME_CA_ROOT" ] || printf "%s" "$ACME_CA_ROOT" > /etc/caddy/ca-root.pem; } && exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile`,
+      ],
+      mounts: [`${vol("caddy", "data")}:/data`, `${vol("caddy")}:/config`],
+    },
+    front: {
+      sites: Object.fromEntries([...allLan, ...allTs].map((x) => [x.port, x.service])),
+      without: (ports) => caddy(c, s, ports),
+    },
+  };
+}
 
 /**
  * What Caddy serves for Tailscale Serve in access mode "tailscale": the fronted services that have a name on the
@@ -113,8 +120,9 @@ const others = (c: Config, s: Secrets): Service[] => {
 export function services(c: Config, s: Secrets): Service[] {
   const { services: list, sites } = frontServices(c, others(c, s));
   // in mode "tailscale" Caddy always has the panel's listener for Serve
-  const caddy = access.active?.(c) && (c.access.mode === "domain" || c.access.mode === "tailscale" || sites.length > 0);
-  return caddy ? [...list, ...access.services(c, s)] : list;
+  const withCaddy =
+    access.active?.(c) && (c.access.mode === "domain" || c.access.mode === "tailscale" || sites.length > 0);
+  return withCaddy ? [...list, ...access.services(c, s)] : list;
 }
 
 /**

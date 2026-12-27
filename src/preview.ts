@@ -1,6 +1,7 @@
 // `loge apply --dry-run`: what an Apply would do to the containers right now. The decision about each container is the
 // one Apply uses (`planContainer` and `planOff` in src/reconcile.ts). Read-only: Docker is only asked, no lock is taken,
 // and nothing is written to the data folder (a secret that does not exist yet is made up and forgotten).
+import { portClashes } from "./adopt/report.ts";
 import { type Service, versions } from "./catalog.ts";
 import { type Adoptable, type Config, isAdopted } from "./config.ts";
 import { Secrets } from "./ctx.ts";
@@ -53,6 +54,17 @@ export async function preview(dataDir: string, config: Config, docker = new Dock
 
   const wanted = await wantedServices(docker, config, new Secrets(store, config));
   const existing = await docker.listContainers("loge.managed=true");
+  // Apply leaves a port out that something else has. From here only other containers show, not programs on the host.
+  const strangers = (await docker.listContainers()).filter((c) => c.Labels["loge.managed"] !== "true");
+  const clashes = portClashes(wanted, strangers, []);
+  const planned = wanted.map((svc) => {
+    const out = clashes.filter((c) => svc.front?.sites[c.port]).map((c) => c.port);
+    return svc.front && out.length ? svc.front.without(new Set(out)) : svc;
+  });
+  for (const c of clashes)
+    notes.push(
+      `Port ${c.port} on this host is in use by container "${c.container}": \`loge apply\` would fail for ${c.service}${wanted.some((s) => s.front?.sites[c.port]) ? " and leave everything else running" : ""}. Stop that container or free the port first.`,
+    );
   const line = (svc: Service): Line => {
     const { cur, change, offNetwork } = planContainer(svc, existing, (id) => hasNoted({ store }, id));
     const detail = {
@@ -76,7 +88,7 @@ export async function preview(dataDir: string, config: Config, docker = new Dock
         detail: `your container ${a?.container}: not recreated, not restarted`,
       }),
     ),
-    ...wanted.map(line),
+    ...planned.map(line),
     ...planOff(wanted, existing).map(
       ({ service, remove }): Line => ({
         service,

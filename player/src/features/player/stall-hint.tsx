@@ -12,6 +12,7 @@ import { formatMbit, formatNumber } from "../../lib/format.ts";
 import { resolutionLabel } from "../item/labels.ts";
 import { whoIsAway } from "./away.ts";
 import { type Diagnosis, diagnose, type StallFacts, wholeLine } from "./diagnose.ts";
+import { LAST_SECONDS } from "./ending.ts";
 import { Headway } from "./headway.ts";
 import { measure, noteLine } from "./measure.ts";
 import { isTv } from "./remote.ts";
@@ -136,6 +137,11 @@ export function StallHint({
         return;
       }
       const { play: p, itemId: id } = live.current;
+      // At the end nothing is slow: the watch page finds out that the film is over (ending.ts).
+      if (p.runtimeTicks && el.currentTime > 0 && p.runtimeTicks / 10_000_000 - el.currentTime < LAST_SECONDS) {
+        timer = window.setTimeout(check, POLL_MS);
+        return;
+      }
       const stall = since;
       const rate = (bufferedEnd(el) - startBuffer) / (elapsed / 1000);
       const fillRate = Number.isFinite(rate) ? rate : null;

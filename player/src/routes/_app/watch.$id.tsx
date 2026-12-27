@@ -14,7 +14,7 @@ import {
 } from "../../../../src/player/device-profile.ts";
 import { isClip, isPlaceholder, sameLength } from "../../../../src/player/runtime.ts";
 import { resolutionLabel, versionShort } from "../../features/item/labels.ts";
-import { itemQuery } from "../../features/item/queries.ts";
+import { itemQuery, nextEpisodeQuery } from "../../features/item/queries.ts";
 import { usePrefer } from "../../features/player/audio-preference.ts";
 import { mediaStatus, SETTLES_MS, untilBack } from "../../features/player/away.ts";
 import {
@@ -26,6 +26,7 @@ import {
 } from "../../features/player/choose-version.ts";
 import { PlayerControls, VersionMenu } from "../../features/player/controls.tsx";
 import type { Diagnosis } from "../../features/player/diagnose.ts";
+import { watchEnding } from "../../features/player/ending.ts";
 import { Retries } from "../../features/player/headway.ts";
 import { pieceFirst } from "../../features/player/hls-loader.ts";
 import { audioLanguage, spokenLanguages } from "../../features/player/language.ts";
@@ -57,6 +58,7 @@ import {
   startSubtitle,
 } from "../../features/player/start-tracks.ts";
 import { setTitleChoice, titleChoice, titleOf } from "../../features/player/title-choice.ts";
+import { UpNext } from "../../features/player/up-next.tsx";
 import { useConfig } from "../../features/shell/config.ts";
 import { toast } from "../../features/shell/toast-store.ts";
 import { useT } from "../../i18n/index.ts";
@@ -122,6 +124,16 @@ function useLeave(itemId: string): () => void {
   };
 }
 
+/** To a title's page when a film is over, without the player staying behind it: Back leads to where one was before. */
+function useToTitle(): (id: string) => void {
+  const router = useRouter();
+  const [from] = useState(() => router.state.resolvedLocation?.pathname);
+  return (id) => {
+    if (from === `/item/${id}` && router.history.canGoBack()) router.history.back();
+    else void router.navigate({ to: "/item/$id", params: { id }, replace: true });
+  };
+}
+
 function WatchPage() {
   const tr = useT();
   const { id } = Route.useParams();
@@ -134,6 +146,7 @@ function WatchPage() {
     if (useQuality.getState().quality === "auto") void lineSpeed();
   }, []);
   const leave = useLeave(id);
+  const toTitle = useToTitle();
   useDocumentTitle(item.data ? `${item.data.name} · ${tr.t("player.title")}` : tr.t("player.title"));
   const ready = Boolean(item.data) && item.isFetchedAfterMount;
 
@@ -155,7 +168,13 @@ function WatchPage() {
         </>
       )}
       {ready && item.data ? (
-        <Player key={`${id}-${search.v ?? ""}`} item={item.data} wantVersion={search.v} restart={search.restart} />
+        <Player
+          key={`${id}-${search.v ?? ""}`}
+          item={item.data}
+          wantVersion={search.v}
+          restart={search.restart}
+          toTitle={toTitle}
+        />
       ) : null}
     </div>
   );
@@ -217,7 +236,17 @@ async function openVersion(
   return play;
 }
 
-function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; wantVersion?: string; restart?: boolean }) {
+function Player({
+  item: opened,
+  wantVersion,
+  restart,
+  toTitle,
+}: {
+  item: ItemDetail;
+  wantVersion?: string;
+  restart?: boolean;
+  toTitle: (id: string) => void;
+}) {
   const tr = useT();
   const { t } = tr;
   const qc = useQueryClient();
@@ -240,6 +269,8 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
   const [switching, setSwitching] = useState(false);
   // The film broke off because the server is not there ("away"), or it is opened again after that. It goes on by itself.
   const [away, setAway] = useState<false | "away" | "opening">(false);
+  // "soon": the last minute. "over": it has ended, and its stream is closed. "clip": what ended was not the title.
+  const [ending, setEnding] = useState<"soon" | "over" | "clip" | null>(null);
   const quality = useQuality((s) => s.quality);
   // What the running stream may need. Not part of the session: another cap that changes nothing needs no new stream.
   const [cap, setCap] = useState<number | null>(null);
@@ -434,6 +465,19 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
     let letGo = () => {};
     /** Not paused by anyone. */
     let runs = true;
+    const watching = watchEnding(el, {
+      length: (play.runtimeTicks ?? 0) / TICKS,
+      pieces: play.hls,
+      soon: () => setEnding("soon"),
+      over: () => {
+        // An iPhone's own full screen would stay in front of what comes next.
+        (el as HTMLVideoElement & { webkitExitFullscreen?: () => void }).webkitExitFullscreen?.();
+        generation.current += 1;
+        setEnding(isPlaceholder(play.runtimeTicks, item.runtimeTicks, item.kind) ? "clip" : "over");
+        setSession(null);
+      },
+    });
+
     const useHlsJs = play.hls && c.mse && !(c.nativeHls && c.browser === "webkit");
     if (useHlsJs) {
       // Loaded on first use, so the first page load stays small.
@@ -478,6 +522,9 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
           else setError(trRef.current.t("player.interrupted"));
         });
         h.on(HlsCtor.Events.FRAG_LOADED, () => retries.came());
+        h.on(HlsCtor.Events.FRAG_BUFFERED, (_e, { frag }) => {
+          if (frag.endList) watching.lastPiece();
+        });
         h.loadSource(play.url);
         h.attachMedia(el);
         h.on(HlsCtor.Events.MANIFEST_PARSED, () => void el.play().catch(() => undefined));
@@ -592,6 +639,7 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
     return () => {
       cancelled = true;
       letGo();
+      watching.stop();
       el.removeEventListener("playing", onPlaying);
       el.removeEventListener("timeupdate", onTime);
       el.removeEventListener("play", onPlay);
@@ -636,6 +684,24 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
       el.textTracks.removeEventListener("change", settle);
     };
   }, [session, subtitleIndex]);
+
+  // After an episode comes the next one, after the last one the series, after a film its page. A clip that a debrid
+  // service sends in place of an episode is none: back to where another version can be picked.
+  const over = ending === "over" || ending === "clip";
+  const series = item.kind === "Episode" && ending !== "clip" ? item.seriesId : null;
+  const following = useQuery({
+    ...nextEpisodeQuery(series ?? "", item.id),
+    enabled: ending !== null && series !== null,
+  });
+  const next = over && series !== null ? following.data : undefined;
+  const nothingNext = over && (series === null || next === null || following.isError);
+  const toTitleRef = useRef(toTitle);
+  useEffect(() => {
+    toTitleRef.current = toTitle;
+  });
+  useEffect(() => {
+    if (nothingNext) toTitleRef.current(series ?? item.id);
+  }, [nothingNext, series, item.id]);
 
   const running = (): Spot | undefined =>
     session
@@ -851,33 +917,43 @@ function Player({ item: opened, wantVersion, restart }: { item: ItemDetail; want
           ))}
       </video>
 
-      <PlayerControls
-        video={video}
-        title={title}
-        badge={session ? [current ? versionShort(current, tr) : null, method].filter(Boolean).join(" · ") : null}
-        ready={Boolean(session) && !error}
-        runtime={session?.play.runtimeTicks ? session.play.runtimeTicks / TICKS : 0}
-        audio={session?.play.audio ?? []}
-        audioIndex={session?.play.audioIndex ?? null}
-        subtitles={session?.play.subtitles ?? []}
-        subtitleIndex={subtitleIndex}
-        versions={item.versions}
-        versionId={session?.versionId ?? null}
-        prefer={prefer}
-        originalLanguage={item.originalLanguage}
-        quality={quality !== "auto" && lowered.current ? (lowered.current as Quality) : quality}
-        auto={cap !== null ? stepLabel(cap, tr) : null}
-        onQuality={(q) => void chooseQuality(q)}
-        onBack={leave}
-        onAudio={(index) => void chooseAudio(index)}
-        onSubtitle={(index) => void chooseSubtitle(index)}
-        onVersion={chooseVersion}
-      />
+      {!over && (
+        <PlayerControls
+          video={video}
+          title={title}
+          badge={session ? [current ? versionShort(current, tr) : null, method].filter(Boolean).join(" · ") : null}
+          ready={Boolean(session) && !error}
+          runtime={session?.play.runtimeTicks ? session.play.runtimeTicks / TICKS : 0}
+          audio={session?.play.audio ?? []}
+          audioIndex={session?.play.audioIndex ?? null}
+          subtitles={session?.play.subtitles ?? []}
+          subtitleIndex={subtitleIndex}
+          versions={item.versions}
+          versionId={session?.versionId ?? null}
+          prefer={prefer}
+          originalLanguage={item.originalLanguage}
+          quality={quality !== "auto" && lowered.current ? (lowered.current as Quality) : quality}
+          auto={cap !== null ? stepLabel(cap, tr) : null}
+          onQuality={(q) => void chooseQuality(q)}
+          onBack={leave}
+          onAudio={(index) => void chooseAudio(index)}
+          onSubtitle={(index) => void chooseSubtitle(index)}
+          onVersion={chooseVersion}
+        />
+      )}
 
       {session && !error && !switching && (
         <StallHint video={video} hls={hls} itemId={item.id} play={session.play} offers={offers} away={away} />
       )}
       {((!session && !error) || switching) && <Status text={preparing} />}
+      {next && !nothingNext && (
+        <UpNext
+          next={next}
+          onPlay={() => void router.navigate({ to: "/watch/$id", params: { id: next.id }, replace: true })}
+          onSeries={() => toTitle(series ?? item.id)}
+          onBack={leave}
+        />
+      )}
       {error && (
         <div className="pointer-events-none absolute inset-0 grid place-items-center p-6 text-center">
           <div role="alert" className="pointer-events-auto max-w-xl rounded-xl bg-black/70 px-6 py-5">

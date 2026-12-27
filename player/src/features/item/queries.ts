@@ -21,6 +21,16 @@ export const itemQuery = (id: string, options: Ahead = {}) =>
     gcTime: 30 * 60_000,
   });
 
+/** What comes after an episode, null after the last one. It is not worth waiting for long: the film before it is over. */
+export const nextEpisodeQuery = (seriesId: string, episodeId: string) =>
+  queryOptions({
+    queryKey: ["item", seriesId, "next", episodeId] as const,
+    queryFn: ({ signal }) => api.nextEpisode(seriesId, episodeId, { signal, timeoutMs: 8_000 }).then((r) => r.next),
+    staleTime: 5 * 60_000,
+    // without a connection the answer is no, not a page that waits for one
+    networkMode: "always",
+  });
+
 /** Jellyfin's item for a title of the catalogue. Its search takes a second or two, so a link asks once it is pointed at. */
 export const titleQuery = (kind: string, tmdb: string, options: Ahead = {}) =>
   queryOptions({

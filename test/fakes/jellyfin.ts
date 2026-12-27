@@ -364,7 +364,14 @@ export function fakeJellyfin() {
   });
   authed.get("/Items/:id/Similar", (c) => c.json(list([items[IDS.streamFilm]])));
   authed.get("/Shows/:id/Seasons", (c) => c.json(list([seen(season)])));
-  authed.get("/Shows/:id/Episodes", (c) => c.json(list([seen(episode)])));
+  authed.get("/Shows/:id/Episodes", (c) => {
+    const more = state.library.filter((x) => x.Type === "Episode" && x.SeriesId === c.req.param("id"));
+    const all = [episode, ...more].map(seen);
+    const from = c.req.query("StartItemId");
+    const at = from ? all.findIndex((x) => String(x.Id) === from) : 0;
+    // nothing at all when the series has no such episode
+    return c.json(list(at < 0 ? [] : all.slice(at, at + Number(c.req.query("Limit") ?? 1000))));
+  });
 
   /** A version that is not in the title's list (any more): Jellyfin 12.2 has an error for it, not a 404. */
   const unknown = (id: string | null | undefined) =>
@@ -403,7 +410,7 @@ export function fakeJellyfin() {
         PlaySessionId: playSessionId,
       });
     }
-    const { MediaSources = [] } = state.catalogue.find((x) => x.Id === id) ?? {};
+    const { MediaSources = [] } = [...state.catalogue, ...state.library].find((x) => x.Id === id) ?? {};
     return c.json({ MediaSources, PlaySessionId: playSessionId });
   });
 
