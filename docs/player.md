@@ -1302,7 +1302,7 @@ A film leads back to its page, an episode to the next one (`player/src/features/
 - **The next episode** comes from `GET /api/series/<id>/next?episode=<id>`, `{"next": …}` with the same fields as an episode in
   the season's list, `null` after the last one. It goes on into the next season. Left out are specials between two episodes,
   what is missing or not out yet, and the same episode as another file. After a special comes the next special. The player
-  asks a minute before the end.
+  asks a minute before the end, and every five seconds from then on while the server is away.
 - The card says which one it is and starts it after ten seconds, unless somebody cancels. After the last episode the player
   goes to the series.
 - Back never leads into the film that is over.

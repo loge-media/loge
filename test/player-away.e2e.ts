@@ -75,6 +75,7 @@ const FILM = `(() => {
   const film = (window.film = {
     paused: true, time: 0, src: "", error: null, opened: 0, shut: false, hangs: false,
     to(t) { film.time = t; say("timeupdate"); },
+    end() { film.time = 5400; film.paused = true; say("timeupdate", "pause", "ended"); },
     hang() { film.hangs = true; say("waiting"); },
     // Chromium: paused at once, the event for it comes after the one for the error
     breaks(code) { const ran = !film.paused; film.error = { code }; film.paused = true; say("error"); if (ran) say("pause"); },
@@ -165,6 +166,22 @@ for (const engine of [chromium, webkit]) {
         .map((c) => JSON.parse(String(c.body)).PositionTicks);
       expect(said.length).toBeGreaterThan(0);
       expect(Math.min(...said)).toBeGreaterThanOrEqual(12_000_000_000);
+    });
+
+    it("goes on in the last seconds, too, and then ends the film like any other", async () => {
+      const page = await watch();
+      await page.evaluate("window.film.to(5380)");
+      state = "gone";
+      await page.evaluate("window.film.breaks(2)");
+      await away(page).waitFor({ timeout: 5_000 });
+      await page.waitForTimeout(4_000); // no end by itself while it waits for the server
+      expect(new URL(page.url()).pathname).toBe(`/watch/${IDS.film}`);
+      state = "there";
+      await expect.poll(async () => (await film(page)).paused, { timeout: 8_000 }).toBe(false);
+      expect((await film(page)).time).toBeGreaterThanOrEqual(5380);
+      await page.evaluate("window.film.end()");
+      await expect.poll(() => new URL(page.url()).pathname, { timeout: 5_000 }).toBe(`/item/${IDS.film}`);
+      expect(await away(page).count()).toBe(0);
     });
 
     it("leaves a film paused that was paused before", async () => {

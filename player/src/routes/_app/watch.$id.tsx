@@ -692,6 +692,8 @@ function Player({
   const following = useQuery({
     ...nextEpisodeQuery(series ?? "", item.id),
     enabled: ending !== null && series !== null,
+    // A server that is away in the last minute is mostly back before the end.
+    refetchInterval: (q) => (ending === "soon" && q.state.status === "error" ? 5_000 : false),
   });
   const next = over && series !== null ? following.data : undefined;
   const nothingNext = over && (series === null || next === null || following.isError);

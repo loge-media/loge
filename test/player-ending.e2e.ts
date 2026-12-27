@@ -226,6 +226,23 @@ for (const engine of [chromium, webkit]) {
       await runs(page);
     });
 
+    it("offers the next episode although the server was away in the last minute", async () => {
+      const page = await signedIn();
+      await watch(page, LAST_OF_ONE.Id);
+      let asked = 0;
+      await page.route("**/api/series/*/next*", (route) => {
+        asked += 1;
+        return route.fulfill({ status: 502, body: "" });
+      });
+      await page.evaluate("window.film.to(2370)");
+      // once, and once more by itself
+      await expect.poll(() => asked, { timeout: 5_000 }).toBeGreaterThanOrEqual(2);
+      await page.unroute("**/api/series/*/next*");
+      await page.waitForResponse((r) => /\/api\/series\/.*\/next/.test(r.url()) && r.ok(), { timeout: 8_000 });
+      await page.evaluate("window.film.end()");
+      await page.getByRole("region", { name: "Next episode" }).waitFor({ timeout: 3_000 });
+    });
+
     it("goes to the series when nobody can say what comes next", async () => {
       const page = await signedIn();
       await watch(page, LAST_OF_ONE.Id);
