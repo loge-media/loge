@@ -13,7 +13,7 @@ import { type Download, DownloadErrorSchema, DownloadSchema, MEDIA_PREFIX, Track
 import { heightFor } from "./device-profile.ts";
 import { queryString, UpstreamError } from "./http.ts";
 import { type JellyfinClient, plainId } from "./jellyfin.ts";
-import { PlaybackInfoSchema } from "./jellyfin-map.ts";
+import { type MediaSource, PlaybackInfoSchema, tracks } from "./jellyfin-map.ts";
 import type { Logger } from "./log.ts";
 import { stripToken } from "./media-paths.ts";
 import { checkPiece, finish, HEAD_BYTES, head, Mp4Error, sameEncoding, writeAll } from "./mp4.ts";
@@ -55,6 +55,8 @@ const MAX_SUBTITLE_BYTES = 16 * 1024 * 1024;
 const MAX_PIECE_BYTES = 256 * 1024 * 1024;
 const MAX_PLAYLIST_BYTES = 16 * 1024 * 1024;
 const MAX_TRIES = 8;
+/** So often a version has to be missing from the title's list before it counts as gone. */
+const MAX_MISSING = 3;
 /**
  * When to ask again for a film the debrid service did not have, in minutes since the last time. Each look is a request to
  * the service, and some allow only 60 an hour: so there are also two minutes between any two.
@@ -147,6 +149,12 @@ export type NewDownload = Pick<
 };
 const FileSchema = z.object({ version: z.literal(1), downloads: z.array(z.unknown()) });
 
+/** Under which id and name Jellyfin has a version now. */
+export interface Version {
+  id: string;
+  name: string | null;
+}
+
 export type Refusal = { code: "no-space"; detail: "limit" | "disk" } | { code: "queue-full" };
 
 /** Why a conversion that runs is called off. */
@@ -169,6 +177,8 @@ interface Run {
 /** What is only known while the process runs. */
 interface Trouble {
   tries: number;
+  /** how often in a row its version was not in the title's list */
+  missing: number;
   retryAt: number;
 }
 
@@ -183,6 +193,8 @@ class Failed extends Error {
     this.why = why;
   }
 }
+/** The list of versions is there without the one that is wanted. A search that broke off looks the same for a while. */
+class NotListed extends Error {}
 /** The encoder makes something else than before the break. */
 class OtherEncoding extends Error {}
 
@@ -201,6 +213,8 @@ export interface DownloadsOptions {
   recycleBytes?: number;
   /** a film the debrid service did not have: what there is now, null while there is none, `gone` when there never will be */
   look: (session: Session, e: Entry) => Promise<NewDownload | null | "gone">;
+  /** where the version of a download is now (`versionNow` in download-look.ts) */
+  find: (session: Session, ip: string, e: Entry) => Promise<Version | null | undefined>;
 }
 
 export class Downloads {
@@ -822,9 +836,10 @@ export class Downloads {
   async #trip(e: Entry, err: unknown, moved: boolean, session: Session): Promise<void> {
     const status = err instanceof UpstreamError ? err.status : undefined;
     const full = (err as NodeJS.ErrnoException).code === "ENOSPC";
-    const trouble = this.#trouble.get(e.id) ?? { tries: 0, retryAt: 0 };
+    const trouble = this.#trouble.get(e.id) ?? { tries: 0, missing: 0, retryAt: 0 };
     this.#trouble.set(e.id, trouble);
     if (moved) trouble.tries = 0;
+    trouble.missing = err instanceof NotListed ? trouble.missing + 1 : 0;
     let reason: Entry["error"] = err instanceof Failed ? err.reason : full ? "storage" : null;
     if (!reason) {
       if (err instanceof OtherEncoding) startOver(e);
@@ -837,6 +852,7 @@ export class Downloads {
       if (up && status !== 401 && status !== 403) trouble.tries++;
       trouble.retryAt = this.#o.now() + Math.min(5 * MINUTE, 10_000 * 2 ** trouble.tries);
       if (trouble.tries >= MAX_TRIES) reason = "source";
+      if (trouble.missing >= MAX_MISSING) reason = "source";
     }
     this.#o.logger.warn(reason && !(err instanceof Failed && err.why) ? "download.failed" : "download.interrupted", {
       reason: reason ?? (err instanceof UpstreamError ? err.kind : (err as Error).name),
@@ -849,7 +865,7 @@ export class Downloads {
       this.#delete(e);
       startOver(e);
       this.#later(e, true);
-    } else this.#fail(e, reason);
+    } else this.#fail(e, reason, err instanceof NotListed ? "version-gone" : null);
   }
 
   /** One go of the encoder: until the film is through, or Jellyfin's own copy of the pieces has become too big. */
@@ -937,9 +953,18 @@ export class Downloads {
 
   /** The subtitle in a file of its own. It is not worth the film: when it cannot be had, there is none. */
   async #subtitle(e: Entry, session: Session, signal: AbortSignal): Promise<void> {
-    const path = `/Videos/${e.item.id}/${e.sourceId}/Subtitles/${e.subtitle?.index}/Stream.vtt`;
+    const get = () => {
+      const path = `/Videos/${e.item.id}/${e.sourceId}/Subtitles/${e.subtitle?.index}/Stream.vtt`;
+      return this.#fetch(path, session, signal, MAX_SUBTITLE_BYTES, SUBTITLE_TIMEOUT_MS);
+    };
     try {
-      const vtt = await this.#fetch(path, session, signal, MAX_SUBTITLE_BYTES, SUBTITLE_TIMEOUT_MS);
+      const vtt = await get().catch(async (err) => {
+        // The conversion was through without asking for the version again.
+        const before = e.sourceId;
+        if (e.remote && isRefusal(err)) await this.#prepareRenamed(e, session, signal).catch(() => null);
+        if (signal.aborted || e.sourceId === before) throw err;
+        return get();
+      });
       await writeFile(join(this.#o.dir, `${e.id}.vtt`), vtt, { mode: 0o600 });
     } catch (err) {
       const patience = err instanceof UpstreamError && err.kind === "status" ? 2 : MAX_TRIES - 1;
@@ -948,8 +973,8 @@ export class Downloads {
     }
   }
 
-  /** Has Jellyfin get ready to convert, and lists the pieces that will come. */
-  async #encoder(e: Entry, session: Session, signal: AbortSignal) {
+  /** Asks Jellyfin to convert the version with this id. */
+  async #prepare(e: Entry, session: Session, sourceId: string) {
     const auth = authOf(session);
     const cap = e.maxBitrate as number;
     const burn = e.burnIn && e.subtitle ? e.subtitle.index : -1;
@@ -960,7 +985,7 @@ export class Downloads {
           UserId: session.userId,
           DeviceProfile: conversion(cap),
           MaxStreamingBitrate: cap,
-          MediaSourceId: e.sourceId,
+          MediaSourceId: sourceId,
           AudioStreamIndex: e.audioIndex ?? undefined,
           SubtitleStreamIndex: burn,
           EnableDirectPlay: false,
@@ -976,9 +1001,37 @@ export class Downloads {
         if (err instanceof UpstreamError && err.status === 404) throw new Failed("gone", "404");
         throw err;
       });
-    signal.throwIfAborted();
     const info = PlaybackInfoSchema.parse(raw);
-    const src = info.MediaSources.find((m) => plainId(m.Id) === plainId(e.sourceId));
+    return { info, src: info.MediaSources.find((m) => plainId(m.Id) === plainId(sourceId)) };
+  }
+
+  /** The same for a stream that has a new id by now. Nothing is guessed: another film would be worse than none. */
+  async #prepareRenamed(e: Entry, session: Session, signal: AbortSignal) {
+    const now = await this.#o.find(session, "unknown", e);
+    signal.throwIfAborted();
+    if (now === undefined) throw new Error("no versions");
+    if (now === null) throw new NotListed("version not in the list");
+    const { info, src } = await this.#prepare(e, session, now.id);
+    if (src && !noFilm(e, src.RunTimeTicks)) {
+      if (info.ErrorCode || !src.MediaStreams?.some((m) => m.Type === "Video"))
+        throw new Error("nobody knows what is in it");
+      if (!isSameFilm(e, src)) throw new NotListed("another film by that name");
+      if (now.id !== e.sourceId) this.#o.logger.info("download.renamed", { user: session.name });
+      e.sourceId = now.id;
+      e.sourceName = now.name;
+      if (this.#entries.has(e.id)) this.#save();
+    }
+    return { info, src };
+  }
+
+  /** Has Jellyfin get ready to convert, and lists the pieces that will come. */
+  async #encoder(e: Entry, session: Session, signal: AbortSignal) {
+    const auth = authOf(session);
+    const cap = e.maxBitrate as number;
+    let { info, src } = await this.#prepare(e, session, e.sourceId);
+    signal.throwIfAborted();
+    if (!src && e.remote) ({ info, src } = await this.#prepareRenamed(e, session, signal));
+    signal.throwIfAborted();
     // It was the film when it was asked for; the service has thrown it away since.
     const why = noFilm(e, src?.RunTimeTicks);
     if (why) throw new Failed("source", "a clip", why);
@@ -1053,6 +1106,18 @@ export class Downloads {
     return res.ok && Number.isSafeInteger(n) && n > 0 ? n : null;
   }
 
+  /** Looks for an original's new id and notes it. Only a file of exactly the same size is the same. */
+  async findAgain(session: Session, ip: string, e: Entry): Promise<void> {
+    if (!e.remote || e.maxBitrate !== null || e.bytes === null) return;
+    const now = await this.#o.find(session, ip, e);
+    if (!now || now.id === e.sourceId) return;
+    if ((await this.originalSize(session, ip, e.item.id, now.id, e.ext)) !== e.bytes) return;
+    e.sourceId = now.id;
+    e.sourceName = now.name;
+    if (this.#entries.has(e.id)) this.#save();
+    this.#o.logger.info("download.renamed", { user: session.name });
+  }
+
   original(
     session: Session,
     ip: string,
@@ -1079,6 +1144,16 @@ export class Downloads {
 /** Whether `ticks` is only a service's clip in place of the film. */
 const noFilm = (e: Entry, ticks: number | null | undefined): NoFilm | null =>
   e.remote && isPlaceholder(ticks, e.item.runtimeTicks, e.item.kind) ? "not-ready" : null;
+
+/** Whether a version by the same name is the film that was asked for: its length and the chosen tracks tell. */
+function isSameFilm(e: Entry, src: MediaSource): boolean {
+  const ticks = [src.RunTimeTicks, e.item.runtimeTicks];
+  if (ticks[0] && ticks[1] && Math.abs(ticks[0] - ticks[1]) > 10_000_000) return false;
+  const its = [...tracks(src.MediaStreams, "Audio"), ...tracks(src.MediaStreams, "Subtitle")];
+  return [e.audio, e.subtitle].every(
+    (t) => !t || its.some((x) => x.index === t.index && x.language === t.language && x.codec === t.codec),
+  );
+}
 
 /** Jellyfin is there and does not give the piece. */
 const isRefusal = (err: unknown): boolean =>

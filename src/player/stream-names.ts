@@ -235,6 +235,10 @@ export function parseStreamName(raw: string | null | undefined): StreamName {
 const PASSING = /⚡Ready|❌ Not Ready|📌 In your account|🌱 \S+|📅 \S+|ℹ️[^\n]*/gu;
 const GROUP = /🏷️ (\S+)/u;
 
+/** The part of the name that stays. */
+const plain = (name: string | null | undefined): string =>
+  (name?.split(FOUND_BY_TITLE)[0] ?? "").replace(PASSING, "").replace(/\s+/g, " ").trim();
+
 /**
  * The same file in a newer list, by its name. AIOStreams encrypts part of a stream's address anew each time it makes the
  * list, and Jellyfin's id for a stream comes from the address, so the id does not last. The size may differ a little: for
@@ -242,8 +246,6 @@ const GROUP = /🏷️ (\S+)/u;
  */
 export function sameFile<T extends { Name?: string | null | undefined }>(name: string | null | undefined, list: T[]) {
   const [text = ""] = (name ?? "").split(FOUND_BY_TITLE);
-  const plain = (n: string | null | undefined) =>
-    (n?.split(FOUND_BY_TITLE)[0] ?? "").replace(PASSING, "").replace(/\s+/g, " ").trim();
   const mine = plain(text);
   if (!mine) return undefined;
   const exact = list.find((x) => plain(x.Name) === mine);
@@ -262,4 +264,11 @@ export function sameFile<T extends { Name?: string | null | undefined }>(name: s
   });
   // two that are alike are two files
   return close.length === 1 ? close[0] : undefined;
+}
+
+/** Stricter, for what must not go on with another film: exactly this name, and no second one that has it. */
+export function onlyFile<T extends { Name?: string | null | undefined }>(name: string | null | undefined, list: T[]) {
+  const mine = plain(name);
+  const same = mine ? list.filter((x) => plain(x.Name) === mine) : [];
+  return same.length === 1 ? same[0] : undefined;
 }

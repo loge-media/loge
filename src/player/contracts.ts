@@ -736,7 +736,8 @@ export const DownloadSchema = z.object({
   /**
    * More, for a better sentence. While it is `queued` (`waiting` is then `retry`): `not-ready`, the debrid service does not
    * have this version yet, and it starts by itself once it does. When it `failed`: `given-up`, the service did not have it
-   * in two days, or `not-ready`. A reader takes one it does not know for null; there may be more.
+   * in two days, `version-gone`, the title is there but not this version of it any more, or `not-ready`. A reader takes
+   * one it does not know for null; there may be more.
    */
   detail: z.string().nullish(),
   item: z.object({

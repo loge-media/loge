@@ -41,7 +41,8 @@ export const forService = (d: Pick<Download, "state" | "detail">): boolean =>
 /** The line below a download: what it does, or what it waits for. */
 export function stateLabel(d: Download, tr: Translator): string {
   const { t } = tr;
-  if (d.state === "failed" && d.detail === "given-up") return t("download.failed.given-up");
+  if (d.state === "failed" && (d.detail === "given-up" || d.detail === "version-gone"))
+    return t(`download.failed.${d.detail}`);
   if (d.state === "failed") return noFilmText(d.detail, tr) ?? t(`download.failed.${d.error ?? "source"}`);
   if (d.state === "ready") return d.expiresAt ? t("download.readyUntil", { date: formatDate(d.expiresAt) }) : "";
   const percent = formatNumber(Math.floor(d.progress * 100));

@@ -905,6 +905,233 @@ describe("breaks", () => {
   });
 });
 
+describe("a stream that has a new id", () => {
+  const NAME = "🚀 FHD\n🎬 Quiet Harbor (2003)\n📦 5 GB 🌱 12\n🏷️ GROUP\n⚡Ready 🔍Some add-on";
+  const NEW = hex(0xe7c);
+  const film = (over: Record<string, unknown> = {}) => ({
+    Name: NAME,
+    RunTimeTicks: 90 * TICKS,
+    MediaStreams: [
+      { Type: "Video", Index: 0, Codec: "h264", Width: 1920, Height: 1080 },
+      { Type: "Audio", Index: 1, Codec: "eac3", Language: "eng", Channels: 6, IsDefault: true },
+      { Type: "Subtitle", Index: 2, Codec: "subrip", Language: "eng", IsTextSubtitleStream: true },
+    ],
+    ...over,
+  });
+  /** The list was made anew: only `versions` are in it. */
+  function renew(h: Harness, ...versions: Record<string, unknown>[]) {
+    h.jf.state.versions = versions;
+    h.jf.state.source = versions[0] ?? {};
+  }
+  async function again(h: Harness) {
+    h.advance(MINUTE);
+    downloads(h).tick();
+    await downloads(h).idle();
+  }
+  /** One that has three of its five pieces when the source breaks off. */
+  async function broken(h: Harness, cookie: string) {
+    h.jf.state.source = film();
+    h.jf.state.onPiece = (n) => (n === 3 ? 500 : undefined);
+    const d = await asked(h, cookie, STREAM);
+    await downloads(h).idle();
+    expect(await shown(h, cookie, d.id)).toMatchObject({ waiting: "retry", progress: 0.6 });
+    h.jf.state.onPiece = null;
+    return d;
+  }
+
+  it("one that waits for its turn starts with the new one", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const { there, go } = holdAt(h, 0);
+    await asked(h, cookie);
+    await there;
+    h.jf.state.source = film();
+    const d = await asked(h, cookie, { ...STREAM, subtitleIndex: 2 });
+    expect(d.state).toBe("queued");
+    // more seeders by now
+    renew(h, film({ Id: NEW, Name: NAME.replace("🌱 12", "🌱 9") }));
+    go();
+    await downloads(h).idle();
+    expect(await shown(h, cookie, d.id)).toMatchObject({ state: "ready", mediaSourceId: NEW });
+    expect((await h.get(`/api/downloads/${d.id}/subtitle.vtt`, cookie)).status).toBe(200);
+  });
+
+  it("one that was interrupted goes on where it was", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const d = await broken(h, cookie);
+    renew(
+      h,
+      film({ Id: hex(0xe7d), Name: "🚀 FHD\n🎬 Quiet Harbor (2003)\n📦 5 GB\n🏷️ OTHER\n⚡Ready" }),
+      film({ Id: NEW }),
+    );
+    h.jf.state.source = film({ Id: NEW });
+    await again(h);
+    expect(await shown(h, cookie, d.id)).toMatchObject({ state: "ready", mediaSourceId: NEW });
+    expect(h.jf.state.given).toEqual([0, 1, 2, 3, 4]);
+    expect(readMp4(Buffer.from(await (await load(h, cookie, d.id)).arrayBuffer())).picture).toBe(WHOLE);
+  });
+
+  it("starts over when what was made before does not go with it", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const d = await broken(h, cookie);
+    renew(h, film({ Id: NEW }));
+    h.jf.state.encoding = "two";
+    await again(h);
+    await again(h);
+    expect((await shown(h, cookie, d.id)).state).toBe("ready");
+    expect(h.jf.state.given.slice(-5)).toEqual([0, 1, 2, 3, 4]);
+    expect(readMp4(Buffer.from(await (await load(h, cookie, d.id)).arrayBuffer())).picture).toBe(WHOLE);
+  });
+
+  it.each([
+    ["not there", [film({ Id: NEW, Name: NAME.replace("GROUP", "OTHER") })]],
+    ["there in another size", [film({ Id: NEW, Name: NAME.replace("5 GB", "5.1 GB") })]],
+    ["there twice", [film({ Id: NEW }), film({ Id: hex(0xe7d) })]],
+  ])("a version that is %s is not guessed: the download ends and says so", async (_, versions) => {
+    const h = harness();
+    const cookie = await h.login();
+    const d = await broken(h, cookie);
+    renew(h, ...versions);
+    await again(h);
+    // a search of the add-on may only have broken off
+    expect(await shown(h, cookie, d.id)).toMatchObject({ state: "queued", waiting: "retry", progress: 0.6 });
+    for (let i = 0; i < 4; i++) await again(h);
+    expect(await shown(h, cookie, d.id)).toMatchObject({ state: "failed", error: "source", detail: "version-gone" });
+    expect(files(h)).toEqual([]);
+    expect(h.jf.state.given).toEqual([0, 1, 2]);
+  });
+
+  it.each([
+    ["another length", film({ Id: NEW, RunTimeTicks: 97 * TICKS })],
+    [
+      "other tracks",
+      film({
+        Id: NEW,
+        MediaStreams: [
+          { Type: "Video", Index: 0, Codec: "h264" },
+          { Type: "Audio", Index: 1, Codec: "eac3", Language: "ger" },
+        ],
+      }),
+    ],
+  ])("one by the same name with %s is another film", async (_, other) => {
+    const h = harness();
+    const cookie = await h.login();
+    const d = await broken(h, cookie);
+    renew(h, other);
+    for (let i = 0; i < 4; i++) await again(h);
+    expect(h.jf.state.given).toEqual([0, 1, 2]);
+    expect(await shown(h, cookie, d.id)).toMatchObject({ state: "failed", detail: "version-gone" });
+    expect(files(h)).toEqual([]);
+  });
+
+  it("does not take other trouble for a version that is gone", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const d = await broken(h, cookie);
+    h.jf.state.onPiece = () => 500;
+    for (let i = 0; i < 2; i++) await again(h);
+    h.jf.state.onPiece = null;
+    renew(h, film({ Id: NEW, Name: NAME.replace("GROUP", "OTHER") }));
+    await again(h);
+    renew(h, film({ Id: NEW }));
+    for (let i = 0; i < 3; i++) await again(h);
+    expect((await shown(h, cookie, d.id)).state).toBe("ready");
+    expect(h.jf.state.given).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  it("called off while it is looked for, it stays away", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const d = await broken(h, cookie);
+    renew(h, film({ Id: NEW }));
+    let go = () => {};
+    h.jf.state.hang = new Promise<void>((r) => {
+      go = r;
+    });
+    h.advance(MINUTE);
+    downloads(h).tick();
+    expect((await remove(h, cookie, d.id)).status).toBe(200);
+    go();
+    await downloads(h).idle();
+    expect(await listed(h, cookie)).toEqual([]);
+    expect(files(h)).toEqual([]);
+  });
+
+  it("waits longer while the title has no versions at all, and goes on once they are back", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const d = await broken(h, cookie);
+    renew(h);
+    for (let i = 0; i < 4; i++) await again(h);
+    expect(await shown(h, cookie, d.id)).toMatchObject({ state: "queued", waiting: "retry", progress: 0.6 });
+    renew(h, film({ Id: NEW }));
+    for (let i = 0; i < 5; i++) await again(h);
+    expect((await shown(h, cookie, d.id)).state).toBe("ready");
+    expect(h.jf.state.given).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  it("waits for the debrid service when that has thrown the film away as well", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const d = await broken(h, cookie);
+    renew(h, film({ ...CLIP, Id: NEW, Name: NAME.replace("⚡Ready", "❌ Not Ready") }));
+    await again(h);
+    expect(await shown(h, cookie, d.id)).toMatchObject({ state: "queued", waiting: "retry", detail: "not-ready" });
+    expect(files(h)).toEqual([]);
+  });
+
+  it("keeps the subtitle when the id changes while the film is converted", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    h.jf.state.source = film();
+    const { there, go } = holdAt(h, 4);
+    const d = await asked(h, cookie, { ...STREAM, subtitleIndex: 2 });
+    await there;
+    renew(h, film({ Id: NEW }));
+    go();
+    await downloads(h).idle();
+    expect(await shown(h, cookie, d.id)).toMatchObject({ state: "ready", mediaSourceId: NEW });
+    expect((await h.get(`/api/downloads/${d.id}/subtitle.vtt`, cookie)).status).toBe(200);
+  });
+
+  it("tries again while Jellyfin cannot look into the new one", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const d = await broken(h, cookie);
+    renew(h, film({ Id: NEW, MediaStreams: [] }));
+    await again(h);
+    expect(await shown(h, cookie, d.id)).toMatchObject({ state: "queued", waiting: "retry", progress: 0.6 });
+    renew(h, film({ Id: NEW }));
+    await again(h);
+    expect((await shown(h, cookie, d.id)).state).toBe("ready");
+  });
+
+  it("an original goes on loading, with its subtitle", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    h.jf.state.source = film();
+    const d = await asked(h, cookie, { ...STREAM, maxBitrate: null, subtitleIndex: 2 });
+    const etag = (await load(h, cookie, d.id)).headers.get("etag") ?? "";
+    renew(h, film({ Id: NEW }));
+    const rest = await load(h, cookie, d.id, { Range: "bytes=95-", "If-Range": etag });
+    expect([rest.status, await rest.text()]).toEqual([206, "56789"]);
+    expect((await shown(h, cookie, d.id)).mediaSourceId).toBe(NEW);
+    renew(h, film({ Id: hex(0xe7d) }));
+    expect((await h.get(`/api/downloads/${d.id}/subtitle.vtt`, cookie)).status).toBe(200);
+    // several parts at a time
+    renew(h, film({ Id: hex(0xe7e) }));
+    const parts = await Promise.all(["0-9", "10-19", "95-"].map((r) => load(h, cookie, d.id, { Range: `bytes=${r}` })));
+    expect(parts.map((r) => r.status)).toEqual([206, 206, 206]);
+    // by the same name, but not the same length
+    renew(h, film({ Id: hex(0xe7f) }));
+    h.jf.state.original.data = "short";
+    expect(await refusal(await load(h, cookie, d.id))).toMatchObject({ status: 422, error: "version-unavailable" });
+    expect((await shown(h, cookie, d.id)).mediaSourceId).toBe(hex(0xe7e));
+  });
+});
+
 describe("room", () => {
   const size = 688_500_000;
 

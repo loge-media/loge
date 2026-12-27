@@ -158,6 +158,18 @@ async function send(s: Services, c: Context<AppEnv>, id: string, what: string): 
   }
 }
 
+/** Asks Jellyfin for an original, and once more when the stream has a new id by now: for the old one it has only errors. */
+async function ofOriginal(s: Services, c: Context<AppEnv>, e: Entry, ip: string, ask: () => Promise<Response>) {
+  const before = e.sourceId;
+  const res = await ask();
+  if (res.ok || res.status === 401 || res.status === 403 || res.status === 416) return res;
+  // a phone asks for several parts at a time: the first of them that comes here finds it for all
+  if (e.sourceId === before) await s.downloads.findAgain(c.get("session"), ip, e).catch(() => null);
+  if (e.sourceId === before) return res;
+  await res.body?.cancel();
+  return ask();
+}
+
 async function sendSubtitle(s: Services, c: Context<AppEnv>, e: Entry, ip: string): Promise<Response> {
   if (!e.subtitle?.isText || e.burnIn) return fail(c, "not-found");
   if (e.maxBitrate !== null) {
@@ -168,12 +180,15 @@ async function sendSubtitle(s: Services, c: Context<AppEnv>, e: Entry, ip: strin
     return c.body(await readFile(path, "utf8"));
   }
   const session = c.get("session");
-  const res = await s.jellyfin.media(`/Videos/${e.item.id}/${e.sourceId}/Subtitles/${e.subtitle.index}/Stream.vtt`, {
-    headers: s.jellyfin.headers(session, session.token, ip),
-    // taken out of the film first, which for a big one takes a while
-    headerTimeoutMs: 270_000,
-    signals: [c.req.raw.signal],
-  });
+  const { index } = e.subtitle;
+  const res = await ofOriginal(s, c, e, ip, () =>
+    s.jellyfin.media(`/Videos/${e.item.id}/${e.sourceId}/Subtitles/${index}/Stream.vtt`, {
+      headers: s.jellyfin.headers(session, session.token, ip),
+      // taken out of the film first, which for a big one takes a while
+      headerTimeoutMs: 270_000,
+      signals: [c.req.raw.signal],
+    }),
+  );
   if (res.status !== 200) {
     await res.body?.cancel();
     throw new UpstreamError("jellyfin", "status", res.status);
@@ -233,12 +248,14 @@ async function sendFile(s: Services, c: Context<AppEnv>, e: Entry, ip: string): 
   if (c.req.method === "HEAD" || first === "none") return answer(null, first, null);
   const original = async (range: { start: number; end: number } | null) => {
     const { start, end } = range ?? { start: 0, end: size - 1 };
-    const res = await downloads.original(
-      c.get("session"),
-      ip,
-      { itemId: e.item.id, sourceId: e.sourceId, ext: e.ext },
-      `bytes=${start}-${end}`,
-      signals,
+    const res = await ofOriginal(s, c, e, ip, () =>
+      downloads.original(
+        c.get("session"),
+        ip,
+        { itemId: e.item.id, sourceId: e.sourceId, ext: e.ext },
+        `bytes=${start}-${end}`,
+        signals,
+      ),
     );
     // A source that cannot start in the middle, or gives something else: better an error than a broken film.
     const part = res.status === 206 && res.headers.get("content-range") === `bytes ${start}-${end}/${size}`;

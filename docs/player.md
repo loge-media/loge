@@ -702,7 +702,7 @@ household's. An older server ignores it.
 | `queued` | not started or interrupted; `waiting` says for what: `queue` (others are first), `playback` (somebody is watching, see below), `sign-in` (the server was restarted: it goes on with the next request of this user), `retry` (Jellyfin or the source does not answer; tried again by itself). With `retry` and `"detail": "not-ready"` it waits until the debrid service has the film, and starts by itself then: say so, and show no progress and no time left, because nobody knows them |
 | `converting` | `progress` 0 to 1, `secondsLeft` once it can be told |
 | `ready` | `url` is there, and `subtitleUrl` if there is one; `bytes` is exact |
-| `failed` | `error`: `source` (this version cannot be converted), `storage` (the server's disk is full), `gone` (the title is no longer there for this user). With `source` there may be a `detail`: `given-up`, the debrid service did not have the version within two days. One the app does not know counts as none |
+| `failed` | `error`: `source` (this version cannot be converted), `storage` (the server's disk is full), `gone` (the title is no longer there for this user). With `source` there may be a `detail`: `given-up`, the debrid service did not have the version within two days, or `version-gone`, the title is still there but this version of it is not: offer the others. One the app does not know counts as none |
 
 An original has nothing to wait for and is `ready` at once, unless the debrid service does not have it yet.
 
@@ -766,6 +766,13 @@ every break, has no length and no `Range`, and lies on the disk twice.
   its end, otherwise 3 days after its last use; loading it slowly is use. One that failed goes after a day, one whose user
   never came back after 7 days, one that every device has called off at once, and with the next start whatever else of Loge's lies in the folder.
 - **Online sources** take the same way as when they play, and need the source the whole time.
+- **A stream's id does not last** (2.7j), and a download may wait for hours, be interrupted, or be loaded for days. When
+  Jellyfin does not know the version any more, it is looked for by exactly its name (`versionNow` in `src/player/download-look.ts`)
+  and the download goes on under the new id: `mediaSourceId` changes, the download's own `id`, `url` and `ETag` do not. A
+  conversion only goes on with a film of the same length and with the same chosen tracks, after a break also only when the
+  header of the pieces is the same (else it starts over); an original only with a file of exactly the same size. Nothing is
+  guessed: with no such version in the list, or two of the same name, the download fails with `version-gone` after three
+  tries, about a minute. While the title has no versions at all, it is tried as long as any other break.
 
 ### 2.5 How the player gets URLs and keys
 

@@ -350,6 +350,7 @@ export const de: Catalog = {
   "download.waiting.service": "Wartet auf den Debrid-Dienst, startet von selbst, sobald er bereit ist",
   "download.failed.given-up":
     "Der Debrid-Dienst hatte diese Version auch nach zwei Tagen nicht. Wähle eine andere Version.",
+  "download.failed.version-gone": "Diese Version gibt es nicht mehr. Wähle eine andere Version.",
   "download.failed.source": "Der Film ließ sich nicht umwandeln. Vielleicht klappt es mit einer anderen Version.",
   "download.failed.storage": "Auf dem Server ging der Platz aus.",
   "download.failed.gone": "Den Film gibt es nicht mehr.",

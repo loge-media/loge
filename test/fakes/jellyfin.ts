@@ -366,6 +366,10 @@ export function fakeJellyfin() {
   authed.get("/Shows/:id/Seasons", (c) => c.json(list([seen(season)])));
   authed.get("/Shows/:id/Episodes", (c) => c.json(list([seen(episode)])));
 
+  /** A version that is not in the title's list (any more): Jellyfin 12.2 has an error for it, not a 404. */
+  const unknown = (id: string | null | undefined) =>
+    Boolean(id && state.versions && !state.versions.some((v) => v.Id === id));
+
   authed.post("/Items/:id/PlaybackInfo", async (c) => {
     const id = c.req.param("id");
     const body = await c.req.json();
@@ -373,6 +377,7 @@ export function fakeJellyfin() {
     if (state.hang) await state.hang;
     const token = tokenOf(c.req.raw.headers) ?? "";
     const playSessionId = "c".repeat(32);
+    if (id === IDS.streamFilm && unknown(body.MediaSourceId)) return c.json({ MediaSources: [], PlaySessionId: null });
     if (body.DeviceProfile?.Name === "Loge download") {
       const source = { ...(id === IDS.streamFilm ? streamSource : localSource), ...state.source };
       const TranscodingUrl = `/videos/${id}/master.m3u8?DeviceId=dev&MediaSourceId=${source.Id}&VideoCodec=h264&VideoBitrate=1&ApiKey=${token}`;
@@ -458,6 +463,7 @@ export function fakeJellyfin() {
   );
   media.get("/Videos/:id/:file{stream(\\.[a-z0-9]+)?}", (c) => {
     if (state.original.status) return c.body(null, state.original.status as 404);
+    if (unknown(c.req.query("mediaSourceId"))) return c.body(null, 500);
     const data = state.original.data ?? "0123456789".repeat(10);
     if (state.original.date) c.header("Last-Modified", state.original.date);
     const range = c.req.header("range");
@@ -553,7 +559,7 @@ export function fakeJellyfin() {
     return c.body(new Uint8Array(piece(n, state.seconds / state.pieces)));
   });
   media.get("/Videos/:id/:source/Subtitles/:n/Stream.vtt", (c) =>
-    state.noSubtitles
+    state.noSubtitles || unknown(c.req.param("source"))
       ? c.body(null, 500)
       : c.body("WEBVTT\n\n00:00.000 --> 00:01.000\nHello\n", 200, { "Content-Type": "text/vtt" }),
   );

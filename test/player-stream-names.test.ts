@@ -2,7 +2,7 @@
 // formatter writes is still to be checked on a real install (docs/player.md §0.2, question 1).
 import { describe, expect, it } from "vitest";
 import { toIso1 } from "../src/player/languages.ts";
-import { codecInName, parseStreamName, sameFile } from "../src/player/stream-names.ts";
+import { codecInName, onlyFile, parseStreamName, sameFile } from "../src/player/stream-names.ts";
 
 describe("stream names", () => {
   it.each([
@@ -96,6 +96,8 @@ describe("stream names", () => {
     expect(sameFile(before, [...others, smaller])).toBe(smaller);
     expect(sameFile(before, [smaller, { Name: line("4.9 GB", "GROUP", "⚡Ready") }])).toBeUndefined();
     expect(sameFile(before, others)).toBeUndefined();
+    expect(onlyFile(before, [...others, same])).toBe(same);
+    expect(onlyFile(before, [same, { Name: line("5 GB", "GROUP", "❌ Not Ready") }])).toBeUndefined();
     for (const nothing of [null, undefined, ""]) expect(sameFile(nothing, [{ Name: null }, same])).toBeUndefined();
   });
 });

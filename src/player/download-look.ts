@@ -4,7 +4,7 @@ import { as, type Who, withSeriesLanguage } from "./as-user.ts";
 import { filmOf, isLessThan } from "./clips.ts";
 import type { DownloadChoice, DownloadOptions, ErrorCode, PlayerSettings, Track } from "./contracts.ts";
 import { heightFor, QUALITY_STEPS } from "./device-profile.ts";
-import type { Entry, NewDownload } from "./downloads.ts";
+import type { Entry, NewDownload, Version } from "./downloads.ts";
 import { plainId } from "./jellyfin.ts";
 import {
   type Dto,
@@ -13,6 +13,7 @@ import {
   type MediaSource,
   originalLanguage,
   PlaybackInfoSchema,
+  sourceOrigin,
   toCard,
   toVersions,
 } from "./jellyfin-map.ts";
@@ -20,7 +21,7 @@ import { streamExt } from "./routes/media.ts";
 import { isPlaceholder } from "./runtime.ts";
 import type { Services } from "./services.ts";
 import { authOf, type Session } from "./session.ts";
-import { parseStreamName, sameFile } from "./stream-names.ts";
+import { onlyFile, parseStreamName, sameFile } from "./stream-names.ts";
 import { pickAudio, resolvePrefer, suggestSubtitle, withDeviceChoice } from "./track-choice.ts";
 
 const SOURCE_ID = /^[0-9a-f]{32}$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -237,6 +238,21 @@ export async function wanted(s: Services, who: Who, found: Look, r: Tracks): Pro
     bytes,
     missing: pending ? { language: r.audioLanguage ?? null, subtitleIndex: r.subtitleIndex } : null,
   };
+}
+
+/**
+ * What the version of a download is called today: a stream's id goes with its address, and that is a new one each time the
+ * list is made. `null` = the title has other versions but not this one, or two that could be it; `undefined` = it has no
+ * versions at all, so nobody could say.
+ */
+export async function versionNow(s: Services, who: Who, e: Entry): Promise<Version | null | undefined> {
+  const raw = await as(s, who).get(`/Items/${e.item.id}`, { Fields: "MediaSources" }, 30_000);
+  const item = DtoSchema.parse(raw);
+  // without any, Jellyfin lists the title itself, which has no name (`toVersions`)
+  const list = (item.MediaSources ?? []).filter((x) => x.Name && sourceOrigin(item, x) === "stream");
+  const found = list.find((x) => plainId(x.Id) === plainId(e.sourceId)) ?? onlyFile(e.sourceName, list);
+  if (found) return { id: plainId(found.Id), name: found.Name ?? e.sourceName };
+  return list.length ? null : undefined;
 }
 
 /** Looks again for a download the service did not have. `null` = it still does not, `gone` = not for this user any more. */

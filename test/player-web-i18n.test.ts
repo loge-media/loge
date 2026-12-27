@@ -29,7 +29,12 @@ describe("catalogues", () => {
       (k) =>
         !k.startsWith("about.stream") &&
         k !== "version.fetching" &&
-        !["download.pendingHint", "download.waiting.service", "download.failed.given-up"].includes(k) &&
+        ![
+          "download.pendingHint",
+          "download.waiting.service",
+          "download.failed.given-up",
+          "download.failed.version-gone",
+        ].includes(k) &&
         !k.startsWith("about.requests") &&
         !k.startsWith("about.keep"),
     );
