@@ -90,11 +90,18 @@ export function setSessionLostHandler(fn: (() => void) | undefined): void {
   onSessionLost = fn;
 }
 
+export const sessionLost = (): void => onSessionLost?.();
+
 export interface CallOptions {
   signal?: AbortSignal | undefined;
   timeoutMs?: number;
   /** `low`: asked for ahead of time; whatever the page itself loads goes first */
   priority?: "low" | undefined;
+  /**
+   * Nobody has asked for it yet (a link that is pointed at, a list loaded ahead). When the session is over, that alone
+   * takes nobody away from the page they are using: their next step does, and it knows where they wanted to go.
+   */
+  ahead?: boolean | undefined;
 }
 
 type Method = "GET" | "POST" | "DELETE";
@@ -178,7 +185,7 @@ export async function request<S extends z.ZodType>(
   const json = await readJson(res);
   if (!res.ok) {
     const err = toApiError(res, json);
-    if (isSessionExpired(err)) onSessionLost?.();
+    if (isSessionExpired(err) && !options?.ahead) onSessionLost?.();
     throw err;
   }
   const parsed = schema.safeParse(json);

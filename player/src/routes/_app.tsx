@@ -9,12 +9,12 @@ import { isSessionExpired } from "../lib/api.ts";
 /**
  * Everything behind the sign-in. A 401 from `/api/auth/me` sends the user to the sign-in page and back afterwards.
  * A cached `me` keeps navigation instant; once stale (5 min) it is checked again in the background, so a revoked
- * session lands on the sign-in page at its next step.
+ * session lands on the sign-in page at its next step. Pointing at a link is no step yet.
  */
 export const Route = createFileRoute("/_app")({
-  beforeLoad: async ({ context, location }) => {
+  beforeLoad: async ({ context, location, preload }) => {
     try {
-      const me = await context.queryClient.ensureQueryData({ ...meQueryOptions, revalidateIfStale: true });
+      const me = await context.queryClient.ensureQueryData({ ...meQueryOptions, revalidateIfStale: !preload });
       return { me };
     } catch (err) {
       if (isSessionExpired(err)) {

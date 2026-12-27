@@ -52,10 +52,13 @@ export function createApp(): { queryClient: QueryClient; router: AppRouter } {
     if (OPEN_PATHS.test(location.pathname) || queryClient.getQueryData(meQueryKey) === undefined) return;
     markSignedOut();
     clearPreviews();
-    // Leave the shell before clearing, or its `me` observer would refetch (and 401) once more.
+    // Leave the shell before clearing, or its `me` observer would refetch (and 401) once more. The sign-in page is there
+    // by then and may have just asked for the profiles: without that question its form never comes.
     void router
       .navigate({ to: "/login", search: { redirect: location.href }, replace: true })
-      .then(() => queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "config" }));
+      .then(() =>
+        queryClient.removeQueries({ predicate: (q) => !["config", "profiles"].includes(String(q.queryKey[0])) }),
+      );
   });
   forgetOtherAccounts(queryClient, router);
   focusMainOnNavigate(router);

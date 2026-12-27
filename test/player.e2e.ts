@@ -6,7 +6,14 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve } from "@hono/node-server";
-import { type Browser, type BrowserContext, type BrowserContextOptions, chromium, type Page } from "playwright";
+import {
+  type Browser,
+  type BrowserContext,
+  type BrowserContextOptions,
+  chromium,
+  type Page,
+  type Route,
+} from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Feature, PlayerSettings } from "../src/player/contracts.ts";
 import { createPlayer, DEFAULT_DIST } from "../src/player/server.ts";
@@ -1398,6 +1405,95 @@ describe("the Loge player in a browser", () => {
     await mainNav(page).getByRole("link", { name: "Films" }).click();
     await page.getByRole("button", { name: "Sign in" }).waitFor();
     expect(new URL(page.url()).searchParams.get("redirect")).toBe("/films");
+    await closeAll();
+  });
+
+  // Before, the page went to the sign-in under the pointer of whoever was about to click, and forgot where to (#206).
+  it("a lost session takes nobody away before their next step, whatever the page loads ahead", async () => {
+    const { page } = await open();
+    let release = () => {};
+    let answer: Promise<void>;
+    const holdBack = () => {
+      answer = new Promise((done) => {
+        release = done;
+      });
+    };
+    const asked: string[] = [];
+    const answered: string[] = [];
+    const gone = async (route: Route) => {
+      const path = new URL(route.request().url()).pathname;
+      asked.push(path);
+      await answer;
+      await route.fulfill({ status: 401, json: { error: "unauthorized" } });
+      answered.push(path);
+    };
+    holdBack();
+    await page.route("**/api/library/**", gone);
+    await page.route("**/api/items/**", gone);
+    const start = () => page.getByRole("heading", { name: "Continue watching" }).waitFor();
+    const redirected = async () => {
+      await page.getByRole("button", { name: "Sign in" }).waitFor();
+      return new URL(page.url()).searchParams.get("redirect");
+    };
+    const stays = async () => {
+      await page.waitForTimeout(500);
+      expect(page.url()).toBe(`${base}/`);
+    };
+
+    // the lists the start page loads ahead
+    await page.goto(`${base}/`);
+    await page.getByRole("button", { name: "Sign in" }).waitFor();
+    await page.locator('input[name="username"]').fill(USERS.ada.name);
+    await page.locator('input[name="password"]').fill(USERS.ada.password);
+    await page.locator('button[type="submit"]').click();
+    await start();
+    release();
+    await expect.poll(() => answered).toContain("/api/library/films");
+    await stays();
+    await mainNav(page).getByRole("link", { name: "Films" }).click();
+    expect(await redirected()).toBe("/films");
+
+    // a card that is pointed at
+    await page.goto(`${base}/`);
+    await start();
+    const cards = page.locator('#main a[href^="/item/"]');
+    const [first, second] = [
+      ...new Set(
+        await cards.evaluateAll((all) => all.map((a) => String((a as unknown as { pathname: string }).pathname))),
+      ),
+    ];
+    const card = (href: string | null | undefined) => page.locator(`#main a[href="${href}"]`).first();
+    await card(first).hover();
+    await expect.poll(() => answered).toContain(`/api${first?.replace("item", "items")}`);
+    await stays();
+
+    // and one that is clicked while its answer is still on the way
+    holdBack();
+    await card(second).hover();
+    await expect.poll(() => asked).toContain(`/api${second?.replace("item", "items")}`);
+    await card(second).click();
+    await page.waitForURL(`${base}${second}`);
+    release();
+    expect(await redirected()).toBe(second);
+    await closeAll();
+  });
+
+  // Before, the card on the sign-in page stayed empty until it was loaded anew.
+  it("shows the sign-in form when the session of an app that was opened with it ends", async () => {
+    const { page } = await open();
+    await page.goto(`${base}/`);
+    await page.getByRole("button", { name: "Sign in" }).waitFor();
+    await page.locator('input[name="username"]').fill(USERS.ada.name);
+    await page.locator('input[name="password"]').fill(USERS.ada.password);
+    await page.locator('button[type="submit"]').click();
+    await page.getByRole("heading", { name: "Continue watching" }).waitFor();
+    // opened again, still signed in: it has not asked for what the sign-in page shows
+    await page.reload();
+    await page.getByRole("heading", { name: "Continue watching" }).waitFor();
+    await page.context().clearCookies();
+    await mainNav(page).getByRole("link", { name: "Films" }).click();
+    await page.waitForURL(/\/login/);
+    await page.getByRole("button", { name: "Sign in" }).waitFor();
     await closeAll();
   });
 

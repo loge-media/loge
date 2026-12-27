@@ -62,7 +62,8 @@ function useSearchAhead(kind: string, tmdb: number | null) {
       stop();
       if (e.pointerType !== "mouse" || tmdb === null) return;
       timer.current = setTimeout(() => {
-        if (qc.isFetching({ queryKey: ["title"] }) === 0) void qc.prefetchQuery(titleQuery(kind, String(tmdb)));
+        if (qc.isFetching({ queryKey: ["title"] }) === 0)
+          void qc.prefetchQuery(titleQuery(kind, String(tmdb), { ahead: true }));
       }, POINTED_MS);
     },
     onPointerLeave: stop,
