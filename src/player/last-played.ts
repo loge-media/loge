@@ -36,6 +36,9 @@ const fileOf = (item: Pick<Dto, "Id" | "LocationType">, s: Pick<Note, "id" | "ta
 const movesTitle = (item: Pick<Dto, "Id" | "LocationType">, s: Pick<Note, "id" | "tag">): boolean =>
   isStreamOnly(item) || s.id === plainId(item.Id) || s.id === s.tag;
 
+/** A note's key is `<user id>:<title id>`. */
+const userOf = (key: string): string => key.slice(0, key.indexOf(":"));
+
 const namesOf = (s: MediaSource) => ({ id: plainId(s.Id), tag: plainId(s.ETag ?? "") });
 
 export class LastPlayed {
@@ -85,10 +88,24 @@ export class LastPlayed {
     notes.delete(key);
     notes.set(key, { ...played, at: this.#now() });
     while (notes.size > MAX_NOTES) notes.delete(notes.keys().next().value as string);
-    if (event === "progress") return;
+    if (event !== "progress") this.#save();
+  }
+
+  accounts(): Set<string> {
+    return new Set([...this.#all().keys()].map(userOf));
+  }
+
+  forget(ids: ReadonlySet<string>): void {
+    const notes = this.#all();
+    const old = [...notes.keys()].filter((key) => ids.has(userOf(key)));
+    for (const key of old) notes.delete(key);
+    if (old.length) this.#save();
+  }
+
+  #save(): void {
     try {
       mkdirSync(dirname(this.#file), { recursive: true });
-      writeDurable(this.#file, JSON.stringify({ version: 1, notes: Object.fromEntries(notes) }), 0o600);
+      writeDurable(this.#file, JSON.stringify({ version: 1, notes: Object.fromEntries(this.#all()) }), 0o600);
     } catch (err) {
       this.#failed((err as Error).message);
     }

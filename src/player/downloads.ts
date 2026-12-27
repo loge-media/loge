@@ -402,6 +402,18 @@ export class Downloads {
     if (left) this.#save();
   }
 
+  accounts(): Iterable<string> {
+    return new Set([...this.#entries.values()].map((e) => e.userId));
+  }
+
+  /** These accounts are gone, on every device. */
+  forget(ids: ReadonlySet<string>): void {
+    const old = [...this.#entries.values()].filter((e) => ids.has(e.userId));
+    for (const e of old) this.#drop(e);
+    for (const id of ids) this.#sessions.delete(id);
+    if (old.length) this.#save();
+  }
+
   #join(e: Entry, device: string): void {
     e.off = e.off.filter((d) => d !== device);
     e.devices[device] = { loaded: 0, loadedAt: null };
