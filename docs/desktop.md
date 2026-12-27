@@ -83,8 +83,9 @@ What the window does:
   Loge again (the Dock, the start menu) shows it with what it waits for, and once the start is over the window ends Loge,
   unless it was opened again. It stops its own Loge only (`stop --pid N --version V`): a window of a version that did not
   work leaves the old one running that has come back meanwhile, and so does a window whose Loge was restarted elsewhere
-  (`loge-desktop restart` in a terminal). Quitting the app on the Mac (⌘Q) during a start still waits for its end, without
-  the window. Windows
+  (`loge-desktop restart` in a terminal). Quitting the app on the Mac (⌘Q) during a start calls the start off: the window
+  writes a line to the launcher, which ends the Loge it has started (`src/desktop/calloff.ts`). Only the first start after
+  an update still goes on to its end, without the window: cut short, it would count as a version that does not work. Windows
   shutting down is never held up: Loge gets four seconds, then the job ends the rest. The panel leaves out its "Quit Loge" there: it tells
   the window by ` LogeDesktop/<version>` at the end of the user agent (`web/src/lib/edition.ts`). In the browser (Linux, or
   an address typed elsewhere) nothing changes.
@@ -132,6 +133,11 @@ start|stop|restart|status` do the same in a terminal; on the Mac `Loge.app/Conte
 - AIOStreams answers only when its anime data sets are loaded: 100 MB at the first start. They are on only when anime is picked in
   the wizard; Apply restarts it when that changes, and then waits up to ten minutes.
 - Jellyfin ends at once with less than 2 GB of free disk space. Loge checks that first and says so.
+- A Jellyfin that was cut off while it changed its database (the computer switched off, a kill) would wait for its own lock at
+  every later start. Before each start Loge looks for one, puts back the copy that Jellyfin made before the change, and keeps the
+  database as it was in `jellyfin/data/loge-copy.<date>T<time>`; its log says so. If it cannot, Jellyfin does not start and the
+  panel says why (`src/jellyfin-lock.ts`, docs/updates.md). The panel does not answer while it copies; with a database of
+  several GB the launcher may give up waiting for it (after 90 seconds) although Loge goes on.
 - AIOStreams leaves lock files when it is ended while it loads its data sets, and would wait five minutes for them; they
   are removed before it starts.
 - The ports are 28080 (panel), 28090 and 28091 (player), 28096 (Jellyfin) and 28300 (AIOStreams). A taken one moves to the next free one, stays there,
@@ -234,7 +240,9 @@ a path longer than 190 characters (the install folder adds some 60 to Windows' o
 - The installer is for the user only: no administrator, no UAC prompt. `%LOCALAPPDATA%\Programs\Loge`, a start menu and a
   desktop shortcut, an entry in "Installed apps". Installing over an older version closes its window and ends Loge first,
   and keeps the data; when Loge does not end, the installer stops without changing anything. Uninstalling removes the
-  installer's files only and asks whether to remove the data too.
+  installer's files only and asks whether to delete the data too. "No" is what Enter picks, and a silent uninstall (`/S`)
+  keeps the data without asking; the last page says where it is. The installer speaks German where Windows does, and
+  English elsewhere, and so does the page of the window while Loge starts (`splash.html`).
 - Unsigned: SmartScreen shows "Windows protected your PC" for a downloaded installer until "More info → Run anyway". For
   others it needs a code signing certificate (an EV or Azure Trusted Signing identity, some 10 USD a month and up).
 - `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe` is the C# 5 compiler of .NET Framework 4.8, which Windows 10

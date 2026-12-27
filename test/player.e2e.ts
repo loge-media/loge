@@ -11,8 +11,10 @@ import {
   type BrowserContext,
   type BrowserContextOptions,
   chromium,
+  firefox,
   type Page,
   type Route,
+  webkit,
 } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Feature, PlayerSettings } from "../src/player/contracts.ts";
@@ -66,6 +68,18 @@ const withSmall = <T extends { MediaSources: Record<string, unknown>[] }>(dto: T
 let playSessions = 0;
 /** When set, Jellyfin finds the film's file to be this long once it is opened. */
 let openedTicks: number | null = null;
+/** When set, the invented film has a second subtitle in text, a German one. */
+let twoTexts = false;
+const withTexts = <T extends { MediaSources: Record<string, unknown>[] }>(dto: T): T => ({
+  ...dto,
+  MediaSources: dto.MediaSources.map((m) => ({
+    ...m,
+    MediaStreams: [
+      ...(m.MediaStreams as unknown[]),
+      { Type: "Subtitle", Index: 5, Codec: "subrip", Language: "ger", IsTextSubtitleStream: true },
+    ],
+  })),
+});
 /** When set, Jellyfin takes this long to answer for the film. */
 let slowMs = 0;
 /** When set, the invented film has only these versions. */
@@ -133,6 +147,9 @@ const upstreamFetch = (async (input: string | URL | Request, init?: RequestInit)
         MediaSourceId === LATER.Id ? { ...LATER, RunTimeTicks: 80_000_000, Bitrate: 74_376 } : { Id: MediaSourceId };
       return Response.json({ ...info, MediaSources: info.MediaSources.map((m) => ({ ...m, ...own })) });
     }
+    if (twoTexts && url.pathname === `/Items/${IDS.film}/PlaybackInfo` && res.ok) {
+      return Response.json(withTexts((await res.json()) as { MediaSources: Record<string, unknown>[] }));
+    }
     if (swapped && url.pathname === `/Items/${IDS.film}/PlaybackInfo` && res.ok) {
       return Response.json(swap((await res.json()) as { MediaSources: Record<string, unknown>[] }));
     }
@@ -164,7 +181,9 @@ const upstreamFetch = (async (input: string | URL | Request, init?: RequestInit)
             ? swap(item).MediaSources
             : small
               ? withSmall(item).MediaSources
-              : [...item.MediaSources, EXTRA_SOURCE]),
+              : twoTexts
+                ? withTexts(item).MediaSources
+                : [...item.MediaSources, EXTRA_SOURCE]),
       });
     }
     return res;
@@ -267,8 +286,8 @@ afterAll(async () => {
 });
 
 /** A fresh browser profile (no cookie, no stored language) that records every request URL. */
-async function open(options: BrowserContextOptions = {}): Promise<{ page: Page; urls: string[] }> {
-  const context = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 800 }, ...options });
+async function open(options: BrowserContextOptions = {}, from = browser): Promise<{ page: Page; urls: string[] }> {
+  const context = await from.newContext({ locale: "en-US", viewport: { width: 1280, height: 800 }, ...options });
   contexts.push(context);
   // The recorded film is four seconds long and stands for one of 90 minutes; the player does not play a stream that short.
   await context.addInitScript(
@@ -300,8 +319,8 @@ async function signIn(page: Page, user: keyof typeof USERS = "ada", password: st
   await page.locator('button[type="submit"]').click();
 }
 
-async function signedIn(user: keyof typeof USERS = "ada", options: BrowserContextOptions = {}) {
-  const opened = await open(options);
+async function signedIn(user: keyof typeof USERS = "ada", options: BrowserContextOptions = {}, from = browser) {
+  const opened = await open(options, from);
   await signIn(opened.page, user);
   await opened.page.waitForURL(`${base}/`);
   return opened;
@@ -948,6 +967,53 @@ describe("the Loge player in a browser", () => {
     await expect.poll(() => keptPicks(page)).toEqual({});
     await closeAll();
   });
+
+  // While a film loads, a browser turns on a text track by its own rules, next to the one that was picked.
+  it.each([
+    ["chromium", chromium],
+    ["webkit", webkit],
+    ["firefox", firefox],
+  ])(
+    "shows the picked subtitle and no other one, also when the film goes on later, in %s (2026-12-27)",
+    async (name, engine) => {
+      const own = name === "chromium" ? browser : await engine.launch().catch(() => null);
+      // CI has WebKit; Firefox is only where somebody installed it
+      if (!own && !(process.env.CI && name === "webkit")) return;
+      twoTexts = true;
+      try {
+        const { page } = await signedIn("ada", {}, own as Browser);
+        const showing = () =>
+          page.evaluate(
+            "Array.from(document.querySelector('video')?.textTracks ?? []).filter((t) => t.mode === 'showing').map((t) => t.id)",
+          );
+        // the start page is there for good (WebKit and Firefox give up on a page that is still on its way)
+        await page.getByRole("heading", { name: "Continue watching" }).waitFor();
+        await page.waitForLoadState("networkidle");
+        await page.goto(`${base}/item/${IDS.film}`);
+        await menu(page, /^Subtitles/).click();
+        await option(page, "German").click();
+        await menu(page, "Subtitles: German").waitFor();
+        for (const _ of ["from its page", "and again"]) {
+          await playFilm(page);
+          await expect.poll(() => playedSeconds(page)).toBeGreaterThan(0.3);
+          expect(await showing()).toEqual(["sub-5"]);
+        }
+        // another one, and none at all
+        await page.getByRole("button", { name: "Audio and subtitles" }).click();
+        await page.getByRole("menuitem", { name: /^English · SUBRIP/i }).click();
+        await expect.poll(showing).toEqual(["sub-3"]);
+        await page.waitForTimeout(300);
+        expect(await showing()).toEqual(["sub-3"]);
+        await page.getByRole("button", { name: "Audio and subtitles" }).click();
+        await page.getByRole("menuitem", { name: "Off", exact: true }).click();
+        await expect.poll(showing).toEqual([]);
+      } finally {
+        twoTexts = false;
+        await closeAll();
+        if (own !== browser) await own?.close();
+      }
+    },
+  );
 
   it("keeps a switch made in the film for its next start", async () => {
     const { page } = await signedIn();

@@ -2,13 +2,15 @@
 // and player.ts), started from the bundle and bound to this computer.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statfsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { versions } from "../catalog.ts";
 import { loadConfig } from "../config.ts";
 import type { Secrets } from "../ctx.ts";
 import { writeDurable } from "../fsutil.ts";
+import { lockIn, restore } from "../jellyfin-lock.ts";
 import { hex } from "../secrets.ts";
+import { keepName } from "../wire/jellyfin-users.ts";
 import { TOKEN as PLAYER_TOKEN } from "../wire/player.ts";
 import { type Bundle, type Dirs, serviceDir } from "./paths.ts";
 import { HOST, type Ports } from "./ports.ts";
@@ -98,6 +100,26 @@ export function enoughSpace(path: string, free = freeSpace(path)): void {
     );
 }
 
+/**
+ * Before a start of Jellyfin, when none runs: a lock in its database is then one that a power cut or a kill left there
+ * (src/jellyfin-lock.ts). One that cannot be repaired keeps Jellyfin from starting, with the reason: it would wait for good.
+ */
+export function repairDatabase(file: string): void {
+  let lock: string | undefined;
+  try {
+    lock = lockIn(file);
+  } catch {} // a database that cannot be read is Jellyfin's to complain about
+  if (lock === undefined) return;
+  const name = keepName();
+  const cut = "was cut off while it changed its database";
+  try {
+    restore(file, name);
+  } catch (e) {
+    throw new Error(`Jellyfin ${cut}. Loge could not repair it: ${(e as Error).message}. The database: ${file}`);
+  }
+  console.log(`jellyfin: ${cut}; put back its own copy from before. As it was: ${join(dirname(file), name)}`);
+}
+
 /** Gelato from the bundle in Jellyfin's plugin folder, in exactly this release's version. */
 export function placeGelato(from: string, plugins: string): void {
   const p = versions.jellyfinPlugins.gelato;
@@ -161,6 +183,7 @@ export function serviceSpecs(b: Bundle, d: Dirs, ports: Ports, secrets: Secrets)
         enoughSpace(jf);
         writeDurable(join(jf, "config", "network.xml"), networkXml(ports.jellyfin), 0o600);
         if (b.gelato) placeGelato(b.gelato, join(jf, "plugins"));
+        repairDatabase(join(jf, "data", "jellyfin.db"));
       },
     },
     {

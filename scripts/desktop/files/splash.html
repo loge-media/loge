@@ -47,6 +47,58 @@
 <script>
   const s = /*STATE*/ null;
   const $ = (id) => document.getElementById(id);
+  // like the player: the first of the computer's languages that Loge speaks
+  const languages = (navigator.languages?.length ? navigator.languages : [navigator.language]).map((l) => l.slice(0, 2));
+  const lang = languages.find((l) => l === "de" || l === "en") || "en";
+  document.documentElement.lang = lang;
+  const T = {
+    en: {
+      before: "the version before",
+      starting: ["Starting Loge", "The first start takes a moment."],
+      checking: (v, from) => [
+        `Loge was updated to ${v}`,
+        `Loge ${v} is being checked. If it does not work here, Loge goes back to ${from} by itself, with your settings and data.`,
+      ],
+      updating: ["Loge is being updated", "This window closes, and Loge opens again by itself. Your settings and data stay."],
+      updatingTo: (v) => `Loge is being updated to ${v}`,
+      failed: ["Loge did not start", "This is what it said. Its logs are in the logs folder of Loge's data folder."],
+      stopped: ["Loge has stopped", "It ended while this window was open."],
+      again: "Start Loge again",
+      busy: "Starting",
+      // the launcher's words (src/desktop/update/handover.ts), which are English
+      waits: (w) => (w === "Everything runs" ? "Checking that everything runs" : w || "Loge is starting"),
+      long: (v, from, min) =>
+        `This takes longer than it should. If Loge ${v} does not work, Loge goes back to ${from} by itself in at most ${min} minute${min === 1 ? "" : "s"}. Please do not end or delete Loge meanwhile.`,
+    },
+    de: {
+      before: "die Version davor",
+      starting: ["Loge startet", "Der erste Start dauert einen Moment."],
+      checking: (v, from) => [
+        `Loge wurde auf ${v} aktualisiert`,
+        `Loge ${v} wird geprüft. Läuft es hier nicht, wechselt Loge von selbst zurück auf ${from}, mit deinen Einstellungen und Daten.`,
+      ],
+      updating: [
+        "Loge wird aktualisiert",
+        "Dieses Fenster schließt sich, und Loge öffnet sich von selbst wieder. Deine Einstellungen und Daten bleiben.",
+      ],
+      updatingTo: (v) => `Loge wird auf ${v} aktualisiert`,
+      failed: ["Loge ist nicht gestartet", "Das ist die Meldung. Mehr steht im Ordner „logs“ im Datenordner von Loge."],
+      stopped: ["Loge wurde beendet", "Das ist passiert, während dieses Fenster offen war."],
+      again: "Loge neu starten",
+      busy: "Startet",
+      waits: (w) =>
+        ({
+          "Loge is starting": "Loge startet",
+          "Jellyfin is starting": "Jellyfin startet",
+          "The player is starting": "Der Player startet",
+          "AIOStreams is loading": "AIOStreams lädt",
+          "Everything runs": "Prüft, ob alles läuft",
+        })[w || "Loge is starting"] ||
+        w.replace(/^It does not work here \((.*)\)\. Loge goes back$/, "Es läuft hier nicht ($1). Loge wechselt zurück"),
+      long: (v, from, min) =>
+        `Das dauert länger als üblich. Läuft Loge ${v} nicht, wechselt Loge in höchstens ${min} ${min === 1 ? "Minute" : "Minuten"} von selbst zurück auf ${from}. Bitte Loge so lange nicht beenden und nicht löschen.`,
+    },
+  }[lang];
   /** after this long a check takes longer than it should */
   const LONG_MS = 120_000;
   // the times of the last line from the launcher, counted on from here
@@ -56,19 +108,10 @@
     return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
   };
   function render() {
-    const from = s.from || "the version before";
-    const text = {
-      starting: ["Starting Loge", "The first start takes a moment."],
-      checking: [
-        `Loge was updated to ${s.version}`,
-        `Loge ${s.version} is being checked. If it does not work here, Loge goes back to ${from} by itself, with your settings and data.`,
-      ],
-      updating: ["Loge is being updated", "This window closes, and Loge opens again by itself. Your settings and data stay."],
-      failed: ["Loge did not start", "This is what it said. Its logs are in the logs folder of Loge's data folder."],
-      stopped: ["Loge has stopped", "It ended while this window was open."],
-    }[s.state];
+    const from = s.from || T.before;
+    const text = s.state === "checking" ? T.checking(s.version, from) : [...T[s.state]];
     // its detail is the version
-    if (s.state === "updating" && s.detail) text[0] = `Loge is being updated to ${s.detail}`;
+    if (s.state === "updating" && s.detail) text[0] = T.updatingTo(s.detail);
     $("title").textContent = text[0];
     $("lead").textContent = text[1];
     const busy = s.state === "starting" || s.state === "checking" || s.state === "updating";
@@ -86,11 +129,10 @@
     if (!checking) return;
     const gone = performance.now() - base.at;
     const elapsed = base.elapsedMs + gone;
-    const waits = s.waits === "Everything runs" ? "Checking that everything runs" : s.waits || "Loge is starting";
-    $("now").textContent = `${waits}… ${clock(elapsed)}`;
+    $("now").textContent = `${T.waits(s.waits)}… ${clock(elapsed)}`;
     if (elapsed < LONG_MS) return;
     const minutes = Math.max(1, Math.ceil((base.leftMs - gone) / 60_000));
-    $("long").textContent = `This takes longer than it should. If Loge ${s.version} does not work, Loge goes back to ${s.from || "the version before"} by itself in at most ${minutes} minute${minutes === 1 ? "" : "s"}. Please do not end or delete Loge meanwhile.`;
+    $("long").textContent = T.long(s.version, s.from || T.before, minutes);
     $("long").hidden = false;
   }
   /** the window: what the launcher says while the new version proves itself */
@@ -99,6 +141,8 @@
     base = { elapsedMs: p.elapsedMs || 0, leftMs: p.leftMs || 0, at: performance.now() };
     render();
   };
+  $("again").textContent = T.again;
+  $("spin").ariaLabel = T.busy;
   if (s.state === "checking") base = { elapsedMs: s.elapsedMs || 0, leftMs: s.leftMs || 0, at: performance.now() };
   render();
   setInterval(tick, 1000);
