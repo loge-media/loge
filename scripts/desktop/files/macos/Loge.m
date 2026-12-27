@@ -7,9 +7,11 @@
 // A program and not a script, because macOS decides by the main program's architecture whether an app needs Rosetta.
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
+#include <fcntl.h>
 #include <libgen.h>
 #include <mach-o/dyld.h>
 #include <stdio.h>
+#include <unistd.h>
 
 static char contents[PATH_MAX];
 
@@ -45,6 +47,8 @@ static int cli(int argc, char **argv) {
 /** what the launcher said last while a new version proves itself (splash.html, "checking") */
 @property(copy) NSDictionary *progress;
 @property pid_t pid;
+/** to the launcher while it starts Loge (callOff) */
+@property(strong) NSFileHandle *launcher;
 /** hidden: closed while Loge started, to come back when it is opened again */
 @property BOOL starting, quitting, buttons, updating, hidden, checking;
 @property(strong) dispatch_source_t ended;
@@ -79,6 +83,12 @@ static NSDictionary *progressIn(NSData *line) {
   t.standardOutput = out;
   t.standardError = err;
   t.standardInput = [NSFileHandle fileHandleWithNullDevice];
+  if (progress) {
+    // written to before the launcher is there, a line waits for it in the pipe
+    NSPipe *in = [NSPipe pipe];
+    t.standardInput = in;
+    self.launcher = in.fileHandleForWriting;
+  }
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     NSError *e;
     if (![t launchAndReturnError:&e]) {
@@ -311,12 +321,15 @@ static NSString *scripted(NSDictionary *d) {
   if (self.starting || self.quitting) return;
   self.starting = YES;
   self.progress = nil;
+  // of the Loge before this one: with it, "stop" would leave this one running (finish)
+  self.pid = 0;
   [self show:@"starting" detail:@""];
   [self run:@[ @"start", @"--window" ]
        wait:900 // the first start after an update has to prove itself, or the version before it comes back
    progress:^(NSDictionary *p) { [self checking:p]; }
        done:^(int code, NSString *out, NSString *err) {
          self.starting = NO;
+         self.launcher = nil;
          self.progress = nil;
          NSDictionary *w = code == 0 ? [NSJSONSerialization JSONObjectWithData:[out dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil] : nil;
          NSDictionary *u = [w isKindOfClass:NSDictionary.class] ? w[@"update"] : nil;
@@ -509,8 +522,20 @@ static void outside(NSURL *u) {
   [self.window orderOut:nil];
   // what plays stops now, not when Loge has ended
   [self.web loadHTMLString:@"" baseURL:nil];
-  if (!self.starting) [self finish];
+  if (self.starting) [self callOff];
+  else [self finish];
   return NSTerminateLater;
+}
+
+/**
+ * Quit while Loge starts: the launcher ends what it has started (src/desktop/calloff.ts), and then answers as usual. The
+ * first start after an update goes on to its end, for the version that is checked must not be taken back for this.
+ */
+- (void)callOff {
+  int fd = self.launcher ? self.launcher.fileDescriptor : -1;
+  if (fd < 0) return;
+  fcntl(fd, F_SETNOSIGPIPE, 1); // the launcher may end this very moment
+  if (write(fd, "quit\n", 5) < 0) perror("quit");
 }
 
 /** Ends this window's Loge only: after a failed update the version before runs from this very path, and must go on (#86). */
