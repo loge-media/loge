@@ -552,7 +552,9 @@ within two minutes: the film ends, its place is kept.
 
 ### 2.4.4 A code for the phone, and the name "loge"
 
-**The code** is under Settings → Access → "Loge on a phone", made in the browser. It is an ordinary link to the player:
+**The code** is under Settings → Access → "Loge on a phone", made in the browser, and under Settings → Profiles next to
+each person ("How … watches"). There the address at home comes first for somebody who may watch at home only. It is an
+ordinary link to the player:
 
 ```
 http://192.168.1.10:8090/#loge=1&id=<serverId>&at=https://loge-test.tail1234.ts.net:7443

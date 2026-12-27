@@ -445,6 +445,52 @@ describe("control socket", () => {
     }
   });
 
+  it.skipIf(process.platform !== "linux")(
+    "opens the browser at the player once Loge is set up, and at the wizard before",
+    async () => {
+      const [data, run, bin] = [tmp(), tmp(), tmp()];
+      const seen = join(bin, "seen");
+      writeFileSync(join(bin, "xdg-open"), `#!/bin/sh\nprintf %s "$1" > "${seen}"\n`, { mode: 0o755 });
+      const env = {
+        ...process.env,
+        LOGE_DESKTOP_DATA: data,
+        LOGE_DESKTOP_RUNTIME: fakeBundle(undefined),
+        XDG_RUNTIME_DIR: run,
+        PATH: `${bin}:${process.env.PATH}`,
+      };
+      let setupDone = false;
+      const path = join(run, "control.sock");
+      noteSocket(data, path, "k");
+      const handlers = {
+        status: () => ({ version: versions.loge, build: "source", state: "running" as const, pid: 1, services: {} }),
+        open: () => "http://127.0.0.1:28080/open#ticket=t",
+        setupDone: () => setupDone,
+        stop: () => {},
+      };
+      const loge = await serveControl(path, handlers, "k");
+      const start = async (...args: string[]) => {
+        const p = spawn(process.execPath, ["src/desktop/main.ts", "start", ...args], { env });
+        let out = "";
+        p.stdout.on("data", (d) => {
+          out += d;
+        });
+        expect(await new Promise((r) => p.once("close", r))).toBe(0);
+        return out.trim();
+      };
+      try {
+        await start();
+        expect(readFileSync(seen, "utf8")).toBe("http://127.0.0.1:28080/open#ticket=t");
+        setupDone = true;
+        await start();
+        expect(readFileSync(seen, "utf8")).toBe("http://127.0.0.1:28080/open#ticket=t&to=watch");
+        // the same for the address it prints
+        expect(await start("--no-browser")).toBe("http://127.0.0.1:28080/open#ticket=t&to=watch");
+      } finally {
+        loge.close();
+      }
+    },
+  );
+
   it.skipIf(win)(
     "answers the launcher, replaces a leftover socket and tells 'not running' from 'not ready'",
     async () => {
