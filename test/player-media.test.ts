@@ -6,13 +6,16 @@ import {
   HomeSchema,
   ItemDetailSchema,
   LibraryPageSchema,
+  NextEpisodeSchema,
   PlayResponseSchema,
   PublicConfigSchema,
   SearchSchema,
 } from "../src/player/contracts.ts";
 import {
+  type Dto,
   DtoSchema,
   dedupeByProvider,
+  episodeAfter,
   originalLanguage,
   streamBitrate,
   toCard,
@@ -53,6 +56,56 @@ function expectClean(body: unknown, tokens: Iterable<string>) {
 }
 
 const profile = { Name: "test", MaxStreamingBitrate: 1, DirectPlayProfiles: [] };
+
+describe("the episode after another one", () => {
+  const ep = (n: number, season: number, episode: number, extra: Record<string, unknown> = {}) => ({
+    Id: hex(0x9e00 + n),
+    Name: `Part ${n}`,
+    Type: "Episode",
+    SeriesId: IDS.series,
+    ParentIndexNumber: season,
+    IndexNumber: episode,
+    LocationType: "FileSystem",
+    ...extra,
+  });
+
+  it("goes on through the seasons and says when there is none, for who may see the series", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    h.jf.state.library = [ep(2, 1, 2), ep(3, 2, 1)];
+    const nextOf = async (id: string) => {
+      const res = await h.get(`/api/series/${IDS.series}/next?episode=${id}`, cookie);
+      expect(res.status).toBe(200);
+      const body = NextEpisodeSchema.parse(await res.json());
+      expectClean(body, h.jf.tokens.keys());
+      return body.next;
+    };
+    expect(await nextOf(IDS.episode)).toMatchObject({ id: hex(0x9e02), season: 1, episode: 2 });
+    expect(await nextOf(hex(0x9e02))).toMatchObject({ id: hex(0x9e03), season: 2, episode: 1 });
+    expect(await nextOf(hex(0x9e03))).toBeNull();
+    // many specials in between
+    h.jf.state.library = [...Array.from({ length: 60 }, (_, i) => ep(100 + i, 0, i + 1)), ep(3, 2, 1)];
+    expect(await nextOf(IDS.episode)).toMatchObject({ id: hex(0x9e03) });
+    // of another series, or gone
+    expect(await nextOf(hex(0x9eff))).toBeNull();
+    expect((await h.get(`/api/series/${IDS.series}/next?episode=../x`, cookie)).status).toBe(404);
+    expect((await h.get(`/api/series/${IDS.series}/next?episode=${IDS.episode}`)).status).toBe(401);
+  });
+
+  it("leaves out specials, what is missing or not out yet, and the same episode as another file", () => {
+    const now = Date.parse("2026-12-27T12:00:00Z");
+    const next = (...list: ReturnType<typeof ep>[]) => episodeAfter(list as Dto[], hex(0x9e01), now)?.Name;
+    const first = ep(1, 1, 1);
+    expect(next(first, ep(2, 1, 1), ep(3, 0, 4), ep(4, 1, 2, { LocationType: "Virtual" }), ep(5, 1, 3))).toBe("Part 5");
+    expect(next(first, ep(2, 1, 2, { PremiereDate: "2027-01-03T00:00:00Z" }))).toBeUndefined();
+    expect(next(first, ep(2, 1, 2, { PremiereDate: "2026-12-20T00:00:00Z" }))).toBe("Part 2");
+    // from one special to the next
+    expect(next(ep(1, 0, 1), ep(2, 1, 1), ep(3, 0, 2))).toBe("Part 3");
+    // files without numbers are not all the same one
+    const bare = { ParentIndexNumber: null, IndexNumber: null };
+    expect(next(ep(1, 1, 1, bare), ep(2, 1, 2, bare))).toBe("Part 2");
+  });
+});
 
 describe("browse", () => {
   it("home, library, detail, episodes and search map to the contract and leak nothing", async () => {

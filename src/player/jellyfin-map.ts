@@ -178,6 +178,30 @@ export function toCard(d: Dto, withOverview = false): MediaCard {
   };
 }
 
+/**
+ * The episode after `id` in a series' list, which begins with it. Left out: what is not there or not out yet, the same
+ * episode as another file, and specials between two episodes. After a special comes the next one.
+ */
+export function episodeAfter(list: readonly Dto[], id: string, now: number): Dto | null {
+  const at = list.findIndex((d) => plainId(d.Id) === id);
+  const current = list[at];
+  if (!current) return null;
+  const special = current.ParentIndexNumber === 0;
+  const same = (d: Dto) =>
+    d.IndexNumber != null && d.IndexNumber === current.IndexNumber && d.ParentIndexNumber === current.ParentIndexNumber;
+  return (
+    list
+      .slice(at + 1)
+      .find(
+        (d) =>
+          d.LocationType !== "Virtual" &&
+          (d.ParentIndexNumber === 0) === special &&
+          !same(d) &&
+          !(d.PremiereDate && Date.parse(d.PremiereDate) > now),
+      ) ?? null
+  );
+}
+
 /** A title Gelato streams next to a local copy appears twice; one card is kept (the one with more episodes). */
 export function dedupeByProvider(items: Dto[]): Dto[] {
   const best = new Map<string, Dto>();
