@@ -351,6 +351,7 @@ const ANSWERS = (setupDone: boolean): Record<string, unknown> => ({
   },
   "/api/services": [
     ...["jellyfin", "prowlarr", "sonarr", "radarr", "qbittorrent", "seerr", "bazarr"].map((x) => service(x)),
+    service("flaresolverr", false),
     service("recyclarr", false),
     service("caddy", false),
   ],

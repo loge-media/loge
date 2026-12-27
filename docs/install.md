@@ -72,6 +72,11 @@ the server itself only, and open it through SSH:
 - Compose: `"127.0.0.1:8080:8080"` in place of `"8080:8080"`. `docker run`: `-p 127.0.0.1:8080:8080`.
 - On your computer: `ssh -L 8080:localhost:8080 <server>`, then open `http://localhost:8080`.
 
+**This closes the panel's port only.** The services answer on [ports of their own](logins-and-ports.md#ports), on every address of
+the server and over plain http. So before you install, block all incoming ports in your provider's firewall except SSH, and
+for your own domain also 80 and 443. Tailscale needs none of them. A firewall on the server itself, such as `ufw`, often
+does not stop ports that Docker publishes.
+
 Then choose your own domain or Tailscale in the step "Access". The panel gets an https address of its own with it.
 
 ## What the Docker socket means
@@ -88,10 +93,11 @@ Open `http://<host>:8080` and enter the token. You make up your Loge login first
 After that:
 
 1. **What for:** films, series, anime, audiobooks and podcasts. For video also how you want to watch: stream, download, or
-   both. None is picked for you, because both ways of streaming need a paid debrid account and downloading does not.
+   both. None is picked for you, because both ways of streaming need a paid debrid account and downloading does not. The
+   quality and the [extras](#extras) are on this page too.
 2. **Storage:** a folder on the host, or a NAS share over SMB or NFS. Each is tested by writing to it. A folder that already
    has files keeps its owner, and the panel offers to run the services as that owner.
-3. **Access:** at home only, own domain with automatic HTTPS, your own proxy, or Tailscale if the host runs it.
+3. **Access:** at home only, own domain with automatic HTTPS, your own proxy, or Tailscale.
    [More on this](access.md).
 4. **Hardware:** the graphics chip for converting video. One that is found is picked for you.
 5. **Language** and region, taken from your browser.
@@ -110,12 +116,13 @@ login to use. A small (i) next to a word explains it.
 Afterwards the same pages are the settings. "Services" shows status, logs and a restart button for every container, and Loge's
 periodic jobs.
 
-A debrid key is checked with its service at every Apply and once a day. "Services" turns red when the key is refused or the
-subscription has ended, and warns a week before it ends.
+A debrid key is checked with its service at every Apply and once a day, for the five services Loge can ask: AllDebrid,
+Debrid-Link, Premiumize, Real-Debrid and TorBox. "Services" turns red when the key is refused or the subscription has ended,
+and warns a week before it ends.
 
 ## Extras
 
-Switch them on or off under Settings → What for. Switching one off stops its containers and keeps their data.
+Switch them on or off under Settings → What for, then press Apply. Switching one off stops its containers and keeps their data.
 
 | Extra | What it does | |
 |---|---|---|

@@ -23,7 +23,7 @@ Loge installs [Jellyfin](https://jellyfin.org) and the services around it, conne
 questions in the browser; there are no configuration files to write and no API keys to carry from one service to the next.
 
 - **New to this?** You need a computer that stays on and has Docker. Loge does the rest and explains the words it uses.
-- **You know Jellyfin already?** Loge sets up the parts that take a weekend by hand, and can
+- **You know Jellyfin already?** Loge sets up and connects the services you would otherwise connect by hand, and can
   [use the containers you have](docs/existing-services.md).
 
 > [!NOTE]
@@ -35,9 +35,9 @@ The films and posters in these pictures are invented.
 ## What you get
 
 - **Films and series on every screen.** In the Jellyfin app on TVs, phones and tablets, and in any browser.
-- **A player of its own,** for the browser: continue where you stopped, pick sound and subtitles before the start, take a film
-  along for the way. It is a preview, and you switch it on in the setup.
-- **A page for wishes.** The household asks for a film or a series there.
+- **A player of its own,** for the browser: continue where you stopped, pick sound and subtitles before the start, download a
+  film to watch without internet. It is a preview, and you switch it on in the setup.
+- **A page for requests.** The household asks for a film or a series there.
 - **A profile for everyone,** with their own history and favourites, and a PIN if they want one.
 - **Audiobooks and podcasts,** if you want them.
 - **One place to look after it.** See what runs, read logs, find out what is wrong, make a backup.
@@ -60,8 +60,9 @@ sources, and the rights to what you watch.
 
 You need:
 
-- a computer with an Intel or AMD processor and [Docker](https://docs.docker.com/engine/install/) with Compose, version 28 or newer
-  if you can ([older ones work](docs/install.md#what-you-need), with a warning)
+- a computer with an Intel or AMD processor
+- [Docker](https://docs.docker.com/engine/install/) with Compose. Docker 28 or newer is best;
+  [older ones work](docs/install.md#what-you-need), with a warning
 - about 5 GB of disk space for the services, and a folder or a NAS share for your films
 
 **1.** Make a folder and put this into it as `compose.yaml`:
@@ -91,12 +92,13 @@ docker compose logs loge
 ```
 
 **3.** Open `http://<address of this computer>:8080` and enter the token. The setup asks what you want to watch and how, where your
-films are, and who watches. Then it installs what is needed for that. How long that takes depends mostly on your line.
+films are, and who watches. Then it installs what is needed for that. How long that takes depends mostly on your
+internet connection.
 
 <img src="docs/images/setup.webp" alt="The first page of the setup: films, series, anime or audiobooks, and below it the choice between streaming, downloading or both">
 
 At the end the page tells you the address and the login for the Jellyfin app on your TV. To try Loge's own player, tick **Player**
-under "Extras" on the first page; you can also do that later.
+under "Extras" on the first page, or later under Settings → What for, and then press Apply.
 
 > [!IMPORTANT]
 > The Docker socket makes Loge as powerful as root on that computer. Give the panel a password of its own, and do not open
@@ -110,7 +112,7 @@ Without Compose, on a NAS, or stuck? [Install](docs/install.md) · [Synology](do
 | | For | Where it stands |
 |---|---|---|
 | **Loge Server** | a computer or NAS that stays on, for the whole household | Usable now, early. This is what the quick start installs. For Intel and AMD processors; no ARM yet. |
-| **Loge Desktop** | one person on one computer, streaming only, without Docker | In the works for Linux, macOS and Windows. No download yet; you can [build it yourself](docs/desktop.md). |
+| **Loge Desktop** | one person on one computer, streaming only, without Docker | In the works for Linux, macOS and Windows ([which versions](docs/desktop.md)). No download yet; you can [build it yourself](docs/desktop.md#packaging). |
 | **Apps** for phones and tablets | your Loge server on the go | A prototype, not public yet. Until then use the Jellyfin apps, or Loge's player in the phone's browser. |
 
 ## What it is made of
@@ -145,18 +147,19 @@ flowchart LR
 
 The panel shows all of them in one list. "Open" takes you into a service, signed in where the service allows it.
 
-<img src="docs/images/services.webp" alt="The panel's Services page: nine services, all running, each with buttons to open it, read its log and restart it">
+<img src="docs/images/services.webp" alt="The panel's Services page: ten services, all running, with buttons to open them, read their logs and restart them">
 
 ## Questions
 
 **Do I need a paid account?** Not for your own files and not for downloads. The two ways of streaming need a debrid account: a paid
 service of another company that keeps files on its servers. You sign up there yourself, and its terms apply.
 
-**I already have Jellyfin, Sonarr or Radarr. Do I start over?** No. Loge finds them and can use them. It never recreates, stops or
-removes a container it did not create. [How that works](docs/existing-services.md).
+**I already have Jellyfin, Sonarr or Radarr. Do I start over?** No. Loge finds them and can use them; Sonarr and Radarr only
+together with your Jellyfin. It never recreates, stops or removes a container it did not create. [How that works](docs/existing-services.md).
 
-**Can I go back to doing it by hand?** Yes. Loge [writes its containers as a Compose file](docs/command-line.md#compose-what-does-loge-run)
-that uses the same volumes.
+**Can I go back to doing it by hand?** Yes, with a little work. Loge
+[writes its containers as a Compose file](docs/command-line.md#compose-what-does-loge-run) that uses the same volumes, and the
+file says at the top what to change.
 
 **Which languages?** The player speaks English and German, the panel English. Jellyfin and the services have their own.
 

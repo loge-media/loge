@@ -122,8 +122,11 @@ docker stop loge
 # copies everything; stops with a message if loge-data already holds something
 docker run --rm --volumes-from loge -v loge-data:/new --entrypoint sh "$(docker inspect -f '{{.Image}}' loge)" \
   -c 'if [ -n "$(ls -A /new)" ]; then echo "loge-data is not empty" >&2; exit 1; fi; cp -a /data/. /new/'
-docker rename loge loge-old
 ```
 
-Then start Loge [as usual](install.md). When your settings are all there, `docker rm -v loge-old` removes the old container and
-its volume. Loge's services keep running meanwhile; with Compose, add `loge-data:/data` to the file and use `docker compose up -d`.
+Loge's services keep running meanwhile. Then, if you started Loge
+
+- with `docker run`: `docker rename loge loge-old`, and start Loge [as usual](install.md#docker-run). When your settings are all
+  there, `docker rm -v loge-old` removes the old container and its volume.
+- with Compose: add the volume to your file [as shown here](install.md#compose), and run `docker compose up -d`. The old volume
+  stays until you remove it; `docker volume ls` lists it.

@@ -3,8 +3,12 @@
 Already running Jellyfin, Sonarr, Radarr, Prowlarr, Bazarr or Seerr in Docker? Loge can use them instead of creating its own.
 It finds them by their image (linuxserver, hotio or official), whatever the container is called, with or without Compose.
 
-**Loge never pulls, recreates, stops, restarts or removes a container it did not create.** It only adds what is missing
-inside them, and shows you what before it does.
+**Loge never pulls, recreates, stops or removes a container it did not create.** It changes settings inside them, and shows you
+which before it does. Mostly it adds what is missing. Two things go further:
+
+- **With streaming,** it installs a plugin in your Jellyfin, turns off Jellyfin's automatic plugin updates, and lets Jellyfin
+  restart itself, as "Restart" in its dashboard does. That ends what somebody is watching.
+- **In Prowlarr,** it removes indexers again that you untick on "Sources". It only does that with those it added itself.
 
 - **In the panel:** the page "Existing stack". In the setup it appears when Loge finds something.
 - **In the shell**, without changing anything:

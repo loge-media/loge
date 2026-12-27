@@ -1,6 +1,6 @@
 # Ways to reach Loge
 
-Choose one in the setup, or later under Settings → Access.
+Choose one in the setup, or later under Settings → Access. A change there takes effect with the next Apply.
 
 - [At home](#at-home)
 - [Your own domain](#your-own-domain)
@@ -10,8 +10,9 @@ Choose one in the setup, or later under Settings → Access.
 
 ## At home
 
-"Only at home (LAN)", the choice to start with. Every service answers at the server's address on [its port](logins-and-ports.md#ports), for devices in your home
-network only.
+"Only at home (LAN)", the choice to start with. Every service answers at the server's
+address on [its port](logins-and-ports.md#ports). At home your router keeps the internet away from these ports, as long as
+you forward none. A rented server has no such router: it [needs a firewall](install.md#a-server-on-the-internet).
 
 With Loge's player on, a small container (`loge-discovery`) announces its address in the home network, so that Loge's own apps
 can find the server by themselves. It has no data and no rights. The switch for it is under Settings → Access. It does not work with
@@ -36,8 +37,8 @@ The names can be changed. The download apps and Bazarr stay in the home network.
 
 ## Tailscale
 
-Offered when Tailscale runs on the host, with MagicDNS and HTTPS certificates switched on in the tailnet. Tailscale Serve then
-publishes Loge on the machine's tailnet name, for devices in your tailnet only:
+Offered when Tailscale runs on the host. It also needs MagicDNS and HTTPS certificates in the tailnet; the page says what is
+missing. Tailscale Serve then publishes Loge on the machine's tailnet name, for devices in your tailnet only:
 
 | Address | What |
 |---|---|
@@ -60,7 +61,10 @@ wrong passwords, and notice HTTPS, for its sign-in cookie.
 ## Who counts as at home
 
 Jellyfin sees each visitor's real address through Loge's Caddy. Devices at home play in full quality. Visitors from the
-tailnet count as away from home, so "Auto" in the apps adapts to the line.
+tailnet count as away from home, so "Auto" in the apps measures their connection.
+
+Loge does not set this up behind [your own proxy](#your-own-proxy) or in a [Jellyfin you already had](existing-services.md). There, pick the
+quality by hand when you are away.
 
 If a router in your home network passes remote devices on under its own address (a Tailscale subnet router), list that address
 under Settings → Access → Advanced.

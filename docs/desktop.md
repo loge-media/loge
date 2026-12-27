@@ -3,6 +3,15 @@
 Streaming for one person on one laptop: no Docker, WSL, VM, terminal or runtime to install. State: 2026-12-26, Linux x64,
 macOS on Apple Silicon and Windows x64. Early, and not published: there is no download yet.
 
+| System | Package | Where it opens |
+|---|---|---|
+| Linux, x86-64: Debian 12, Ubuntu 22.04 or newer | `.deb` | your browser |
+| macOS 13.5 or newer, Apple Silicon | `.dmg` | a window of its own |
+| Windows 10 or 11, x64 (tried on 11 only) | installer | a window of its own |
+
+Install it, start "Loge", answer three questions and press "Watch". It can be reached from this computer only. How to make the
+package: [Packaging](#packaging). What nobody has tried yet: [Open](#open).
+
 ## Approach
 
 The server edition starts containers and wires them. The desktop edition starts Jellyfin, AIOStreams and Loge's own player as processes of

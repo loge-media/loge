@@ -2,33 +2,34 @@
 
 First you need [a way to reach Loge](access.md) from outside: your own domain, your own proxy or Tailscale.
 
-- [Quality on a slow line](#quality-on-a-slow-line)
+- [Quality on a slow connection](#quality-on-a-slow-connection)
 - [Films to take along](#films-to-take-along)
 - [Subtitles on streamed titles](#subtitles-on-streamed-titles)
 - [A bigger buffer in the app](#a-bigger-buffer-in-the-app)
 - [What the server does by itself](#what-the-server-does-by-itself)
 
-## Quality on a slow line
+## Quality on a slow connection
 
-**In Loge's player,** "Auto" times the line before a film starts and picks a quality that fits. It does not change the picture
+**In Loge's player,** "Auto" measures the connection before a film starts and picks a quality that fits. It does not change the picture
 in the middle of a film; when a film stalls, the player says who is slow and offers a lower quality.
 [How it decides](player.md#27e-slow-lines-and-the-quality).
 
-**In Jellyfin's apps,** "Auto" measures the line for visitors who count as [away from home](access.md#who-counts-as-at-home).
+**In Jellyfin's apps,** "Auto" measures the connection for visitors who count as [away from home](access.md#who-counts-as-at-home).
 If a film still stalls, pick the quality yourself in the player's menu, for example 5 Mbps. Jellyfin then converts to that
 rate, for downloaded and for streamed titles alike.
 
-Measured on a 4-core test install without a graphics chip: converting to 5 Mbps ran at 2 to 5 times real time. On a line of
+Measured on a 4-core test install without a graphics chip: converting to 5 Mbps ran at 2 to 5 times real time. On a connection of
 6 Mbit/s, a 4K title stalled 16 times in two minutes at full quality and played through at 5 Mbps.
 
 Loge leaves transcoding allowed for its Jellyfin user and sets no remote bitrate limit (Jellyfin's default).
 
 ## Films to take along
 
-"Download" on a film or an episode in Loge's player makes a small file for the way, or gives you the original. 480p is about
-470 MB an hour, 720p twice that.
+"Download" on a film or an episode in Loge's player makes a small file to take with you, or gives you the original. 480p is at
+most about 460 MB an hour, 720p about twice that.
 
-The server converts one film at a time and pauses while somebody watches something it has to convert. Finished files are
+The server converts one film at a time and pauses while somebody watches something in Loge's player that the server has to
+convert. It does not notice Jellyfin's own apps. Finished files are
 deleted after a day or three and take 20 GB at most. `player: { downloadsGb: 40 }` in `loge.yaml` changes that, and 0
 switches it off.
 

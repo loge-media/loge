@@ -1,6 +1,7 @@
 # Command line
 
-The panel writes `/data/loge.yaml`; secrets are in `/data/secrets/` (0600). Everything the panel does can also run without it.
+The panel writes `/data/loge.yaml`; secrets are in `/data/secrets/` (0600). Apply, the checks, the jobs and the
+backup also run without it. Updates with a way back, PINs and signing in a TV need the panel.
 `docs/example/loge.yaml` [shows the file](example/loge.yaml).
 
 - [How to run a command](#how-to-run-a-command)
@@ -45,7 +46,7 @@ With `--dry-run` it only says what it would do to each container (create, recrea
 pull. `--json` prints that as JSON.
 
 It copies nothing first, so it stops without changing anything when the installed release is another one
-([details](updates.md#loge-apply-and-the-installed-release)). Images from before this check do not stop.
+([details](updates.md#loge-apply-and-the-installed-release)).
 
 ## `compose`: what does Loge run?
 
@@ -54,8 +55,9 @@ docker run --rm --volumes-from loge "$(docker inspect -f '{{.Image}}' loge)" com
 ```
 
 writes Loge's containers as a Compose file, to read, to compare after an update, or to go on without Loge: it uses the same
-volumes. Secrets are left out; the file names each one and where its value is. Loge itself does not use the file, and it must
-not run next to Loge.
+volumes. Secrets are left out; the file names each one and where its value is. To go on without Loge, read the top of the
+file first: Sonarr, Radarr, Prowlarr and Bazarr need their ports moved, because Caddy asks Loge who is signed in before it
+opens them. Loge itself does not use the file, and it must not run next to Loge.
 
 ## Without a panel
 
@@ -72,5 +74,6 @@ docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v loge-data:/data 
 |---|---|
 | 0 | everything worked |
 | 1 | a step or a check failed, or `apply` found another release installed |
+| 2 | nothing was done: a wrong command or option, no `loge.yaml` yet, or a backup file that `import` refuses |
 | 3 | [another run](troubleshooting.md#two-runs-at-once) holds the lock |
 | 130, 143 | ended by Ctrl-C or `docker stop`. `apply`, `job` and `export` release the lock right away; `import` finishes what it started and ends with its usual code. |

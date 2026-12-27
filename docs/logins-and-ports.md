@@ -37,7 +37,7 @@ switch that off.
 
 The services do not have your Loge password. The player passes it on to the panel, which checks it, and keeps nothing. Only
 when the panel cannot check it (it does not answer, or cannot make the session) does the player ask Jellyfin instead, which
-then sees what you typed. You can change it in the same place as the login for apps. That also signs the player out where you
+then sees what you typed. You can change your Loge password under Services → Logins. That also signs the player out where you
 used it.
 
 ## Who signs you in
@@ -53,6 +53,8 @@ and Seerr it is Jellyfin Quick Connect, authorised by Loge. For Sonarr, Radarr, 
 hands over the app's own cookie. Apps on TVs and phones keep using the same address.
 
 With [your own proxy](access.md#your-own-proxy) in front none of this happens: every service keeps its own port and login.
+There, and with a [Jellyfin you already had](existing-services.md), every [profile](profiles.md) needs a password of at least 8
+characters.
 
 ## Forgot your Loge password?
 
