@@ -392,6 +392,24 @@ describe("loge doctor", () => {
     );
   });
 
+  it("has one row for a service that does not run, with what the last run found", async () => {
+    const s = setup();
+    const why = "jellyfin keeps restarting (3 restarts, last exit code 139); 11 steps that need it were skipped";
+    s.store.set(
+      "panel.lastRun",
+      lastRun({ failed: 1, results: [{ service: "jellyfin", step: "health", status: "failed", detail: why }] }),
+    );
+    const containers = s.containers.map((c) =>
+      c.Labels["loge.service"] === "jellyfin" ? { ...c, State: "restarting", Status: "Restarting (139) 5 s ago" } : c,
+    );
+    const checks = await run(s.dir, containers);
+    expect(failed(checks)).toEqual(["Service jellyfin", "Last run"]);
+    expect(find(checks, "Service jellyfin")?.detail).toMatch(/^not running \(Restarting \(139\) 5 s ago\)/);
+    expect(find(checks, "Service jellyfin")?.detail).toContain(`. The last run said: ${why}`);
+    // it runs again: what is left of it is the last run's
+    expect(failed(await run(s.dir, s.containers))).toEqual(["Last run", "Last run: jellyfin / health"]);
+  });
+
   it("names a run from the command line as such", async () => {
     const s = setup();
     s.store.set("panel.lastRun", lastRun({ source: "cli" }));

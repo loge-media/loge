@@ -4,7 +4,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { goOnWithout, META, serviceName } from "../../../src/plugins/meta.ts";
 import { ApiError, api, apiToken, call, configQuery, errText, type RunSummary, TOKEN_HEADER } from "../lib/api.ts";
-import { detailText, statusText, stepText } from "../lib/runText.ts";
+import { detailText, failedText, statusText, stepText } from "../lib/runText.ts";
 import { saveText } from "../lib/save.ts";
 import { Checks, Notice, Spinner } from "./form.tsx";
 import { PageHead } from "./page.tsx";
@@ -56,7 +56,8 @@ const GROUPS: { id: string; title: string; has: (r: Row) => boolean; sum: (rows:
     sum: (rows) => {
       const bad = rows.filter((r) => r.status === "failed").length;
       const changed = rows.filter((r) => r.status === "done").length;
-      return `${rows.length} steps${changed ? `, ${changed} changed` : ""}${bad ? `, ${bad} failed` : ""}`;
+      const held = rows.filter((r) => r.status === "skipped" && r.detail?.startsWith("not healthy: ")).length;
+      return `${rows.length} steps${changed ? `, ${changed} changed` : ""}${held ? `, ${held} skipped` : ""}${bad ? `, ${bad} failed` : ""}`;
     },
   },
 ];
@@ -455,10 +456,7 @@ export function RunPanel(p: {
         ) : null}
         {failed && p.kind === "apply" ? (
           <Notice kind="warn">
-            <p id="run-failed">
-              Something did not work: the red rows below say what. Run it again first; a service that was still starting
-              often answers the second time. If it fails again, open Services and read that service's log.
-            </p>
+            <p id="run-failed">{failedText(summary.results)}</p>
           </Notice>
         ) : null}
         {off ? (

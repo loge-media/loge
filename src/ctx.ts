@@ -88,6 +88,8 @@ export interface Ctx {
   /** container id of a managed service (Loge Desktop: its process id) */
   container(service: string): string | undefined;
   log(msg: string): void;
+  /** Why waiting any longer for this service is pointless ("keeps restarting …"); unset while it may still come up. */
+  broken?(service: string): Promise<string | undefined>;
   /** Throws LockLostError once another process took over this run's lock: called before each container and each step. */
   lockCheck?(): void;
 }

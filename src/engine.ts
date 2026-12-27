@@ -15,11 +15,14 @@ import { acquireRunLock, LockLostError } from "./lock.ts";
 import { ownImageMissing, resolveOwnImage } from "./own-image.ts";
 import { preseed, services } from "./plugins/index.ts";
 import { releaseServe } from "./plugins/tailnet.ts";
-import { attachSelf, prepareStorage, reconcile, waitHealthy } from "./reconcile.ts";
+import { attachSelf, prepareStorage, reconcile, waitHealthy, watchContainers } from "./reconcile.ts";
 import { Store } from "./secrets.ts";
 import { cleanupProbes } from "./storage.ts";
 import { applyProblem, checking, gb, lastCheck, rollbackTarget, settlePlan, updateSnapshot } from "./update.ts";
-import { wire } from "./wire/index.ts";
+import { oneCause, wire } from "./wire/index.ts";
+
+/** How long a service gets to answer again after a step that needs it has failed. */
+const LOOK_AGAIN_MS = 60_000;
 
 export interface RunResult {
   results: StepResult[];
@@ -160,7 +163,7 @@ async function runLocked(
   };
   log(`loge ${versions.loge}: plugins ${config.plugins.join(", ")}, mode ${config.mode}`);
 
-  const results: StepResult[] = [...released];
+  let results: StepResult[] = [...released];
   const noImage = config.plugins.includes("player") ? ownImageMissing() : undefined;
   if (noImage) results.push({ service: "player", step: "container", status: "skipped", detail: noImage });
   // not a failure and nothing Loge changes: a line the result shows (and the panel as a warning)
@@ -235,17 +238,16 @@ async function runLocked(
       const health = await waitHealthy(ctx, wanted, ids);
       results.push(...health);
       // adopted ones answered with their key just now; a short wait covers one that is still starting after a recreate
-      const adoptedHealthResults = await Promise.all(
-        adoptedOk.map(async (id): Promise<StepResult> => {
-          const url = ctx.url(id) + adoptedHealth(id);
-          try {
-            await until(`${id} health`, async () => (await http(url, { timeoutMs: 5000 })).status < 400, 30_000);
-            return { service: id, step: "health", status: "ok" };
-          } catch (e) {
-            return { service: id, step: "health", status: "failed", detail: (e as Error).message };
-          }
-        }),
-      );
+      const adoptedAnswers = async (id: Endpoint["service"]): Promise<StepResult> => {
+        const url = ctx.url(id) + adoptedHealth(id);
+        try {
+          await until(`${id} health`, async () => (await http(url, { timeoutMs: 5000 })).status < 400, 30_000);
+          return { service: id, step: "health", status: "ok" };
+        } catch (e) {
+          return { service: id, step: "health", status: "failed", detail: (e as Error).message };
+        }
+      };
+      const adoptedHealthResults = await Promise.all(adoptedOk.map(adoptedAnswers));
       results.push(...adoptedHealthResults);
 
       if (!skipWire) {
@@ -253,7 +255,25 @@ async function runLocked(
           [...health, ...adoptedHealthResults].filter((h) => h.status === "ok").map((h) => h.service),
         );
         const present = new Set([...wanted.map((s) => s.id), ...adoptedOk]);
-        results.push(...(await wire(ctx, present, healthy)));
+        // from here on: a service can answer once and then crash
+        const watch = watchContainers(docker);
+        await Promise.all([...healthy].filter((id) => !adopted.has(id as Endpoint["service"])).map(watch));
+        ctx.broken = async (id) => (adopted.has(id) ? undefined : (await watch(id)).why);
+        const look = async (id: string): Promise<StepResult> => {
+          const own = adoptedOk.find((a) => a === id);
+          if (own) return adoptedAnswers(own);
+          const [row] = await waitHealthy(
+            ctx,
+            wanted.filter((s) => s.id === id),
+            ids,
+            LOOK_AGAIN_MS,
+            undefined,
+            undefined,
+            watch,
+          );
+          return row ?? { service: id, step: "health", status: "ok" }; // an optional one is not waited for
+        };
+        results.push(...(await wire(ctx, present, healthy, look)));
       }
       if (config.plugins.includes("player") && config.access.discovery && !noImage)
         results.push(await discoveryResult(ctx));
@@ -266,6 +286,7 @@ async function runLocked(
       log(e.message);
       results.push(...e.done, { service: "loge", step: "lock", status: "failed", detail: e.message });
     }
+  results = oneCause(results);
   const failed = results.filter((r) => r.status === "failed").length;
   // An install from 0.2.1 or older: once every step has passed, each service has its new login and the old password's
   // copy can go. With a failed step it stays, so the next run can still get in where it has to.

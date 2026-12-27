@@ -2,12 +2,18 @@
 import { createHash } from "node:crypto";
 import { versions } from "../catalog.ts";
 import { type Ctx, done, type Outcome, ok, WARNING } from "../ctx.ts";
-import { http, json, until } from "../http.ts";
+import { errorText, HttpError, http, json, StopWaiting, until } from "../http.ts";
 
 const auth = (token?: string) =>
   `MediaBrowser Client="Loge", Device="controller", DeviceId="loge-controller", Version="${versions.loge}"${token ? `, Token="${token}"` : ""}`;
 
 export const jfHeaders = (token?: string) => ({ Authorization: auth(token) });
+
+/** Ends an `until()` at once when Jellyfin crashes again and again: nobody has to wait minutes for that. */
+export async function comesUp(ctx: Pick<Ctx, "broken">): Promise<void> {
+  const why = await ctx.broken?.("jellyfin");
+  if (why) throw new StopWaiting(`jellyfin ${why}`);
+}
 
 /**
  * While Jellyfin migrates its database (first start, and after an image change) a stand-in server answers: /health and
@@ -18,12 +24,15 @@ export const jfHeaders = (token?: string) => ({ Authorization: auth(token) });
  * /Startup/Configuration (401), while everything open, also /System/Info/Public, says 503. So both have to answer, in
  * this order: the first tells the real server from the stand-in.
  */
-export async function ready(ctx: Pick<Ctx, "url">, timeoutMs = 300_000, everyMs = 2000): Promise<void> {
+export async function ready(ctx: Pick<Ctx, "url" | "broken">, timeoutMs = 300_000, everyMs = 2000): Promise<void> {
   const loaded = async (path: string) =>
     (await http(`${ctx.url("jellyfin")}${path}`, { headers: jfHeaders(), timeoutMs: 5000 })).status !== 503;
   await until(
     "the Jellyfin API (the server is still starting)",
-    async () => (await loaded("/Startup/Configuration")) && (await loaded("/System/Info/Public")),
+    async () => {
+      await comesUp(ctx);
+      return (await loaded("/Startup/Configuration")) && (await loaded("/System/Info/Public"));
+    },
     timeoutMs,
     everyMs,
   );
@@ -258,6 +267,8 @@ export async function apiKey(ctx: Ctx): Promise<string> {
     const k = ctx.secrets.get("jellyfin.apikey");
     const r = await http(`${J}/System/Info`, { headers: jfHeaders(k) });
     if (r.status === 200) return k;
+    // it says nothing about the key: Jellyfin is starting or broken
+    if (r.status >= 500) throw new HttpError(r.status, r.text, `GET /System/Info → ${r.status} ${errorText(r.text)}`);
   }
   const login = await userLogin(ctx);
   if (!login)
