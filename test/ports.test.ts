@@ -1,5 +1,5 @@
 // A host port that is taken when a container starts. The messages are what Docker 24.0.2, 28.0.4 and 29.10.2 really say.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ContainerSummary, Docker } from "../src/docker.ts";
 import { startAgain } from "../src/networks.ts";
 import { busyPort, startWhenFree } from "../src/ports.ts";
@@ -75,6 +75,32 @@ describe("starting a container whose port a connection may hold", () => {
   it("does not take the container off its networks because of a port", async () => {
     const { docker: d, calls } = docker(LOW);
     await expect(startAgain(d, "c", [{ network: "proxy", config: {} }] as never)).rejects.toThrow(LOW);
-    expect(calls).toEqual(["start c"]);
+    expect(calls.filter((c) => c.endsWith("/disconnect"))).toEqual([]);
+  });
+
+  // Docker 29 before 29.10: the refused start takes the container off its network, and the next one works without it (#199)
+  it("puts it back on its networks before the next start", async () => {
+    const on: Record<string, unknown> = { loge: {}, proxy: {} };
+    const started: string[][] = [];
+    const d = {
+      start: async () => {
+        started.push(Object.keys(on).sort());
+        if (started.length > 2) return;
+        delete on.loge;
+        throw new Error(taken["29"]);
+      },
+      call: async (method: string, path: string, body?: { EndpointConfig: unknown }) => {
+        if (method === "GET") return { Id: "c", NetworkSettings: { Networks: { ...on } } };
+        on[path.split("/")[2] as string] = body?.EndpointConfig;
+      },
+    } as unknown as Docker;
+    vi.useFakeTimers();
+    const own = { network: "loge", config: { Aliases: ["app"] } };
+    const run = startAgain(d, "c", [], () => {}, [own, { network: "proxy", config: {} }]);
+    await vi.advanceTimersByTimeAsync(5000);
+    vi.useRealTimers();
+    expect(await run).toEqual([]);
+    expect(started).toEqual(Array(3).fill(["loge", "proxy"]));
+    expect(on).toEqual({ loge: own.config, proxy: {} });
   });
 });
