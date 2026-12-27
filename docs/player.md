@@ -1286,6 +1286,31 @@ ten times as long as the list. And a phone needs a while to draw sixty cards. So
 - **Covers** are asked for in the size a phone shows them (360 instead of 480 pixels wide), and the first cards are drawn
   before the ones below the screen.
 
+### 2.7l When a film is over
+
+A film leads back to its page, an episode to the next one (`player/src/features/player/ending.ts`, `up-next.tsx`):
+
+- **The next episode** comes from `GET /api/series/<id>/next?episode=<id>`, `{"next": …}` with the same fields as an episode in
+  the season's list, `null` after the last one. It goes on into the next season. Left out are specials between two episodes,
+  what is missing or not out yet, and the same episode as another file. After a special comes the next special. The player
+  asks a minute before the end.
+- The card says which one it is and starts it after ten seconds, unless somebody cancels. After the last episode the player
+  goes to the series.
+- Back never leads into the film that is over.
+- **What ends** may not be the title: after a clip that a debrid service sent (2.7j) the player goes to the page of the film or
+  the episode, where another version can be picked. A file that breaks off before 90 % of its length stays on the screen.
+
+**A converted film often does not say that it is over.** Jellyfin lists the pieces of a stream by the length of the file. Two
+things go wrong at the end (Jellyfin 12.2):
+
+- One track is shorter than the file, the sound mostly. The last pieces have only a picture, and the browser waits for the
+  sound for good.
+- The encoder is done before the list is, because the picture ends some frames before the file does. Asked for the piece it
+  never made, Jellyfin starts the encoder again and sends the last seconds once more, as if they came after the end.
+
+So a stream is over at the end of its list, when its last piece has come and the film stands still for 3 seconds, or when it
+stands still for 15 seconds within the last 5. The player says nothing about a slow line or server there.
+
 ### 2.8 Language and text
 
 - **Audio and subtitles** follow `presets.language.prefer`, sent with the settings: the first listed language a version

@@ -376,7 +376,7 @@ function Rules(p: { home: boolean; open: OpenProfiles; pinMin: number; passwordM
 }
 
 interface Status {
-  state: "new" | "ready" | "locked" | "gone" | "unknown";
+  state: "new" | "restored" | "ready" | "locked" | "gone" | "unknown";
   lock: "open" | "pin" | "password" | "unset" | null;
 }
 
@@ -402,6 +402,8 @@ function Account(p: {
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const st = p.status;
   if (!st || st.state === "new") return <small className="hint">Gets an account with the next Apply.</small>;
+  if (st.state === "restored")
+    return <small className="hint">Came back from a backup. The next Apply looks for the account in Jellyfin.</small>;
   if (st.state === "gone")
     return <small className="hint">The account was deleted in Jellyfin. The next Apply makes a new one.</small>;
   if (st.state === "unknown") return <small className="hint">Jellyfin does not answer right now.</small>;

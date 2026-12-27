@@ -12,6 +12,7 @@ import {
   type LibraryPage,
   LibrarySortSchema,
   MEDIA_PREFIX,
+  type NextEpisode,
   type Ok,
   PlayedRequestSchema,
   type PlayHealth,
@@ -30,6 +31,7 @@ import {
   type Dto,
   DtoSchema,
   dedupeByProvider,
+  episodeAfter,
   isKind,
   originalLanguage,
   PlaybackInfoSchema,
@@ -236,6 +238,27 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
       return c.json({ episodes: parseItems(raw).map((d) => toCard(d, true)) });
     } catch (err) {
       return upstream(c, err, "episodes");
+    }
+  });
+
+  routes.get("/series/:id/next", async (c) => {
+    const id = idParam(c);
+    const episode = plainId(c.req.query("episode") ?? "");
+    if (!id || !ITEM_ID.test(episode)) return fail(c, "not-found");
+    try {
+      // from this one on, through all seasons; many more than one, for some of them are left out
+      const raw = await jf(c).get(`/Shows/${id}/Episodes`, {
+        StartItemId: episode,
+        IsMissing: false,
+        Limit: 100,
+        Fields: "Overview",
+        EnableImageTypes: IMAGES,
+        ImageTypeLimit: 1,
+      });
+      const next = episodeAfter(parseItems(raw), episode, Date.now());
+      return c.json({ next: next ? toCard(next, true) : null } satisfies NextEpisode);
+    } catch (err) {
+      return upstream(c, err, "next episode");
     }
   });
 

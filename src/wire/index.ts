@@ -2,6 +2,7 @@
 import type { Ctx, StepResult } from "../ctx.ts";
 import { LockLostError } from "../lock.ts";
 import { steps } from "../plugins/index.ts";
+import { accountsOf } from "./household.ts";
 
 export async function wire(
   ctx: Ctx,
@@ -9,7 +10,10 @@ export async function wire(
   healthy: ReadonlySet<string>,
 ): Promise<StepResult[]> {
   const out: StepResult[] = [];
-  for (const s of steps(ctx.config)) {
+  // No profiles at all in loge.yaml, as in one from before there were any, but accounts made for some: like an empty
+  // list, so that they are switched off.
+  const former = !ctx.config.profiles && Object.keys(accountsOf(ctx.store)).length > 0;
+  for (const s of steps(former ? { ...ctx.config, profiles: [] } : ctx.config)) {
     if (!s.needs.every((n) => present.has(n))) continue;
     try {
       ctx.lockCheck?.(); // outside the try below: a lost lock ends the run, not just this step

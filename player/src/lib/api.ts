@@ -24,6 +24,7 @@ import {
   type LoginRequest,
   MeSchema,
   MyRequestsSchema,
+  NextEpisodeSchema,
   OkSchema,
   OpenedSchema,
   PersonDetailSchema,
@@ -250,6 +251,8 @@ export const api = {
   item: (id: string, o?: CallOptions) => request("GET", `/api/items/${enc(id)}`, ItemDetailSchema, undefined, o),
   episodes: (seriesId: string, seasonId: string, o?: CallOptions) =>
     request("GET", `/api/series/${enc(seriesId)}/episodes?season=${enc(seasonId)}`, EpisodesSchema, undefined, o),
+  nextEpisode: (seriesId: string, episodeId: string, o?: CallOptions) =>
+    request("GET", `/api/series/${enc(seriesId)}/next?episode=${enc(episodeId)}`, NextEpisodeSchema, undefined, o),
   search: (q: string, o?: CallOptions) => request("GET", `/api/search?q=${enc(q)}`, SearchSchema, undefined, o),
   suggestTitles: (q: string, from: "library" | "catalog", o?: CallOptions) =>
     request("GET", `/api/search/suggest?q=${enc(q)}&from=${from}`, TitleSuggestionsSchema, undefined, o),

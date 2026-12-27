@@ -27,6 +27,10 @@ export interface Account {
   half?: true;
   /** switched off by Loge because the profile left loge.yaml (a lock of Jellyfin's own is not this) */
   off?: true;
+  /** with `half`: it replaces an account that had a PIN or password, so it must not open without one */
+  asks?: true;
+  /** from a backup: the next Apply looks whether this Jellyfin has the account, and how it opens by now */
+  restored?: true;
 }
 /** state.json: profile id → its Jellyfin account */
 export const ACCOUNTS_KEY = "jellyfin.profiles";
@@ -61,6 +65,27 @@ export const homeHolds = (ctx: Pick<Ctx, "config" | "store">) =>
 export const accountsOf = (store: Pick<Ctx["store"], "get">): Record<string, Account> =>
   store.get<Record<string, Account>>(ACCOUNTS_KEY) ?? {};
 
+/** Whether the account may be used as state.json describes it. */
+type Ready = Account & { half?: undefined; off?: undefined; restored?: undefined };
+const ready = (a: Account | undefined): a is Ready => !!a?.userId && !a.half && !a.off && !a.restored;
+
+/**
+ * The accounts for an import: those of the backup and those of the settings it replaces, whose accounts are in the same
+ * Jellyfin (a profile the backup does not know yet gets switched off, like any other that leaves loge.yaml). Jellyfin's
+ * ids are random, so an id that is there again is the account Loge made, and on a new server none of them is. An
+ * account that was only asked for has no id and could be anybody's by now: it stays out.
+ */
+export function restoredAccounts(backup: unknown, replaced: unknown): Record<string, Account> {
+  const known = (v: unknown) =>
+    Object.entries((v ?? {}) as Record<string, Account>).filter(([, a]) => typeof a?.userId === "string" && a.userId);
+  const all = Object.fromEntries(known(backup));
+  const byUser = new Map(Object.entries(all).map(([id, a]) => [a.userId, id]));
+  // Taken out and added again since the backup, a profile has another id today: the account goes back to the one the
+  // restored loge.yaml names. Two profiles never share an account.
+  for (const [id, a] of known(replaced)) all[byUser.get(a.userId) ?? id] = a;
+  return Object.fromEntries(Object.entries(all).map(([id, a]) => [id, { ...a, restored: true }]));
+}
+
 const lockFor = (password: string): Lock =>
   password === "" ? "open" : password.length < PASSWORD_MIN ? "pin" : "password";
 
@@ -87,11 +112,34 @@ function client(ctx: JfCtx, key: string) {
     configuration: (u: User, change: Record<string, unknown>) =>
       json(`${J}/Users/Configuration?userId=${u.Id}`, { headers, body: { ...u.Configuration, ...change } }),
     rename: (u: User, Name: string) => json(`${J}/Users?userId=${u.Id}`, { headers, body: { ...u, Name } }),
+    opensWithout: async (u: User) => {
+      const body = { Username: u.Name, Pw: "" };
+      const { status, text } = await http(`${J}/Users/AuthenticateByName`, { headers: jfHeaders(), body });
+      if (status === 200) return true;
+      if (status === 401 || status === 403) return false;
+      throw new HttpError(status, text, `Jellyfin did not say whether ${u.Name} has a PIN`);
+    },
     password: (id: string, NewPw: string) =>
       json(`${J}/Users/Password?userId=${id}`, { headers, body: NewPw ? { NewPw } : { ResetPassword: true } }),
     authorize: (id: string, code: string) =>
       http(`${J}/QuickConnect/Authorize?code=${encodeURIComponent(code)}&userId=${id}`, { method: "POST", headers }),
   };
+}
+
+/**
+ * How a restored account opens now: it may have got another PIN or password since the backup. Jellyfin does not tell
+ * whether a user has one (`HasPassword` is always true in 12.2), but Loge's rules for a password are in the policy, and an
+ * account without one lets Loge in.
+ */
+async function lockNow(jf: ReturnType<typeof client>, u: User, a: Account, home: boolean): Promise<Lock> {
+  if (u.Policy?.EnableRemoteAccess && u.Policy.LoginAttemptsBeforeLockout === attempts("password")) return "password";
+  // locked by Jellyfin: it would refuse either way
+  if (home && (a.off || !u.Policy?.IsDisabled)) {
+    if (await jf.opensWithout(u)) return "open";
+    // Jellyfin counted that as a wrong try, and perhaps as one too many: back to what it was
+    await jf.policy(u, { IsDisabled: false });
+  }
+  return a.lock === "unset" ? "unset" : "pin";
 }
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -116,6 +164,11 @@ export async function profiles(ctx: Ctx): Promise<Outcome> {
   for (const [id, a] of Object.entries(accounts)) {
     if (isWanted(id)) continue;
     const u = users.find((x) => x.Id === a.userId);
+    if (a.restored && u?.Policy?.IsAdministrator) {
+      // Loge makes no administrators: whatever this file says, it must not shut one out
+      put(id, undefined);
+      continue;
+    }
     if (!a.off) put(id, { ...a, off: true });
     if (u && !u.Policy?.IsDisabled) {
       await jf.policy(u, { IsDisabled: true });
@@ -143,20 +196,24 @@ export async function profiles(ctx: Ctx): Promise<Outcome> {
       } else if (accounts[p.id]?.half && !accounts[p.id]?.userId && !other.Policy?.IsAdministrator) {
         // Loge asked for this account and never heard back; before that nobody had the name
         u = other;
-        put(p.id, { userId: u.Id, lock: "unset", half: true });
+        put(p.id, { ...(accounts[p.id] as Account), userId: u.Id });
       } else
         throw new Error(
           `Jellyfin already has a user ${other.Name} that Loge did not make: pick another name for ${p.name}`,
         );
     }
     if (!u) {
-      put(p.id, { userId: "", lock: "unset", half: true });
+      const gone = accounts[p.id];
+      const asks = (gone?.half ? gone.asks : gone && gone.lock !== "open") ? { asks: true as const } : {};
+      put(p.id, { userId: "", lock: "unset", half: true, ...asks });
       // Never without a password at first: Jellyfin lets a new account in from everywhere until its policy is set.
       u = await jf.create(p.name, randomBytes(24).toString("base64url"));
-      put(p.id, { userId: u.Id, lock: "unset", half: true });
+      put(p.id, { userId: u.Id, lock: "unset", half: true, ...asks });
     }
-    if (accounts[p.id]?.half) {
-      const lock: Lock = home ? "open" : "unset";
+    const half = accounts[p.id];
+    if (half?.half) {
+      // a restored one may have got a PIN since the backup
+      const lock: Lock = home && !half.asks && !half.restored ? "open" : "unset";
       await jf.policy(u, {
         IsAdministrator: false,
         IsDisabled: false,
@@ -165,14 +222,15 @@ export async function profiles(ctx: Ctx): Promise<Outcome> {
       });
       // like Loge's own user (jellyfin-users.ts `subtitleMode`); from here on the setting is theirs
       await jf.configuration(u, { SubtitleMode: "OnlyForced" });
-      if (home) await jf.password(u.Id, "");
+      if (lock === "open") await jf.password(u.Id, "");
       put(p.id, { userId: u.Id, lock });
-      did.push(`${p.name} added`);
+      did.push(half.asks ? `${p.name} added again, without the PIN or password from before` : `${p.name} added`);
     }
-    const a = accounts[p.id] as Account;
+    let a = accounts[p.id] as Account;
     if (a.off) {
       await jf.policy(u, { IsDisabled: false });
-      put(p.id, { userId: a.userId, lock: a.lock });
+      const { off, ...on } = a;
+      put(p.id, on);
       did.push(`${p.name} is back`);
     }
     if (u.Name !== p.name) {
@@ -181,6 +239,8 @@ export async function profiles(ctx: Ctx): Promise<Outcome> {
       u.Name = p.name;
       did.push(`${before} is now ${p.name}`);
     }
+    if (a.restored) put(p.id, { userId: u.Id, lock: await lockNow(jf, u, a, home) });
+    a = accounts[p.id] as Account;
     if (!home && (a.lock === "open" || a.lock === "pin")) {
       // the access mode changed: "at home only" no longer holds, so the account needs a password from now on
       await jf.password(u.Id, randomBytes(24).toString("base64url"));
@@ -200,7 +260,7 @@ export async function setPassword(ctx: JfCtx, id: string, password: string): Pro
   if (problem) throw new Error(problem);
   const accounts = accountsOf(ctx.store);
   const a = accounts[id];
-  if (!a?.userId || a.half || a.off) throw new Error("this account is not set up yet: run Apply first");
+  if (!ready(a)) throw new Error("this account is not set up yet: run Apply first");
   const jf = client(ctx, await apiKey(ctx as Ctx));
   const u = (await jf.users()).find((x) => x.Id === a.userId);
   if (!u) throw new Error("this account is no longer in Jellyfin: run Apply to make it again");
@@ -224,7 +284,7 @@ export async function setPassword(ctx: JfCtx, id: string, password: string): Pro
 /** Sign a TV or phone app in as this profile: the code is the one the app shows (Jellyfin's Quick Connect). */
 export async function connectTv(ctx: JfCtx, id: string, code: string): Promise<void> {
   const a = accountsOf(ctx.store)[id];
-  if (!a?.userId || a.half || a.off) throw new Error("this account is not set up yet: run Apply first");
+  if (!ready(a)) throw new Error("this account is not set up yet: run Apply first");
   const r = await client(ctx, await apiKey(ctx as Ctx)).authorize(a.userId, code);
   if (r.status === 200 && r.text.trim() !== "false") return;
   if (r.status === 404 || r.status === 400 || r.status === 200)
@@ -236,8 +296,11 @@ export async function connectTv(ctx: JfCtx, id: string, code: string): Promise<v
 
 export interface ProfileStatus {
   id: string;
-  /** `new`: no account yet, it comes with the next Apply; `gone`: deleted in Jellyfin; `locked`: too many wrong tries */
-  state: "new" | "ready" | "locked" | "gone" | "unknown";
+  /**
+   * `new`: no account yet, it comes with the next Apply; `restored`: from a backup, the next Apply looks for it;
+   * `gone`: deleted in Jellyfin; `locked`: too many wrong tries
+   */
+  state: "new" | "restored" | "ready" | "locked" | "gone" | "unknown";
   lock: Lock | null;
 }
 
@@ -253,7 +316,7 @@ export async function status(ctx: JfCtx): Promise<ProfileStatus[]> {
     : [];
   return wanted.map((p) => {
     const a = accounts[p.id];
-    if (!a?.userId || a.half || a.off) return { id: p.id, state: "new", lock: null };
+    if (!ready(a)) return { id: p.id, state: a?.restored ? "restored" : "new", lock: null };
     const u = users?.find((x) => x.Id === a.userId);
     const state = !users ? "unknown" : !u ? "gone" : u.Policy?.IsDisabled ? "locked" : "ready";
     return { id: p.id, state, lock: a.lock };
