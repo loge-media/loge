@@ -15,12 +15,17 @@ export const jfHeaders = (token?: string) => ({ Authorization: auth(token) });
  * While Jellyfin migrates its database (first start, and after an image change) a stand-in server answers: /health and
  * /System/Info/Public say 200, every other call 503. On a slow host that lasts longer than the health wait, and the
  * wizard and every step after it failed (found by scripts/smoke.sh on a CI runner). Wait until the real API is there.
+ *
+ * The real server then loads for another moment (2 s in an empty library): it already asks for a login at
+ * /Startup/Configuration (401), while everything open, also /System/Info/Public, says 503. So both have to answer, in
+ * this order: the first tells the real server from the stand-in.
  */
 export async function ready(ctx: Pick<Ctx, "url">, timeoutMs = 300_000, everyMs = 2000): Promise<void> {
-  const url = `${ctx.url("jellyfin")}/Startup/Configuration`;
+  const loaded = async (path: string) =>
+    (await http(`${ctx.url("jellyfin")}${path}`, { headers: jfHeaders(), timeoutMs: 5000 })).status !== 503;
   await until(
     "the Jellyfin API (the server is still starting)",
-    async () => (await http(url, { headers: jfHeaders(), timeoutMs: 5000 })).status !== 503,
+    async () => (await loaded("/Startup/Configuration")) && (await loaded("/System/Info/Public")),
     timeoutMs,
     everyMs,
   );

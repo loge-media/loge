@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { versions } from "../catalog.ts";
 import { sleep } from "../http.ts";
+import { onCallOff, updating } from "./calloff.ts";
 import { ask, instanceHeld, ownLoge, type Status } from "./control.ts";
 import { buildId, bundle, dirs, openDirs, runningSocket } from "./paths.ts";
 import { runDesktop } from "./server.ts";
@@ -50,7 +51,18 @@ function tell(message: string): void {
   if (!process.stderr.isTTY && !values.window) notify(message); // the window shows it itself
 }
 
-function launch(): { ended: () => boolean; pid?: number } {
+interface Child {
+  ended: () => boolean;
+  stop: () => void;
+  pid?: number;
+}
+/** The Loge this launcher has started. */
+let launched: Child | undefined;
+/** The window has quit meanwhile (callOff). */
+let calledOff = false;
+
+function launch(): Child {
+  if (calledOff) process.exit(0);
   const d = openDirs();
   mkdirSync(d.logs, { recursive: true, mode: 0o700 });
   const path = join(d.logs, "loge.log");
@@ -65,15 +77,16 @@ function launch(): { ended: () => boolean; pid?: number } {
     { cwd: d.data, detached: true, windowsHide: true, stdio: ["ignore", out, out], env: process.env },
   );
   closeSync(out);
-  let ended = false;
+  let over = false;
   child.once("exit", () => {
-    ended = true;
+    over = true;
   });
   child.once("error", () => {
-    ended = true;
+    over = true;
   });
   child.unref();
-  return { ended: () => ended, ...(child.pid ? { pid: child.pid } : {}) };
+  launched = { ended: () => over, stop: () => child.kill(), ...(child.pid ? { pid: child.pid } : {}) };
+  return launched;
 }
 
 /** What Loge's own window shows; `open` signs in and, once Loge is set up, goes on to the player. */
@@ -86,6 +99,19 @@ export interface WindowStart {
   player: string;
   /** a file: when Loge has ended and it is there, the window takes it away and starts Loge again */
   reopen: string;
+}
+
+/**
+ * The window quits before Loge is up: what this launcher has started ends, and it with it. When it has started none yet,
+ * start() goes on until it would: the Loge of an earlier version that it is about to replace has to end all the same.
+ */
+async function callOff(): Promise<void> {
+  calledOff = true;
+  const child = launched;
+  if (!child) return;
+  child.stop();
+  for (const end = Date.now() + STOP_MS; !child.ended() && Date.now() < end; ) await sleep(50);
+  process.exit(0);
 }
 
 /** An update goes on without this launcher, and starts Loge again when it is done. */
@@ -114,6 +140,8 @@ async function start(browser: boolean, window = false): Promise<number> {
   // quit a moment ago: it keeps the data folder until its services have ended
   else if (now?.state === "stopping") await gone(now.pid);
   now = await status();
+  // no update begins for a window that is gone
+  if (calledOff && !now) return 0;
   let child: ReturnType<typeof launch> | undefined;
   const mode: Mode = window ? "window" : browser ? "browser" : "background";
   const d = openDirs();
@@ -246,6 +274,11 @@ async function main(): Promise<number> {
   }
   const cmd = positionals[0] ?? "start";
   if (cmd === "run") return (await runDesktop()) ? -1 : 0;
+  if (cmd === "start" && values.window && process.platform !== "win32")
+    onCallOff(process.stdin, {
+      updating: () => updating(dirs().data),
+      stop: () => void callOff(),
+    });
   if (cmd === "start") return start(!values["no-browser"] && !values.window, values.window);
   if (cmd === "stop") {
     const pid = values.pid ? Number(values.pid) : undefined;

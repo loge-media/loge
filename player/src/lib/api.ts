@@ -106,6 +106,17 @@ export interface CallOptions {
 
 type Method = "GET" | "POST" | "DELETE";
 
+/** Ends with the first of the two. `AbortSignal.any` is missing in browsers the build is made for (Safari before 17.4). */
+function either(a: AbortSignal, b: AbortSignal): AbortSignal {
+  const both = new AbortController();
+  for (const s of [a, b]) {
+    if (s.aborted) both.abort(s.reason);
+    // the first one takes both listeners away
+    else s.addEventListener("abort", () => both.abort(s.reason), { once: true, signal: both.signal });
+  }
+  return both.signal;
+}
+
 async function send(method: Method, path: string, body: unknown, options?: CallOptions): Promise<Response> {
   const signal = options?.signal;
   const headers: Record<string, string> = { Accept: "application/json" };
@@ -116,16 +127,18 @@ async function send(method: Method, path: string, body: unknown, options?: CallO
     payload = JSON.stringify(body ?? {});
   }
   const timeout = AbortSignal.timeout(options?.timeoutMs ?? TIMEOUT_MS);
+  const init: RequestInit = {
+    method,
+    headers,
+    body: payload,
+    credentials: "same-origin",
+    cache: "no-store",
+    ...(options?.priority ? { priority: options.priority } : {}),
+    signal: signal ? either(signal, timeout) : timeout,
+  };
+  // Nothing but the request itself in here: a mistake in the code above is no missing connection, and must not look it.
   try {
-    return await fetch(path, {
-      method,
-      headers,
-      body: payload,
-      credentials: "same-origin",
-      cache: "no-store",
-      ...(options?.priority ? { priority: options.priority } : {}),
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    });
+    return await fetch(path, init);
   } catch (err) {
     // A caller's own abort (React Query cancelling) passes through untouched.
     if (signal?.aborted) throw err;
