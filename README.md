@@ -91,6 +91,8 @@ docker compose up -d
 docker compose logs loge
 ```
 
+If it says "permission denied", your user may not use Docker yet: put `sudo` in front, or [see here](docs/install.md#permission-denied).
+
 **3.** Open `http://<address of this computer>:8080` and enter the token. The setup asks what you want to watch and how, where your
 films are, and who watches. Then it installs what is needed for that. How long that takes depends mostly on your
 internet connection.

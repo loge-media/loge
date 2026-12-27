@@ -25,6 +25,9 @@ docker run --rm --volumes-from loge -v "$PWD":/out "$(docker inspect -f '{{.Imag
 docker run --rm -v loge-data:/data -v "$PWD":/in ghcr.io/loge-media/loge-server import /in/loge-<version>-<date>-<time>.json.gz
 ```
 
+The file belongs to root and only root can read it, because every key is in it. To copy it to another computer, use `sudo`, or
+make it yours first: `sudo chown "$USER" loge-<version>-<date>-<time>.json.gz`.
+
 Without `--out` the file goes to `/data/backup/`. An update or "Roll back" leaves that folder alone, but it only helps while the
 volume still exists.
 

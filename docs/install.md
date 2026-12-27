@@ -3,6 +3,7 @@
 - [What you need](#what-you-need)
 - [Compose](#compose)
 - [`docker run`](#docker-run)
+- ["Permission denied"](#permission-denied)
 - [A server on the internet](#a-server-on-the-internet)
 - [What the Docker socket means](#what-the-docker-socket-means)
 - [What the setup asks](#what-the-setup-asks)
@@ -63,6 +64,15 @@ docker logs loge
 Do not leave out `-v loge-data:/data`. If you did, [the settings can be moved](backup.md#settings-in-a-volume-without-a-name).
 
 Started this way, Loge can [update itself](updates.md) from the panel. Under Compose you change the image in your file.
+
+## "Permission denied"
+
+On Linux, only root and the group `docker` may use Docker. If a command ends with "permission denied while trying to connect to
+the Docker daemon socket", put `sudo` in front of `docker`. Some commands on these pages have a second `docker` inside `$(…)` or
+after a `|`; it needs `sudo` too.
+
+Or add your user to the group with `sudo usermod -aG docker "$USER"`, then sign out and in again. Whoever is in that group is as
+powerful as root on this computer.
 
 ## A server on the internet
 
