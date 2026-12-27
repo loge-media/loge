@@ -18,12 +18,15 @@ const GROUPS: { id: string; title: string; has: (r: Row) => boolean; sum: (rows:
     id: "storage",
     title: "Storage",
     has: (r) => r.service === "storage",
-    sum: (rows) => (rows.some((r) => r.status === "failed") ? "cannot write" : "folders ready, write test passed"),
+    sum: (rows) => {
+      const bad = rows.find((r) => r.status === "failed");
+      return !bad ? "folders ready, write test passed" : bad.step === "media folder" ? "not there" : "cannot write";
+    },
   },
   {
     id: "containers",
     title: "Containers",
-    has: (r) => r.step === "container",
+    has: (r) => r.step === "container" || r.step === "port",
     sum: (rows) => {
       const n = (re: RegExp) => rows.filter((r) => re.test(r.detail ?? "")).length;
       const parts = [
@@ -456,7 +459,7 @@ export function RunPanel(p: {
         ) : null}
         {failed && p.kind === "apply" ? (
           <Notice kind="warn">
-            <p id="run-failed">{failedText(summary.results)}</p>
+            <p id="run-failed">{failedText(summary.results, summary.checks)}</p>
           </Notice>
         ) : null}
         {off ? (

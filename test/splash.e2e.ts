@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { chromium, type Page } from "playwright";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { waitingFor } from "../src/desktop/update/handover.ts";
 
 const html = readFileSync(new URL("../scripts/desktop/files/splash.html", import.meta.url), "utf8");
 /** As the windows serialize it: nothing in it can end the script. */
@@ -16,8 +17,8 @@ afterAll(async () => {
   await browser?.close();
 });
 
-async function open(state: object): Promise<{ page: Page; errors: string[] }> {
-  const page = await browser.newPage({ viewport: { width: 1100, height: 700 } });
+async function open(state: object, locale = "en-US"): Promise<{ page: Page; errors: string[] }> {
+  const page = await browser.newPage({ viewport: { width: 1100, height: 700 }, locale });
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.clock.install();
@@ -110,4 +111,55 @@ it("keeps the other states as they were", async () => {
 
   const updating = await open({ state: "updating", detail: "0.2.2" });
   expect(await text(updating.page, "title")).toBe("Loge is being updated to 0.2.2");
+});
+
+it("speaks German on a German computer, and English on every other", async () => {
+  const trial = { state: "checking", detail: "", version: "0.3.0", from: "0.2.2", elapsedMs: 0, leftMs: 810_000 };
+  const { page, errors } = await open({ ...trial, waits: "Loge is starting" }, "de-CH");
+  expect(await page.locator("html").getAttribute("lang")).toBe("de");
+  expect(await text(page, "title")).toBe("Loge wurde auf 0.3.0 aktualisiert");
+  expect(await text(page, "lead")).toContain("wechselt Loge von selbst zurück auf 0.2.2");
+  expect(await text(page, "now")).toBe("Loge startet… 0:00");
+  expect(await page.locator("#spin").getAttribute("aria-label")).toBe("Startet");
+  // every line the launcher can say has its German one
+  const up = { jellyfin: "running", player: "running", aiostreams: "running" };
+  const lines = [
+    waitingFor(undefined),
+    ...Object.keys(up).map((id) => waitingFor({ state: "running", services: { ...up, [id]: "starting" } } as never)),
+    waitingFor({ state: "running", services: up } as never),
+  ];
+  expect(new Set(lines).size).toBe(5);
+  const said: string[] = [];
+  for (const waits of [...lines, "It does not work here (jellyfin exited). Loge goes back"]) {
+    await progress(page, { ...trial, waits });
+    said.push((await text(page, "now")) ?? "");
+  }
+  expect(said).toEqual([
+    "Loge startet… 0:00",
+    "Jellyfin startet… 0:00",
+    "Der Player startet… 0:00",
+    "AIOStreams lädt… 0:00",
+    "Prüft, ob alles läuft… 0:00",
+    "Es läuft hier nicht (jellyfin exited). Loge wechselt zurück… 0:00",
+  ]);
+  await progress(page, { ...trial, elapsedMs: 150_000, leftMs: 60_000, waits: lines[0] });
+  expect(await text(page, "long")).toContain("in höchstens 1 Minute von selbst zurück auf 0.2.2");
+  expect(errors).toEqual([]);
+
+  for (const [state, title] of [
+    [{ state: "starting", detail: "" }, "Loge startet"],
+    [{ state: "updating", detail: "" }, "Loge wird aktualisiert"],
+    [{ state: "updating", detail: "0.3.0" }, "Loge wird auf 0.3.0 aktualisiert"],
+    [{ state: "failed", detail: "jellyfin exited" }, "Loge ist nicht gestartet"],
+    [{ state: "stopped", detail: "" }, "Loge wurde beendet"],
+  ] as const) {
+    const window = await open(state, "de-DE");
+    expect(await text(window.page, "title")).toBe(title);
+    expect(await text(window.page, "again")).toBe("Loge neu starten");
+    expect(window.errors).toEqual([]);
+    await window.page.close();
+  }
+  const french = await open({ state: "starting", detail: "" }, "fr-FR");
+  expect(await text(french.page, "title")).toBe("Starting Loge");
+  expect(await french.page.locator("html").getAttribute("lang")).toBe("en");
 });

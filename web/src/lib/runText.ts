@@ -5,6 +5,7 @@ import { serviceName } from "../../../src/plugins/meta.ts";
 const STEPS: Record<string, string> = {
   health: "starts and answers",
   container: "container",
+  port: "port",
   adopt: "your own container",
   version: "Docker version",
   cleanup: "clean up",
@@ -14,9 +15,20 @@ const STATUS: Record<string, string> = { ok: "ok", done: "changed", failed: "fai
 export const stepText = (step: string) => STEPS[step] ?? step;
 export const statusText = (status: string) => STATUS[status] ?? status;
 
-/** What to do about a failed Apply. A service that does not run is the cause of all that was skipped over it. */
-export function failedText(results: { service: string; step: string; status: string }[]): string {
-  const down = results.filter((r) => r.status === "failed" && r.step === "health").map((r) => serviceName(r.service));
+/**
+ * What to do about a failed Apply. Without its media folder Loge changes nothing at all, a taken port stops one service
+ * only, and a service that does not run is the cause of all that was skipped over it.
+ */
+export function failedText(
+  results: { service: string; step: string; status: string }[],
+  checks: { ok: boolean }[] = [],
+): string {
+  const failed = results.filter((r) => r.status === "failed");
+  if (failed.some((r) => r.service === "storage"))
+    return "Loge cannot use the media folder, so it stopped before it changed any service. The red row below says why.";
+  if (failed.length && failed.every((r) => r.step === "port") && checks.every((c) => c.ok))
+    return "Something else on this server has a port that Loge needs: the red rows below say which, and what to do. Everything else runs.";
+  const down = failed.filter((r) => r.step === "health").map((r) => serviceName(r.service));
   if (!down.length)
     return "Something did not work: the red rows below say what. Run it again first; a service that was still starting often answers the second time. If it fails again, open Services and read that service's log.";
   const one = down.length === 1;

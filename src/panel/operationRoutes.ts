@@ -12,6 +12,7 @@ import type { Config } from "../config.ts";
 import { Secrets } from "../ctx.ts";
 import { type Diagnosis, diagnose } from "../doctor.ts";
 import { fronted, opens } from "../front.ts";
+import { leftOut } from "../front-door.ts";
 import { type JobState, jobStates, nextRun, runJob } from "../jobs.ts";
 import { LockedError } from "../lock.ts";
 import type { NativeService } from "../native.ts";
@@ -83,6 +84,7 @@ export function operationRoutes({
     status: s.status,
     image: `${s.id}:${s.version}`,
     port: s.port,
+    portTaken: false,
     healthy: s.state === "running" ? await quickHealth(`http://127.0.0.1:${s.port}${s.health}`) : null,
     link: (s.id === "player" ? null : (links(need()).find((l) => l.service === s.id) ?? null)) as Link | null,
     tailnet: null as string | null,
@@ -226,12 +228,16 @@ export function operationRoutes({
         const open = cfg ? links(cfg) : [];
         const tailnet = cfg ? tailnetUrls(cfg, pluginHosts(cfg), store.get<ts.Owned>(ts.OWNED_KEY)) : {};
         const ctx = cfg ? await ctxFor(cfg) : undefined;
+        const notOpen = new Set(leftOut(store));
         const ids = [...new Set([...wanted.map((w) => w.id), ...running.map((x) => x.Labels["loge.service"] ?? "")])];
         const list = await Promise.all(
           ids.filter(Boolean).map(async (id) => {
             const w = wanted.find((x) => x.id === id);
             const ct = running.find((x) => x.Labels["loge.service"] === id);
             const image = ct?.Image ?? w?.spec.image ?? "";
+            const port = w?.hostPort ?? w?.lanPort ?? null;
+            // Caddy runs without this service's port: whatever answers there is not the service
+            const portTaken = port !== null && notOpen.has(port);
             const healthy =
               ct?.State === "running" && w?.health && ctx ? await quickHealth(ctx.url(id) + w.health) : null;
             return {
@@ -241,15 +247,17 @@ export function operationRoutes({
               state: ct?.State ?? "missing",
               status: ct?.Status ?? "",
               image: ownImageName(image) ?? image,
-              port: w?.hostPort ?? w?.lanPort ?? null,
+              port,
+              portTaken,
               healthy,
-              link: open.find((l) => l.service === id) ?? null,
+              link: portTaken ? null : (open.find((l) => l.service === id) ?? null),
               /** https://<tailnet name>[:port] when Tailscale publishes it */
               tailnet: tailnet[id] ?? null,
               // behind Loge's Caddy: the panel signs the user in on the way (src/panel/sso.ts)
               // the player signs the admin in by a hand-off, in every access mode (docs/player.md D4)
-              open:
-                id === "player" && w
+              open: portTaken
+                ? null
+                : id === "player" && w
                   ? "/api/open/player"
                   : w?.lanPort && cfg && opens(id) && fronted(cfg)
                     ? `/api/open/${id}`
@@ -279,6 +287,7 @@ export function operationRoutes({
               link: l ? { ...l, path: `${e?.urlBase ?? ""}${l.path ?? ""}` || undefined, hint: undefined } : null,
               tailnet: null,
               open: null,
+              portTaken: false,
               adopted: true,
             };
           }),

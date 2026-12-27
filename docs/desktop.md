@@ -67,7 +67,8 @@ What the window does:
   `src/desktop/update/handover.ts`): the page then says which version is checked, which one comes back if it does not
   work, what it waits for and for how long; after two minutes, that this takes too long and in how many minutes the old
   version is back at the latest.
-- Once the wizard is through, a start goes straight on to the player (`/open#to=watch`, above). Before that, the wizard.
+- Once the wizard is through, a start goes straight on to the player (`/open#to=watch`, above), in the window as in the
+  browser on Linux. So does "Finish" at the end of the wizard. Before that, a start opens the wizard.
 - **The bar** at the top belongs to the pages: "Watch | Settings" is part of the panel's (`web/src/ui/shell.tsx`) and of the
   player's (`player/src/features/shell/window-mode.tsx`), at the same place in both, also in a browser on Linux. ⌘1, ⌘2 and
   ⌘, in the Mac's menu, Ctrl+1, Ctrl+2 and Ctrl+, in the Windows window (`web/src/lib/window-bar.ts`); a browser keeps
@@ -103,8 +104,8 @@ the web engine does not play.
 
 ### Life cycle
 
-Linux: `loge-desktop` (menu entry "Loge") starts the background process unless it runs, and opens the browser. Closing the
-browser leaves Loge running. "Quit Loge" in the panel or in the entry's context menu ends everything. `loge-desktop
+Linux: `loge-desktop` (menu entry "Loge") starts the background process unless it runs, and opens the player in the browser
+(the wizard until Loge is set up). Closing the browser leaves Loge running. "Quit Loge" in the panel or in the entry's context menu ends everything. `loge-desktop
 start|stop|restart|status` do the same in a terminal; on the Mac `Loge.app/Contents/MacOS/Loge start|…`, on Windows
 `loge-desktop.cmd` in the install folder. macOS and Windows: the window, see above.
 
@@ -133,6 +134,11 @@ start|stop|restart|status` do the same in a terminal; on the Mac `Loge.app/Conte
 - AIOStreams answers only when its anime data sets are loaded: 100 MB at the first start. They are on only when anime is picked in
   the wizard; Apply restarts it when that changes, and then waits up to ten minutes.
 - Jellyfin ends at once with less than 2 GB of free disk space. Loge checks that first and says so.
+- A Jellyfin that was cut off while it changed its database (the computer switched off, a kill) would wait for its own lock at
+  every later start. Before each start Loge looks for one, puts back the copy that Jellyfin made before the change, and keeps the
+  database as it was in `jellyfin/data/loge-copy.<date>T<time>`; its log says so. If it cannot, Jellyfin does not start and the
+  panel says why (`src/jellyfin-lock.ts`, docs/updates.md). The panel does not answer while it copies; with a database of
+  several GB the launcher may give up waiting for it (after 90 seconds) although Loge goes on.
 - AIOStreams leaves lock files when it is ended while it loads its data sets, and would wait five minutes for them; they
   are removed before it starts.
 - The ports are 28080 (panel), 28090 and 28091 (player), 28096 (Jellyfin) and 28300 (AIOStreams). A taken one moves to the next free one, stays there,
@@ -235,7 +241,9 @@ a path longer than 190 characters (the install folder adds some 60 to Windows' o
 - The installer is for the user only: no administrator, no UAC prompt. `%LOCALAPPDATA%\Programs\Loge`, a start menu and a
   desktop shortcut, an entry in "Installed apps". Installing over an older version closes its window and ends Loge first,
   and keeps the data; when Loge does not end, the installer stops without changing anything. Uninstalling removes the
-  installer's files only and asks whether to remove the data too.
+  installer's files only and asks whether to delete the data too. "No" is what Enter picks, and a silent uninstall (`/S`)
+  keeps the data without asking; the last page says where it is. The installer speaks German where Windows does, and
+  English elsewhere, and so does the page of the window while Loge starts (`splash.html`).
 - Unsigned: SmartScreen shows "Windows protected your PC" for a downloaded installer until "More info → Run anyway". For
   others it needs a code signing certificate (an EV or Azure Trusted Signing identity, some 10 USD a month and up).
 - `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe` is the C# 5 compiler of .NET Framework 4.8, which Windows 10

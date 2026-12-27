@@ -5,7 +5,7 @@ import type { Ctx, StepResult } from "../src/ctx.ts";
 import { steps } from "../src/plugins/index.ts";
 import { waitHealthy, watchContainers } from "../src/reconcile.ts";
 import { oneCause, wire } from "../src/wire/index.ts";
-import { apiKeyStep, installPlugin, ready } from "../src/wire/jellyfin.ts";
+import { apiKeyStep, installPlugin, ready, readyOrRestored } from "../src/wire/jellyfin.ts";
 import { failedText } from "../web/src/lib/runText.ts";
 
 const config = parseConfig({ version: 1, storage: { media: "/srv/media", downloads: "/srv/media/dl" } });
@@ -14,6 +14,7 @@ const present = new Set(all.flatMap((s) => s.needs));
 const ctx = {
   config,
   log: () => {},
+  container: () => undefined,
   url: (id: string) => `http://${id}:1`,
   store: { dataDir: "/nonexistent", get: () => undefined, set: () => {} },
   secrets: { has: () => false, get: () => "x", servicePassword: () => "x", legacyPassword: () => undefined },
@@ -62,6 +63,15 @@ describe("the wiring after a service has stopped working", () => {
     await expect(ready(broken, 300_000, 1)).rejects.toThrow(
       "jellyfin keeps restarting (3 restarts, last exit code 139)",
     );
+  });
+
+  it("looks once for a lock nobody holds, and then stops as well", async () => {
+    nobody();
+    const asked = vi.fn(async () => "keeps restarting (3 restarts)");
+    // nothing to repair here: as with an adopted one
+    const c = { ...broken, broken: asked, config: { ...config, adopt: { jellyfin: {} } } } as unknown as Ctx;
+    await expect(readyOrRestored(c, 1000, 10_000, 1)).rejects.toThrow("jellyfin keeps restarting (3 restarts)");
+    expect(asked).toHaveBeenCalledTimes(1);
   });
 
   it("does not wait for a plugin either, whether it is being downloaded or loaded", async () => {
@@ -251,4 +261,13 @@ it("tells people about the service, not to run Apply over and over", () => {
     "Media server (Jellyfin) does not work, and what needs it was skipped. The red row below says why. Try again once; if that does not help, open Services and read the log there.",
   );
   expect(failedText([{ service: "jellyfin", step: "libraries", status: "failed" }])).toMatch(/^Something did not work/);
+  const port = { service: "bazarr", step: "port", status: "failed" };
+  expect(failedText([port, { ...port, service: "radarr" }])).toMatch(/^Something else on this server has a port/);
+  // a red check: then not everything else runs
+  expect(failedText([port], [{ ok: true }, { ok: false }])).toMatch(/^Something did not work/);
+  // a taken port next to a service that does not run: the service is what the page starts with
+  expect(failedText([port, crashed])).toMatch(/^Media server \(Jellyfin\) does not work/);
+  expect(failedText([{ service: "storage", step: "media folder", status: "failed" }])).toMatch(
+    /^Loge cannot use the media folder/,
+  );
 });

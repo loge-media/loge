@@ -6,6 +6,7 @@ import type { Service } from "../catalog.ts";
 import { type Config, tailnetPorts } from "../config.ts";
 import { type Ctx, done, type Outcome, ok, type StepResult } from "../ctx.ts";
 import { TAILNET_PORTS } from "../front.ts";
+import { leftOut } from "../front-door.ts";
 import {
   certificate,
   DEFAULT_SOCKET,
@@ -98,7 +99,9 @@ async function serveStep(ctx: Ctx): Promise<Outcome> {
     throw e;
   }
   const hosts = pluginHosts(c);
-  const want = entries(c, hosts, services(c, ctx.secrets), panel);
+  // never to a port the front door could not have: whatever answers there is not Loge's
+  const taken = leftOut(ctx.store).map((port) => `http://127.0.0.1:${port}`);
+  const want = entries(c, hosts, services(c, ctx.secrets), panel).filter((e) => !taken.includes(e.target));
   const p = await publish(api, name, want, ctx.store.get<Owned>(OWNED_KEY));
   ctx.store.set(OWNED_KEY, p.owned && { ...p.owned, socket: socketOf(c) });
   if (p.conflicts.length) throw new Error(p.conflicts.join("; "));

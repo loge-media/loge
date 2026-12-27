@@ -1347,13 +1347,45 @@
     gap: 0.6rem;
     align-items: center;
   }
-  .person > input {
+  .person > :first-child {
     flex: 1;
     min-width: 0;
   }
-  .person > select {
-    width: auto;
+  /* as wide in the heading as in the rows, so it stands above them */
+  .person > select,
+  .person.head > :last-child {
+    flex: none;
+    width: 11.5rem;
     max-width: 45%;
+  }
+  .person.head {
+    margin-bottom: 6px;
+    font-weight: 560;
+    font-size: 13px;
+  }
+  /* the room of the button at the end of each row */
+  .person.head::after {
+    content: "";
+    flex: none;
+    width: 30px;
+  }
+  .watch-as ol {
+    margin-bottom: 12px;
+    list-style: decimal;
+    padding-left: 20px;
+  }
+  .watch-as li + li {
+    margin-top: 10px;
+  }
+  #watch > .hint {
+    display: block;
+    margin-bottom: 14px;
+  }
+  .watch-as {
+    margin: 0.8rem 0 0;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
   }
   .account {
     margin-top: 0.5rem;
@@ -1515,6 +1547,9 @@
       width: 40px;
       height: 40px;
     }
+    .person.head::after {
+      width: 40px;
+    }
     .check {
       padding: 6px 0;
       margin: 2px 0;
@@ -1608,6 +1643,13 @@
     .tabs {
       margin-inline: -16px;
       padding-inline: 16px;
+    }
+    #watch > .between {
+      margin-bottom: 10px;
+    }
+    /* what somebody signs in with, above the buttons and not squeezed in next to them */
+    .account > .row > .hint {
+      flex-basis: 100%;
     }
     .actions button {
       flex: 1;

@@ -15,7 +15,7 @@ import { acquireRunLock, LockLostError } from "./lock.ts";
 import { ownImageMissing, resolveOwnImage } from "./own-image.ts";
 import { preseed, services } from "./plugins/index.ts";
 import { releaseServe } from "./plugins/tailnet.ts";
-import { attachSelf, prepareStorage, reconcile, waitHealthy, watchContainers } from "./reconcile.ts";
+import { attachSelf, prepareStorage, reconcile, reopenStorage, waitHealthy, watchContainers } from "./reconcile.ts";
 import { Store } from "./secrets.ts";
 import { cleanupProbes } from "./storage.ts";
 import { applyProblem, checking, gb, lastCheck, rollbackTarget, settlePlan, updateSnapshot } from "./update.ts";
@@ -231,6 +231,7 @@ async function runLocked(
       const rec = await reconcile(ctx, wanted, (svc, id) => preseed(ctx, svc, id), opts.beforeImageChange);
       for (const [k, v] of rec.ids) ids.set(k, v);
       results.push(...rec.results);
+      results.push(...(await reopenStorage(ctx, rec.ids)));
       inContainer = await attachSelf(ctx);
 
       ctx.lockCheck?.();
