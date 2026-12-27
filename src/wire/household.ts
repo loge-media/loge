@@ -27,6 +27,11 @@ export interface Account {
   half?: true;
   /** switched off by Loge because the profile left loge.yaml (a lock of Jellyfin's own is not this) */
   off?: true;
+  /**
+   * With `half`: the name Jellyfin was asked to make it under, and which nobody else can have. It gets its real name once
+   * Loge knows its id. So it is found again when the answer got lost, and is never mistaken for somebody else's account.
+   */
+  as?: string;
   /** with `half`: it replaces an account that had a PIN or password, so it must not open without one */
   asks?: true;
   /** from a backup: the next Apply looks whether this Jellyfin has the account, and how it opens by now */
@@ -73,17 +78,21 @@ const ready = (a: Account | undefined): a is Ready => !!a?.userId && !a.half && 
  * The accounts for an import: those of the backup and those of the settings it replaces, whose accounts are in the same
  * Jellyfin (a profile the backup does not know yet gets switched off, like any other that leaves loge.yaml). Jellyfin's
  * ids are random, so an id that is there again is the account Loge made, and on a new server none of them is. An
- * account that was only asked for has no id and could be anybody's by now: it stays out.
+ * account that was only asked for has no id: it is known by the name only Loge knows (`as`), and without one it stays out,
+ * as it could be anybody's by now.
  */
 export function restoredAccounts(backup: unknown, replaced: unknown): Record<string, Account> {
   const known = (v: unknown) =>
-    Object.entries((v ?? {}) as Record<string, Account>).filter(([, a]) => typeof a?.userId === "string" && a.userId);
+    Object.entries((v ?? {}) as Record<string, Account>).filter(
+      ([, a]) => typeof a?.userId === "string" && (a.userId || (a.half && typeof a.as === "string" && a.as)),
+    );
   const all = Object.fromEntries(known(backup));
   const byUser = new Map(Object.entries(all).map(([id, a]) => [a.userId, id]));
   // Taken out and added again since the backup, a profile has another id today: the account goes back to the one the
   // restored loge.yaml names. Two profiles never share an account.
-  for (const [id, a] of known(replaced)) all[byUser.get(a.userId) ?? id] = a;
-  return Object.fromEntries(Object.entries(all).map(([id, a]) => [id, { ...a, restored: true }]));
+  for (const [id, a] of known(replaced)) all[(a.userId && byUser.get(a.userId)) || id] = a;
+  // one without an id never had a PIN or password to ask Jellyfin about
+  return Object.fromEntries(Object.entries(all).map(([id, a]) => [id, a.userId ? { ...a, restored: true } : a]));
 }
 
 const lockFor = (password: string): Lock =>
@@ -161,6 +170,15 @@ export async function profiles(ctx: Ctx): Promise<Outcome> {
   const users = await jf.users();
   const isWanted = (id: string) => wanted.some((p) => p.id === id);
 
+  // Asked for and never heard back: it is found by the name only Loge knows, and by its id from here on.
+  for (const [id, a] of Object.entries(accounts)) {
+    const u = !a.userId && a.as && users.find((x) => x.Name === a.as && !x.Policy?.IsAdministrator);
+    if (!u) continue;
+    // Jellyfin saves a new account before its password: if it stopped in between, there is none yet
+    await jf.password(u.Id, randomBytes(24).toString("base64url"));
+    put(id, { ...a, userId: u.Id });
+  }
+
   for (const [id, a] of Object.entries(accounts)) {
     if (isWanted(id)) continue;
     const u = users.find((x) => x.Id === a.userId);
@@ -193,10 +211,6 @@ export async function profiles(ctx: Ctx): Promise<Outcome> {
         const aside = `${other.Name.slice(0, 30)} ${randomBytes(4).toString("hex")}`;
         await jf.rename(other, aside);
         other.Name = aside;
-      } else if (accounts[p.id]?.half && !accounts[p.id]?.userId && !other.Policy?.IsAdministrator) {
-        // Loge asked for this account and never heard back; before that nobody had the name
-        u = other;
-        put(p.id, { ...(accounts[p.id] as Account), userId: u.Id });
       } else
         throw new Error(
           `Jellyfin already has a user ${other.Name} that Loge did not make: pick another name for ${p.name}`,
@@ -205,13 +219,20 @@ export async function profiles(ctx: Ctx): Promise<Outcome> {
     if (!u) {
       const gone = accounts[p.id];
       const asks = (gone?.half ? gone.asks : gone && gone.lock !== "open") ? { asks: true as const } : {};
-      put(p.id, { userId: "", lock: "unset", half: true, ...asks });
+      // The same name again after a try without an answer: Jellyfin may still be at it, and takes a name only once.
+      const before = gone?.as && !users.some((x) => x.Name === gone.as) ? gone.as : undefined;
+      const as = before ?? `${p.name.slice(0, 30)} ${randomBytes(6).toString("hex")}`;
+      put(p.id, { userId: "", lock: "unset", half: true, as, ...asks });
       // Never without a password at first: Jellyfin lets a new account in from everywhere until its policy is set.
-      u = await jf.create(p.name, randomBytes(24).toString("base64url"));
-      put(p.id, { userId: u.Id, lock: "unset", half: true, ...asks });
+      u = await jf.create(as, randomBytes(24).toString("base64url"));
+      put(p.id, { userId: u.Id, lock: "unset", half: true, as, ...asks });
     }
     const half = accounts[p.id];
     if (half?.half) {
+      if (u.Name === half.as) {
+        await jf.rename(u, p.name);
+        u.Name = p.name;
+      }
       // a restored one may have got a PIN since the backup
       const lock: Lock = home && !half.asks && !half.restored ? "open" : "unset";
       await jf.policy(u, {
@@ -347,7 +368,8 @@ export async function requesters(ctx: Ctx): Promise<Outcome> {
   const people = ctx.config.profiles ?? [];
   const wanted = people.flatMap((p) => {
     const a = accounts[p.id];
-    return a?.userId ? [{ ...p, userId: a.userId }] : [];
+    // not before it is finished: Seerr keeps the name it first saw, which may still be the one for the time being
+    return a?.userId && !a.half ? [{ ...p, userId: a.userId }] : [];
   });
   // by loge.yaml, not by `off`: the step on Jellyfin, which sets that, may have failed
   const former = Object.entries(accounts).flatMap(([id, a]) =>
