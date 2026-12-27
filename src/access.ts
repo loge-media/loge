@@ -81,6 +81,46 @@ const visitor = (serve: boolean): string[] =>
     : ["header_up X-Forwarded-For {remote_host}", ...IDENTITY.map((h) => `header_up -${h}`)];
 
 /**
+ * What the player's address shows while the player does not answer: it starts, or is being updated. Without it Caddy sends
+ * an empty answer, which is a white page. Only for a page that is opened; the player's own requests keep the bare status
+ * (player/src/features/player/away.ts). The page asks again by itself, without a script.
+ */
+const startingPage = (lang: string, title: string, text: string): string =>
+  `<!doctype html><html lang="${lang}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="5"><title>Loge</title><style>html{color-scheme:dark;background:#0b0b0d;color:#f5f5f7;font:17px/1.5 system-ui,sans-serif}body{min-height:100vh;margin:0;display:grid;place-content:center;padding:24px;box-sizing:border-box;text-align:center}h1{font-size:26px;margin:0 0 8px}p{max-width:26em;margin:0 auto;color:#b4b4bd}</style><h1>${title}</h1><p>${text}</p></html>`;
+const STARTING = {
+  de: startingPage(
+    "de",
+    "Loge startet gerade",
+    "Meist dauert das keine Minute. Diese Seite öffnet sich von selbst, sobald Loge da ist.",
+  ),
+  en: startingPage(
+    "en",
+    "Loge is starting",
+    "This usually takes less than a minute. The page opens by itself as soon as Loge is there.",
+  ),
+};
+const whileAway = (): string[] => [
+  "handle_errors 502 503 504 {",
+  "\t@page {",
+  "\t\tmethod GET",
+  "\t\tnot path /api/* /jf/*",
+  "\t\theader Accept *text/html*",
+  "\t}",
+  "\t@german {",
+  "\t\tmethod GET",
+  "\t\tnot path /api/* /jf/*",
+  "\t\theader Accept *text/html*",
+  "\t\theader Accept-Language de*",
+  "\t}",
+  '\theader @page Content-Type "text/html; charset=utf-8"',
+  "\theader @page Cache-Control no-store",
+  "\theader @page Retry-After 5",
+  `\trespond @german \`${STARTING.de}\` 503`,
+  `\trespond @page \`${STARTING.en}\` 503`,
+  "}",
+];
+
+/**
  * The body of a site: the sign-in page or the session check in front of the service, then the service itself.
  * `player`: the player is switched on, so its cookies are kept from every other service (without it the Caddyfile stays
  * as it was, and an update does not recreate Caddy).
@@ -107,7 +147,7 @@ function siteBody(target: string, gate: Gate | undefined, encode: boolean, serve
       "}",
     ];
     const internal = "@internal path_regexp (?i)^/internal(/|$)";
-    if (serve) return [...out, internal, "respond @internal 404", ...to([])];
+    if (serve) return [...out, internal, "respond @internal 404", ...to([]), ...whileAway()];
     const handle = (matcher: string, lines: string[]) => [
       `handle ${matcher ? `${matcher} ` : ""}{`,
       ...lines.map((l) => `\t${l}`),
@@ -126,6 +166,7 @@ function siteBody(target: string, gate: Gate | undefined, encode: boolean, serve
       "}",
       ...handle("@direct", to([])),
       ...handle("", to([`\theader_up ${PROXIED_HEADER} 1`])),
+      ...whileAway(),
     ];
   }
   const proxy = [`reverse_proxy ${target} {`, `\t${STRIP_PANEL_COOKIES}`, ...noPlayer, ...who, "}"];

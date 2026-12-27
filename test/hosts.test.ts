@@ -115,3 +115,25 @@ describe("saving in the panel", () => {
     expect(() => d.save({ storage: raw({}).storage })).toThrow(/both use "watch"/);
   });
 });
+
+describe("while the player does not answer", () => {
+  const page = "handle_errors 502 503 504";
+  const lan = [{ service: "player", port: 8090, target: "player:8090", gate: "player" as const }];
+
+  it("its address shows a small page in place of an empty one, and leaves the player's own requests alone (2026-12-27)", () => {
+    const { text } = caddyfile(cfg({}, { plugins: ["core", "player"] }), [], lan);
+    expect(text.split(page)).toHaveLength(2);
+    expect(text).toContain("<h1>Loge is starting</h1>");
+    expect(text).toContain("<h1>Loge startet gerade</h1>");
+    // only what asks for a page: the player tells by the bare status that the server is away
+    for (const answer of text.split("\n").filter((l) => l.includes("<!doctype")))
+      expect(answer).toMatch(/^\s*respond @(german|page) `.*` 503$/);
+    expect(text.match(/header Accept \*text\/html\*/g)).toHaveLength(2);
+    expect(text.match(/not path \/api\/\* \/jf\/\*/g)).toHaveLength(2);
+  });
+
+  it("no other service gets it, so an update without the player leaves Caddy as it is", () => {
+    const c = cfg({ jellyfin: "watch" });
+    expect(caddyfile(c, siteHosts(c)).text).not.toContain("handle_errors");
+  });
+});

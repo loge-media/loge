@@ -10,7 +10,7 @@ import { http, json, sleep, until } from "../http.ts";
 import { arrApps } from "../plugins/meta.ts";
 import { cmpVersion } from "../version.ts";
 import { arrClient } from "./arr.ts";
-import { apiKey, jfHeaders, ready } from "./jellyfin-users.ts";
+import { apiKey, comesUp, jfHeaders, ready } from "./jellyfin-users.ts";
 
 export * from "./jellyfin-users.ts";
 
@@ -35,6 +35,19 @@ async function restartOwn(ctx: Ctx): Promise<void> {
   const id = ctx.container("jellyfin");
   if (!id) throw new Error("jellyfin container unknown");
   await ctx.docker.restart(id);
+}
+
+/** Wait for Jellyfin after a restart. */
+async function back(ctx: Ctx): Promise<void> {
+  await sleep(3000);
+  await until(
+    "jellyfin back",
+    async () => {
+      await comesUp(ctx);
+      return (await http(`${ctx.url("jellyfin")}/health`, { timeoutMs: 5000 })).text === "Healthy";
+    },
+    180_000,
+  );
 }
 
 /** Private IPv4 networks: what Jellyfin takes for "at home" by default, written out so exceptions can follow. */
@@ -88,12 +101,7 @@ export async function clientAddresses(ctx: Ctx): Promise<Outcome> {
   await json(`${J}/System/Configuration/network`, { headers: h, body: { ...cur, ...want } });
   if (!diff.includes("KnownProxies") && !diff.includes("LocalNetworkSubnets")) return done(what);
   await restartOwn(ctx);
-  await sleep(3000);
-  await until(
-    "jellyfin back",
-    async () => (await http(`${J}/health`, { timeoutMs: 5000 })).text === "Healthy",
-    180_000,
-  );
+  await back(ctx);
   await ready(ctx);
   return done(`${what} (restarted Jellyfin once)`);
 }
@@ -218,6 +226,7 @@ export async function installPlugin(ctx: Ctx, id: keyof typeof versions.jellyfin
     await until(
       `${p.name} downloaded`,
       async () => {
+        await comesUp(ctx);
         const x = await plugin(ctx, p.name);
         return x && cmpVersion(x.Version, p.version) >= 0 ? x : undefined;
       },
@@ -228,15 +237,11 @@ export async function installPlugin(ctx: Ctx, id: keyof typeof versions.jellyfin
   // itself through its API (as Dashboard → Restart does); Loge never restarts a container it did not create.
   if (ctx.config.adopt?.jellyfin) await json(`${J}/System/Restart`, { method: "POST", headers: h });
   else await restartOwn(ctx);
-  await sleep(3000);
-  await until(
-    "jellyfin back",
-    async () => (await http(`${J}/health`, { timeoutMs: 5000 })).text === "Healthy",
-    180_000,
-  );
+  await back(ctx);
   const after = await until(
     `${p.name} active`,
     async () => {
+      await comesUp(ctx);
       const x = await plugin(ctx, p.name);
       return x?.Status === "Active" ? x : undefined;
     },

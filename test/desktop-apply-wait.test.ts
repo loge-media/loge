@@ -74,7 +74,15 @@ it("gives up on a Jellyfin that does not answer without waiting for the attempts
   );
   void d.claim().catch(() => {});
   const r = await d.run();
-  expect(health(r)).toEqual([`jellyfin failed: ${stuck}`, "aiostreams ok", "player ok"]);
+  // one row for the one cause, with what it held up
+  expect(health(r)).toEqual([
+    expect.stringMatching(
+      /^jellyfin failed: jellyfin did not answer within 120 s; its log: jellyfin\.log; \d+ steps that need it were skipped$/,
+    ),
+    "aiostreams ok",
+    "player ok",
+  ]);
+  expect(r.results.filter((x) => x.status === "failed" && x.service === "jellyfin")).toHaveLength(1);
   // it names what it waits for, and what is left
   expect(d.lines.filter((l) => l.includes("waiting for"))).toEqual([
     "waiting for jellyfin, aiostreams, player",
@@ -104,8 +112,9 @@ it("once Jellyfin answers, waits until its account is there before it changes Je
 });
 
 it("gives a Jellyfin that says it is still starting ten minutes, and says so (#84)", async () => {
-  const d = desktop(async (id, _n, wait) => {
-    if (id !== "jellyfin") return;
+  const d = desktop(async (id, n, wait) => {
+    // a step that failed later asks once more, and not for ten minutes again
+    if (id !== "jellyfin" || n > 1) return expect(wait).toBe(id === "jellyfin" ? undefined : wait);
     expect(wait?.patientMs).toBe(10 * 60_000);
     wait?.busy?.();
   });
@@ -127,7 +136,11 @@ it("goes on at the next Apply once a Jellyfin that was given up has come up (#84
     id !== "jellyfin" ? Promise.resolve() : n === 2 ? Promise.reject(new Error("did not answer")) : up.promise,
   );
   const claimed = d.claim();
-  expect(health(await d.run())).toEqual(["jellyfin failed: did not answer", "aiostreams ok", "player ok"]);
+  expect(health(await d.run())).toEqual([
+    expect.stringMatching(/^jellyfin failed: did not answer; \d+ steps/),
+    "aiostreams ok",
+    "player ok",
+  ]);
   expect(asked).toBe(0);
   up.resolve();
   const again = d.run();

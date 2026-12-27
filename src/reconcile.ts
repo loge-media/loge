@@ -5,7 +5,7 @@ import { PANEL_ALIAS } from "./access.ts";
 import { containerSpec, NETWORK, type Service, specHash, versions, volumesOf } from "./catalog.ts";
 import { type Ctx, type StepResult, WARNING } from "./ctx.ts";
 import { DISCOVERY } from "./discovery.ts";
-import { type ContainerSummary, onSynology } from "./docker.ts";
+import { type ContainerSummary, type Docker, onSynology } from "./docker.ts";
 import { noteLeftOut, setAside, settleAside, staysUp, takeBack, takenPorts } from "./front-door.ts";
 import { http, StopWaiting, until } from "./http.ts";
 import { pullOwn } from "./images.ts";
@@ -468,23 +468,61 @@ async function chownVolumes(ctx: Ctx, svc: Service): Promise<void> {
   if (res.code !== 0) throw new Error(`chown volumes: ${res.output}`);
 }
 
+interface ContainerNow {
+  State: { Running?: boolean; Status: string; ExitCode?: number; OOMKilled?: boolean };
+  RestartCount?: number;
+}
+
 /**
  * Why waiting for this container's health is pointless: it has exited (or died), or it was restarted 3 or more
  * times since the wait began. `undefined` while it may still come up.
  */
-export function brokenContainer(
-  c: { State: { Status: string; ExitCode?: number; OOMKilled?: boolean }; RestartCount?: number },
-  restartsAtStart: number,
-): string | undefined {
+export function brokenContainer(c: ContainerNow, restartsAtStart: number, lastCode?: number): string | undefined {
   const st = c.State;
   if (st.Status === "exited" || st.Status === "dead") {
     return st.OOMKilled ? "was killed: out of memory" : `exited with code ${st.ExitCode ?? "?"}`;
   }
   const restarts = (c.RestartCount ?? 0) - restartsAtStart;
-  if (restarts >= 3) {
-    return `keeps restarting (${restarts} restarts, last exit code ${st.ExitCode ?? "?"}${st.OOMKilled ? ", out of memory" : ""})`;
-  }
-  return undefined;
+  return restarts >= 3 ? restarting(restarts, c, lastCode) : undefined;
+}
+
+/** Docker sets the exit code back to 0 while the container runs again: then the one seen before it counts. */
+function restarting(n: number, c: ContainerNow, lastCode?: number): string {
+  const code = c.State.ExitCode || lastCode;
+  const why = [`${n} restarts`];
+  if (code !== undefined) why.push(`last exit code ${code}`);
+  if (c.State.OOMKilled) why.push("out of memory");
+  return `keeps restarting (${why.join(", ")})`;
+}
+
+/** How a service's container is doing since the watch first looked at it. */
+export type Watch = (service: string) => Promise<{
+  c?: ContainerNow;
+  /** Docker's restarts since the first look; one by Loge itself does not count */
+  restarts: number;
+  /** see `brokenContainer` */
+  why?: string;
+  /** like `why`, for one that did not come up in time either: two restarts are enough to say it */
+  late?: string;
+}>;
+
+export function watchContainers(docker: Pick<Docker, "inspect">): Watch {
+  const seen = new Map<string, { first: number; last: number; code?: number }>();
+  return async (service) => {
+    const c = await docker.inspect(`loge-${service}`).catch(() => undefined);
+    const before = seen.get(service);
+    // Docker did not answer this once: what is known stays known
+    if (!c) return { restarts: before ? before.last - before.first : 0 };
+    const count = c.RestartCount ?? 0;
+    const s = before ?? { first: count, last: count };
+    s.last = count;
+    s.first = Math.min(s.first, count); // a restart asked for (Loge's own) sets Docker's count back to 0
+    if (c.State.ExitCode) s.code = c.State.ExitCode;
+    seen.set(service, s);
+    const restarts = count - s.first;
+    const why = brokenContainer(c, s.first, s.code);
+    return { c, restarts, ...(why ? { why } : {}), ...(restarts > 1 ? { late: restarting(restarts, c, s.code) } : {}) };
+  };
 }
 
 // Lines of a crash report that say nothing about the cause: stack frames, Node's banner and the fields of its error
@@ -519,7 +557,8 @@ export function crashLine(logs: string): string {
 
 /**
  * Wait until every service with a health path answers 2xx/3xx, and every other one runs (in parallel). A container
- * that has exited or keeps restarting fails at once instead of after the full timeout.
+ * that has exited or keeps restarting fails at once instead of after the full timeout. One that was restarted meanwhile
+ * has to stay up for `steadyMs`: a service can answer each time before it crashes.
  */
 export async function waitHealthy(
   ctx: Ctx,
@@ -527,46 +566,53 @@ export async function waitHealthy(
   ids: Map<string, string>,
   timeoutMs = 300_000,
   everyMs = 2000,
+  steadyMs = 10_000,
+  watch: Watch = watchContainers(ctx.docker),
 ): Promise<StepResult[]> {
   return Promise.all(
     wanted
       .filter((s) => ids.has(s.id) && !s.optional)
       .map(async (svc): Promise<StepResult> => {
         const t0 = Date.now();
-        const name = `loge-${svc.id}`;
-        const look = () => ctx.docker.inspect(name).catch(() => undefined);
-        const restartsAtStart = (await look())?.RestartCount ?? 0;
+        let now = await watch(svc.id);
         /** The container as it is now; ends the wait when it has stopped for good or keeps crashing. */
         const container = async () => {
-          const c = await look();
-          if (!c) return undefined;
-          const why = brokenContainer(c, restartsAtStart);
-          if (why) throw new StopWaiting(`${svc.id} ${why}`);
-          return c;
+          now = await watch(svc.id);
+          if (now.why) throw new StopWaiting(`${svc.id} ${now.why}`);
+          return now.c;
+        };
+        let up: { restarts: number; since: number } | undefined;
+        /** Whether it stays up: at once when it was not restarted. */
+        const steady = (ok: boolean | undefined) => {
+          if (!ok) up = undefined;
+          else if (up?.restarts !== now.restarts) up = { restarts: now.restarts, since: Date.now() };
+          return !!up && (!now.restarts || Date.now() - up.since >= steadyMs);
+        };
+        const wait = async (what: string, ms: number, poll: () => Promise<boolean>) => {
+          try {
+            await until(what, poll, ms, everyMs);
+          } catch (e) {
+            // it came up in time and only has to show that it stays up: that takes no part of its time to start
+            if (!up || e instanceof StopWaiting) throw e;
+            await until(what, poll, steadyMs + 2 * everyMs, everyMs);
+          }
         };
         try {
-          if (!svc.health) {
-            await until(
-              `${svc.id} running`,
-              async () => {
-                const c = await container();
-                return c?.State.Running && c.State.Status !== "restarting";
-              },
-              60_000,
-              everyMs,
-            );
-          } else {
+          if (!svc.health)
+            await wait(`${svc.id} running`, 60_000, async () => {
+              const c = await container();
+              return steady(c?.State.Running && c.State.Status !== "restarting");
+            });
+          else {
             const url = ctx.url(svc.id) + svc.health;
-            await until(
-              `${svc.id} health`,
-              async () => {
-                await container();
-                const r = await http(url, { timeoutMs: 5000 });
-                return r.status >= 200 && r.status < 400;
-              },
-              timeoutMs,
-              everyMs,
-            );
+            await wait(`${svc.id} health`, timeoutMs, async () => {
+              await container();
+              const r = await http(url, { timeoutMs: 5000 }).catch((e: unknown) => {
+                steady(false);
+                throw e;
+              });
+              return steady(r.status >= 200 && r.status < 400);
+            });
           }
           return { service: svc.id, step: "health", status: "ok", detail: `${Math.round((Date.now() - t0) / 1000)} s` };
         } catch (e) {
@@ -578,7 +624,7 @@ export async function waitHealthy(
             service: svc.id,
             step: "health",
             status: "failed",
-            detail: `${(e as Error).message}${tail ? ` | log: ${tail}` : ""}`,
+            detail: `${e instanceof StopWaiting || !now.late ? (e as Error).message : `${svc.id} ${now.late}`}${tail ? ` | log: ${tail}` : ""}`,
           };
         }
       }),

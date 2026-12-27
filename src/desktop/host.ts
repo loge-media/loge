@@ -13,7 +13,7 @@ import { playerCode } from "../panel/sso.ts";
 import { cookieName, cookieTag } from "../player/session.ts";
 import type { PluginId } from "../plugins/meta.ts";
 import type { Store } from "../secrets.ts";
-import { wire } from "../wire/index.ts";
+import { oneCause, wire } from "../wire/index.ts";
 import { wizard } from "../wire/jellyfin.ts";
 import { connect, TOKEN as PLAYER_TOKEN } from "../wire/player.ts";
 import { buildId, type Dirs, serviceDir } from "./paths.ts";
@@ -44,6 +44,9 @@ const HEALTH: Record<ServiceId, string> = {
   aiostreams: "/api/v1/status",
   player: "/api/health/live",
 };
+/** How long a service gets to answer again after a step that needs it has failed. */
+const LOOK_AGAIN_MS = 60_000;
+
 /** For a service that is slow but gets on: AIOStreams' data sets, a Jellyfin that says it is still starting. */
 const PATIENT_MS = 10 * 60_000;
 const PLUGIN: Record<ServiceId, PluginId> = { jellyfin: "core", aiostreams: "streaming", player: "player" };
@@ -87,6 +90,10 @@ export function createHost(o: {
     },
     container: (id) => (isService(id) ? supervisor.pid(id)?.toString() : undefined),
     log,
+    broken: async (id) => {
+      const { state, note } = supervisor.status(known(id));
+      return state === "failed" ? `is not running${note ? ` (${note})` : ""}` : undefined;
+    },
     lockCheck,
   });
 
@@ -115,7 +122,7 @@ export function createHost(o: {
     const lock = acquireRunLock(dirs.data, owner, log);
     try {
       log(`loge ${versions.loge} desktop: plugins ${config.plugins.join(", ")}`);
-      const results: StepResult[] = [];
+      let results: StepResult[] = [];
       try {
         for (const id of SERVICES) {
           lock.check();
@@ -176,13 +183,19 @@ export function createHost(o: {
         );
         results.push(...health);
         const healthy = new Set(health.filter((h) => h.status === "ok").map((h) => h.service));
-        results.push(...(await wire(ctxFor(config, log, lock.check), new Set(SERVICES), healthy)));
+        const look = (id: string) =>
+          supervisor.ready(known(id), LOOK_AGAIN_MS).then(
+            (): StepResult => ({ service: id, step: "health", status: "ok" }),
+            (e: Error): StepResult => ({ service: id, step: "health", status: "failed", detail: e.message }),
+          );
+        results.push(...(await wire(ctxFor(config, log, lock.check), new Set(SERVICES), healthy, look)));
       } catch (e) {
         // the computer slept for longer than the lock lasts, and a job or a second window took it over (src/engine.ts)
         if (!(e instanceof LockLostError)) throw e;
         log(e.message);
         results.push(...e.done, { service: "loge", step: "lock", status: "failed", detail: e.message });
       }
+      results = oneCause(results);
       const failed = results.filter((r) => r.status === "failed").length;
       if (!failed) store.set(WIRED_KEY, wiredMark(dirs.data, ports));
       return {
