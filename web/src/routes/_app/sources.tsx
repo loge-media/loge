@@ -127,13 +127,17 @@ function SourcesPage() {
   const nIdx = pickIdx ? Object.keys(indexers).length : 0;
   const nAdd = streaming ? Object.keys(addons).length : 0;
   const savedKey = !!page.cfg.secrets.debrid && c.sources?.debrid?.provider === debrid;
-  const needKey = withDebrid && (!debrid || (!key && !savedKey));
+  // spaces alone are no key, and must not replace a saved one
+  const typed = key.trim();
+  const needKey = withDebrid && (!debrid || (!typed && !savedKey));
   // The service is asked whether it accepts the key (typed, or the saved one) before Loge continues.
-  const checkKey = `${debrid}\n${key}`;
+  const checkKey = `${debrid}\n${typed}`;
   const check = useMutation({
     mutationFn: (k: string) =>
       call(
-        api.sources.debrid.$post({ json: { provider: debrid, name: prov?.name ?? debrid, ...(key ? { key } : {}) } }),
+        api.sources.debrid.$post({
+          json: { provider: debrid, name: prov?.name ?? debrid, ...(typed ? { key: typed } : {}) },
+        }),
       ).then((r) => ({ ...r, for: k })),
   });
   const verdict = check.data?.for === checkKey ? check.data : undefined;
@@ -198,7 +202,7 @@ function SourcesPage() {
                   )
                 : [],
             },
-            secrets: provider && key ? { debridKey: key } : undefined,
+            secrets: provider && typed ? { debridKey: typed } : undefined,
             step: page.wizard ? "/apply" : page.next,
           },
         }),
@@ -552,7 +556,7 @@ function SourcesPage() {
       </section>
 
       <section className="card">
-        <h2>What you picked</h2>
+        <h2>Your sources</h2>
         {canPick ? (
           <p className="muted">
             Nothing is picked for you: tick what you want in the {pickIdx && streaming ? "lists" : "list"} below.
