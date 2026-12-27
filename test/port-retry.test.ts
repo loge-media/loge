@@ -48,6 +48,8 @@ interface Down {
   error?: string;
   labels?: Record<string, string>;
   name?: string;
+  /** its networks with their aliases; Docker 29 before 29.10 takes it off when it refuses the start (#199) */
+  networks?: Record<string, { Aliases?: string[] }>;
 }
 
 /** Containers as Docker shows them; a start fails with the errors given, one after the other, and then works. */
@@ -66,9 +68,17 @@ function fake(list: Record<string, Down>, failing: string[] = []) {
           }) as ContainerSummary,
       ),
     inspect: async (id: string) => ({ Id: id, State: { Status: at(id).state ?? "exited", Error: at(id).error ?? "" } }),
+    call: async (method: string, path: string, body?: { Container: string; EndpointConfig: object }) => {
+      const [, , name] = path.split("/") as [string, string, string];
+      if (method === "GET") return { Id: name, NetworkSettings: { Networks: { ...at(name).networks } } };
+      const c = at(body?.Container as string);
+      c.networks = { ...c.networks, [name]: body?.EndpointConfig ?? {} };
+    },
     start: async (id: string) => {
       starts.push(id);
       const error = failing.shift();
+      if (error) at(id).networks = {};
+      else if (!at(id).networks?.loge) throw new Error(`${id} would run without a network`);
       if (error) throw new Error(`POST /containers/${id}/start: 500 ${error}`);
       at(id).state = "running";
       at(id).error = "";
@@ -113,6 +123,16 @@ describe("a container Docker could not start because its port was taken", () => 
       expect.stringMatching(/^jellyfin: not started, port 48096 on this host is taken; trying again every minute/),
       expect.stringMatching(/^jellyfin: still not started after 10 tries\. Port 48096 .* run Apply again\.$/),
     ]);
+  });
+
+  it("is on Loge's network under its name again when it starts, although Docker took it off", async () => {
+    yaml();
+    const { docker, list } = fake(
+      { jellyfin: { error: TAKEN, labels: await labels("jellyfin"), networks: {} } },
+      Array(2).fill(TAKEN),
+    );
+    for (let i = 0; i < 3; i++) await look(docker, new Map());
+    expect(list.jellyfin).toMatchObject({ state: "running", networks: { loge: { Aliases: ["jellyfin"] } } });
   });
 
   it("gets all tries again after it ran in between", async () => {
