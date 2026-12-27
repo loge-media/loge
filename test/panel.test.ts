@@ -292,6 +292,19 @@ describe("profiles", () => {
     expect(await pending()).toBe(true);
     store.set("panel.lastApply", { ...last, rev: 2 });
     expect(await pending()).toBe(false);
+    // an Apply that failed counts only when it got as far as the people and the player
+    const people = { service: "jellyfin", step: "household profiles", status: "ok" };
+    const failed = (service: string, step: string) => ({ service, step, status: "failed" });
+    for (const [results, waits] of [
+      [[failed("loge", "apply")], true],
+      [[{ ...people, status: "failed" }], true],
+      [[{ ...people, status: "skipped" }, failed("jellyfin", "health")], true],
+      [[people, failed("player", "connect")], true],
+      [[people, failed("sonarr", "health")], false],
+    ] as const) {
+      store.set("panel.lastApply", { ...last, rev: 2, failed: 1, results });
+      expect(await pending(), JSON.stringify(results)).toBe(waits);
+    }
   });
 });
 

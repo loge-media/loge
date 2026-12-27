@@ -10,7 +10,7 @@ import { fileTime, saveText } from "../../lib/save.ts";
 import { Field, Notice, Spinner, Text } from "../../ui/form.tsx";
 import { PageHead } from "../../ui/page.tsx";
 import { WatchOnTv } from "../../ui/tv.tsx";
-import { Watch } from "../../ui/watch.tsx";
+import { useWatchAt, Watch } from "../../ui/watch.tsx";
 
 export const Route = createFileRoute("/_app/services")({ component: ServicesPage });
 
@@ -284,6 +284,7 @@ function Quit() {
 }
 
 function ServicesPage() {
+  const watch = useWatchAt();
   const list = useQuery({ queryKey: ["services"], queryFn: () => call(api.services.$get()), refetchInterval: 5000 });
   const [logs, setLogs] = useState<string | null>(null);
   const restart = useMutation({
@@ -339,6 +340,8 @@ function ServicesPage() {
           {list.data.map((s) => {
             const dot = !s.wanted ? "" : s.state !== "running" ? "bad" : s.healthy === false ? "warn" : "ok";
             const busy = restart.isPending && restart.variables === s.id;
+            // the player's button goes where the card above does, and is not there when only the user knows the address
+            const player = s.id === "player" && watch?.app === "player" ? watch : undefined;
             return (
               <Fragment key={s.id}>
                 <div className={`svc${dot === "warn" || dot === "bad" ? " unwell" : ""}`} id={`svc-${s.id}`}>
@@ -361,19 +364,20 @@ function ServicesPage() {
                     <small>{s.status}</small>
                   </div>
                   <div className="acts">
-                    {s.port && s.link && s.state === "running" ? (
+                    {s.port && s.link && s.state === "running" && (!player || player.open) ? (
                       <a
                         className="button"
                         href={
+                          player?.open ??
                           // behind Loge's Caddy the panel signs you in on the way, and picks the address: the LAN port,
                           // the service's own host with a domain, or its tailnet address on the tailnet name
-                          s.open
+                          (s.open
                             ? `${s.open}${s.link.path ? `?path=${encodeURIComponent(s.link.path)}` : ""}`
                             : // on the tailnet name, the service's tailnet URL (it has its own port there)
                               s.tailnet && new URL(s.tailnet).hostname === location.hostname
                               ? `${s.tailnet}${s.link.path ?? ""}`
                               : // plain HTTP on the service's port; on the tailnet name too (only Serve's ports have HTTPS)
-                                `http://${location.hostname}:${s.port}${s.link.path ?? ""}`
+                                `http://${location.hostname}:${s.port}${s.link.path ?? ""}`)
                         }
                         target="_blank"
                         rel="noopener noreferrer"

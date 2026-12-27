@@ -4,6 +4,7 @@ import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { api, call, configQuery, frontQuery } from "../lib/api.ts";
+import { desktop } from "../lib/edition.ts";
 import { HOST_PLACEHOLDER } from "../lib/host.ts";
 import { type At, type Kind, type WatchAt, watchAt } from "../lib/watch-at.ts";
 import { Notice, Pairs, Spinner } from "./form.tsx";
@@ -12,13 +13,14 @@ import { HostUnknown } from "./tv.tsx";
 
 const WHERE: Record<Kind, string> = { home: "At home", tailnet: "On your tailnet", domain: "From anywhere" };
 
-/** Undefined while the answers are on their way. */
-function useWatchAt(): WatchAt | null | undefined {
+/** Undefined while the answers are on their way. Null on Loge Desktop, which has its own way in and no such addresses. */
+export function useWatchAt(): WatchAt | null | undefined {
   const { data: cfg } = useSuspenseQuery(configQuery);
   const player = cfg.config.plugins?.includes("player") ?? false;
   const services = useQuery({ queryKey: ["services"], queryFn: () => call(api.services.$get()) });
-  const front = useQuery(frontQuery);
-  const app = useQuery({ queryKey: ["app"], queryFn: () => call(api.access.app.$get()), enabled: player });
+  const front = useQuery({ ...frontQuery, enabled: !desktop });
+  const app = useQuery({ queryKey: ["app"], queryFn: () => call(api.access.app.$get()), enabled: player && !desktop });
+  if (desktop) return null;
   // without the last two there still is an address, only not always the best one
   if (!services.data) return services.isError ? null : undefined;
   if (front.isPending || (player && app.isPending)) return undefined;
@@ -120,8 +122,8 @@ function signIn(p: Person, at: WatchAt): { ready: boolean; atHomeOnly: boolean; 
   if (p.pending)
     return no(
       <>
-        You have saved changes that are not applied yet. <Link to="/apply">Apply</Link> them first: then this box says
-        how {p.name} gets in.
+        What is saved is not in use yet. <Link to="/apply">Apply</Link> it first: then this box says how {p.name} gets
+        in.
       </>,
     );
   if (player && p.hidden && !real)
@@ -160,7 +162,7 @@ interface Person {
   hidden: boolean;
   open: "never" | "home" | "tailnet";
   passwordMin: number;
-  /** what is saved is not what runs: names and rules may still be the old ones */
+  /** what is saved is not what runs, or the last Apply did not get that far: names and rules may still be the old ones */
   pending: boolean;
 }
 

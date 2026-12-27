@@ -666,6 +666,12 @@ it("shows a code that brings a phone to this server, made in the browser and wit
     await card.filter({ hasText: domain.url }).waitFor();
     expect(await shown()).toEqual(is(`${domain.url}/#loge=1&id=${id}&at=${home.url}`));
     expect(await page.locator("#short-name").count()).toBe(0);
+    await card.getByText("camera opens the player in the browser").waitFor();
+    // a browser signs in over HTTPS only: the code stays right for the app, which has no cookie
+    Object.assign(config, { access: { mode: "proxy" }, player: { cookies: "always" } });
+    await page.reload();
+    await card.getByText("It is for the app only").waitFor();
+    expect(await card.locator("svg.qr").count()).toBe(1);
     expect(outside).toEqual([]);
     await page.close();
   }
@@ -1088,6 +1094,28 @@ it("starts Services with the way to watch, where the wizard ends: Loge's player,
     ]);
     await card.getByText("shows how each person gets in").waitFor();
     expect(await overflow(page)).toBe(0);
+
+    // the player's own row leads the same way: past a sign-in Loge has no user for, and nowhere when only a proxy knows
+    const row = page.locator("#svc-player").getByRole("link", { name: "Open" });
+    expect(await row.getAttribute("href")).toBe("/api/open/player");
+    config.access = { mode: "proxy" };
+    config.adopt = { jellyfin: { container: "mine" } };
+    set();
+    const player = service("player", { plugin: "player", port: 8090, open: "/api/open/player", link: { hint: "" } });
+    api["GET /api/services"] = [service("jellyfin", { adopted: true, open: null }), player];
+    await page.reload();
+    await card.getByText("Sign in there with a user of your own Jellyfin").waitFor();
+    for (const link of [now, row]) expect(await link.getAttribute("href")).toBe("http://192.168.1.20:8090");
+    config.player = { cookies: "always" };
+    set();
+    (api["GET /api/access/app"] as { addresses: unknown[] }).addresses.pop();
+    await page.reload();
+    await card.getByText("The player's address at your reverse proxy").waitFor();
+    for (const link of [now, row]) expect(await link.count()).toBe(0);
+    expect(await overflow(page)).toBe(0);
+    delete config.player;
+    delete config.adopt;
+    set();
 
     // nothing to open while it does not run
     api["GET /api/services"] = [service("jellyfin", { state: "exited" })];

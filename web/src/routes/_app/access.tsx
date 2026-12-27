@@ -513,7 +513,9 @@ function AccessPage() {
         />
       ) : null}
       {player ? <Findable on={findable} set={setFindable} saved={init?.discovery ?? true} now={search.data} /> : null}
-      {player && app.data ? <OnPhone {...app.data} /> : null}
+      {player && app.data ? (
+        <OnPhone app={app.data} browser={!(init?.mode === "proxy" && page.cfg.config.player?.cookies === "always")} />
+      ) : null}
       {err ? <Notice kind="error">{err}</Notice> : null}
       <div className="actions">
         <button type="button" id="save" className="primary" onClick={save}>
@@ -664,9 +666,13 @@ function Findable(p: { on: boolean; set: (on: boolean) => void; saved: boolean; 
 const KINDS = { home: "At home", tailnet: "Tailscale", domain: "Own domain" };
 
 /** The code that brings an app, or a phone's camera, to this server (docs/player.md §2.4.4). */
-function OnPhone(p: NonNullable<App>) {
-  const list = playerAddresses(p, location.hostname);
-  const link = playerLink(p, list);
+function OnPhone(p: {
+  app: NonNullable<App>;
+  /** a browser can sign in at these addresses; the app can in any case, it holds no cookie */
+  browser: boolean;
+}) {
+  const list = playerAddresses(p.app, location.hostname);
+  const link = playerLink(p.app, list);
   const tailnet = list.find((a) => a.kind === "tailnet");
   const machine = tailnet ? new URL(tailnet.url).hostname.split(".")[0] : undefined;
   return (
@@ -680,8 +686,10 @@ function OnPhone(p: NonNullable<App>) {
               Scan this code in the Loge app and confirm the address it shows. It is
               {list.length > 1 ? " one of those below" : " the one below"}. Then the app knows this server
               {list.length > 1 ? ", at home and on the way, and asks again before you sign in at another address" : ""}.
-              The phone's camera opens the player in the browser instead. There is no password in the code: everybody
-              still signs in.
+              {p.browser
+                ? "The phone's camera opens the player in the browser instead."
+                : "It is for the app only: in a browser the player takes a sign-in at your reverse proxy's address alone, as set above."}{" "}
+              There is no password in the code: everybody still signs in.
             </p>
             <Pairs rows={list.map((a) => ({ key: a.url, name: KINDS[a.kind] ?? "", value: <code>{a.url}</code> }))} />
             {tailnet && machine !== "loge" ? (
