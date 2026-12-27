@@ -69,7 +69,9 @@ export function UserMenu({ me }: { me: Me }) {
         </Menu.Trigger>
       )}
       <Menu.Portal>
-        <Menu.Positioner sideOffset={10} align="end" className="z-(--lg-z-overlay) outline-none">
+        {/* Fixed like the bar it hangs from: placed in the page, it would move with every scroll until the next frame, and
+            a tap in that moment lands on another line or on none. */}
+        <Menu.Positioner positionMethod="fixed" sideOffset={10} align="end" className="z-(--lg-z-overlay) outline-none">
           <Menu.Popup className="lg-menu lg-popover max-h-[min(80vh,640px)] w-[min(320px,92vw)] overflow-y-auto">
             {/* Inside role="menu" only items, groups and separators are allowed; the identity is the group's name. */}
             {!desktop && (
