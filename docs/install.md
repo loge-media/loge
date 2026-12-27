@@ -115,10 +115,10 @@ After that:
 7. **Existing stack:** only when media containers already run on this host, or one of them holds a port Loge needs.
    [More on this](existing-services.md).
 8. **Install:** Loge gets the images, creates the containers and connects them.
-9. **Sources:** which accounts and sources you use is up to you. You can choose from the catalogs of Prowlarr and AIOStreams, or
-   say that you only have files of your own.
+9. **Sources:** you choose your sources yourself, from the catalogs of Prowlarr and AIOStreams. Nothing is ticked for you, and
+   "Continue without a source" goes on with none.
 10. **Test:** every service is checked. With streaming on, a public-domain film has to play; without any stream add-on
-    the test fails instead of passing unchecked.
+    the test says that streaming was not tested.
 
 At the end, and later on "Services", the panel says how to watch on a TV: the Jellyfin app, this server's address, and which
 login to use. A small (i) next to a word explains it.

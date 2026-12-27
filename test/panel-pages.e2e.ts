@@ -842,7 +842,7 @@ it("does not wait for a source that the user's own Sonarr and Radarr bring", asy
   await page.goto(`${url}/sources`);
   await page.getByText(/your own Sonarr and Radarr keep theirs/).waitFor();
   expect(await page.locator("#save").isEnabled()).toBe(true);
-  expect(await page.getByText(/Nothing to watch from yet/).count()).toBe(0);
+  expect(await page.locator("#no-source, #nosource").count()).toBe(0);
   await page.close();
 });
 
@@ -897,8 +897,46 @@ it("leads to a debrid account step by step, on a phone too", async () => {
   await page.locator("#save").click();
   await page.locator("#keyverdict").getByText("Accepted").waitFor();
   expect(seen.filter((x) => x === "PUT /api/config").length).toBe(0);
+  // nothing is picked for the user, who picks or goes on without
+  expect(await page.locator("#addons input:checked").count()).toBe(0);
+  expect(await page.locator("#save").isDisabled()).toBe(true);
+  expect(await page.locator("#nosource").isEnabled()).toBe(true);
+  expect(await overflow(page)).toBe(0);
+  await page.locator("#addons input").first().check();
+  expect(await page.locator("#nosource").count()).toBe(0);
   await page.locator("#save").click();
   await expect.poll(() => seen.filter((x) => x === "PUT /api/config").length).toBe(1);
+  await page.close();
+});
+
+it("keeps the saved sources and key, and takes spaces for no key", async () => {
+  const { page, api } = await open(1280);
+  const config = api["GET /api/config"] as { config: Record<string, unknown> };
+  const sources = { debrid: { provider: "one" }, indexers: [], streamAddons: ["second"] };
+  const plugins = ["core", "streaming"];
+  api["GET /api/config"] = {
+    ...config,
+    config: { mode: "streaming", content: ["movies"], plugins, sources, adopt: {} },
+    secrets: { debrid: true },
+  };
+  const addon = { description: "", services: ["one"], types: ["debrid"], options: [] };
+  api["GET /api/catalog/addons"] = {
+    addons: [
+      { id: "first", name: "First", ...addon },
+      { id: "second", name: "Second", ...addon },
+    ],
+    debrid: [{ id: "one", name: "Service one", signUpUrl: null, keyUrl: null, tested: true }],
+  };
+  api["POST /api/sources/debrid"] = { ok: true, detail: "Accepted" };
+  await page.goto(`${url}/sources`);
+  await page.locator("#keyverdict").getByText("Accepted").waitFor();
+  await expect.poll(() => page.locator("#addons input:checked").count()).toBe(1);
+  await page.locator("#debridkey").fill("   ");
+  const saved = page.waitForRequest((r) => r.method() === "PUT" && r.url().endsWith("/api/config"));
+  await page.locator("#save").click();
+  const body = (await saved).postDataJSON();
+  expect(body.sources).toEqual(sources);
+  expect(body.secrets).toBeUndefined();
   await page.close();
 });
 
@@ -974,6 +1012,7 @@ it("goes to Install first when stream only switches to downloads in the wizard",
   api["GET /api/catalog/addons"] = { addons: [], debrid: [{ id: "fixture", name: "Fixture provider" }] };
   await page.goto(`${url}/sources`);
   page.once("dialog", (d) => void d.accept());
+  await page.locator('input[name="hasdebrid"][value="no"]').check();
   await page.locator("#downloadsonly").click();
   await page.waitForURL("**/install");
   await page.close();

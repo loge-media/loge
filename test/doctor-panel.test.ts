@@ -271,13 +271,15 @@ describe("Loge Doctor in the panel", () => {
     expect(d.report).toContain("NFS <nas>:<export>");
   });
 
-  it("names sources that are missing, by count only", async () => {
+  it("says which sources there are, by count only, and calls none of them wrong", async () => {
     const none = setup({ sources: { indexers: [], streamAddons: [] } });
     const d = await diagnose(none.dir, opts(none.containers));
-    expect(find(d.checks, "Sources")).toMatchObject({ ok: false, fix: { kind: "page", to: "/sources" } });
+    expect(find(d.checks, "Sources")).toMatchObject({ ok: true });
     expect(find(d.checks, "Sources")?.detail).toBe(
-      "streaming is on, but no stream add-on is set up, so nothing would play; downloads are on, but no indexer is set up, so nothing is found. Set up: 0 indexers, 0 stream add-ons, no debrid account",
+      "no stream add-on is picked, so nothing streams; no indexer is picked, so downloads and requests find nothing. Set up: 0 indexers, 0 stream add-ons, no debrid account. You can add one on Sources",
     );
+    expect(find(d.checks, "Playback test")).toMatchObject({ ok: true });
+    expect(find(d.checks, "Playback test")?.detail).toMatch(/no stream add-on/);
 
     // with the user's own Sonarr and Radarr the indexers are theirs; a key file that has gone is named
     const own = setup({
@@ -293,11 +295,10 @@ describe("Loge Doctor in the panel", () => {
       "the debrid account's key file is missing: enter the key again. Set up: indexers in your own Sonarr or Radarr, 1 stream add-ons, a debrid account",
     );
 
-    // only the user's own files, as chosen on Sources: said, but not wrong
     const files = setup({ mode: "download", sources: { indexers: [], streamAddons: [] } }, ["core", "downloads"]);
     const f = find((await diagnose(files.dir, opts(files.containers))).checks, "Sources");
     expect(f).toMatchObject({ ok: true });
-    expect(f?.detail).toMatch(/only your own files.*find nothing/);
+    expect(f?.detail).toMatch(/no indexer.*find nothing/);
 
     // no films or series: nothing to find
     const books = setup({ content: [] }, ["core"]);
