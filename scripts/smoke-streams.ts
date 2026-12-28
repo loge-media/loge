@@ -204,19 +204,29 @@ const versions = JSON.parse(readFileSync(new URL("../versions.json", import.meta
 const image = process.argv[2] ?? versions.images?.aiostreams ?? versions.services?.aiostreams;
 const port = 20000 + Math.floor(Math.random() * 20000);
 const api = `http://127.0.0.1:${port}`;
+/** Hosts AIOStreams asks while it starts or looks a film up, sent to the fake above. */
+const MAPPED = [
+  "https://v3-cinemeta.strem.io",
+  "https://v3.sg.media-imdb.com",
+  "https://raw.githubusercontent.com",
+  "https://services.sonarr.tv",
+];
 const docker = (...args: string[]) => execFileSync("docker", args, { encoding: "utf8" }).trim();
 const container = docker(
   ...["run", "-d", "--rm", "--network", "host"],
   ...["-e", `PORT=${port}`, "-e", `BASE_URL=${api}`, "-e", `SECRET_KEY=${randomBytes(32).toString("hex")}`],
-  ...["-e", "DATABASE_URI=sqlite:///tmp/smoke.sqlite", "-e", "LOG_LEVEL=warn", "-e", "DISABLE_RATE_LIMITS=true"],
-  // film titles and years: from here
-  ...[
-    "-e",
-    `REQUEST_URL_MAPPINGS=${JSON.stringify({ "https://v3-cinemeta.strem.io": fake, "https://v3.sg.media-imdb.com": fake })}`,
-  ],
+  ...["-e", "DATABASE_URI=sqlite:///tmp/smoke.sqlite", "-e", "LOG_LEVEL=info", "-e", "DISABLE_RATE_LIMITS=true"],
+  // It loads its data sets before it answers at all, each with a long timeout, so a slow host would hold up the start
+  // (#219). None of the films here is anime: no anime database, as Loge Desktop runs it then.
+  ...["-e", "ANIME_DB_LEVEL_OF_DETAIL=none"],
+  // film titles and years: from here; the ID and scene mapping lists get a quick 404 from here
+  ...["-e", `REQUEST_URL_MAPPINGS=${JSON.stringify(Object.fromEntries(MAPPED.map((origin) => [origin, fake])))}`],
+  // and what still goes there past the mappings is refused at once instead of hanging
+  ...["--add-host", "raw.githubusercontent.com:127.0.0.1"],
   image,
 );
 
+const START_WAIT = 180_000;
 let failed = 0;
 const check = (ok: boolean, what: string) => {
   if (!ok) failed++;
@@ -224,7 +234,7 @@ const check = (ok: boolean, what: string) => {
 };
 // biome-ignore lint/suspicious/noExplicitAny: answers of a service under test
 const get = async (path: string, init?: RequestInit): Promise<any> => {
-  const r = await fetch(api + path, { ...init, signal: AbortSignal.timeout(20_000) });
+  const r = await fetch(api + path, { ...init, signal: init?.signal ?? AbortSignal.timeout(20_000) });
   const text = await r.text();
   if (!r.ok) throw new Error(`${path.slice(0, 40)}: ${r.status} ${text.slice(0, 400)}`);
   return JSON.parse(text);
@@ -233,13 +243,15 @@ const get = async (path: string, init?: RequestInit): Promise<any> => {
 try {
   // biome-ignore lint/suspicious/noExplicitAny: answers of a service under test
   let presets: any[] | undefined;
-  for (let i = 0; i < 90 && !presets; i++) {
-    presets = await get("/api/v1/status").then(
+  // by the clock: a refused try takes a moment, one that hangs takes as long as it is let
+  const deadline = Date.now() + START_WAIT;
+  while (!presets && Date.now() < deadline) {
+    presets = await get("/api/v1/status", { signal: AbortSignal.timeout(5_000) }).then(
       (s) => s.data.settings.presets,
       () => new Promise<undefined>((ok) => setTimeout(() => ok(undefined), 1000)),
     );
   }
-  if (!presets) throw new Error("AIOStreams did not start");
+  if (!presets) throw new Error(`AIOStreams did not start within ${START_WAIT / 1000} s`);
 
   const own = presets.filter(isOwnFiles).map((p) => p.ID as string);
   check(own.length === 2 && own.includes("library"), `the catalog has two add-ons for own files (${own.length})`);
@@ -341,7 +353,7 @@ try {
   failed++;
   console.log(`FAIL ${(e as Error).message}`);
 } finally {
-  if (failed) console.log(execFileSync("docker", ["logs", "--tail", "40", container], { encoding: "utf8" }));
+  if (failed) console.log(execFileSync("docker", ["logs", "--tail", "150", container], { encoding: "utf8" }));
   docker("rm", "-f", container);
   server.close();
 }
