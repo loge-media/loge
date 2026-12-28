@@ -1339,6 +1339,7 @@ installed once for every page; the film has its own keys, and the search keeps w
   poster, "Try again" when the library is away. Without anything in it (`data-empty`) it is the page's link in the bar. When a page
   opens the focus goes there as soon as it is drawn, and stays with somebody who has moved on by then. A button that is off while
   it saves gets it back.
+- **Back** (the browser's, or the button on the page) returns to the very link that led away, also when others lead to the same page.
 - **Only for who steers.** That is a television, known by its browser's name, and everybody whose last move was with an arrow.
   After a mouse, a finger or Tab a page opens as ever, with the focus on `<main>` for a screen reader. In any browser
   the first arrow begins. Where nothing lies in that direction ↑ ↓ scroll the page.

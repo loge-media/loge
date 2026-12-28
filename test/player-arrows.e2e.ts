@@ -21,13 +21,16 @@ const film = (n: number) => ({
   ProductionYear: 1990 + n,
   ImageTags: { Primary: "tagprimary1" },
 });
-const films = Array.from({ length: 30 }, (_, i) => film(i + 1));
+const films = Array.from({ length: 70 }, (_, i) => film(i + 1));
 
 const jf = fakeJellyfin();
 /** What the lists do: wait, fail, or have nothing in them. */
 let hold: Promise<void> | null = null;
 let down = false;
 let empty = false;
+/** How many films the library has, and how often its second page was asked for. That one fails for as long as `down`. */
+let many = 30;
+let further = 0;
 const LISTS = /^\/(Items(\/Latest)?|UserItems\/Resume|Shows\/NextUp)$/;
 
 const dir = mkdtempSync(join(tmpdir(), "loge-arrows-e2e-"));
@@ -45,12 +48,17 @@ const player = createPlayer({
     if (LISTS.test(url.pathname)) {
       await hold;
       // what somebody watched, for the suggestions, is asked for on the side
+      const from = Number(url.searchParams.get("StartIndex"));
+      const library = url.searchParams.get("EnableTotalRecordCount") === "true" && url.search.includes("Movie");
+      if (library && from > 0) further++;
       if (down && !url.searchParams.has("Filters")) return new Response("down", { status: 400 });
       const latest = url.pathname === "/Items/Latest";
       if (empty) return Response.json(latest ? [] : { Items: [], TotalRecordCount: 0, StartIndex: 0 });
       if (latest) return Response.json(films.slice(0, 12));
-      if (url.searchParams.get("EnableTotalRecordCount") === "true" && url.search.includes("Movie"))
-        return Response.json({ Items: films, TotalRecordCount: films.length, StartIndex: 0 });
+      if (library) {
+        const Items = films.slice(0, many).slice(from, from + Number(url.searchParams.get("Limit")));
+        return Response.json({ Items, TotalRecordCount: many, StartIndex: from });
+      }
     }
     const one = films.find((f) => url.pathname === `/Items/${f.Id}`);
     if (one) return Response.json({ ...one, MediaSources: [] });
@@ -115,6 +123,8 @@ for (const [name, launch] of [
       hold = null;
       down = false;
       empty = false;
+      many = 30;
+      further = 0;
       jf.state.marked.clear();
     });
     afterAll(() => browser?.close());
@@ -139,7 +149,7 @@ for (const [name, launch] of [
     const enter = (page: Page) => page.keyboard.press("Enter");
     async function signedIn(options: BrowserContextOptions = { userAgent: TV }): Promise<Page> {
       const page = await open(options);
-      await page.getByRole("button", { name: "ada, with PIN" }).click();
+      await page.getByRole("button", { name: "ada, with PIN" }).press("Enter");
       await page.getByLabel("PIN or password").fill(USERS.ada.password);
       await enter(page);
       await page.getByRole("link", { name: "Resume" }).waitFor();
@@ -286,6 +296,89 @@ for (const [name, launch] of [
       await expect.poll(() => focused(page)).toBe("Watched");
     });
 
+    it("come back to the very link that led away, also where another one leads to the same page", async () => {
+      const page = await signedIn();
+      await expect.poll(() => focused(page)).toBe("Resume");
+      expect(await press(page, "Up", "Right")).toBe("Films");
+      await enter(page);
+      await expect.poll(() => focused(page)).toBe("Tide 1");
+      await page.goBack();
+      // not "All" further down, which leads there, too
+      await expect.poll(() => focused(page)).toBe("Films");
+      expect(await seen(page)).toBe(true);
+      expect(await press(page, "Down", "Down")).toBe("Invented Film");
+      await enter(page);
+      await expect.poll(() => path(page)).toBe(`/watch/${IDS.film}`);
+      await page.goBack();
+      // not "Resume" at the top
+      await expect.poll(() => focused(page)).toBe("Invented Film");
+    });
+
+    it("say at a list's end that the rest did not come, and ask again only when told to", async () => {
+      many = 70;
+      const page = await signedIn();
+      await page.goto(`${base}/films`);
+      await expect.poll(() => focused(page)).toBe("Tide 1");
+      down = true;
+      const asked = further;
+      for (let i = 0; i < 12 && (await focused(page)) !== "Try again"; i++) {
+        await press(page, "Down");
+        await page.waitForTimeout(100);
+      }
+      await page.getByRole("button", { name: "Try again" }).waitFor();
+      await expect.poll(() => press(page, "Down")).toBe("Try again");
+      const tries = further;
+      expect(tries).toBeGreaterThan(asked);
+      await page.waitForTimeout(600);
+      expect(further).toBe(tries);
+      down = false;
+      await enter(page);
+      await page.getByText("Tide 70", { exact: true }).last().waitFor();
+      await expect.poll(() => focused(page)).not.toBe("");
+    });
+
+    it("have a place on a page without a link in it, and a film that could not be looked up is asked for again", async () => {
+      const page = await signedIn();
+      const start = Date.now() - 86_400_000;
+      const res = await player.internal.request("http://127.0.0.1:8091/internal/history", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          users: Object.values(USERS).map(({ id, name }) => ({ id, name })),
+          plays: [
+            {
+              ...{
+                userId: USERS.ada.id,
+                itemId: hex(0xdead),
+                start,
+                end: start + 5_000_000,
+                exact: true,
+                finished: true,
+              },
+              ...{ progress: null },
+              title: { kind: "Movie", name: "Long Gone", year: 1999, seriesName: null, season: null, episode: null },
+            },
+          ],
+          until: null,
+        }),
+      });
+      expect(res.status).toBe(200);
+      await page.goto(`${base}/history`);
+      await page.getByText("Long Gone").first().waitFor();
+      await expect.poll(() => focused(page)).toBe("Start");
+
+      let tries = 0;
+      await page.route(/\/api\/.*4711/, (route) => {
+        tries++;
+        return route.fulfill({ status: 502, json: { error: { code: "upstream", message: "down" } } });
+      });
+      await page.goto(`${base}/title/film/4711`);
+      await expect.poll(() => focused(page), { timeout: 20_000 }).toBe("Try again");
+      const before = tries;
+      await enter(page);
+      await expect.poll(() => tries).toBeGreaterThan(before);
+    });
+
     it("pass a menu's button, go through its lines once it is open, and through a dialog", async () => {
       const page = await signedIn();
       await expect.poll(() => focused(page)).toBe("Resume");
@@ -304,6 +397,12 @@ for (const [name, launch] of [
       expect(await press(page, "Up")).toBe("Close");
       await enter(page);
       await expect.poll(() => focused(page)).toBe("Account of ada");
+      if (name === "webkit") return; // there Tab goes to links only with a setting
+      // with Tab one goes to a button, not past it: there an arrow opens the menu, also on a television
+      await press(page, "Left");
+      await page.keyboard.press("Tab");
+      await press(page, "Down");
+      await page.getByRole("menu").waitFor();
     });
 
     it("begin with the first press in a browser nobody knows for a television's", async () => {
@@ -356,6 +455,19 @@ for (const [name, launch] of [
       await page.keyboard.press("Control+ArrowDown");
       await page.keyboard.press("Shift+ArrowDown");
       expect(await focused(page)).toBe("Invented Film");
+    });
+
+    it("keep a card above the bar at the bottom of a narrow window", async () => {
+      const page = await signedIn({ userAgent: TV, viewport: { width: 390, height: 844 } });
+      await expect.poll(() => focused(page)).toBe("Resume");
+      const covered = () =>
+        page.evaluate<boolean>(
+          `document.activeElement.getBoundingClientRect().bottom > document.querySelector(".lg-tabbar").getBoundingClientRect().top`,
+        );
+      expect(await press(page, "Down", "Down")).toBe("Invented Film");
+      expect(await covered()).toBe(false);
+      expect(await press(page, "Down")).toBe("Invented Series");
+      expect(await covered()).toBe(false);
     });
 
     it("leave a phone's page as it is", async () => {

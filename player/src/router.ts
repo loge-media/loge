@@ -92,6 +92,9 @@ function forgetOtherAccounts(queryClient: QueryClient, router: AppRouter): void 
   });
 }
 
+/** Nobody goes further back than that. */
+const MAX_LEFT = 100;
+
 /**
  * After an in-app move to another page, focus goes to `<main>` (tabIndex -1), so a screen reader starts reading the
  * new page and the next Tab doesn't walk the top bar again. Back goes to the link that led to the page left, or a
@@ -99,21 +102,40 @@ function forgetOtherAccounts(queryClient: QueryClient, router: AppRouter): void 
  */
 function focusMainOnNavigate(router: AppRouter, arrows: ArrowKeys): void {
   let restoring = false;
+  /** The link each entry of the history was left by: which one of those that lead there, for a page can have several. */
+  const left = new Map<string, { href: string; nth: number }>();
+  const linksTo = (href: string, within = "") =>
+    document.querySelectorAll<HTMLAnchorElement>(`${within} a[href="${CSS.escape(href)}"]`);
+  document.addEventListener(
+    "click",
+    ({ target }) => {
+      const link = target instanceof Element ? target.closest("a[href]") : null;
+      const href = link?.getAttribute("href");
+      const key = router.state.location.state.__TSR_key;
+      if (!link || !href || !key) return;
+      left.delete(key);
+      left.set(key, { href, nth: [...linksTo(href)].indexOf(link as HTMLAnchorElement) });
+      if (left.size > MAX_LEFT) left.delete(left.keys().next().value as string);
+    },
+    true,
+  );
   router.history.subscribe(({ action }) => {
     restoring = action.type === "BACK" || action.type === "FORWARD" || action.type === "GO";
     if (restoring) arrows.wait();
   });
-  router.subscribe("onResolved", ({ fromLocation, pathChanged }) => {
+  router.subscribe("onResolved", ({ fromLocation, toLocation, pathChanged }) => {
     const restore = restoring;
     restoring = false;
     if (!fromLocation || !pathChanged) return arrows.go();
     if (restore) {
       // A long list draws the cards below the screen a moment after the others.
       const before = document.activeElement;
+      const by = left.get(toLocation.state.__TSR_key ?? "");
       const find = (frames: number) => {
         if (document.activeElement !== before) return arrows.go();
-        const links = document.querySelectorAll<HTMLAnchorElement>("#main a[href]");
-        const link = [...links].find((a) => a.getAttribute("href") === fromLocation.href);
+        const links = by ? linksTo(by.href) : linksTo(fromLocation.href, "#main");
+        // A row above it may still be on its way, or gone for good.
+        const link = links[by?.nth ?? 0] ?? (frames === 0 ? links[links.length - 1] : undefined);
         if (link) link.focus({ preventScroll: true });
         else if (frames > 0) return void requestAnimationFrame(() => find(frames - 1));
         arrows.go();

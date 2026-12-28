@@ -67,7 +67,11 @@ export function HistoryPage({
           {mine && <ClearHistory />}
         </div>
       </PageHeader>
-      <div data-start className="grid gap-8 pr-(--lg-gutter-r) pb-12 pl-(--lg-gutter-l)">
+      <div
+        data-start
+        data-empty={query.isSuccess ? "" : undefined}
+        className="grid gap-8 pr-(--lg-gutter-r) pb-12 pl-(--lg-gutter-l)"
+      >
         {query.isError && entries.length === 0 && (
           <Failed onRetry={() => void query.refetch()}>{errorText(query.error, tr)}</Failed>
         )}

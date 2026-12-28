@@ -10,6 +10,7 @@ import { useT } from "../../i18n/index.ts";
 import { ApiError } from "../../lib/api.ts";
 import { errorText } from "../../lib/errors.ts";
 import { useDocumentTitle } from "../../lib/use-document-title.ts";
+import { Failed } from "../../ui/empty-state.tsx";
 
 /** A suggested title that is not in the library: Jellyfin is asked for its item, whose page then takes this one's place. */
 export const Route = createFileRoute("/_app/title/$kind/$tmdb")({
@@ -31,7 +32,11 @@ function TitlePage() {
     return (
       <div className="relative grid justify-items-start gap-5 pt-[calc(160px+var(--lg-topbar-inset))] pr-(--lg-gutter-r) pl-(--lg-gutter-l) text-ink-3">
         <BackButton />
-        <p>{gone ? t("title.notYet") : errorText(opened.error, tr)}</p>
+        {gone ? (
+          <p>{t("title.notYet")}</p>
+        ) : (
+          <Failed onRetry={() => void opened.refetch()}>{errorText(opened.error, tr)}</Failed>
+        )}
         <Link to="/search" data-start className="lg-btn lg-btn-glass lg-glass">
           <Search aria-hidden="true" strokeWidth={2} />
           {t("nav.search")}

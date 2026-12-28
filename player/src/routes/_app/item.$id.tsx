@@ -211,7 +211,7 @@ function Detail({ item }: { item: ItemDetail }) {
             <p className="mt-3 max-w-[62ch] text-[0.95rem] leading-relaxed text-pretty text-ink-2">{item.overview}</p>
           )}
 
-          <div data-start className="mt-6 flex flex-wrap items-center gap-2.5">
+          <div data-start data-empty className="mt-6 flex flex-wrap items-center gap-2.5">
             {playTarget && (isSeries || version) ? (
               <Link
                 to="/watch/$id"

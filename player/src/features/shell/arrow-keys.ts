@@ -8,6 +8,7 @@ import { isTv } from "../player/remote.ts";
 
 /** Where a page begins: the element, or the first one in it. A page still loading has none yet. */
 const START = "[data-start]";
+/** The page is there, and may have nothing in it to go to. */
 const EMPTY = "[data-empty]";
 const DIALOG = "[role=dialog], [role=alertdialog]";
 /** They have a use for the arrows themselves. */
@@ -47,7 +48,8 @@ const scrolls = (at: Element | null | undefined, key: Arrow) =>
   (key === "ArrowDown" ? at.scrollTop + at.clientHeight < at.scrollHeight - 1 : key === "ArrowUp" && at.scrollTop > 0);
 const onScreen = (el: HTMLElement) => {
   const { top, bottom } = el.getBoundingClientRect();
-  return top >= (shown(".lg-topbar")?.offsetHeight ?? 0) && bottom <= innerHeight;
+  const height = (selector: string) => shown(selector)?.offsetHeight ?? 0;
+  return top >= height(".lg-topbar") && bottom <= innerHeight - height(".lg-tabbar");
 };
 
 /** Where this page begins; further down in it, with what one sees of it. */
@@ -148,13 +150,14 @@ export function installArrowKeys(router: AppRouter): ArrowKeys {
 
   /** Before the page has the key. */
   const onKeyFirst = (e: KeyboardEvent) => {
+    const steered = steering;
     if (e.key === "Tab") steer(false);
     // Its pointer has been put down.
     else if (tv) steer(true);
     const at = document.activeElement;
     if (!plain(e) || !at) return;
     // An arrow opens a menu, too, and whoever only passes its button would have to find the way out.
-    const passes = steering && at.matches("[aria-haspopup]:not(input, [aria-expanded=true])");
+    const passes = steered && at.matches("[aria-haspopup]:not(input, [aria-expanded=true])");
     // A dialog keeps the arrows to itself, and does nothing with them.
     const used = (passes || at.closest(DIALOG)) && press(e.key);
     if (!used && !passes) return;

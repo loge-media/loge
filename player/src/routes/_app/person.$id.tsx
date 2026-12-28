@@ -54,7 +54,11 @@ function PersonPage() {
     <div className="relative">
       <BackButton />
       <Header key={id} id={id} person={person.data} preview={preview} />
-      <div data-start className="grid grid-cols-1 gap-10 pr-(--lg-gutter-r) pb-12 pl-(--lg-gutter-l)">
+      <div
+        data-start
+        data-empty={person.data && !more.isLoading ? "" : undefined}
+        className="grid grid-cols-1 gap-10 pr-(--lg-gutter-r) pb-12 pl-(--lg-gutter-l)"
+      >
         {person.isPending && (
           <div role="status">
             <span className="sr-only">{t("common.loading")}</span>

@@ -47,7 +47,7 @@ function RequestsPage() {
   return (
     <>
       <PageHeader title={t("requests.title")} />
-      <div data-start className="pr-(--lg-gutter-r) pb-12 pl-(--lg-gutter-l)">
+      <div data-start data-empty={mine.data && ""} className="pr-(--lg-gutter-r) pb-12 pl-(--lg-gutter-l)">
         {mine.isPending && (
           <p className="text-ink-3" role="status">
             {t("common.loading")}

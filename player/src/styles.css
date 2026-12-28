@@ -276,6 +276,12 @@
     #main :is(a, button) {
       scroll-margin-block: calc(var(--lg-topbar-h) + 52px) 40px;
     }
+
+    @media (max-width: 767px) {
+      #main :is(a, button) {
+        scroll-margin-bottom: calc(var(--lg-tabbar-h) + env(safe-area-inset-bottom) + 24px);
+      }
+    }
   }
 
   ::selection {

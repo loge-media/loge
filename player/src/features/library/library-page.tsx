@@ -77,7 +77,9 @@ export function LibraryPage({
 
   const sentinel = useRef<HTMLDivElement>(null);
   const { isFetching, isFetchingNextPage, fetchNextPage } = query;
-  const hasNextPage = query.hasNextPage && !changing && !old;
+  /** The next page did not come: only the button asks again, or a list at its end would ask without a pause. */
+  const endMissing = query.isFetchNextPageError;
+  const hasNextPage = query.hasNextPage && !changing && !old && !endMissing;
   useEffect(() => {
     const el = sentinel.current;
     if (!el || !hasNextPage) return;
@@ -123,11 +125,8 @@ export function LibraryPage({
         </fieldset>
       </PageHeader>
       <div data-start className="pr-(--lg-gutter-r) pb-12 pl-(--lg-gutter-l)">
-        {query.isError && (
-          <Failed
-            onRetry={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())}
-            className="mb-5"
-          >
+        {query.isError && !endMissing && (
+          <Failed onRetry={() => void query.refetch()} className="mb-5">
             {t("library.unreachable")}
           </Failed>
         )}
@@ -150,6 +149,11 @@ export function LibraryPage({
               <PosterSkeletons count={unconfirmed ? known.length : SKELETON} />
             )}
           </PosterGrid>
+        )}
+        {endMissing && (
+          <Failed onRetry={() => void fetchNextPage()} className="mt-8">
+            {t("library.unreachable")}
+          </Failed>
         )}
       </div>
       <div ref={sentinel} aria-hidden="true" />
