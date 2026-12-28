@@ -15,7 +15,7 @@ import { errorText } from "../../lib/errors.ts";
 import { formatDay } from "../../lib/format.ts";
 import { sized, srcSet } from "../../lib/image.ts";
 import { useDocumentTitle } from "../../lib/use-document-title.ts";
-import { GhostTiles } from "../../ui/empty-state.tsx";
+import { Failed, GhostTiles } from "../../ui/empty-state.tsx";
 import { PosterCard, PosterGrid } from "../../ui/media.tsx";
 
 /** Someone from a title's cast and crew: who they are, what the library has with them, then what else there is. */
@@ -44,7 +44,7 @@ function PersonPage() {
     return (
       <div className="relative pt-[calc(160px+var(--lg-topbar-inset))] pr-(--lg-gutter-r) pl-(--lg-gutter-l) text-ink-3">
         <BackButton />
-        {errorText(person.error, tr)}
+        <Failed onRetry={() => void person.refetch()}>{errorText(person.error, tr)}</Failed>
       </div>
     );
   }
@@ -54,7 +54,7 @@ function PersonPage() {
     <div className="relative">
       <BackButton />
       <Header key={id} id={id} person={person.data} preview={preview} />
-      <div className="grid grid-cols-1 gap-10 pr-(--lg-gutter-r) pb-12 pl-(--lg-gutter-l)">
+      <div data-start className="grid grid-cols-1 gap-10 pr-(--lg-gutter-r) pb-12 pl-(--lg-gutter-l)">
         {person.isPending && (
           <div role="status">
             <span className="sr-only">{t("common.loading")}</span>

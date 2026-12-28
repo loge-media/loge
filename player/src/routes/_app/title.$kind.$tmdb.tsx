@@ -32,7 +32,7 @@ function TitlePage() {
       <div className="relative grid justify-items-start gap-5 pt-[calc(160px+var(--lg-topbar-inset))] pr-(--lg-gutter-r) pl-(--lg-gutter-l) text-ink-3">
         <BackButton />
         <p>{gone ? t("title.notYet") : errorText(opened.error, tr)}</p>
-        <Link to="/search" className="lg-btn lg-btn-glass lg-glass">
+        <Link to="/search" data-start className="lg-btn lg-btn-glass lg-glass">
           <Search aria-hidden="true" strokeWidth={2} />
           {t("nav.search")}
         </Link>

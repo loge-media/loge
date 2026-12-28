@@ -47,6 +47,7 @@ import { errorText } from "../../lib/errors.ts";
 import { formatNumber, languageName } from "../../lib/format.ts";
 import { sized } from "../../lib/image.ts";
 import { useDocumentTitle } from "../../lib/use-document-title.ts";
+import { Failed } from "../../ui/empty-state.tsx";
 import { episodeLabel, metaLine, Row, WideCard } from "../../ui/media.tsx";
 
 export const Route = createFileRoute("/_app/item/$id")({
@@ -80,7 +81,7 @@ function ItemPage() {
           </>
         ) : item.isError ? (
           <div className="pt-[calc(160px+var(--lg-topbar-inset))] pr-(--lg-gutter-r) pl-(--lg-gutter-l) text-ink-3">
-            {errorText(item.error, tr)}
+            <Failed onRetry={() => void item.refetch()}>{errorText(item.error, tr)}</Failed>
           </div>
         ) : (
           <PreviewPage preview={preview} />
@@ -210,7 +211,7 @@ function Detail({ item }: { item: ItemDetail }) {
             <p className="mt-3 max-w-[62ch] text-[0.95rem] leading-relaxed text-pretty text-ink-2">{item.overview}</p>
           )}
 
-          <div className="mt-6 flex flex-wrap items-center gap-2.5">
+          <div data-start className="mt-6 flex flex-wrap items-center gap-2.5">
             {playTarget && (isSeries || version) ? (
               <Link
                 to="/watch/$id"
@@ -453,7 +454,7 @@ function Seasons({ series, seasons }: { series: ItemDetail; seasons: Season[] })
           />
         )}
       </fieldset>
-      <ul className="lg-row flex snap-x scroll-pr-(--lg-gutter-r) scroll-pl-(--lg-gutter-l) gap-3 overflow-x-auto pr-(--lg-gutter-r) pb-2 pl-(--lg-gutter-l)">
+      <ul className="lg-row -mt-1.5 flex snap-x scroll-pr-(--lg-gutter-r) scroll-pl-(--lg-gutter-l) gap-3 overflow-x-auto pt-1.5 pr-(--lg-gutter-r) pb-2 pl-(--lg-gutter-l)">
         {episodes.data?.episodes.map((e) => (
           <WideCard
             key={e.id}

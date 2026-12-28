@@ -6,7 +6,7 @@ import { desktop } from "../../../../web/src/lib/edition.ts";
 import type { MessageKey } from "../../i18n/en.ts";
 import { useT } from "../../i18n/index.ts";
 import { cn } from "../../lib/cn.ts";
-import { EmptyState } from "../../ui/empty-state.tsx";
+import { EmptyState, Failed } from "../../ui/empty-state.tsx";
 import { PosterCard, PosterGrid, PosterSkeletons } from "../../ui/media.tsx";
 import { PageHeader } from "../../ui/page-header.tsx";
 import { firstScreen } from "../../ui/poster-image.ts";
@@ -122,8 +122,15 @@ export function LibraryPage({
           {total != null && <span className="text-sm text-ink-3 sm:ml-2">{tn("library.count", total)}</span>}
         </fieldset>
       </PageHeader>
-      <div className="pr-(--lg-gutter-r) pb-12 pl-(--lg-gutter-l)">
-        {query.isError && <p className="text-ink-3">{t("library.unreachable")}</p>}
+      <div data-start className="pr-(--lg-gutter-r) pb-12 pl-(--lg-gutter-l)">
+        {query.isError && (
+          <Failed
+            onRetry={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())}
+            className="mb-5"
+          >
+            {t("library.unreachable")}
+          </Failed>
+        )}
         {total === 0 ? (
           <EmptyState
             icon={kind === "films" ? Film : Tv}

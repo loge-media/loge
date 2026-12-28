@@ -7,7 +7,7 @@ import { desktop } from "../../../../web/src/lib/edition.ts";
 import { useT } from "../../i18n/index.ts";
 import { formatLongDate } from "../../lib/format.ts";
 import { sized } from "../../lib/image.ts";
-import { EmptyState } from "../../ui/empty-state.tsx";
+import { EmptyState, Failed } from "../../ui/empty-state.tsx";
 import { episodeLine, metaLine, PosterCard, Row, RowSkeleton, WideCard } from "../../ui/media.tsx";
 import { PosterWall } from "../../ui/poster-wall.tsx";
 import { greetingKey } from "../auth/session.ts";
@@ -69,14 +69,19 @@ export function StartPage({ me }: { me: Me }) {
         </section>
       )}
 
-      <div className="grid grid-cols-1 gap-(--lg-row-gap) pt-1.5 pb-10">
+      {/* not before the library has answered: the suggestions can be faster, and are not what comes first */}
+      <div data-start={data && ""} className="grid grid-cols-1 gap-(--lg-row-gap) pt-1.5 pb-10">
         {(home.isPending || (empty && suggestions.loading && !suggestions.any)) && (
           <>
             <RowSkeleton wide={home.isPending} />
             <RowSkeleton />
           </>
         )}
-        {home.isError && <p className="pl-(--lg-gutter-l) text-ink-3">{t("start.unreachable")}</p>}
+        {home.isError && (
+          <Failed onRetry={() => void home.refetch()} className="pl-(--lg-gutter-l)">
+            {t("start.unreachable")}
+          </Failed>
+        )}
         {empty && !suggestions.loading && !suggestions.any && (
           <EmptyState
             icon={Clapperboard}
@@ -223,7 +228,12 @@ function Hero({ item }: { item: MediaCard }) {
           </p>
         )}
         <div className="mt-6 flex flex-wrap items-center gap-2.5">
-          <Link to="/watch/$id" params={{ id: item.id }} className="lg-btn lg-btn-primary lg-btn-hero max-sm:w-full">
+          <Link
+            to="/watch/$id"
+            params={{ id: item.id }}
+            data-start
+            className="lg-btn lg-btn-primary lg-btn-hero max-sm:w-full"
+          >
             <Play aria-hidden="true" className="fill-current" strokeWidth={2} />
             <span className="lg-btn-label">{resume ? t("action.resume") : t("action.play")}</span>
           </Link>

@@ -11,7 +11,7 @@ import { errorText } from "../../lib/errors.ts";
 import { formatDate } from "../../lib/format.ts";
 import { useDocumentTitle } from "../../lib/use-document-title.ts";
 import { Artwork } from "../../ui/artwork.tsx";
-import { EmptyState } from "../../ui/empty-state.tsx";
+import { EmptyState, Failed } from "../../ui/empty-state.tsx";
 import { PageHeader } from "../../ui/page-header.tsx";
 
 export const Route = createFileRoute("/_app/requests")({
@@ -47,13 +47,13 @@ function RequestsPage() {
   return (
     <>
       <PageHeader title={t("requests.title")} />
-      <div className="pr-(--lg-gutter-r) pb-12 pl-(--lg-gutter-l)">
+      <div data-start className="pr-(--lg-gutter-r) pb-12 pl-(--lg-gutter-l)">
         {mine.isPending && (
           <p className="text-ink-3" role="status">
             {t("common.loading")}
           </p>
         )}
-        {mine.isError && <p className="text-ink-3">{t("requests.unreachable")}</p>}
+        {mine.isError && <Failed onRetry={() => void mine.refetch()}>{t("requests.unreachable")}</Failed>}
         {mine.data && list.length === 0 && (
           <EmptyState icon={Inbox} title={t("requests.emptyTitle")} shape="landscape">
             <p>{t("requests.emptyBody")}</p>
