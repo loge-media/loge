@@ -280,17 +280,20 @@ export class SuggestionEngine {
       }
       return out;
     };
-    const films = has(c, "films")
-      ? Promise.all(
-          ["IsPlayed", "IsResumable"].map((Filters) =>
-            whole({ IncludeItemTypes: "Movie", Filters, Fields: "Genres,ProviderIds" }),
-          ),
-        )
-      : [];
-    const episodes = has(c, "series") ? whole({ IncludeItemTypes: "Episode", Filters: "IsPlayed" }) : [];
-    const byId = new Map((await films).flat().map((d) => [plainId(d.Id), d]));
+    // Together: an error of one that nobody waits for yet would end the whole process.
+    const [films, episodes] = await Promise.all([
+      has(c, "films")
+        ? Promise.all(
+            ["IsPlayed", "IsResumable"].map((Filters) =>
+              whole({ IncludeItemTypes: "Movie", Filters, Fields: "Genres,ProviderIds" }),
+            ),
+          )
+        : [],
+      has(c, "series") ? whole({ IncludeItemTypes: "Episode", Filters: "IsPlayed" }) : [],
+    ]);
+    const byId = new Map(films.flat().map((d) => [plainId(d.Id), d]));
     const seen = new Map<string, Dto>();
-    for (const e of await episodes) if (e.SeriesId && !seen.has(plainId(e.SeriesId))) seen.set(plainId(e.SeriesId), e);
+    for (const e of episodes) if (e.SeriesId && !seen.has(plainId(e.SeriesId))) seen.set(plainId(e.SeriesId), e);
     const ids = [...seen.keys()];
     for (let i = 0; i < ids.length; i += 50) {
       const some = await api.list("/Items", { Ids: ids.slice(i, i + 50).join(","), Fields: "Genres,ProviderIds" });
