@@ -1780,7 +1780,8 @@ it("shows how each person watches: the address, a code, and what to do there", a
   // a name being typed is nobody's yet, and what is saved only is not there either
   await page.reload();
   await person("Mia").locator("input").first().fill("Maja");
-  expect(await page.locator('[data-profile="Maja"]').getByRole("button", { name: "How Mia watches" }).count()).toBe(1);
+  // the names are there before what is known of each account
+  await page.locator('[data-profile="Maja"]').getByRole("button", { name: "How Mia watches" }).waitFor();
   status.pending = true;
   await page.reload();
   expect(await ask("Mia")).toMatch(/not in use yet\. Apply it first/);
