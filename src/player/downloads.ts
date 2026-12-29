@@ -264,7 +264,12 @@ export class Downloads {
       const size = sizeOf(this.path(e));
       // finished, but its file is gone or was cut off
       if (e.state === "ready" && size !== e.bytes) this.#entries.delete(e.id);
-      else if (e.state === "queued" && size < e.end) startOver(e);
+      else if (e.state === "queued" && size < e.end) {
+        // the server ended between the finished file's name and the note of it
+        const bytes = sizeOf(join(this.#o.dir, `${e.id}.mp4`));
+        if (bytes > e.end) Object.assign(e, { state: "ready", bytes, usedAt: this.#o.now() });
+        else startOver(e);
+      }
     }
     try {
       const own = new Set([...this.#entries.keys()]);

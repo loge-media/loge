@@ -154,6 +154,34 @@ describe("suggestions from the library", () => {
     expect((await h.get("/api/search/suggest?q=new", cookie)).status).toBe(502);
   });
 
+  it("do not ask a Jellyfin that is gone again with every letter, also when nothing was read before", async () => {
+    const h = local();
+    const cookie = await h.login();
+    const type = (q: string) => h.get(`/api/search/suggest?q=${q}&from=library`, cookie);
+    h.jf.state.listDown = () => true;
+    const before = listings(h);
+    const first = await type("in");
+    expect(first.status).toBe(502);
+    const asked = listings(h);
+    expect(asked).toBeGreaterThan(before);
+    for (const q of ["inv", "inve", "inven"]) {
+      const res = await type(q);
+      expect([res.status, await res.json()]).toEqual([502, expect.objectContaining({ error: "upstream-error" })]);
+    }
+    expect(listings(h)).toBe(asked);
+    h.jf.state.listDown = null;
+    h.advance(5_000);
+    expect(names(await suggest(h, cookie, "inv"))).toContain("Invented Film");
+  });
+
+  it("a sign-in Jellyfin refused is nothing the next one has to wait for", async () => {
+    const h = local();
+    const old = await h.login();
+    h.jf.tokens.clear();
+    expect((await h.get("/api/search/suggest?q=inv&from=library", old)).status).toBe(401);
+    expect(names(await suggest(h, await h.login(), "inv"))).toContain("Invented Film");
+  });
+
   it("have only the kinds that are switched on", async () => {
     const h = harness({ features: ["series"], seerr: null });
     const cookie = await h.login();

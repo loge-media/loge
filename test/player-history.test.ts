@@ -351,6 +351,10 @@ describe("the list", () => {
     s.history.take({ users: [], plays: [], until: null });
     expect(s.views()).toHaveLength(2);
     s.history.take({ users: [{ id: BEN, name: "benjamin" }], plays: [], until: 5 });
+    // one list alone decides nothing (gone-accounts.ts)
+    expect(s.views()).toHaveLength(2);
+    expect([...s.history.accounts()].sort()).toEqual([ADA, BEN].sort());
+    s.history.forget(new Set([ADA]));
     expect(s.views().map((v) => v.person.name)).toEqual(["benjamin"]);
     // over a restart, too
     const again = store(s.dir);
