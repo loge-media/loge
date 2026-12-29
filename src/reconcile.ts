@@ -312,7 +312,9 @@ export async function reconcile(
         lockCheck();
         const old = aside.Id;
         aside = undefined; // from here on the new one is the front door, also when the old one cannot be removed
-        await ctx.docker.remove(old);
+        await ctx.docker
+          .remove(old)
+          .catch((e: Error) => ctx.log(`${name} runs; the one before goes with the next Apply: ${e.message}`));
       }
       ids.set(svc.id, id);
       if (svc.front) noteLeftOut(ctx.store, without);
