@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { writeDurable } from "../fsutil.ts";
 import { type HistoryPlay, HistoryPlaySchema, type HistoryPush, type HistoryTitle } from "./contracts.ts";
+import type { AccountStore } from "./gone-accounts.ts";
 import { plainId } from "./jellyfin.ts";
 import type { Dto } from "./jellyfin-map.ts";
 
@@ -77,7 +78,7 @@ const sameTitle = (a: HistoryPlay, b: HistoryPlay): boolean =>
 const newestFirst = (a: View, b: View): number =>
   (b.start ?? 0) - (a.start ?? 0) || Number(a.id > b.id) - Number(a.id < b.id);
 
-export class WatchHistory {
+export class WatchHistory implements AccountStore {
   readonly #file: string;
   readonly #now: () => number;
   readonly #failed: (reason: string) => void;
@@ -209,17 +210,6 @@ export class WatchHistory {
       s.users.set(id, name);
       changed = true;
     }
-    // An account that is gone takes its history with it. None at all is no answer.
-    if (push.users.length > 0) {
-      const there = new Set(push.users.map((u) => u.id));
-      for (const id of [...s.users.keys(), ...s.cleared.keys()]) {
-        if (there.has(id)) continue;
-        s.users.delete(id);
-        s.cleared.delete(id);
-        s.views = s.views.filter((v) => v.userId !== id);
-        changed = true;
-      }
-    }
     for (const p of push.plays) changed = this.#add(p) || changed;
     if (push.until !== null && push.until !== s.until) {
       s.until = push.until;
@@ -288,6 +278,22 @@ export class WatchHistory {
   }
 
   // ---------------------------------------------------------------- reading and deleting
+
+  accounts(): Iterable<string> {
+    const s = this.#all();
+    return new Set([...s.users.keys(), ...s.cleared.keys(), ...s.views.map((v) => v.userId)]);
+  }
+
+  /** Accounts that Jellyfin does not have any more (gone-accounts.ts). */
+  forget(ids: ReadonlySet<string>): void {
+    const s = this.#all();
+    for (const id of ids) {
+      s.users.delete(id);
+      s.cleared.delete(id);
+    }
+    s.views = s.views.filter((v) => !ids.has(v.userId));
+    this.#save();
+  }
 
   /** `userId`: only this person's. `before`: `next` of the page before. */
   page(userId: string | null, before: string | null, size: number) {

@@ -1219,7 +1219,7 @@ about the position, and it is emptied after 30 days. So the player keeps a list 
 | --- | --- |
 | Who sees what | Administrators the whole household, or one person of it. Everybody else their own. `GET /api/history` decides that, not the page: `?user=` of somebody else is a 403 |
 | What counts | Films and episodes from 2 minutes on. A pause of up to 3 hours is the same entry; what was watched to the end begins a new one |
-| How long | A year, at most 20,000 entries for the household. An account that is deleted takes its entries with it. The versions it played last, its searches, its signed-in devices and its downloads go one run of the job later: only an account that two lists in a row do not have is gone, and an empty or missing list says nothing |
+| How long | A year, at most 20,000 entries for the household. An account that is deleted takes its entries with it, and so go the versions it played last, its searches, its signed-in devices and its downloads. Only an account that two lists in a row do not have is gone, as one may be made while a list is on its way, and an empty or missing list says nothing |
 | Deleting | `DELETE /api/history`, for everybody and only one's own. What began before that does not come back from Jellyfin's log |
 | Names and covers | The name is kept, for a title that is gone later. Cover and link are looked up with the rights of who asks |
 

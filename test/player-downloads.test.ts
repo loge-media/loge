@@ -842,6 +842,27 @@ describe("breaks", () => {
     expect(readMp4(Buffer.from(await (await load(h, cookie, d.id)).arrayBuffer())).picture).toBe(WHOLE);
   });
 
+  it("is there after a restart that came between its name and the note of it, and is not made again", async () => {
+    const h = harness();
+    const cookie = await h.login();
+    const hold = holdAt(h, 4);
+    const d = await asked(h, cookie);
+    await hold.there;
+    const list = join(h.dir, "downloads", "downloads.json");
+    const before = readFileSync(list, "utf8");
+    expect(before).toContain('"queued"');
+    hold.go();
+    await downloads(h).idle();
+    writeFileSync(list, before);
+    h.jf.state.given.length = 0;
+    await h.restart();
+    expect(await shown(h, cookie, d.id)).toMatchObject({ state: "ready", exact: true });
+    await downloads(h).idle();
+    expect(h.jf.state.given).toEqual([]);
+    expect(files(h)).toEqual([`${d.id}.mp4`]);
+    expect(readMp4(Buffer.from(await (await load(h, cookie, d.id)).arrayBuffer())).picture).toBe(WHOLE);
+  });
+
   it("called off in the middle, nothing is left of it", async () => {
     const h = harness();
     const cookie = await h.login();

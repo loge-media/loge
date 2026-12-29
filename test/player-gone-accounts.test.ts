@@ -3,10 +3,11 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import type { WatchHistory } from "../src/player/history.ts";
 import { harness, hex, IDS, TOKEN, USERS } from "./fakes/jellyfin.ts";
 
 type Harness = ReturnType<typeof harness>;
-const STORES = ["last-played.json", "search-history.json", "devices.json", "downloads/downloads.json"];
+const STORES = ["history.json", "last-played.json", "search-history.json", "devices.json", "downloads/downloads.json"];
 const ADA = USERS.ada.id;
 const BEN = USERS.ben.id;
 
@@ -24,6 +25,15 @@ async function push(h: Harness, users: string[], until: number | null = h.now())
 const naming = (h: Harness, id: string) =>
   STORES.filter((f) => existsSync(join(h.dir, f)) && readFileSync(join(h.dir, f), "utf8").includes(id));
 
+/** A film watched on the way, which only the player knows of. */
+const watches = (h: Harness, who: "ada" | "ben") =>
+  h.player.services.history.watchedOffline(
+    USERS[who],
+    { Id: IDS.film, Type: "Movie", Name: "Invented Film" } as Parameters<WatchHistory["watchedOffline"]>[1],
+    20 * 60 * 10_000_000,
+    h.now(),
+  );
+
 /** Leaves something of the user in every file. */
 async function uses(h: Harness, who: "ada" | "ben") {
   const cookie = await h.login(who);
@@ -31,6 +41,7 @@ async function uses(h: Harness, who: "ada" | "ben") {
   const { lastPlayed } = h.player.services;
   lastPlayed.opened(`p-${who}`, { Id: IDS.source, RunTimeTicks: 1 } as Parameters<typeof lastPlayed.opened>[1]);
   lastPlayed.reported(id, IDS.film, `p-${who}`, "stop");
+  watches(h, who);
   await h.post("/api/search/history", { q: `words of ${who}` }, cookie);
   const app = await h.request("/api/auth/login", {
     method: "POST",
@@ -79,6 +90,17 @@ describe("an account that is gone", () => {
     await push(h, []);
     expect(naming(h, ADA)).toEqual(STORES);
     expect(await ada.me()).toBe(200);
+  });
+
+  it("one that was made while a list was on its way keeps what it has watched since", async () => {
+    const h = harness();
+    watches(h, "ada");
+    const watched = () => h.player.services.history.page(USERS.ada.id, null, 10).views.length;
+    await push(h, [BEN]); // read before the account was made
+    expect(watched()).toBe(1);
+    await push(h, [BEN, ADA]);
+    await push(h, [BEN, ADA]);
+    expect(watched()).toBe(1);
   });
 
   it("one that is back in the next list was never gone", async () => {
