@@ -288,13 +288,12 @@ export function RunPanel(p: {
   const [phase, setPhase] = useState<"loading" | "idle" | "running" | "lost" | "done">("loading");
   const [summary, setSummary] = useState<RunSummary | null>(null);
   const [err, setErr] = useState("");
-  /** a start is on its way: a second press must not start another run */
-  const [starting, setStarting] = useState(false);
-
   /** a run went on this page: only then is its end news */
   const [followed, setFollowed] = useState(false);
   /** Stays while the buttons come and go, so it keeps the focus of the one that was pressed. */
   const status = useRef<HTMLDivElement>(null);
+  /** a start is on its way: a second press must not start another run */
+  const [starting, setStarting] = useState(false);
 
   const nav = useNavigate();
   const { data: cfg } = useSuspenseQuery(configQuery);
