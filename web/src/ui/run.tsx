@@ -288,6 +288,10 @@ export function RunPanel(p: {
   const [phase, setPhase] = useState<"loading" | "idle" | "running" | "lost" | "done">("loading");
   const [summary, setSummary] = useState<RunSummary | null>(null);
   const [err, setErr] = useState("");
+  /** a run went on this page: only then is its end news */
+  const [followed, setFollowed] = useState(false);
+  /** Stays while the buttons come and go, so it keeps the focus of the one that was pressed. */
+  const status = useRef<HTMLDivElement>(null);
   /** a start is on its way: a second press must not start another run */
   const [starting, setStarting] = useState(false);
 
@@ -317,10 +321,12 @@ export function RunPanel(p: {
 
   const attach = (kind: string, id: string | null) => {
     run.current = { kind, id };
+    setFollowed(true);
     setPhase("running");
   };
   const start = async () => {
     if (starting) return;
+    status.current?.focus({ preventScroll: true });
     setStarting(true);
     setErr("");
     setSummary(null);
@@ -341,6 +347,7 @@ export function RunPanel(p: {
   };
   const goOnWithoutThem = async () => {
     if (starting || !off) return;
+    status.current?.focus({ preventScroll: true });
     setStarting(true);
     setErr("");
     try {
@@ -452,12 +459,24 @@ export function RunPanel(p: {
       <section className="card" id={p.embedded ? "run-card" : undefined}>
         {p.embedded ? <h2>{p.label}</h2> : null}
         <p>{p.intro}</p>
+        <div role="status" id="run-status" ref={status} tabIndex={-1}>
+          {phase === "lost" ? (
+            <p>
+              <Spinner /> The connection was interrupted. Reconnecting…
+            </p>
+          ) : (
+            <span className="sr-only">
+              {phase === "running"
+                ? "Loge is working."
+                : phase === "done" && summary && followed
+                  ? summary.failed
+                    ? `Finished, ${summary.failed} failed.`
+                    : "Finished, everything worked."
+                  : ""}
+            </span>
+          )}
+        </div>
         {phase === "running" ? <RunLog onDone={(s) => (s ? settle(s) : setPhase("lost"))} /> : null}
-        {phase === "lost" ? (
-          <p>
-            <Spinner /> The connection was interrupted. Reconnecting…
-          </p>
-        ) : null}
         {failed && p.kind === "apply" ? (
           <Notice kind="warn">
             <p id="run-failed">{failedText(summary.results, summary.checks)}</p>
