@@ -254,7 +254,9 @@ function SourcesPage() {
     ];
     return (
       <>
-        <PageHead title="Sources">Where your {kinds || "films and series"} come from.</PageHead>
+        <PageHead title="Sources" part="apply">
+          Where your {kinds || "films and series"} come from.
+        </PageHead>
         <section className="card" id="sources-picked">
           <h2>Your sources</h2>
           <ul className="summary">
@@ -340,15 +342,17 @@ function SourcesPage() {
       }
     >
       <Text id="debridkey" type="password" value={key} onChange={setKey} />
-      {check.isPending ? (
-        <small className="hint">
-          <Spinner /> Asking {prov?.name ?? debrid}…
-        </small>
-      ) : verdict ? (
-        <small className={`hint ${verdict.ok === false ? "bad" : "good"}`} id="keyverdict">
-          {verdict.ok === false ? <Icon name="cross" /> : verdict.ok ? <Icon name="check" /> : null} {verdict.detail}
-        </small>
-      ) : null}
+      <span role="status">
+        {check.isPending ? (
+          <small className="hint">
+            <Spinner /> Asking {prov?.name ?? debrid}…
+          </small>
+        ) : verdict ? (
+          <small className={`hint ${verdict.ok === false ? "bad" : "good"}`} id="keyverdict">
+            {verdict.ok === false ? <Icon name="cross" /> : verdict.ok ? <Icon name="check" /> : null} {verdict.detail}
+          </small>
+        ) : null}
+      </span>
     </Field>
   );
 

@@ -338,6 +338,11 @@
     margin-top: 8px;
     padding: 10px 14px;
   }
+  /* they take the focus from a button that went away, and are nothing to press */
+  h1[tabindex="-1"],
+  #run-status {
+    outline: none;
+  }
   /* the top of every page */
   .head {
     margin-bottom: 20px;

@@ -72,8 +72,13 @@ export function Choice<T extends string>(p: {
   );
 }
 
+/** A message on the page. A screen reader says it when it appears: an error at once, anything else after what it reads. */
 export function Notice(p: { kind?: "ok" | "warn" | "error" | "info"; children: ReactNode }) {
-  return <div className={`notice ${p.kind ?? "info"}`}>{p.children}</div>;
+  return (
+    <div className={`notice ${p.kind ?? "info"}`} role={p.kind === "error" ? "alert" : "status"}>
+      {p.children}
+    </div>
+  );
 }
 
 export function Checks(p: { lines: { ok: boolean; text: string }[] }) {

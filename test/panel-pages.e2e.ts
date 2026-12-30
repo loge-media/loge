@@ -1901,3 +1901,130 @@ it("says on a server on the internet that the page is not encrypted, before the 
     await page.close();
   }
 });
+
+/** What has the keyboard's focus: the id of the element, or its tag and text. */
+const focused = (page: Page) =>
+  page.evaluate<string>(
+    "document.activeElement.id || document.activeElement.tagName + ' ' + document.activeElement.textContent.slice(0, 40)",
+  );
+
+it("tells a screen reader what went wrong and what was saved", async () => {
+  const { page, api } = await open(1280);
+  api["GET /api/state"] = { admin: false, user: null, version: "1.0.0" };
+  await page.route("**/api/setup/token", (route) =>
+    route.fulfill({ status: 403, json: { error: "wrong setup token" } }),
+  );
+  await page.goto(`${url}/setup`);
+  await page.locator("#token").fill("fixture");
+  await page.keyboard.press("Enter");
+  await page.getByRole("alert").getByText("wrong setup token").waitFor();
+
+  api["GET /api/state"] = answers()["GET /api/state"];
+  await page.goto(`${url}/language`);
+  // the status is on the page before its text, or some screen readers miss it
+  await page.locator('[role="status"]:empty').first().waitFor({ state: "attached" });
+  await page.locator("#save").click();
+  await page.getByRole("status").getByText("Saved. Apply to bring").waitFor();
+  await page.close();
+});
+
+it("tells a screen reader how a run goes, and keeps the focus when its button goes away", async () => {
+  const { page, api } = await open(1280);
+  api["GET /api/run"] = { running: null, id: null, last: null };
+  api["POST /api/apply"] = { started: true, id: "run-1" };
+  let end = () => {};
+  const ended = new Promise<void>((resolve) => {
+    end = resolve;
+  });
+  await page.route("**/api/run/events", async (route) => {
+    await ended;
+    const done = { ...last(1), id: "run-1" };
+    await route.fulfill({
+      contentType: "text/event-stream",
+      body: `event: done\ndata: ${JSON.stringify(done)}\n\n`,
+    });
+  });
+  await page.goto(`${url}/apply`);
+  await page.locator("#run").focus();
+  await page.keyboard.press("Enter");
+  await page.getByText("Working…").waitFor();
+  const status = page.locator('#run-status[role="status"]');
+  expect(await status.textContent()).toBe("Loge is working.");
+  expect(await focused(page)).toBe("run-status");
+  end();
+  await page.locator("#run-failed").waitFor();
+  expect(await status.textContent()).toBe("Finished, 1 failed.");
+  expect(await focused(page)).toBe("run-status");
+  await page.close();
+});
+
+it("moves the focus to the heading of the next step, not on the first page", async () => {
+  const { page, api } = await open(1280);
+  const config = api["GET /api/config"] as Record<string, unknown>;
+  api["GET /api/config"] = { ...config, setupDone: false, step: "/language" };
+  await page.goto(`${url}/language`);
+  await page.locator("#save").waitFor();
+  expect(await focused(page)).toMatch(/^BODY/);
+  await page.locator("#save").focus();
+  await page.keyboard.press("Enter");
+  await page.waitForURL("**/profiles");
+  await expect.poll(() => focused(page)).toMatch(/^H1 /);
+
+  // Sources: the run takes the page's place, and "Change sources" brings the page back
+  api["GET /api/config"] = { ...config, setupDone: false, step: "/apply" };
+  api["POST /api/apply/auto"] = { started: false, running: null, id: "run-0", last: last(1) };
+  await page.goto(`${url}/apply`);
+  await page.locator("#back").focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => focused(page)).toBe("H1 Sources");
+
+  api["GET /api/state"] = { admin: false, user: null, version: "1.0.0" };
+  api["POST /api/setup/token"] = { ok: true };
+  await page.goto(`${url}/setup`);
+  await page.locator("#token").fill("fixture");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => focused(page)).toBe("H1 Admin account");
+  await page.close();
+});
+
+it("gives the focus back to the button that opened the folder picker", async () => {
+  const { page } = await open(1280);
+  await page.goto(`${url}/storage`);
+  for (const close of ["#pick", "Escape"]) {
+    await page.locator("#browse").focus();
+    await page.keyboard.press("Enter");
+    await page.locator(".picker #pick:enabled").waitFor();
+    if (close === "Escape") await page.keyboard.press(close);
+    else await page.locator(close).click();
+    await page.locator(".picker").waitFor({ state: "detached" });
+    expect(await focused(page), close).toBe("browse");
+  }
+  await page.close();
+});
+
+it("adds a language when asked to, not with every arrow key", async () => {
+  const { page, api } = await open(1280);
+  let sent: { presets: { language: { prefer: string[] } } } | undefined;
+  await page.route("**/api/config", (route) => {
+    if (route.request().method() === "PUT") sent = route.request().postDataJSON();
+    return route.fulfill({ json: api[`${route.request().method()} /api/config`] });
+  });
+  await page.goto(`${url}/language`);
+  const list = page.locator("#prefer li");
+  await page.locator("#addlang").focus();
+  const before = await list.count();
+  for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowDown");
+  expect(await list.count()).toBe(before);
+  const picked = (await page.locator("#addlang option:checked").textContent()) ?? "";
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  expect(await list.count()).toBe(before + 1);
+  expect(await list.last().textContent()).toContain(picked);
+  expect(await focused(page)).toBe("addlang");
+  // picked and forgotten: saved all the same
+  await page.locator("#addlang").selectOption("ko");
+  await page.locator("#save").click();
+  await expect.poll(() => sent?.presets.language.prefer.at(-1)).toBe("ko");
+  expect(await list.last().textContent()).toContain("Korean");
+  await page.close();
+});
