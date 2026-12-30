@@ -415,6 +415,18 @@ it("gets through with an optional service that does not start, and with no sourc
     );
     expect(saved).toEqual({ valid: true });
 
+    // the session ends on the server while a form is open: signing in on top of it goes on where it was
+    await page.goto(`${url}language`);
+    await page.locator("#tz").selectOption("Europe/Vienna");
+    await page.context().clearCookies();
+    await page.locator("#save").click();
+    await page.locator("#again-password").fill("wizard-test-only");
+    await page.keyboard.press("Enter");
+    await page.locator("#sign-in-again").waitFor({ state: "detached" });
+    await page.locator("#save").click();
+    await page.waitForURL("**/profiles");
+    expect(loadConfig(join(dir, "loge.yaml")).timezone).toBe("Europe/Vienna");
+
     const failing = (...services: string[]) => ({
       changed: 0,
       failed: services.length,

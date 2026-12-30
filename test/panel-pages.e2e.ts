@@ -582,13 +582,88 @@ it("offers neither a start nor Finish before it knows the last run, and no Finis
   await page.close();
 });
 
-it("goes to the sign-in when the session ended during a run", async () => {
+/** The answers of a server without a session for this browser, until `signIn` was asked with the right password. */
+async function signedOut(page: Page, api: Record<string, unknown>) {
+  const none = { status: 401, json: { error: "login required" } };
+  let out = true;
+  const state = api["GET /api/state"] as Record<string, unknown>;
+  await page.route("**/api/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/auth/sign-in/username") {
+      if (route.request().postDataJSON().password !== "fixture")
+        return route.fulfill({ status: 401, json: { message: "Invalid username or password" } });
+      out = false;
+      return route.fulfill({ headers: { "x-loge-token": "new" }, json: { token: "x", user: { id: "1" } } });
+    }
+    if (!out) return route.fallback();
+    return path === "/api/state" ? route.fulfill({ json: { ...state, user: null } }) : route.fulfill(none);
+  });
+}
+
+it("asks for the login when the session ended during a run, and finds the run again", async () => {
   const { page, api } = await dropped("/apply", "apply", null);
-  api["GET /api/state"] = { admin: true, user: null, version: "1.0.0" };
-  await page.route("**/api/run", (route) => route.fulfill({ status: 401, json: { error: "login required" } }));
-  await page.waitForURL("**/login");
-  await expect.poll(() => page.title()).toBe("Sign in · Loge");
+  await signedOut(page, api);
+  const dialog = page.getByRole("dialog", { name: "You are signed out" });
+  await dialog.waitFor();
+  api["GET /api/run"] = { running: null, id: null, last: { ...last(), id: "run-1" } };
+  await dialog.getByLabel("Password").fill("fixture");
+  await page.keyboard.press("Enter");
+  await page.getByText("All green").waitFor();
+  expect(page.url()).toMatch(/\/apply$/);
+  expect(await dialog.count()).toBe(0);
   await page.close();
+});
+
+it("keeps what was typed when the session ends in the middle of a form", async () => {
+  const { page, api, seen } = await open(390);
+  await page.goto(`${url}/storage`);
+  await page.locator("#media").fill("/srv/typed");
+  await signedOut(page, api);
+  await page.locator("#save").focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "You are signed out" });
+  await dialog.waitFor();
+  expect(await overflow(page)).toBe(0);
+  // "Not now" leaves the page usable; the next thing the user asks for brings the question back
+  await dialog.getByRole("button", { name: "Not now" }).click();
+  await dialog.waitFor({ state: "detached" });
+  await page.getByText("You were signed out before this went through.").waitFor();
+  await page.locator("#save").click();
+  // the user name is filled in already
+  expect(await dialog.getByLabel("User name").inputValue()).toBe("admin");
+  await dialog.getByLabel("Password").fill("wrong");
+  await page.keyboard.press("Enter");
+  await dialog.getByText("Invalid username or password").waitFor();
+  await dialog.getByLabel("Password").fill("fixture");
+  await page.keyboard.press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  expect(page.url()).toMatch(/\/storage$/);
+  expect(await page.locator("#media").inputValue()).toBe("/srv/typed");
+  expect(await page.evaluate("document.activeElement.id")).toBe("save");
+  // the button tests the folder first: the same press goes through now
+  expect(seen).not.toContain("POST /api/storage/test");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => seen).toContain("POST /api/storage/test");
+  await page.close();
+});
+
+it("leads back to the page one wanted after signing in, and never out of the panel", async () => {
+  for (const [from, to] of [
+    ["/storage", "/storage"],
+    ["/login?next=https%3A%2F%2Fother.example%2Fstorage", "/services"],
+    ["/login?next=%2F%2Fother.example%2Fstorage", "/services"],
+    ["/login?next=%2Fstorage%2F..%2F%2Fother.example", "/services"],
+    ["/login?next=javascript%3Aalert(1)", "/services"],
+  ] as const) {
+    const { page, api } = await open(1280);
+    await signedOut(page, api);
+    await page.goto(`${url}${from}`);
+    await page.locator("#user").fill("admin");
+    await page.locator("#password").fill("fixture");
+    await page.keyboard.press("Enter");
+    await page.waitForURL(`${url}${to}`);
+    await page.close();
+  }
 });
 
 it("names passed and failed checks, and shows the settings tab once the final test passes", async () => {

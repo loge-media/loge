@@ -1,9 +1,18 @@
 // Starting an engine run and following it over SSE; the result table.
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { goOnWithout, META, type PluginId, serviceName } from "../../../src/plugins/meta.ts";
-import { ApiError, api, apiToken, call, configQuery, errText, type RunSummary, TOKEN_HEADER } from "../lib/api.ts";
+import {
+  ApiError,
+  api,
+  apiToken,
+  call,
+  configQuery,
+  errorOf,
+  errText,
+  type RunSummary,
+  TOKEN_HEADER,
+} from "../lib/api.ts";
 import { detailText, failedText, statusText, stepText } from "../lib/runText.ts";
 import { saveText } from "../lib/save.ts";
 import { Checks, Notice, Spinner } from "./form.tsx";
@@ -144,7 +153,7 @@ export function Results({ summary: s }: { summary: RunSummary }) {
 async function saveRunLog(name: string): Promise<void> {
   const res = await api.run.logs[":name"].$get({ param: { name } });
   // the log is text, an error is JSON like everywhere
-  if (!res.ok) throw new Error(((await res.json()) as unknown as { error?: string }).error ?? `${res.status}`);
+  if (!res.ok) throw await errorOf(res as { status: number; json(): Promise<unknown> });
   saveText(`loge-${name}`, await res.text());
 }
 
@@ -291,7 +300,6 @@ export function RunPanel(p: {
   /** a start is on its way: a second press must not start another run */
   const [starting, setStarting] = useState(false);
 
-  const nav = useNavigate();
   const { data: cfg } = useSuspenseQuery(configQuery);
   /** "Continue without …" was pressed: lead on by itself once that run passed */
   const goOn = useRef(false);
@@ -395,13 +403,9 @@ export function RunPanel(p: {
       let r: RunState;
       try {
         r = await call(api.run.$get());
-      } catch (e) {
-        if (gone) return;
-        if (e instanceof ApiError && e.status === 401) {
-          // the session ended meanwhile; the run goes on, and this page finds it again after signing in
-          qc.clear();
-          await nav({ to: "/login" });
-        } else timer = setTimeout(ask, 2000);
+      } catch {
+        // also when the session ended meanwhile: the page asks for the login (SignInAgain), then this finds the run again
+        if (!gone) timer = setTimeout(ask, 2000);
         return;
       }
       if (gone) return;

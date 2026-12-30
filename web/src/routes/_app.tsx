@@ -8,12 +8,13 @@ import { useNews } from "../lib/updates.ts";
 import { Spinner } from "../ui/form.tsx";
 import { useSeen } from "../ui/page.tsx";
 import { Shell } from "../ui/shell.tsx";
+import { SignInAgain } from "../ui/sign-in.tsx";
 
 export const Route = createFileRoute("/_app")({
-  beforeLoad: async ({ context: { queryClient } }) => {
+  beforeLoad: async ({ context: { queryClient }, location }) => {
     const s = await queryClient.fetchQuery(stateQuery);
     if (!s.admin) throw redirect({ to: "/setup" });
-    if (!s.user) throw redirect({ to: "/login" });
+    if (!s.user) throw redirect({ to: "/login", search: { next: location.pathname } });
   },
   loader: ({ context: { queryClient } }) => queryClient.ensureQueryData(configQuery),
   component: AppLayout,
@@ -122,6 +123,7 @@ function AppLayout() {
       >
         <Outlet />
       </Suspense>
+      <SignInAgain />
     </Shell>
   );
 }
