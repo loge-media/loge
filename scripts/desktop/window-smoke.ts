@@ -51,7 +51,7 @@ if (process.argv[2] === "start") {
   console.log(JSON.stringify({ pid: loge.pid, open: home, home, watch: home, player: home + "player/", reopen: at("reopen") }));
 } else {
   note("stop");
-  await new Promise((r) => setTimeout(r, 2000));
+  await new Promise((r) => setTimeout(r, existsSync(at("quick")) ? 300 : 2000));
   try { process.kill(Number(readFileSync(at("pid"), "utf8"))); } catch {}
   note("stopped");
 }
@@ -293,6 +293,23 @@ await scene("opened again while an update takes over: the window goes, as before
 });
 
 if (!mac) {
+  await scene(
+    "the update page closed and opened again: nothing starts, the update needs this process gone",
+    async (s) => {
+      writeFileSync(join(s.data, "update"), "");
+      // it has to end before the page goes by itself, after 2.5 seconds
+      writeFileSync(join(s.data, "quick"), "");
+      const w = await s.open();
+      await s.asked(["start"], 60_000);
+      await sleep(800);
+      system.close(w);
+      await s.again();
+      await s.gone(w);
+      await sleep(1000);
+      await s.asked(ONCE);
+    },
+  );
+
   await scene("the installer after that double click: nothing opens again", async (s) => {
     const w = await s.up();
     system.close(w);

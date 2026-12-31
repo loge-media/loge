@@ -64,7 +64,9 @@ jobs:
       - run: node scripts/audit.ts
 
   # Loge Desktop's windows, which only a Windows and a Mac can compile and open: with a stand-in for Loge behind them
+  # Not for a release: it builds the real windows itself, and a Mac that is not free there would cost all its packages.
   window-windows:
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     runs-on: windows-2022
     timeout-minutes: 15
     permissions:
@@ -80,6 +82,7 @@ jobs:
       - run: node scripts\desktop\window-smoke.ts "$env:RUNNER_TEMP\programs"
 
   window-macos:
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     runs-on: macos-15
     timeout-minutes: 15
     permissions:

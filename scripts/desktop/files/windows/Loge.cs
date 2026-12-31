@@ -184,10 +184,12 @@ class Window : Form
     readonly string version = Version();
     int pid;
     /**
-     * hidden: closed while Loge started, to come back when it is opened again. told: to quit, by the installer.
-     * again: opened while Loge ends, to start once more afterwards. ready: WebView2 is there, a start can show its page
+     * hidden: closed while Loge started, to come back when it is opened again. again: opened while Loge ends, to start once
+     * more afterwards. ready: WebView2 is there, a start can show its page. updating: the tool waits for this process to end
      */
-    bool starting, quitting, done, full, hidden, told, checking, again, ready;
+    bool starting, quitting, done, full, hidden, checking, again, ready, updating;
+    /** to quit, by the installer; set by the thread that hears it, so that no start gets ahead of it (Ended) */
+    volatile bool told;
     /** the start under way: a stop before it has launched Loge would find nothing to stop */
     Task startTask;
     FormWindowState before;
@@ -218,7 +220,7 @@ class Window : Form
             if (quitting) { again = !told; return; }
             ShowAgain();
         });
-        Listen(name + "-quit", delegate { told = true; Close(); });
+        Listen(name + "-quit", delegate { Close(); }, delegate { told = true; });
     }
 
     void ShowAgain()
@@ -248,10 +250,11 @@ class Window : Form
         return b;
     }
 
-    void Listen(string ev, Action act)
+    /** `atOnce` runs on the listening thread, `act` in the window when it gets to it. */
+    void Listen(string ev, Action act, Action atOnce = null)
     {
         EventWaitHandle h = new EventWaitHandle(false, EventResetMode.AutoReset, ev);
-        Thread t = new Thread(delegate () { while (true) { h.WaitOne(); if (IsHandleCreated) BeginInvoke(act); } });
+        Thread t = new Thread(delegate () { while (true) { h.WaitOne(); if (atOnce != null) atOnce(); if (IsHandleCreated) BeginInvoke(act); } });
         t.IsBackground = true;
         t.Start();
     }
@@ -352,7 +355,7 @@ class Window : Form
 
     void Start()
     {
-        if (starting || quitting) return;
+        if (starting || quitting || updating) return;
         starting = true;
         Splash("starting", "");
         startTask = Task.Run(delegate
@@ -405,6 +408,7 @@ class Window : Form
             try { Process.Start(si).Dispose(); }
             catch (Exception e) { Splash("failed", "The update could not be started: " + e.Message); return; }
         }
+        updating = true;
         Dictionary<string, object> back = new Dictionary<string, object>();
         if (u != null && u.ContainsKey("back")) back["back"] = u["back"];
         Splash("updating", u != null && u.ContainsKey("version") ? (string)u["version"] : "", back);
@@ -538,7 +542,7 @@ class Window : Form
     void Ended()
     {
         // done: the session ends
-        if (!again || told || done) { done = true; Close(); return; }
+        if (!again || told || done || updating) { done = true; Close(); return; }
         again = quitting = false;
         pid = 0;
         home = player = reopen = null;

@@ -55,6 +55,8 @@ static int cli(int argc, char **argv) {
  * goes, too
  */
 @property BOOL starting, quitting, buttons, updating, misplaced, hidden, checking, again, leaving, answered;
+/** when macOS said that the session ends, by the time since the computer started; 0: never */
+@property NSTimeInterval powerOff;
 @property(strong) dispatch_source_t ended;
 - (void)finish;
 @end
@@ -217,6 +219,7 @@ static NSDictionary *progressIn(NSData *line) {
 
 - (void)sessionEnds:(NSNotification *)n {
   self.leaving = YES;
+  self.powerOff = NSProcessInfo.processInfo.systemUptime;
 }
 
 /** Whether the quit that is being answered comes from the end of the session: only then its event has a reason. */
@@ -560,8 +563,8 @@ static void outside(NSURL *u) {
     if (session) self.leaving = YES;
     return NSTerminateLater;
   }
-  // a logout that was called off long ago does not count
-  self.leaving = session;
+  // the window closed just after macOS said that the session ends; a logout that was called off counts no longer than this
+  self.leaving = session || (self.powerOff > 0 && NSProcessInfo.processInfo.systemUptime - self.powerOff < 30);
   self.quitting = YES;
   [self.window orderOut:nil];
   // what plays stops now, not when Loge has ended

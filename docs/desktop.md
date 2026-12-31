@@ -457,7 +457,7 @@ The ways, none of them taken yet:
   manifest with `minisign`, serve the folder. Never with a real installation's data folder.
 - `scripts/desktop/window-smoke.ts` (Windows and macOS, no installation): the real window with a stand-in for Loge behind it,
   closed and opened again and during an update; on Windows also with `--quit` and at the end of a session. CI compiles both
-  windows and runs it (the jobs `window-windows` and `window-macos`).
+  windows and runs it for pull requests and master (the jobs `window-windows` and `window-macos`).
 - `pnpm desktop:smoke`: the built bundle with the real services and a made-up add-on that serves a generated film:
   setup, second Apply, the player (sign-in, suggestions, search, play, another audio track, subtitles, going on watching), direct play, transcoding, one service restarted, crashes, port conflict, restart, stop during
   the start, a moved data folder, quit. Runs on Linux, on a Mac (`node scripts/desktop/smoke.ts /path/to/Loge.app`) and on
