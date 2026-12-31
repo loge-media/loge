@@ -62,6 +62,7 @@ function Setup() {
         <Gate title="Welcome to Loge" onSubmit={checkToken}>
           <p>To prove this is your server, enter the setup token. It is in the controller's log:</p>
           <pre className="cmd">docker logs loge</pre>
+          <p>If the log shows more than one, take the last: every restart of Loge makes a new one.</p>
           <Field label="Setup token">
             <Text id="token" value={token} onChange={setToken} placeholder="XXXX-XXXX-XXXX" />
           </Field>

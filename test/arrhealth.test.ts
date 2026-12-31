@@ -7,7 +7,7 @@ import { parseConfig } from "../src/config.ts";
 import { type Ctx, Secrets, WARNING } from "../src/ctx.ts";
 import type { Docker } from "../src/docker.ts";
 import { Store } from "../src/secrets.ts";
-import { type DiskSpace, downloadHealth, downloadHealthResult } from "../src/wire/arrhealth.ts";
+import { type DiskSpace, downloadHealth, downloadHealthResult, type HealthItem } from "../src/wire/arrhealth.ts";
 
 const TB = 1e12;
 const GB = 1e9;
@@ -73,6 +73,24 @@ describe("downloadHealthResult()", () => {
       roots,
     );
     expect(r).toEqual({ status: "ok", detail: `${WARNING}Sonarr: Indexers unavailable due to failures: x` });
+  });
+
+  it("leaves out that an app has an update: Loge pins the versions", () => {
+    // the message is in the app's language: the check's name counts
+    const update = { source: "UpdateCheck", type: "warning", message: "Neues Update ist verfügbar" };
+    const down = { source: "IndexerStatusCheck", type: "warning", message: "Indexers unavailable due to failures: x" };
+    const health = (items: HealthItem[]) =>
+      downloadHealthResult(
+        [
+          { app: "prowlarr", items: [update] },
+          { app: "sonarr", items },
+        ],
+        disks(2 * TB),
+        roots,
+      );
+    expect(health([update])).toEqual({ status: "ok", detail: "Prowlarr, Sonarr healthy" });
+    // it hides no other warning
+    expect(health([update, down])).toEqual({ status: "ok", detail: `${WARNING}Sonarr: ${down.message}` });
   });
 
   it("does not fail for missing indexers when no source is set up", () => {

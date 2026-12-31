@@ -41,6 +41,9 @@ const CHOSEN: Record<string, (app: App) => string> = {
     `no source reports new releases by itself (RSS), so ${app === "radarr" ? "films" : "new episodes"} come only when they are searched for; add a source with RSS on Sources to change that`,
 };
 
+/** Not for the user to act on: Loge pins the version of each app, and a newer one comes with a release of Loge. */
+const PINNED = "UpdateCheck";
+
 /**
  * What the apps say only because no indexer is set up: Prowlarr and the *arr apps call that an error, and the *arr apps
  * warn about searching on top. Indexers that are there but do not answer are something else and stay.
@@ -72,7 +75,7 @@ export function downloadHealthResult(
   for (const { app, items } of health) {
     const expected = noSource ? noIndexer(items) : [];
     for (const i of items) {
-      if (expected.includes(i)) continue;
+      if (expected.includes(i) || i.source === PINNED) continue;
       const chosen = i.type === "error" ? CHOSEN[i.source ?? ""] : undefined;
       if (chosen) warnings.push(`${NAMES[app]}: ${chosen(app)}`);
       else if (i.type === "error") errors.push(`${NAMES[app]}: ${i.message}`);

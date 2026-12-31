@@ -46,6 +46,8 @@ docker compose up -d
 docker compose logs loge     # shows the one-time setup token
 ```
 
+If the log shows more than one token, the last one counts: until there is an account, every restart of Loge makes a new one.
+
 Keep `container_name: loge` and the volume's `name: loge-data`: the commands on the other pages use both.
 
 Only Loge itself is in this file. It creates the other containers by itself, so they do not show up in `docker compose ps`.

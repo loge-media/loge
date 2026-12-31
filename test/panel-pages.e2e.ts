@@ -437,6 +437,51 @@ it("says how to update a Loge that runs under Compose, and offers no button for 
   await page.close();
 });
 
+it("says that it looks for finished releases only, on a Loge that is none, and how to go on by hand", async () => {
+  const { page, api } = await open(390);
+  const update = api["GET /api/update"] as object;
+  const show = async (current: string, tag: string, more: object = {}) => {
+    api["GET /api/update"] = { ...update, current, image: `registry.example/fixture/loge${tag}`, ...more };
+    await page.goto(`${url}/updates`);
+    await page.locator("#uptodate").waitFor();
+    expect(await overflow(page)).toBe(0);
+    return page.locator("#uptodate").textContent();
+  };
+  const hand = page.locator("#by-hand");
+  const compose = { project: "media", service: "controller", files: "/srv/stacks/media/compose.yml", swapped: false };
+
+  // the quick start before the first release: the version is nobody's release
+  expect(await show("0.2.2", ":latest", { compose })).toBe("No newer release found.");
+  await hand.getByText("None is newer than this Loge 0.2.2").waitFor();
+  await hand.getByText("docker compose pull controller").waitFor();
+  expect(await show("0.2.2", ":edge")).toBe("No newer release found.");
+  await hand.getByText("docker pull registry.example/fixture/loge:edge").waitFor();
+  // a name without a tag is Docker's "latest"
+  await show("0.2.2", "");
+  await hand.getByText("image tag latest").waitFor();
+
+  // a test version: its tag never moves, so pulling it again would bring nothing
+  expect(await show("0.3.0-rc.1", ":0.3.0-rc.1", { compose })).toBe("No newer release found.");
+  await hand.getByText("It is a test version.").waitFor();
+  await hand.getByText("/srv/stacks/media/compose.yml").waitFor();
+  expect(await hand.getByText("pull").count()).toBe(0);
+  // the finished release is offered to it as to any other
+  const latest = { version: "0.3.0", image: "registry.example/fixture/loge:0.3.0", changes: [] };
+  api["GET /api/update"] = { ...(api["GET /api/update"] as object), compose: null, check: { at, latest } };
+  await page.goto(`${url}/updates`);
+  await page.locator("#update").getByText("Update to 0.3.0").waitFor();
+  expect(await hand.count()).toBe(0);
+
+  await show("0.2.2", `@sha256:${"a".repeat(64)}`);
+  await hand.getByText("no version number in the name").waitFor();
+
+  // a release is up to date, and a check that failed is neither
+  expect(await show("1.0.0", ":1.0.0")).toBe("Loge is up to date.");
+  expect(await hand.count()).toBe(0);
+  expect(await show("1.0.0", ":1.0.0", { check: { at, error: "no answer" } })).toBe("The last check did not work.");
+  await page.close();
+});
+
 it("asks before a rollback", async () => {
   const { page, seen } = await open(1280);
   await page.goto(`${url}/updates`);
