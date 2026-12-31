@@ -49,8 +49,14 @@ static int cli(int argc, char **argv) {
 @property pid_t pid;
 /** to the launcher while it starts Loge (callOff) */
 @property(strong) NSFileHandle *launcher;
-/** hidden: closed while Loge started, to come back when it is opened again */
-@property BOOL starting, quitting, buttons, updating, misplaced, hidden, checking;
+/**
+ * hidden: closed while Loge started, to come back when it is opened again. again: opened while Loge ends, to start once more
+ * afterwards. leaving: the session ends, nothing starts any more. answered: Loge has ended and macOS knows whether the app
+ * goes, too
+ */
+@property BOOL starting, quitting, buttons, updating, misplaced, hidden, checking, again, leaving, answered;
+/** when macOS said that the session ends, by the time since the computer started; 0: never */
+@property NSTimeInterval powerOff;
 @property(strong) dispatch_source_t ended;
 - (void)finish;
 @end
@@ -200,9 +206,26 @@ static NSDictionary *progressIn(NSData *line) {
                                           return e;
                                         }];
 
+  // logging out, a restart, a shutdown: said before the apps are asked to quit
+  [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self
+                                                     selector:@selector(sessionEnds:)
+                                                         name:NSWorkspaceWillPowerOffNotification
+                                                       object:nil];
+
   [self.window makeKeyAndOrderFront:nil];
   [NSApp activateIgnoringOtherApps:YES];
   [self start];
+}
+
+- (void)sessionEnds:(NSNotification *)n {
+  self.leaving = YES;
+  self.powerOff = NSProcessInfo.processInfo.systemUptime;
+}
+
+/** Whether the quit that is being answered comes from the end of the session: only then its event has a reason. */
+static BOOL sessionQuit(void) {
+  const AEKeyword reason = 'why?'; // kAEQuitReason
+  return [[NSAppleEventManager sharedAppleEventManager].currentAppleEvent attributeDescriptorForKeyword:reason] != nil;
 }
 
 /** With an empty toolbar the title bar is as high as the pages' bar, and macOS centres the buttons in it. */
@@ -361,7 +384,9 @@ static NSString *scripted(NSDictionary *d) {
 - (void)update:(NSDictionary *)u {
   self.updating = YES;
   if (self.quitting) return [NSApp replyToApplicationShouldTerminate:YES];
-  [self show:@"updating" detail:[u[@"version"] isKindOfClass:NSString.class] ? u[@"version"] : @""];
+  [self show:@"updating"
+      detail:[u[@"version"] isKindOfClass:NSString.class] ? u[@"version"] : @""
+        with:[u[@"back"] isEqual:@YES] ? @{@"back" : @YES} : nil];
   // long enough to read why the window goes
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [NSApp terminate:nil]; });
 }
@@ -506,7 +531,9 @@ static void outside(NSURL *u) {
 
 /** The icon in the Dock, or the app opened once more. */
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)a hasVisibleWindows:(BOOL)visible {
-  [self showAgain];
+  // Loge ends undisturbed first (finish); after the answer nothing can change it any more
+  if (!self.quitting) [self showAgain];
+  else if (!self.answered) self.again = YES;
   return NO;
 }
 
@@ -529,7 +556,15 @@ static void outside(NSURL *u) {
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)a {
   if (self.updating || self.misplaced) return NSTerminateNow;
-  if (self.quitting) return NSTerminateLater;
+  BOOL session = sessionQuit();
+  // now and then macOS asks once more right after the answer: "later" would leave the app behind for good, without a window
+  if (self.answered) return self.again && !self.leaving && !session ? NSTerminateCancel : NSTerminateNow;
+  if (self.quitting) {
+    if (session) self.leaving = YES;
+    return NSTerminateLater;
+  }
+  // the window closed just after macOS said that the session ends; a logout that was called off counts no longer than this
+  self.leaving = session || (self.powerOff > 0 && NSProcessInfo.processInfo.systemUptime - self.powerOff < 30);
   self.quitting = YES;
   [self.window orderOut:nil];
   // what plays stops now, not when Loge has ended
@@ -554,7 +589,24 @@ static void outside(NSURL *u) {
 - (void)finish {
   NSMutableArray *args = [NSMutableArray arrayWithObjects:@"stop", @"--version", self.version, nil];
   if (self.pid > 0) [args addObjectsFromArray:@[ @"--pid", [NSString stringWithFormat:@"%d", self.pid] ]];
-  [self run:args wait:60 progress:nil done:^(int code, NSString *out, NSString *err) { [NSApp replyToApplicationShouldTerminate:YES]; }];
+  [self run:args wait:60 progress:nil done:^(int code, NSString *out, NSString *err) { [self over]; }];
+}
+
+/** Loge has ended: this app goes, too, or calls that off and starts Loge anew when it was opened meanwhile. Still one app. */
+- (void)over {
+  BOOL stays = self.again && !self.leaving;
+  self.answered = YES;
+  [NSApp replyToApplicationShouldTerminate:!stays];
+  if (!stays) return;
+  // a second question about the same quit comes within milliseconds, and must not end the Loge that starts here
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    if (self.leaving) return [NSApp terminate:nil];
+    self.again = self.quitting = self.answered = NO;
+    self.home = self.watch = self.player = self.reopen = nil;
+    [self showAgain];
+    [NSApp activateIgnoringOtherApps:YES];
+    [self start];
+  });
 }
 
 - (BOOL)applicationSupportsSecureRestorableState:(NSApplication *)a {

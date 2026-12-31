@@ -97,7 +97,14 @@ What the window does:
   (`loge-desktop restart` in a terminal). Quitting the app on the Mac (⌘Q) during a start calls the start off: the window
   writes a line to the launcher, which ends the Loge it has started (`src/desktop/calloff.ts`). Only the first start after
   an update still goes on to its end, without the window: cut short, it would count as a version that does not work. Windows
-  shutting down is never held up: Loge gets four seconds, then the job ends the rest. The panel leaves out its "Quit Loge" there: it tells
+  shutting down is never held up: Loge gets four seconds, then the job ends the rest.
+- Opening Loge again in the seconds it takes to end: it ends undisturbed, and then the same window comes back and starts it
+  once more. It is never a second process, so no second Loge can meet the first on the data folder. Nothing starts again
+  when the installer closes Loge (`--quit`), when an update takes over, or when the session ends. On Linux there is no
+  window: the second launcher waits until the Loge that is ending is gone (`main.ts`).
+  On the Mac, macOS now and then asks a second time whether the app may quit, right after the answer (about one close in 50 hung on
+  macOS 15): once Loge has ended, that is answered at once, or the app would stay behind without a window.
+- The panel leaves out its "Quit Loge" in the window: it tells
   the window by ` LogeDesktop/<version>` at the end of the user agent (`web/src/lib/edition.ts`). In the browser (Linux, or
   an address typed elsewhere) nothing changes.
 - Only Loge's pages on 127.0.0.1 open inside; other http and https addresses go to the default browser, every other kind of
@@ -304,6 +311,10 @@ The running Loge only downloads and notes the consent. The launcher starts the u
 copied to `updates/tool` in the data folder, because nothing of the program may be in use (`src/desktop/update/tool.ts`;
 the files are listed in `journal.ts`).
 
+While the tool takes over, the window (on Linux the terminal or a notification) says that Loge is being updated and that
+settings and data stay; on the way back it says instead that they come back as they were before the update (`back` in
+`Turn`, `handover.ts`).
+
 1. Loge ends in order. The tool takes the locks of the data folder and of the update.
 2. Signature, version, hash; room on the disk; unpack the new program; copy the data (without caches and logs).
 3. Swap: on macOS the two apps change places in one step (`Loge exchange`, so that there is no moment without `Loge.app`), on
@@ -445,6 +456,9 @@ The ways, none of them taken yet:
 - Updates with real packages: build two versions with a throwaway key (`desktop:build --update FILE --as-version V`, `FILE` as
   `scripts/desktop/update.json` with `http://127.0.0.1:PORT` addresses, the only ones allowed without https), sign their
   manifest with `minisign`, serve the folder. Never with a real installation's data folder.
+- `scripts/desktop/window-smoke.ts` (Windows and macOS, no installation): the real window with a stand-in for Loge behind it,
+  closed and opened again and during an update; on Windows also with `--quit` and at the end of a session. CI compiles both
+  windows and runs it for pull requests and master (the jobs `window-windows` and `window-macos`).
 - `pnpm desktop:smoke`: the built bundle with the real services and a made-up add-on that serves a generated film:
   setup, second Apply, the player (sign-in, suggestions, search, play, another audio track, subtitles, going on watching), direct play, transcoding, one service restarted, crashes, port conflict, restart, stop during
   the start, a moved data folder, quit. Runs on Linux, on a Mac (`node scripts/desktop/smoke.ts /path/to/Loge.app`) and on

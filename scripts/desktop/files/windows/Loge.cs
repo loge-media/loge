@@ -1,5 +1,6 @@
 // Loge.exe: Loge Desktop's window on Windows. It starts Loge (src/desktop/main.ts "start --window"), shows the panel and the
-// player in WebView2, the Edge engine that comes with Windows, and ends Loge when it is closed. Their pages have the bar with
+// player in WebView2, the Edge engine that comes with Windows, and ends Loge when it is closed; opened again before Loge has
+// ended, this same window comes back afterwards and starts it anew. Their pages have the bar with
 // Watch | Settings themselves (web/src/lib/window-bar.ts). Compiled with the C# compiler every Windows has
 // (scripts/desktop/build.ts).
 //
@@ -182,8 +183,13 @@ class Window : Form
     /** read once: what this window's Loge is (StopArgs) */
     readonly string version = Version();
     int pid;
-    /** hidden: closed while Loge started, to come back when it is opened again. told: to quit, by the installer */
-    bool starting, quitting, done, full, hidden, told, checking;
+    /**
+     * hidden: closed while Loge started, to come back when it is opened again. again: opened while Loge ends, to start once
+     * more afterwards. ready: WebView2 is there, a start can show its page. updating: the tool waits for this process to end
+     */
+    bool starting, quitting, done, full, hidden, checking, again, ready, updating;
+    /** to quit, by the installer; set by the thread that hears it, so that no start gets ahead of it (Ended) */
+    volatile bool told;
     /** the start under way: a stop before it has launched Loge would find nothing to stop */
     Task startTask;
     FormWindowState before;
@@ -210,13 +216,19 @@ class Window : Form
         splash = File.ReadAllText(Path.Combine(Program.Root, "splash.html"), Encoding.UTF8);
         Listen(name + "-show", delegate
         {
-            if (quitting) return;
-            hidden = false;
-            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-            Show();
-            Activate();
+            // Loge ends undisturbed first (OnFormClosing), and stays gone when the installer wants that
+            if (quitting) { again = !told; return; }
+            ShowAgain();
         });
-        Listen(name + "-quit", delegate { told = true; Close(); });
+        Listen(name + "-quit", delegate { Close(); }, delegate { told = true; });
+    }
+
+    void ShowAgain()
+    {
+        hidden = false;
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Show();
+        Activate();
     }
 
     Button BackButton()
@@ -238,10 +250,11 @@ class Window : Form
         return b;
     }
 
-    void Listen(string ev, Action act)
+    /** `atOnce` runs on the listening thread, `act` in the window when it gets to it. */
+    void Listen(string ev, Action act, Action atOnce = null)
     {
         EventWaitHandle h = new EventWaitHandle(false, EventResetMode.AutoReset, ev);
-        Thread t = new Thread(delegate () { while (true) { h.WaitOne(); if (IsHandleCreated) BeginInvoke(act); } });
+        Thread t = new Thread(delegate () { while (true) { h.WaitOne(); if (atOnce != null) atOnce(); if (IsHandleCreated) BeginInvoke(act); } });
         t.IsBackground = true;
         t.Start();
     }
@@ -312,6 +325,7 @@ class Window : Form
             if (f.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited) return;
             web.Reload();
         };
+        ready = true;
         Start();
     }
 
@@ -341,7 +355,7 @@ class Window : Form
 
     void Start()
     {
-        if (starting || quitting) return;
+        if (starting || quitting || updating) return;
         starting = true;
         Splash("starting", "");
         startTask = Task.Run(delegate
@@ -394,7 +408,10 @@ class Window : Form
             try { Process.Start(si).Dispose(); }
             catch (Exception e) { Splash("failed", "The update could not be started: " + e.Message); return; }
         }
-        Splash("updating", u != null && u.ContainsKey("version") ? (string)u["version"] : "");
+        updating = true;
+        Dictionary<string, object> back = new Dictionary<string, object>();
+        if (u != null && u.ContainsKey("back")) back["back"] = u["back"];
+        Splash("updating", u != null && u.ContainsKey("version") ? (string)u["version"] : "", back);
         System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
         t.Interval = 2500; // long enough to read why the window goes
         t.Tick += delegate { t.Stop(); Save(); done = true; Close(); };
@@ -517,8 +534,21 @@ class Window : Form
         {
             if (first != null) try { first.Wait(); } catch { }
             Loge.Run(StopArgs(), 60000);
-            BeginInvoke((Action)delegate { done = true; Close(); });
+            BeginInvoke((Action)Ended);
         });
+    }
+
+    /** Loge has ended: this window goes, too, or starts it anew when it was opened meanwhile. It is still the only one. */
+    void Ended()
+    {
+        // done: the session ends
+        if (!again || told || done || updating) { done = true; Close(); return; }
+        again = quitting = false;
+        pid = 0;
+        home = player = reopen = null;
+        ShowAgain();
+        // closed before WebView2 was there: OnShown starts it
+        if (ready) Start();
     }
 
     /** This window's Loge only, and no other that runs by now (#86). */

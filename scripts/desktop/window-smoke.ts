@@ -1,0 +1,357 @@
+// Loge Desktop's window, closed and opened again: the real Loge.exe or the Mac's Loge, with a stand-in for Loge behind it that
+// takes two seconds to end. CI runs it on both systems; it works in a temporary folder. FOLDER has the compiled window:
+//
+//   Windows  powershell -NoProfile -ExecutionPolicy Bypass -File scripts\desktop\windows-programs.ps1 -Out FOLDER -Libraries
+//   macOS    clang -O2 -Wall -Werror -fobjc-arc -framework Cocoa -framework WebKit -o FOLDER/Loge scripts/desktop/files/macos/Loge.m
+//   then     node scripts/desktop/window-smoke.ts FOLDER
+import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const programs = process.argv[2];
+const mac = process.platform === "darwin";
+if ((process.platform !== "win32" && !mac) || !programs) {
+  console.error("usage, on Windows or macOS: node scripts/desktop/window-smoke.ts FOLDER (with the compiled window)");
+  process.exit(2);
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** In the place of src/desktop/main.ts: notes what the window asks for, and answers as Loge does. */
+const LOGE = `
+import { spawn } from "node:child_process";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const data = process.env.LOGE_DESKTOP_DATA;
+const at = (f) => join(data, f);
+const note = (w) => appendFileSync(at("log"), w + "\\n");
+if (process.argv[2] === "start") {
+  note("start");
+  if (existsSync(at("update"))) {
+    rmSync(at("update"));
+    console.log(JSON.stringify({ update: { version: "0.0.1", back: true } }));
+    process.exit(0);
+  }
+  const loge = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+  loge.unref();
+  writeFileSync(at("pid"), String(loge.pid));
+  const home = process.env.LOGE_TEST_PAGE;
+  console.log(JSON.stringify({ pid: loge.pid, open: home, home, watch: home, player: home + "player/", reopen: at("reopen") }));
+} else {
+  note("stop");
+  await new Promise((r) => setTimeout(r, existsSync(at("quick")) ? 300 : 2000));
+  try { process.kill(Number(readFileSync(at("pid"), "utf8"))); } catch {}
+  note("stopped");
+}
+`;
+
+const work = mkdtempSync(join(tmpdir(), "loge-window-"));
+/** the installed program, and in it what the window finds Loge by */
+const root = join(work, mac ? "Loge.app" : "Loge");
+const inside = mac ? join(root, "Contents", "Resources") : root;
+mkdirSync(join(inside, "app", "src", "desktop"), { recursive: true });
+mkdirSync(join(inside, "runtime"));
+copyFileSync(process.execPath, join(inside, "runtime", mac ? "node" : "node.exe"));
+copyFileSync(fileURLToPath(new URL("files/splash.html", import.meta.url)), join(inside, "splash.html"));
+writeFileSync(join(inside, "app", "package.json"), '{ "type": "module" }\n');
+writeFileSync(join(inside, "app", "src", "desktop", "main.ts"), LOGE);
+const page = createServer((_, res) => res.end("<!doctype html><title>Loge</title>")).listen(0, "127.0.0.1");
+await new Promise((r) => page.once("listening", r));
+const home = `http://127.0.0.1:${(page.address() as AddressInfo).port}/`;
+
+/** What a scene does with a window; `pid` is the window's process. */
+interface System {
+  /** a double click while none is open */
+  open(env: Record<string, string>): Promise<number>;
+  /** a double click while one is open or closing: it must not become a second one */
+  again(env: Record<string, string>): Promise<void>;
+  close(pid: number): void;
+  shown(pid: number): boolean;
+  running(pid: number): boolean;
+  kill(): void;
+}
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+async function until(what: string, ok: () => boolean, ms = 20_000) {
+  for (const end = Date.now() + ms; !ok(); await sleep(50)) if (Date.now() > end) throw new Error(what);
+}
+
+const powershell = (script: string) =>
+  execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8" }).trim();
+const started: ChildProcess[] = [];
+function exe(env: Record<string, string>, ...args: string[]): ChildProcess {
+  const p = spawn(join(root, "Loge.exe"), args, { env: { ...process.env, ...env }, stdio: "ignore" });
+  started.push(p);
+  return p;
+}
+const over = (p: ChildProcess) => p.exitCode !== null || p.signalCode !== null;
+
+function windows(): System {
+  for (const f of readdirSync(programs as string))
+    copyFileSync(join(programs as string, f), f === "loge-helper.exe" ? join(root, "runtime", f) : join(root, f));
+  writeFileSync(join(root, "version"), "0.0.2\n");
+  return {
+    open: async (env) => exe(env).pid as number,
+    again: async (env) => {
+      const p = exe(env);
+      await until("the second Loge.exe stays", () => over(p));
+    },
+    // the cross in the corner: WM_CLOSE
+    close: (pid) => void execFileSync("taskkill", ["/PID", String(pid)], { stdio: "ignore" }),
+    shown: (pid) =>
+      !["", "0"].includes(powershell(`(Get-Process -Id ${pid} -ErrorAction SilentlyContinue).MainWindowHandle`)),
+    running: (pid) => started.some((p) => p.pid === pid && !over(p)),
+    kill: () => {
+      for (const p of started) if (!over(p)) p.kill();
+    },
+  };
+}
+/** What Windows tells a window when the user signs out or the computer shuts down. */
+const signOut = (p: number) =>
+  void powershell(`Add-Type @"
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class W {
+  delegate bool Each(IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr l);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint p);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr w, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
+  public static void End(uint pid) {
+    EnumWindows(delegate (IntPtr w, IntPtr l) {
+      uint p; GetWindowThreadProcessId(w, out p);
+      StringBuilder s = new StringBuilder(100); GetWindowText(w, s, 100);
+      if (p == pid && s.ToString() == "Loge") { SendMessage(w, 0x11, IntPtr.Zero, IntPtr.Zero); SendMessage(w, 0x16, (IntPtr)1, IntPtr.Zero); }
+      return true;
+    }, IntPtr.Zero);
+  }
+}
+"@
+[W]::End(${p})`);
+
+/** Quits an app as the Dock does ("quit PID"), and looks whether it has a window on the screen ("shown PID"). */
+const HAND = `
+#import <Cocoa/Cocoa.h>
+int main(int argc, char **argv) {
+  @autoreleasepool {
+    pid_t pid = atoi(argv[2]);
+    if (!strcmp(argv[1], "quit")) return ![[NSRunningApplication runningApplicationWithProcessIdentifier:pid] terminate];
+    NSArray *all = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+    for (NSDictionary *w in all)
+      if ([w[(id)kCGWindowOwnerPID] intValue] == pid && [w[(id)kCGWindowLayer] intValue] == 0) return 0;
+    return 1;
+  }
+}
+`;
+function macos(): System {
+  mkdirSync(join(root, "Contents", "MacOS"));
+  copyFileSync(join(programs as string, "Loge"), join(root, "Contents", "MacOS", "Loge"));
+  const entries = {
+    CFBundleExecutable: "Loge",
+    CFBundleIdentifier: "test.loge.window",
+    CFBundleName: "Loge",
+    CFBundlePackageType: "APPL",
+  };
+  const plist = Object.entries({ ...entries, CFBundleShortVersionString: "0.0.2" }).map(
+    ([k, v]) => `<key>${k}</key><string>${v}</string>`,
+  );
+  writeFileSync(
+    join(root, "Contents", "Info.plist"),
+    `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>${plist.join("")}</dict></plist>`,
+  );
+  const hand = join(work, "hand");
+  writeFileSync(`${hand}.m`, HAND);
+  execFileSync("clang", ["-fobjc-arc", "-framework", "Cocoa", "-o", hand, `${hand}.m`], { stdio: "inherit" });
+  const pids = () =>
+    (spawnSync("pgrep", ["-f", `${root}/Contents/MacOS/Loge`], { encoding: "utf8" }).stdout ?? "")
+      .split("\n")
+      .filter(Boolean)
+      .map(Number);
+  const open = (env: Record<string, string>) =>
+    void execFileSync("open", [...Object.entries(env).flatMap(([k, v]) => ["--env", `${k}=${v}`]), root], {
+      stdio: "inherit",
+    });
+  return {
+    open: async (env) => {
+      open(env);
+      await until("the app does not start", () => pids().length > 0);
+      return pids()[0] as number;
+    },
+    again: async (env) => {
+      open(env);
+      await sleep(200);
+      if (pids().length > 1) throw new Error("a second app runs");
+    },
+    close: (pid) => void execFileSync(hand, ["quit", String(pid)]),
+    shown: (pid) => spawnSync(hand, ["shown", String(pid)]).status === 0,
+    running: alive,
+    kill: () => {
+      for (const p of pids()) process.kill(p, "SIGKILL");
+    },
+  };
+}
+const system = mac ? macos() : windows();
+
+let failed = 0;
+let scenes = 0;
+/** One try with a data folder of its own. */
+async function scene(what: string, run: (s: ReturnType<typeof stage>) => Promise<void>) {
+  const s = stage(join(work, `data-${++scenes}`));
+  try {
+    await run(s);
+    console.log(`ok      ${what}`);
+  } catch (e) {
+    failed++;
+    console.log(`FAILED  ${what}: ${(e as Error).message}\n        asked of Loge: ${s.log().join(", ")}`);
+  }
+  system.kill();
+  // on the Mac no job ends the stand-in with its window
+  try {
+    process.kill(Number(readFileSync(join(s.data, "pid"), "utf8")));
+  } catch {}
+}
+function stage(data: string) {
+  mkdirSync(data);
+  const env = { LOGE_DESKTOP_DATA: data, LOGE_TEST_PAGE: home };
+  const log = () => (existsSync(join(data, "log")) ? readFileSync(join(data, "log"), "utf8").trim().split("\n") : []);
+  const s = {
+    data,
+    env,
+    log,
+    open: () => system.open(env),
+    again: () => system.again(env),
+    /** Loge.exe --quit, the installer's */
+    quit: () => exe(env, "--quit"),
+    asked: async (want: string[], ms = 20_000) => {
+      await until("", () => log().length >= want.length, ms).catch(() => {});
+      if (log().join() !== want.join()) throw new Error(`expected ${want.join(", ")}`);
+    },
+    shown: (pid: number) => until("its window is not shown", () => system.shown(pid)),
+    gone: (pid: number) => until("the window's process still runs", () => !system.running(pid)),
+    /** A window with its page up. */
+    up: async () => {
+      const pid = await s.open();
+      await s.asked(["start"], 60_000);
+      await s.shown(pid);
+      await sleep(1500);
+      return pid;
+    },
+  };
+  return s;
+}
+const ONCE = ["start", "stop", "stopped"];
+
+await scene("closed: Loge ends, and the window with it", async (s) => {
+  const w = await s.up();
+  system.close(w);
+  await s.gone(w);
+  await s.asked(ONCE);
+});
+
+await scene("closed and opened again at once, twice: ends in order, then opens once", async (s) => {
+  const w = await s.up();
+  system.close(w);
+  await sleep(300);
+  await s.again();
+  await s.again();
+  await s.asked([...ONCE, "start"]);
+  await s.shown(w);
+  await sleep(3000);
+  await s.asked([...ONCE, "start"]);
+  // the second time is like the first, and nothing of it is left over
+  system.close(w);
+  await s.gone(w);
+  await s.asked([...ONCE, ...ONCE]);
+});
+
+await scene("opened again while an update takes over: the window goes, as before", async (s) => {
+  writeFileSync(join(s.data, "update"), "");
+  const w = await s.open();
+  await s.asked(["start"], 60_000);
+  await s.again();
+  await s.gone(w);
+  await sleep(1000);
+  await s.asked(["start"]);
+});
+
+if (!mac) {
+  await scene(
+    "the update page closed and opened again: nothing starts, the update needs this process gone",
+    async (s) => {
+      writeFileSync(join(s.data, "update"), "");
+      // it has to end before the page goes by itself, after 2.5 seconds
+      writeFileSync(join(s.data, "quick"), "");
+      const w = await s.open();
+      await s.asked(["start"], 60_000);
+      await sleep(800);
+      system.close(w);
+      await s.again();
+      await s.gone(w);
+      await sleep(1000);
+      await s.asked(ONCE);
+    },
+  );
+
+  await scene("the installer after that double click: nothing opens again", async (s) => {
+    const w = await s.up();
+    system.close(w);
+    await sleep(300);
+    await s.again();
+    const quit = s.quit();
+    await until("--quit does not end", () => over(quit), 60_000);
+    if (quit.exitCode !== 0) throw new Error(`--quit: exit code ${quit.exitCode}`);
+    await s.gone(w);
+    await sleep(2000);
+    // --quit looks for a Loge without a window, too
+    await s.asked([...ONCE, "stop", "stopped"]);
+  });
+
+  await scene("a double click while the installer closes Loge: nothing opens again", async (s) => {
+    const w = await s.up();
+    const quit = s.quit();
+    await s.asked(["start", "stop"]);
+    await s.again();
+    await until("--quit does not end", () => over(quit), 60_000);
+    await s.gone(w);
+    await sleep(2000);
+    await s.asked([...ONCE, "stop", "stopped"]);
+  });
+
+  await scene("signing out after that double click: nothing opens again", async (s) => {
+    const w = await s.up();
+    system.close(w);
+    await sleep(300);
+    await s.again();
+    signOut(w);
+    await s.gone(w);
+    await sleep(1000);
+    if (s.log().filter((l) => l === "start").length !== 1) throw new Error("it was started again");
+  });
+}
+
+page.close();
+await sleep(1000);
+try {
+  rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+} catch (e) {
+  console.log(`left behind: ${work} (${(e as Error).message})`);
+}
+process.exit(failed ? 1 : 0);
