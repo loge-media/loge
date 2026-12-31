@@ -1,6 +1,7 @@
-// Sources: where films and series come from. One question (a debrid account? "Set one up" leads through it), then Loge picks the indexers and stream
-// add-ons that fit this server (src/sources.ts: catalog metadata and the user's settings only; Loge names none). "Choose
-// yourself" opens the lists: Prowlarr's and AIOStreams' catalogs, private trackers by name, a preset to import.
+// Sources: where films and series come from. One question (a debrid account? "Set one up" leads through it), then the
+// lists of Prowlarr's and AIOStreams' catalogs: the entries that fit this server first (src/sources.ts: catalog metadata
+// and the user's settings only; Loge names none), private trackers by name, a preset to import. Nothing is ticked before
+// the user does it, and the wizard goes on without a source as well.
 // In the wizard Sources is also where they are applied: after saving, the same page runs Apply (once for these settings,
 // see RunPanel's autostart), shows how it goes, and offers to try again or to change the sources.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -8,7 +9,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import type { InferResponseType } from "hono/client";
 import { useEffect, useState } from "react";
 import { DEBRID_SERVICES, type DebridService } from "../../../../src/debridServices.ts";
-import { addonFits, langName, pickAddons, sourceLanguages } from "../../../../src/sources.ts";
+import { addonFits, langName, sourceLanguages } from "../../../../src/sources.ts";
 import { api, type ConfigPatch, call, errText } from "../../lib/api.ts";
 import { desktop } from "../../lib/edition.ts";
 import { picksIndexers } from "../../lib/steps.ts";
@@ -37,7 +38,6 @@ const fromAddons = (l: AddonIn[]): Picked =>
 const clean = (o: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== "" && v !== undefined));
 const plain = (html: string, n: number) => html.replace(/<[^>]+>/g, "").slice(0, n);
-const sameKeys = (a: Picked, names: string[]) => Object.keys(a).length === names.length && names.every((n) => n in a);
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const list = (parts: string[]) =>
   parts.length < 2 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
@@ -54,28 +54,17 @@ function SourcesPage() {
   const pickIdx = picksIndexers(c);
   const streaming = !!c.plugins?.includes("streaming");
   const anime = !!c.content?.includes("anime");
-  // With streaming the first run asks: "No" streams next to nothing, "Yes" needs a key. Downloads work either way.
-  // "new": no account yet, the page leads through getting one.
-  // "own": no source at all, only the files the user puts into the library folders. Not with streaming, which would be on
-  // with nothing to stream: there the page offers to switch to downloads only first.
-  const canOwn = pickIdx && !streaming;
-  const nothingSaved = !c.sources?.debrid && !c.sources?.indexers?.length;
-  const [hasDebrid, setHasDebrid] = useState<"yes" | "new" | "no" | "own" | undefined>(
-    c.sources?.debrid
-      ? "yes"
-      : page.wizard && streaming && !page.chose("sources")
-        ? undefined
-        : canOwn && nothingSaved && page.chose("sources")
-          ? "own"
-          : "no",
+  const nothingSaved = !c.sources?.debrid && !c.sources?.indexers?.length && !c.sources?.streamAddons?.length;
+  /** false when both lists are the user's own services' business: then there is nothing to pick here */
+  const canPick = pickIdx || streaming;
+  // The first run asks and answers nothing for the user. "new": no account yet, the page leads through getting one.
+  const [hasDebrid, setHasDebrid] = useState<"yes" | "new" | "no" | undefined>(
+    c.sources?.debrid ? "yes" : page.wizard && canPick && nothingSaved ? undefined : "no",
   );
-  const own = hasDebrid === "own";
   const [debrid, setDebrid] = useState(c.sources?.debrid?.provider ?? "");
   const [key, setKey] = useState("");
   const [indexers, setIndexers] = useState<Picked>(fromIndexers(c.sources?.indexers ?? []));
   const [addons, setAddons] = useState<Picked>(fromAddons(c.sources?.streamAddons ?? []));
-  /** null until the catalogs are in: then "custom" if the saved lists differ from what Loge would pick */
-  const [custom, setCustom] = useState<boolean | null>(null);
   const [q, setQ] = useState("");
   const [tracker, setTracker] = useState("");
   const [allIdx, setAllIdx] = useState(false);
@@ -111,29 +100,7 @@ function SourcesPage() {
     text: `${a.name} ${a.description}`,
   });
   const fits = (a: (typeof allAddons)[number]) => addonFits(meta(a), provider, anime);
-  const fitIdx = cat.filter((d) => d.fit).map((d) => d.name);
-  const fitAdd = pickAddons(allAddons.filter(fits).map(meta)).map((a) => a.id);
-
-  // Decide once the catalogs are in: nothing saved yet, or exactly Loge's pick → Loge keeps picking.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when the catalogs arrive
-  useEffect(() => {
-    if (!loaded || custom !== null) return;
-    const saved = Object.keys(indexers).length + Object.keys(addons).length;
-    setCustom(saved > 0 && !(sameKeys(indexers, fitIdx) && sameKeys(addons, fitAdd)));
-  }, [loaded]);
-
-  /** What gets saved: Loge's pick, or the lists the user ticked. */
-  const pickedIdx: Picked = own
-    ? {}
-    : custom
-      ? indexers
-      : Object.fromEntries(fitIdx.map((n) => [n, indexers[n] ?? {}]));
-  const pickedAdd: Picked = custom ? addons : Object.fromEntries(fitAdd.map((n) => [n, addons[n] ?? {}]));
-  const chooseYourself = () => {
-    setIndexers(pickedIdx);
-    setAddons(pickedAdd);
-    setCustom(true);
-  };
+  const fitIdx = cat.filter((d) => d.fit);
 
   const toggle = (set: React.Dispatch<React.SetStateAction<Picked>>, id: string) =>
     set((x) => {
@@ -149,36 +116,38 @@ function SourcesPage() {
     setErr("");
     try {
       const r = await call(api.sources.import.$post({ json }));
-      setIndexers((x) => ({ ...(custom ? x : pickedIdx), ...fromIndexers(r.indexers) }));
-      setAddons((x) => ({ ...(custom ? x : pickedAdd), ...fromAddons(r.streamAddons) }));
-      setCustom(true);
+      setIndexers((x) => ({ ...x, ...fromIndexers(r.indexers) }));
+      setAddons((x) => ({ ...x, ...fromAddons(r.streamAddons) }));
       setNote(`Imported ${r.indexers.length} indexer(s) and ${r.streamAddons.length} add-on(s). Review, then save.`);
     } catch (e) {
       setErr(errText(e));
     }
   };
 
-  const nIdx = pickIdx ? Object.keys(pickedIdx).length : 0;
-  const nAdd = streaming ? Object.keys(pickedAdd).length : 0;
+  const nIdx = pickIdx ? Object.keys(indexers).length : 0;
+  const nAdd = streaming ? Object.keys(addons).length : 0;
   const savedKey = !!page.cfg.secrets.debrid && c.sources?.debrid?.provider === debrid;
-  const needKey = withDebrid && (!debrid || (!key && !savedKey));
+  // spaces alone are no key, and must not replace a saved one
+  const typed = key.trim();
+  const needKey = withDebrid && (!debrid || (!typed && !savedKey));
   // The service is asked whether it accepts the key (typed, or the saved one) before Loge continues.
-  const checkKey = `${debrid}\n${key}`;
+  const checkKey = `${debrid}\n${typed}`;
   const check = useMutation({
     mutationFn: (k: string) =>
       call(
-        api.sources.debrid.$post({ json: { provider: debrid, name: prov?.name ?? debrid, ...(key ? { key } : {}) } }),
+        api.sources.debrid.$post({
+          json: { provider: debrid, name: prov?.name ?? debrid, ...(typed ? { key: typed } : {}) },
+        }),
       ).then((r) => ({ ...r, for: k })),
   });
   const verdict = check.data?.for === checkKey ? check.data : undefined;
-  const keyOk = hasDebrid === "no" || own || (!!verdict && verdict.ok !== false);
+  const keyOk = hasDebrid === "no" || (!!verdict && verdict.ok !== false);
   const unanswered = hasDebrid === undefined;
   // biome-ignore lint/correctness/useExhaustiveDependencies: check a saved key once when the page opens
   useEffect(() => {
     if (savedKey && hasDebrid === "yes") check.mutate(checkKey);
   }, []);
-  // with the user's own Sonarr and Radarr there may be nothing to pick here, and nothing missing either
-  const empty = (pickIdx || streaming) && nIdx + nAdd === 0 && hasDebrid === "no";
+  const nothing = canPick && nIdx + nAdd === 0;
   const tooMany = nAdd > 15;
 
   // Without debrid, streaming has only free direct-link add-ons, which find next to nothing. Offer the way that works.
@@ -206,7 +175,6 @@ function SourcesPage() {
       );
       await qc.invalidateQueries({ queryKey: ["config"] });
       if (install) return void (await nav({ to: "/install" }));
-      setCustom(null);
     } catch (e) {
       setErr(errText(e));
     }
@@ -222,19 +190,19 @@ function SourcesPage() {
         api.config.$put({
           json: {
             sources: {
-              ...(provider ? { debrid: { provider } } : {}),
+              ...(provider && !needKey ? { debrid: { provider } } : {}),
               indexers: pickIdx
-                ? Object.entries(pickedIdx).map(([name, f]) =>
+                ? Object.entries(indexers).map(([name, f]) =>
                     Object.keys(clean(f)).length ? { name, fields: clean(f) } : name,
                   )
                 : [],
               streamAddons: streaming
-                ? Object.entries(pickedAdd).map(([type, o]) =>
+                ? Object.entries(addons).map(([type, o]) =>
                     Object.keys(clean(o)).length ? { type, options: clean(o) } : type,
                   )
                 : [],
             },
-            secrets: provider && key ? { debridKey: key } : undefined,
+            secrets: provider && typed ? { debridKey: typed } : undefined,
             step: page.wizard ? "/apply" : page.next,
           },
         }),
@@ -251,6 +219,19 @@ function SourcesPage() {
     }
   };
 
+  /** On without a source. A key that was typed is still asked about first, and one the service refuses is not saved. */
+  const goOnWithoutSource = async () => {
+    if (withDebrid && !needKey && !keyOk) {
+      setErr("");
+      try {
+        if ((await check.mutateAsync(checkKey)).ok === false) return;
+      } catch (e) {
+        return setErr(errText(e));
+      }
+    }
+    await save();
+  };
+
   const kinds = [
     ...(c.content?.includes("movies") ? ["films"] : []),
     ...(c.content?.includes("series") ? ["series"] : []),
@@ -264,30 +245,31 @@ function SourcesPage() {
 
   if (phase === "apply") {
     const saved = c.sources;
-    const nothing = canOwn && nothingSaved;
+    const savedIdx = pickIdx ? (saved?.indexers?.length ?? 0) : 0;
+    const savedAdd = streaming ? (saved?.streamAddons?.length ?? 0) : 0;
     const into = [
-      ...(pickIdx && !nothing ? ["the indexers to Prowlarr"] : []),
-      ...(streaming ? ["the stream add-ons to AIOStreams"] : []),
+      ...(savedIdx ? ["the indexers to Prowlarr"] : []),
+      ...(savedAdd ? ["the stream add-ons to AIOStreams"] : []),
       ...(saved?.debrid ? ["your debrid account to the apps that use it"] : []),
     ];
     return (
       <>
-        <PageHead title="Sources">Where your {kinds || "films and series"} come from.</PageHead>
+        <PageHead title="Sources" part="apply">
+          Where your {kinds || "films and series"} come from.
+        </PageHead>
         <section className="card" id="sources-picked">
           <h2>Your sources</h2>
           <ul className="summary">
-            {nothing ? <li className="ok">Only your own files for now</li> : null}
+            {canPick && !savedIdx && !savedAdd ? (
+              <li>No source for now; you can add one later, under Sources</li>
+            ) : null}
             <li className={saved?.debrid ? "ok" : ""}>
               {saved?.debrid
                 ? `Debrid: ${providers.find((x) => x.id === saved.debrid?.provider)?.name ?? saved.debrid.provider}`
                 : "No debrid account"}
             </li>
-            {streaming ? (
-              <li className="ok">{count(saved?.streamAddons?.length ?? 0, "stream add-on", "stream add-ons")}</li>
-            ) : null}
-            {pickIdx && !nothing ? (
-              <li className="ok">{count(saved?.indexers?.length ?? 0, "indexer", "indexers")}</li>
-            ) : null}
+            {savedAdd ? <li className="ok">{count(savedAdd, "stream add-on", "stream add-ons")}</li> : null}
+            {savedIdx ? <li className="ok">{count(savedIdx, "indexer", "indexers")}</li> : null}
           </ul>
         </section>
         <RunPanel
@@ -360,15 +342,17 @@ function SourcesPage() {
       }
     >
       <Text id="debridkey" type="password" value={key} onChange={setKey} />
-      {check.isPending ? (
-        <small className="hint">
-          <Spinner /> Asking {prov?.name ?? debrid}…
-        </small>
-      ) : verdict ? (
-        <small className={`hint ${verdict.ok === false ? "bad" : "good"}`} id="keyverdict">
-          {verdict.ok === false ? <Icon name="cross" /> : verdict.ok ? <Icon name="check" /> : null} {verdict.detail}
-        </small>
-      ) : null}
+      <span role="status">
+        {check.isPending ? (
+          <small className="hint">
+            <Spinner /> Asking {prov?.name ?? debrid}…
+          </small>
+        ) : verdict ? (
+          <small className={`hint ${verdict.ok === false ? "bad" : "good"}`} id="keyverdict">
+            {verdict.ok === false ? <Icon name="cross" /> : verdict.ok ? <Icon name="check" /> : null} {verdict.detail}
+          </small>
+        ) : null}
+      </span>
     </Field>
   );
 
@@ -479,13 +463,9 @@ function SourcesPage() {
             },
             {
               value: "no",
-              label: desktop && page.wizard ? "Nothing yet, I want to look around first" : "No debrid account",
+              label: "No debrid account",
               hint: desktop ? (
-                page.wizard ? (
-                  "Loge opens, but most films will not play. You can add an account later, under Sources."
-                ) : (
-                  "Most films do not play without one."
-                )
+                "Most films do not play without one. You can add an account later, under Sources."
               ) : streaming ? (
                 downloads ? (
                   <>
@@ -506,25 +486,8 @@ function SourcesPage() {
                 </>
               ),
             },
-            ...(canOwn
-              ? [
-                  {
-                    value: "own" as const,
-                    label: "Only my own files for now",
-                    hint: "Loge downloads nothing. You can add a source later, under Sources.",
-                  },
-                ]
-              : []),
           ]}
         />
-        {own ? (
-          <Notice>
-            <p id="own-files">
-              Loge sets up Jellyfin and the library folders. Put your {kinds || "films and series"} into {folders} in
-              your media folder. Downloads and requests find nothing until you add a source on this page.
-            </p>
-          </Notice>
-        ) : null}
         {hasDebrid === "no" && streaming && !desktop ? (
           <Notice kind="warn">
             <p>
@@ -596,8 +559,13 @@ function SourcesPage() {
         ) : null}
       </section>
 
-      <section className="card" hidden={own}>
-        <h2>What Loge sets up</h2>
+      <section className="card">
+        <h2>Your sources</h2>
+        {canPick ? (
+          <p className="muted">
+            Nothing is picked for you: tick what you want in the {pickIdx && streaming ? "lists" : "list"} below.
+          </p>
+        ) : null}
         {(pickIdx && idx.isPending) || (streaming && aio.isPending) ? (
           <p>
             <Spinner /> Looking at what is available…
@@ -607,21 +575,7 @@ function SourcesPage() {
         {aio.error ? <Notice kind="error">Add-on catalog: {errText(aio.error)}</Notice> : null}
         {loaded ? (
           <ul className="summary" id="picked">
-            {streaming ? (
-              <li className={nAdd ? "ok" : "bad"}>
-                <b>
-                  {count(nAdd, "stream add-on", "stream add-ons")}
-                  <Term id="streamAddon" />
-                </b>{" "}
-                <span className="muted">
-                  {custom
-                    ? "picked by you"
-                    : provider
-                      ? `that fit best: through ${prov?.name ?? provider} first, then direct links`
-                      : "that stream as direct links"}
-                </span>
-              </li>
-            ) : null}
+            {nAdd ? <li className="ok">{count(nAdd, "stream add-on", "stream add-ons")}</li> : null}
             {downloads && !pickIdx ? (
               <li>
                 <b>
@@ -631,42 +585,16 @@ function SourcesPage() {
                 <span className="muted">your own Sonarr and Radarr keep theirs; Loge adds none</span>
               </li>
             ) : null}
-            {pickIdx ? (
-              <li className={nIdx ? "ok" : "bad"}>
-                <b>
-                  {count(nIdx, "indexer", "indexers")}
-                  <Term id="indexer" />
-                </b>{" "}
-                <span className="muted">
-                  {custom ? "picked by you" : `public torrent sites for ${kinds || "films and series"} in ${langs}`}
-                </span>
-              </li>
-            ) : null}
+            {nIdx ? <li className="ok">{count(nIdx, "indexer", "indexers")}</li> : null}
           </ul>
-        ) : null}
-        {loaded && !custom ? (
-          <p className="muted">
-            {desktop
-              ? "Loge picks these from what AIOStreams offers; add-ons that are down are left out."
-              : "Loge picks these from the catalogs on this server and leaves out sites that are down."}{" "}
-            <button type="button" className="link" id="custom" onClick={chooseYourself}>
-              Choose yourself
-            </button>
-          </p>
-        ) : null}
-        {custom ? (
-          <p className="muted">
-            <button type="button" className="link" id="auto" onClick={() => setCustom(false)}>
-              Let Loge pick again
-            </button>
-          </p>
         ) : null}
       </section>
 
-      {custom && !own && pickIdx && idx.data ? (
+      {pickIdx && idx.data ? (
         <section className="card">
           <h2>
-            Indexers <small className="muted">{Object.keys(indexers).length} picked</small>
+            Indexers
+            <Term id="indexer" /> <small className="muted">{Object.keys(indexers).length} picked</small>
           </h2>
           <p className="muted" id="idxhint">
             {allIdx
@@ -712,10 +640,11 @@ function SourcesPage() {
         </section>
       ) : null}
 
-      {custom && streaming && aio.data ? (
+      {streaming && aio.data ? (
         <section className="card">
           <h2>
-            Stream add-ons <small className="muted">{Object.keys(addons).length} picked</small>
+            Stream add-ons
+            <Term id="streamAddon" /> <small className="muted">{Object.keys(addons).length} picked</small>
           </h2>
           <p className="muted">At most 15: AIOStreams refuses more, and each one makes every search a little slower.</p>
           <ul className="catalog" id="addons">
@@ -752,7 +681,7 @@ function SourcesPage() {
         </section>
       ) : null}
 
-      <details className="advanced" id="import" hidden={own}>
+      <details className="advanced" id="import">
         <summary>Import a preset (URL or file)</summary>
         <p className="muted">
           A YAML or JSON file with <code>indexers</code> and <code>streamAddons</code> (optionally under{" "}
@@ -782,25 +711,38 @@ function SourcesPage() {
       </details>
 
       {note ? <Notice>{note}</Notice> : null}
-      {empty && loaded ? (
-        <Notice kind="warn">
-          Nothing to watch from yet: without a debrid account or any source, {streaming ? "streams" : "downloads"} find
-          nothing. Pick at least one, or{" "}
-          {canOwn
-            ? "choose “Only my own files for now” above."
-            : downloads && !desktop
-              ? "switch to downloads only above if you only want to watch your own files."
-              : "let Loge pick again."}
+      {nothing ? (
+        <Notice>
+          <p id="no-source">
+            No source is picked{page.wizard ? " yet. You can go on without one and add it later, under Sources." : "."}
+            {desktop
+              ? " Until then, Loge finds films and series, but plays none."
+              : ` Until then, Loge finds nothing to ${list([...(streaming ? ["stream"] : []), ...(pickIdx ? ["download"] : [])]).replace(" and ", " or ")}.`}
+            {pickIdx ? ` Your own ${kinds || "films and series"} play from ${folders} in your media folder.` : ""}
+          </p>
         </Notice>
       ) : null}
       {err ? <Notice kind="error">{err}</Notice> : null}
       <div className="actions">
+        {page.wizard && nothing ? (
+          <button type="button" id="nosource" onClick={goOnWithoutSource} disabled={check.isPending || saving}>
+            Continue without a source
+          </button>
+        ) : null}
         <button
           type="button"
           id="save"
           className="primary"
           onClick={keyOk ? save : () => check.mutate(checkKey)}
-          disabled={(!loaded && !own) || unanswered || needKey || empty || tooMany || check.isPending || saving}
+          disabled={
+            !loaded ||
+            unanswered ||
+            needKey ||
+            (page.wizard && nothing && keyOk) ||
+            tooMany ||
+            check.isPending ||
+            saving
+          }
         >
           {check.isPending ? (
             <>

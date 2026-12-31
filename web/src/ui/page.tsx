@@ -6,8 +6,7 @@ import { type ReactNode, useState } from "react";
 import { adoptQuery, configQuery } from "../lib/api.ts";
 import { desktop } from "../lib/edition.ts";
 import { isSetting, nextStep, type Seen, type StepPath, showsAdopt, stepOf, stepsFor } from "../lib/steps.ts";
-import { Notice } from "./form.tsx";
-import { useTitle } from "./shell.tsx";
+import { usePlace, useTitle } from "./shell.tsx";
 
 /** What the wizard has found out that changes its steps: whether this host runs media containers already. */
 export function useSeen(): Seen {
@@ -17,13 +16,17 @@ export function useSeen(): Seen {
   return { adopt: showsAdopt(scan.isError ? undefined : scan.data) };
 }
 
-/** The top of every page: where you are (the wizard's step, "Settings", this server), the title and a sentence. */
-export function PageHead(p: { title: string; children?: ReactNode }) {
+/**
+ * The top of every page: where you are (the wizard's step, "Settings", this server), the title and a sentence. `part`
+ * names what the page shows when one path has several views.
+ */
+export function PageHead(p: { title: string; part?: string; children?: ReactNode }) {
   const { data: cfg } = useSuspenseQuery(configQuery);
   const path = useLocation({ select: (l) => l.pathname });
   const steps = stepsFor(cfg.config, useSeen());
   const step = cfg.setupDone ? -1 : steps.findIndex((s) => s.to === stepOf(path));
   useTitle(p.title);
+  const heading = usePlace(`${path} ${p.part ?? ""}`);
   return (
     <div className="head">
       <p className="eyebrow">
@@ -35,7 +38,9 @@ export function PageHead(p: { title: string; children?: ReactNode }) {
               ? "This computer"
               : "This server"}
       </p>
-      <h1>{p.title}</h1>
+      <h1 ref={heading} tabIndex={-1}>
+        {p.title}
+      </h1>
       {p.children ? <p className="lead">{p.children}</p> : null}
     </div>
   );
@@ -43,16 +48,18 @@ export function PageHead(p: { title: string; children?: ReactNode }) {
 
 /** After saving a page outside the wizard: nothing has changed on the server yet, Apply does that. */
 export function Saved(p: { show: boolean; children?: ReactNode }) {
-  if (!p.show) return null;
+  // the status is there before its text: screen readers say what changes in one, not always what comes with it
   return (
-    <Notice kind="ok">
-      <div className="between">
-        <span>{p.children ?? "Saved. Apply to bring the services in line."}</span>
-        <Link to="/apply" className="button" id="to-apply">
-          Go to Apply
-        </Link>
-      </div>
-    </Notice>
+    <div role="status">
+      {p.show ? (
+        <div className="notice ok between">
+          <span>{p.children ?? "Saved. Apply to bring the services in line."}</span>
+          <Link to="/apply" className="button" id="to-apply">
+            Go to Apply
+          </Link>
+        </div>
+      ) : null}
+    </div>
   );
 }
 

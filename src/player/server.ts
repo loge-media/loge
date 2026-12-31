@@ -188,7 +188,13 @@ export function createPlayer(opts: PlayerOptions): Player {
     lastPlayed: new LastPlayed(opts.dataDir, now, (detail) => logger.warn("lastplayed.unsaved", { detail })),
     history: new WatchHistory(opts.dataDir, now, (detail) => logger.warn("history.unsaved", { detail })),
     searches: new SearchHistoryStore(opts.dataDir, now, (detail) => logger.warn("searches.unsaved", { detail })),
-    goneAccounts: new GoneAccounts(() => [services.lastPlayed, services.searches, services.apps, services.downloads]),
+    goneAccounts: new GoneAccounts(() => [
+      services.history,
+      services.lastPlayed,
+      services.searches,
+      services.apps,
+      services.downloads,
+    ]),
     sealer: () => {
       const secret = settings.current()?.session.secret;
       if (!secret) return null;

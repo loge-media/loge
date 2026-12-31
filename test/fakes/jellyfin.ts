@@ -132,6 +132,8 @@ export function fakeJellyfin() {
     closed: false,
     /** `/Users/Me` alone gives no useful answer, while films still come */
     meDown: false,
+    /** `/Items` answers these questions with 503, while the rest still comes */
+    listDown: null as ((query: URLSearchParams) => boolean) | null,
     /** what PlaybackInfo waits for before it answers */
     hang: null as Promise<void> | null,
     /** when anybody played any title last */
@@ -202,7 +204,7 @@ export function fakeJellyfin() {
     const url = new URL(c.req.url);
     const body = c.req.method === "GET" || c.req.method === "HEAD" ? "" : await c.req.raw.clone().text();
     calls.push({ method: c.req.method, path: url.pathname, query: url.searchParams, headers: c.req.raw.headers, body });
-    if (down) return c.text("down", 503);
+    if (down || (url.pathname === "/Items" && state.listDown?.(url.searchParams))) return c.text("down", 503);
     await next();
   });
 

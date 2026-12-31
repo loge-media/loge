@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 // the player has it: the apps take its folder as it is, and not this one
 import { SOURCE_URL } from "../../../player/src/lib/source.ts";
 import { apiToken, stateQuery } from "../lib/api.ts";
@@ -19,6 +19,23 @@ export function useTitle(title: string) {
   useEffect(() => {
     document.title = `${title} · Loge`;
   }, [title]);
+}
+
+/** What the last heading stood for (see usePlace). */
+let lastPlace: string | undefined;
+
+/**
+ * For the heading of a page, or of a part that takes the page's place. The button that led there is gone, and the focus
+ * with it, so the heading takes it: a screen reader says where one is now, and Tab goes on from there. Not on the
+ * first page, where the browser starts at the top by itself.
+ */
+export function usePlace(place: string) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (lastPlace !== undefined && lastPlace !== place) heading.current?.focus({ preventScroll: true });
+    lastPlace = place;
+  }, [place]);
+  return heading;
 }
 
 /** Loge Desktop: between the player and these pages. The player has the same switch at the same place. */
@@ -160,10 +177,13 @@ export function Bare(p: { children: ReactNode }) {
 /** A page of its own around one card, under the brand mark: the way in (setup, sign-in) and dead ends. */
 export function Gate(p: { title: string; children: ReactNode; onSubmit?: (e: React.FormEvent) => void }) {
   useTitle(p.title);
+  const heading = usePlace(`gate ${p.title}`);
   const inner = (
     <>
       <span className="mark" />
-      <h1>{p.title}</h1>
+      <h1 ref={heading} tabIndex={-1}>
+        {p.title}
+      </h1>
       {p.children}
     </>
   );

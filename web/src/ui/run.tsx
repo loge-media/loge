@@ -2,7 +2,7 @@
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { goOnWithout, META, serviceName } from "../../../src/plugins/meta.ts";
+import { goOnWithout, META, type PluginId, serviceName } from "../../../src/plugins/meta.ts";
 import { ApiError, api, apiToken, call, configQuery, errText, type RunSummary, TOKEN_HEADER } from "../lib/api.ts";
 import { detailText, failedText, statusText, stepText } from "../lib/runText.ts";
 import { saveText } from "../lib/save.ts";
@@ -256,7 +256,8 @@ export function RunLog(p: { onDone: (s: RunSummary | null) => void }) {
 }
 
 /** A plugin's title inside a sentence. */
-const inText = (title: string) => title.charAt(0).toLowerCase() + title.slice(1);
+const inText = (id: PluginId) =>
+  id === "player" ? "Loge's player" : META[id].title.charAt(0).toLowerCase() + META[id].title.slice(1);
 
 /** Start (or re-attach to) a run and show its log and results. */
 export function RunPanel(p: {
@@ -287,6 +288,10 @@ export function RunPanel(p: {
   const [phase, setPhase] = useState<"loading" | "idle" | "running" | "lost" | "done">("loading");
   const [summary, setSummary] = useState<RunSummary | null>(null);
   const [err, setErr] = useState("");
+  /** a run went on this page: only then is its end news */
+  const [followed, setFollowed] = useState(false);
+  /** Stays while the buttons come and go, so it keeps the focus of the one that was pressed. */
+  const status = useRef<HTMLDivElement>(null);
   /** a start is on its way: a second press must not start another run */
   const [starting, setStarting] = useState(false);
 
@@ -316,10 +321,12 @@ export function RunPanel(p: {
 
   const attach = (kind: string, id: string | null) => {
     run.current = { kind, id };
+    setFollowed(true);
     setPhase("running");
   };
   const start = async () => {
     if (starting) return;
+    status.current?.focus({ preventScroll: true });
     setStarting(true);
     setErr("");
     setSummary(null);
@@ -340,6 +347,7 @@ export function RunPanel(p: {
   };
   const goOnWithoutThem = async () => {
     if (starting || !off) return;
+    status.current?.focus({ preventScroll: true });
     setStarting(true);
     setErr("");
     try {
@@ -442,7 +450,7 @@ export function RunPanel(p: {
   // `failed` counts the steps too: every single failure has to be an optional check
   const failedSteps = failed ? summary.results.filter((r) => r.status === "failed").map((r) => r.service) : [];
   const off = p.skip ? goOnWithout(failedSteps, cfg.config.plugins ?? [], cfg.config.content ?? []) : undefined;
-  const offTitles = new Intl.ListFormat("en").format((off ?? []).map((id) => inText(META[id].title)));
+  const offTitles = new Intl.ListFormat("en").format((off ?? []).map((id) => inText(id)));
   const onlyOptional = failed && bad.length === summary.failed && bad.every((x) => x.optional);
 
   return (
@@ -451,12 +459,24 @@ export function RunPanel(p: {
       <section className="card" id={p.embedded ? "run-card" : undefined}>
         {p.embedded ? <h2>{p.label}</h2> : null}
         <p>{p.intro}</p>
+        <div role="status" id="run-status" ref={status} tabIndex={-1}>
+          {phase === "lost" ? (
+            <p>
+              <Spinner /> The connection was interrupted. Reconnecting…
+            </p>
+          ) : (
+            <span className="sr-only">
+              {phase === "running"
+                ? "Loge is working."
+                : phase === "done" && summary && followed
+                  ? summary.failed
+                    ? `Finished, ${summary.failed} failed.`
+                    : "Finished, everything worked."
+                  : ""}
+            </span>
+          )}
+        </div>
         {phase === "running" ? <RunLog onDone={(s) => (s ? settle(s) : setPhase("lost"))} /> : null}
-        {phase === "lost" ? (
-          <p>
-            <Spinner /> The connection was interrupted. Reconnecting…
-          </p>
-        ) : null}
         {failed && p.kind === "apply" ? (
           <Notice kind="warn">
             <p id="run-failed">{failedText(summary.results, summary.checks)}</p>
@@ -467,6 +487,7 @@ export function RunPanel(p: {
             <p id="skip-note">
               Everything else works. You can go on without {offTitles} for now. Once the problem is solved, you can
               switch this on again in the settings, under “What for”.
+              {off.includes("player") ? " Until then, films and series play in Jellyfin." : ""}
             </p>
           </Notice>
         ) : null}

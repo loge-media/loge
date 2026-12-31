@@ -271,22 +271,22 @@ it("sets up and opens the player signed in", async () => {
   expect(await page.locator("#save").isDisabled()).toBe(true);
   await page.locator('input[name="hasdebrid"][value="new"]').check();
   await page.locator("#debridsteps").waitFor();
-  await page.getByText("I want to look around first").click();
+  await page.getByText("No debrid account", { exact: true }).click();
   expect(await page.locator("#debridsteps").count()).toBe(0);
-  await page.locator("#picked").getByText("1 stream add-on").waitFor();
+  await page.locator("#addons input").first().waitFor();
+  expect(await page.locator("#addons input:checked").count()).toBe(0);
+  expect(await page.locator("#save").isDisabled()).toBe(true);
   // Sources applies on its own page
-  await page.locator("#save").click();
+  await page.locator("#nosource").click();
   await page.locator("#run-card #next").waitFor();
   expect(await page.getByText(/container|docker|image|this server/i).count()).toBe(0);
   await next("test", "#next");
   await page.locator("#run").click();
-  // no debrid account and nothing to play from here: the setup can be finished all the same, and the way out it names is
-  // one this edition has
-  await page.locator("#without").waitFor();
-  expect(await page.getByText(/Download only/).count()).toBe(0);
+  // no source yet: said, not failed, and the setup is finished
+  await page.getByText(/tested once you have picked a stream add-on/).waitFor();
   // for other devices at home, which cannot reach a Loge that listens on this computer only
   expect(await page.locator("#watch-on-tv").count()).toBe(0);
-  await next("services", "#without");
+  await next("services", "#next");
   expect(run).toHaveBeenCalledTimes(2);
   expect(made.store.get("panel.setupDone")).toBe(true);
   expect(loadConfig(join(dir, "loge.yaml")).mode).toBe("streaming");
@@ -349,11 +349,17 @@ it("goes on to the player when the setup ends", async () => {
   made.store.set("panel.setupDone", false);
   const passed = { id: "r", kind: "test", at: "2026-01-02T03:04:05Z", seconds: 1, changed: 0, failed: 0, results: [] };
   await page.route("**/api/run", (r) => r.fulfill({ json: { running: null, id: null, last: passed } }));
+  await page.route("**/api/config", async (r) => {
+    const json = await (await r.fetch()).json();
+    json.config.sources = { indexers: [], streamAddons: ["fixture"] };
+    await r.fulfill({ json });
+  });
   await page.goto(`${url}/test`);
   await page.locator("#next").click();
   await page.waitForURL(`${playerUrl}/`);
   expect(made.store.get("panel.setupDone")).toBe(true);
   await page.unroute("**/api/run");
+  await page.unroute("**/api/config");
   await page.goto(`${url}/services`);
   expect(errors).toEqual([]);
 });

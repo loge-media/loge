@@ -1,7 +1,7 @@
 // Language and region: which audio languages to prefer (an ordered list), whether other languages are hidden, and the
 // metadata language, country and time zone as dropdowns (names from the browser's Intl, values as the services want them).
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { api, type ConfigPatch, call, errText } from "../../lib/api.ts";
 import { watchesVideo } from "../../lib/steps.ts";
 import { Field, Notice } from "../../ui/form.tsx";
@@ -87,6 +87,10 @@ function LanguagePage() {
     const saved = (c.presets?.language.prefer ?? ["original", "en"]).filter((l): l is Lang => l !== "unknown");
     return fresh && mine && !saved.includes(mine) ? [...saved.slice(0, 1), mine, ...saved.slice(1)] : saved;
   });
+  /** picked in "Add a language" and not in the list yet: with the arrow keys a select passes every option on the way */
+  const [adding, setAdding] = useState<Lang | "">("");
+  const addBox = useRef<HTMLSelectElement>(null);
+  const withAdding = adding ? [...prefer, adding] : prefer;
   const req = c.presets?.language.require ?? [];
   const [strict, setStrict] = useState(req.length > 0);
   const [unlabelled, setUnlabelled] = useState(req.length === 0 || req.includes("unknown"));
@@ -119,8 +123,18 @@ function LanguagePage() {
     setPrefer(n);
   };
 
+  const add = () => {
+    setPrefer(withAdding);
+    setAdding("");
+    addBox.current?.focus();
+  };
+
   const save = async () => {
     setErr("");
+    // a language picked and not added is one the user wants, too
+    const prefer = withAdding;
+    setPrefer(prefer);
+    setAdding("");
     const require: Lang[] = strict
       ? [...prefer.filter((l) => l !== "original"), ...(unlabelled ? (["unknown"] as Lang[]) : [])]
       : [];
@@ -186,19 +200,25 @@ function LanguagePage() {
             ))}
           </ol>
           {addable.length ? (
-            <select
-              id="addlang"
-              aria-label="Add a language"
-              value=""
-              onChange={(e) => e.target.value && setPrefer([...prefer, e.target.value as Lang])}
-            >
-              <option value="">Add a language…</option>
-              {addable.map((l) => (
-                <option key={l} value={l}>
-                  {langLabel(l)}
-                </option>
-              ))}
-            </select>
+            <div className="row">
+              <select
+                id="addlang"
+                ref={addBox}
+                aria-label="Add a language"
+                value={adding}
+                onChange={(e) => setAdding(e.target.value as Lang | "")}
+              >
+                <option value="">Add a language…</option>
+                {addable.map((l) => (
+                  <option key={l} value={l}>
+                    {langLabel(l)}
+                  </option>
+                ))}
+              </select>
+              <button type="button" id="addlang-add" onClick={add} disabled={!adding}>
+                Add
+              </button>
+            </div>
           ) : null}
           <label className="check">
             <input type="checkbox" id="strict" checked={strict} onChange={(e) => setStrict(e.target.checked)} />

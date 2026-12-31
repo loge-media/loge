@@ -115,10 +115,10 @@ After that:
 7. **Existing stack:** only when media containers already run on this host, or one of them holds a port Loge needs.
    [More on this](existing-services.md).
 8. **Install:** Loge gets the images, creates the containers and connects them.
-9. **Sources:** which accounts and sources you use is up to you. You can choose from the catalogs of Prowlarr and AIOStreams, or
-   say that you only have files of your own.
+9. **Sources:** you choose your sources yourself, from the catalogs of Prowlarr and AIOStreams. Nothing is ticked for you, and
+   "Continue without a source" goes on with none.
 10. **Test:** every service is checked. With streaming on, a public-domain film has to play; without any stream add-on
-    the test fails instead of passing unchecked.
+    the test says that streaming was not tested.
 
 At the end, and later on "Services", the panel says how to watch on a TV: the Jellyfin app, this server's address, and which
 login to use. A small (i) next to a word explains it.
@@ -139,6 +139,6 @@ Switch them on or off under Settings → What for, then press Apply. Switching o
 | Requests | a page where the household asks for films and series (Seerr) | on by default |
 | Subtitles | fetches subtitles for downloaded films and series (Bazarr) | on by default, with downloads |
 | Keep favourites | a film marked as favourite in Jellyfin is downloaded and kept, unless Jellyfin has it as a file already | on by default, with streaming and downloads |
-| Player | Loge's own app for the browser | off by default, a preview |
+| Player | Loge's own app for the browser | on by default in a new setup, a preview |
 
 Audiobooks and podcasts (Audiobookshelf) are not an extra but one of the things to pick at the top of the same page.

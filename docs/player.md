@@ -141,7 +141,9 @@ Built on 2026-12-22; how it looks from the outside is in [desktop.md](desktop.md
 The first release: everything in 0.3 except the desktop wiring (added on 2026-12-22), with unit and browser tests against fakes (no Docker, no
 real Jellyfin in CI beyond `scripts/smoke.sh`). Then on a test install and real devices: spike questions 1, 4, 7; HLS through
 the pass-through with a real library; Tailscale Serve; own domain; existing proxy; an update from the release before (no other
-container recreated, Jellyfin keeps tailnet 443); Safari/iOS native HLS and Android; then `defaultOn: true`.
+container recreated, Jellyfin keeps tailnet 443); Safari/iOS native HLS and Android. Since 2026-12-27 the player is ticked in
+a new setup (`defaultOn: true`) and still called a preview there. What an installation has saved stays as it is, and when the
+player does not start or its port is taken, the setup can go on without it.
 Music, the TV app and remote control (B2.4) attach through `Plugin.app().nav` and stay out of this branch.
 
 ## 2. Design
@@ -822,9 +824,10 @@ key, which is full control over Seerr; see 2.7.
 player: {
   kind: "optional",
   title: "Player",
-  summary: "Loge's own app for films, series and requests, in any browser",
-  defaultOn: true,                       // false until part 3 is done
+  summary: "Loge's own app for films, series and requests, in any browser (preview)",
+  defaultOn: true,                       // ticked in a new setup only
   content: ["movies", "series", "anime"],
+  skippable: ["player", "discovery"],    // the setup can go on without it
 },
 
 // src/plugins/player.ts
@@ -1244,7 +1247,7 @@ about the position, and it is emptied after 30 days. So the player keeps a list 
 | --- | --- |
 | Who sees what | Administrators the whole household, or one person of it. Everybody else their own. `GET /api/history` decides that, not the page: `?user=` of somebody else is a 403 |
 | What counts | Films and episodes from 2 minutes on. A pause of up to 3 hours is the same entry; what was watched to the end begins a new one |
-| How long | A year, at most 20,000 entries for the household. An account that is deleted takes its entries with it. The versions it played last, its searches, its signed-in devices and its downloads go one run of the job later: only an account that two lists in a row do not have is gone, and an empty or missing list says nothing |
+| How long | A year, at most 20,000 entries for the household. An account that is deleted takes its entries with it, and so go the versions it played last, its searches, its signed-in devices and its downloads. Only an account that two lists in a row do not have is gone, as one may be made while a list is on its way, and an empty or missing list says nothing |
 | Deleting | `DELETE /api/history`, for everybody and only one's own. What began before that does not come back from Jellyfin's log |
 | Names and covers | The name is kept, for a title that is gone later. Cover and link are looked up with the rights of who asks |
 

@@ -29,16 +29,13 @@ export interface PluginMeta {
   requires?: PluginId[];
   /** only possible in these modes */
   modes?: Mode[];
-  /** ticked when the mode is chosen for the first time */
+  /** ticked on the first visit to "What for"; what was saved once is never changed by it */
   defaultOn?: boolean;
   /** folders below the media root this plugin's services use (created and write-tested with the rest) */
   folders?: string[];
   /** only useful with one of these kinds of content */
   content?: ContentId[];
-  /**
-   * The containers of a plugin the setup may go on without when they do not start (`goOnWithout`). Not the player's:
-   * without it there is nothing Loge's own to watch in, so its failure has to be solved, not skipped.
-   */
+  /** the containers of a plugin the setup may go on without when they do not start (`goOnWithout`) */
   skippable?: string[];
 }
 
@@ -91,13 +88,14 @@ export const META: Record<PluginId, PluginMeta> = {
     defaultOn: true,
     content: ["movies"],
   },
-  // B2.3: off by default until playback is verified on real devices (docs/player.md §0.4)
   player: {
     kind: "optional",
     title: "Player",
     summary: "Loge's own app for films, series and requests, in any browser (preview)",
-    defaultOn: false,
+    defaultOn: true,
     content: ["movies", "series", "anime"],
+    // without it, Jellyfin's own apps are still there to watch in
+    skippable: ["player", "discovery"],
   },
 };
 

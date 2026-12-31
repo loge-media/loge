@@ -185,17 +185,12 @@ export function buildApi(d: Deps) {
           ];
           // Loge Desktop only streams
           const instead = native ? "" : `, or pick "Download only" on What for`;
-          // Streaming that has nothing to stream from is not a finished setup: say so instead of skipping the check.
+          // no source is a choice (Sources, "Continue without a source"): said, not failed, and there is nothing to play yet
           if (c.plugins.includes("streaming") && !c.sources.streamAddons.length) {
             checks.push({
-              name: "streaming has a source",
-              ok: false,
-              optional: true,
-              detail: `streaming is on, but no stream add-on is set up, so nothing would play. ${
-                c.sources.debrid
-                  ? "Pick at least one stream add-on on Sources"
-                  : "Add a debrid account on Sources (that brings the stream add-ons)"
-              }${instead}`,
+              name: "streaming not tested",
+              ok: true,
+              detail: "no stream add-on is picked yet; pick one on Sources, then run this test again",
             });
           } else if (c.plugins.includes("streaming")) {
             let probe: { ok: boolean; detail: string; found?: boolean };

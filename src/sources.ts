@@ -91,14 +91,3 @@ export function addonFits(a: AddonMeta, provider?: string, anime = false): boole
     (a.types.includes("http") && (a.services.length === 0 || (!!provider && a.services.includes(provider))));
   return playable && !a.setup && !niche(a.text, anime);
 }
-
-/** AIOStreams refuses more than 15 add-ons by default, and every add-on makes each search slower. */
-export const AUTO_ADDONS = 10;
-
-/** Loge's pick: the fitting add-ons, those that use the debrid service first, in the catalog's order, at most AUTO_ADDONS. */
-export function pickAddons<T extends AddonMeta>(fitting: T[]): T[] {
-  return [
-    ...fitting.filter((a) => a.types.includes("debrid")),
-    ...fitting.filter((a) => !a.types.includes("debrid")),
-  ].slice(0, AUTO_ADDONS);
-}

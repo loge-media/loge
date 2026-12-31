@@ -263,6 +263,30 @@ it("reads the history to its end: a series seen long ago is no suggestion", asyn
   expect(series).not.toContain("Popular Series 2");
 });
 
+it("Jellyfin fails for the seen films and the seen episodes at once: an error for the page, and none left over", async () => {
+  const h = stream();
+  const cookie = await h.login();
+  // nobody waits for it: Node would end the player with it
+  const left: unknown[] = [];
+  const note = (err: unknown) => left.push(err);
+  process.on("unhandledRejection", note);
+  try {
+    h.jf.state.listDown = (q) => q.get("Filters") === "IsPlayed" && q.get("SortBy") === "DatePlayed,SortName";
+    const before = h.jf.calls.length;
+    const res = await h.get("/api/suggestions", cookie);
+    expect(res.status).toBe(502);
+    const asked = h.jf.calls.slice(before).filter((x) => x.path === "/Items" && h.jf.state.listDown?.(x.query));
+    expect(asked.map((x) => x.query.get("IncludeItemTypes")).sort()).toEqual(["Episode", "Movie"]);
+    // Node looks for such errors after the microtasks
+    await new Promise((r) => setTimeout(r, 20));
+    expect(left).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", note);
+  }
+  h.jf.state.listDown = null;
+  await ask(h, cookie);
+});
+
 it("asks for no more lists than AIOStreams answers", async () => {
   vi.useFakeTimers();
   try {
