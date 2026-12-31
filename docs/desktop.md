@@ -268,8 +268,9 @@ a path longer than 190 characters (the install folder adds some 60 to Windows' o
 ## Updates
 
 Loge Desktop replaces itself, on all three systems, with releases that Loge's own key has signed
-([release.md](release.md#the-updates-signature)). The public key is in `scripts/desktop/update.json`; a
-build without one asks nobody, offers nothing and says where new versions are.
+([release.md](release.md#the-updates-signature)). The public keys, the one releases are signed with and a
+[reserve](release.md#the-reserve-key), are in `scripts/desktop/update.json`; a build without any asks nobody, offers
+nothing and says where new versions are.
 
 What the user sees (settings → Updates, `web/src/routes/_app/loge-update.tsx`):
 

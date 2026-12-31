@@ -266,6 +266,27 @@ Platform limits stand in the manifest per package (`requires`) and as `unavailab
 Windows on ARM and an ARM64 server image do not exist yet (`scripts/release/manifest.ts`, `NOT_BUILT`). Further limits
 of each platform: [docs/desktop.md](desktop.md#open).
 
+#### The reserve key
+
+Since 2026-12-31 `keys` holds two keys: the one releases are signed with, and a reserve. The reserve is made the same
+way, with its own password, and kept apart from the first: not on the same computer and not in the same backup, so
+that one mishap cannot take both. As long as the first key is there, the reserve signs nothing. Every Loge Desktop
+built with both keys takes a release signed with either; a version built before the reserve was added knows the
+first key only.
+
+- **The first key is lost** (both copies, or its password): sign the next release with the reserve
+  (`--key` names it; `sign-draft` checks the signature against every key in `update.json`). Installs that know the
+  reserve update as before. In that release, replace the lost key in `keys` with a new reserve. Versions that know
+  only the lost key cannot update any more and need one installation by hand.
+- **The first key is, or may be, in someone else's hands**: the reserve does not undo that. Every installed Loge
+  Desktop goes on taking what the stolen key signs until it has installed a version that no longer lists it. (A
+  stolen key alone does not reach them: it also takes a release published on this repository's release page.) What
+  the reserve allows is to ship that version: remove the stolen key from `keys`, add a new reserve, sign the release
+  with the old reserve, and publish it at once, saying why in its notes. Each install that takes it trusts the stolen
+  key no more. An install that was offline meanwhile, or that took a release signed with the stolen key first, is not
+  helped by this: it needs one installation by hand, and whoever had the key may have run anything on it.
+- In both cases the reserve is the release key from then on, and the new reserve is again kept apart from it.
+
 ### Before a release is published
 
 The draft lists what is still open under "Open before this is published" (`BLOCKERS` in
@@ -492,8 +513,9 @@ The maintainer, on GitHub and on the Mac with the Developer ID:
 - [ ] [Credentials for the Mac](#credentials-for-the-mac): five secrets and `APPLE_TEAM_ID` in the environment "release".
 - [ ] [Trying the signature](#trying-the-signature) once from the branch, then the branch rule removed again.
 - [ ] A dry run of all three platforms on master (Actions → release → Run workflow), green.
-- [ ] The update key pair (`minisign -G -E`), kept twice, offline; its public key in `scripts/desktop/update.json`
-      `keys`, merged. Without it no Loge Desktop of this release can update itself later.
+- [ ] The update key pair and its [reserve](#the-reserve-key) (`minisign -G -E`), each kept twice, offline, apart
+      from each other; both public keys in `scripts/desktop/update.json` `keys`, merged. Without them no Loge Desktop
+      of this release can update itself later.
 - [ ] The [blockers](#before-a-release-is-published) settled, or accepted for this release in words; the draft's
       notes list the [source archives](#sources).
 - [ ] `versions.json` raised above the version master had, so that installs on `:latest` are offered the release

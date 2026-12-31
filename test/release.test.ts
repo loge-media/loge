@@ -519,9 +519,31 @@ describe("assemble", () => {
     expect(unsignedFor(`v${V}`, dir, [testKey().pub])).toMatch(/does not know/);
   });
 
-  it("the keys in update.json parse, and its addresses are https", () => {
+  it("with two keys in update.json a release signed with either is signed for updates, with a third it is not", async () => {
+    const dir = join(work, "release");
+    const [first, second] = [testKey(), testKey()];
+    const both = [first.pub, second.pub];
+    await assembleRelease({ ...args(await stage()), dryRun: false });
+    const bytes = readFileSync(join(dir, MANIFEST));
+    for (const by of [first, second]) {
+      writeFileSync(join(dir, SIGNATURE), minisign(bytes, by));
+      // release.ts signature and sign-draft.ts ask signatureProblem; publish.yml (image-tags.ts) asks unsignedFor
+      expect(signatureProblem(dir, both)).toBeUndefined();
+      expect(unsignedFor(`v${V}`, dir, both)).toBeUndefined();
+    }
+    writeFileSync(join(dir, SIGNATURE), minisign(bytes, testKey()));
+    expect(signatureProblem(dir, both)).toMatch(/does not know/);
+    expect(unsignedFor(`v${V}`, dir, both)).toMatch(/does not know/);
+    writeFileSync(join(dir, SIGNATURE), minisign(bytes, { ...first, id: testKey().id }));
+    expect(signatureProblem(dir, both)).toMatch(/does not know/);
+  });
+
+  it("the keys in update.json parse, each with its own key ID, and its addresses are https", () => {
     const s = JSON.parse(readFileSync("scripts/desktop/update.json", "utf8")) as Source;
     for (const k of s.keys) expect(publicKey(k).id).toMatch(/^[0-9A-F]{16}$/);
+    // the key releases are signed with, and a reserve that is kept apart from it (docs/release.md)
+    expect(s.keys.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(s.keys.map((k) => publicKey(k).id)).size).toBe(s.keys.length);
     for (const u of [s.releases, s.list]) expect(new URL(u).protocol).toBe("https:");
   });
 
