@@ -40,7 +40,7 @@ const LAST = "panel.lastRun";
 /** The last Apply on its own: a final test after it must not make the wizard apply the same settings again. */
 const LAST_APPLY = "panel.lastApply";
 /** The settings the services follow: every engine run writes it itself, while it still holds the run lock. */
-const FOLLOWS = "panel.follows";
+export const FOLLOWS = "panel.follows";
 
 export interface Follows {
   at: string;
@@ -51,6 +51,8 @@ export interface Follows {
 }
 /** No revision of the panel's: another file, or profiles that are not in place. */
 const NONE = -1;
+/** Before the first run, and after an import (src/backup.ts). */
+export const NOTHING_APPLIED: Follows = { at: "", rev: NONE, profilesRev: NONE };
 
 /** Goes up with every saved change (sections or secrets): tells which saved settings a run has applied. */
 export const configRev = (store: Store): number => store.get<number>("panel.rev") ?? 0;
@@ -92,7 +94,7 @@ function profilesIn({ failed, results }: Applied): boolean | undefined {
  * What the services follow after the run `s`; `before` is nothing when it is the first. Without a `rev` it applied no
  * settings, or nobody knows which.
  */
-function followsAfter(s: Applied, before: Follows = { at: "", rev: NONE, profilesRev: NONE }): Follows {
+function followsAfter(s: Applied, before = NOTHING_APPLIED): Follows {
   // a failed Apply shows its failure where one applies; any other shows it on Updates or Test, so what waited goes on
   const elsewhere = s.failed > 0 && s.kind !== "apply";
   const profiles = profilesIn(s);
@@ -244,11 +246,13 @@ export class Runner {
   }
 
   private waits(what: "rev" | "profilesRev"): boolean {
-    const follows = this.follows();
-    // no run yet: a Loge that is being set up says nothing, imported settings wait for their first Apply
-    if (!follows) return this.store.get("panel.setupDone") === true;
     const rev = configRev(this.store);
-    return (follows[what] ?? rev) !== rev;
+    return (this.follows()?.[what] ?? rev) !== rev;
+  }
+
+  /** Saved settings wait, and the services follow earlier ones: what is missing may be new. */
+  awaitsMore(): boolean {
+    return this.pending() && this.follows()?.rev !== NONE;
   }
 
   private read<T extends { at: string } = RunSummary>(key: string): T | undefined {

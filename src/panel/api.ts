@@ -225,8 +225,7 @@ export function buildApi(d: Deps) {
     docker: d.docker,
     desired,
     busy: () => runner.running || swapping(),
-    // imported settings wait for their first Apply, too, but no service runs yet: that is no reason to say all is well
-    pending: () => !!runner.last() && runner.pending(),
+    pending: () => runner.awaitsMore(),
   });
 
   const routes = { ...d, desired, runner, requireUser, need, ctxFor, notLocked };

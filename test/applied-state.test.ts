@@ -72,6 +72,9 @@ const finalTest = async () => {
   await req("POST", "/api/test");
   await ended();
 };
+/** The answer for an uptime monitor, from a panel that has just started; no container is there. */
+const health = async () =>
+  (await (await createApp(dir, docker)).app.request("/api/health/stack", { headers: H })).status;
 /** state.json refuses what `which` says, as on a full disk, until the function this returns is called */
 const refuse = (which: (values: Record<string, unknown>) => boolean) => {
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -354,6 +357,38 @@ describe("imported settings", () => {
     },
   );
 
+  it.each([
+    [
+      "a final test that stops at the storage",
+      async () => {
+        result = early;
+        await finalTest();
+      },
+    ],
+    [
+      "a final test that does not start",
+      async () => {
+        vi.mocked(run).mockRejectedValueOnce(new Error("Docker does not answer"));
+        await finalTest();
+      },
+    ],
+    ["`loge apply --skip-wire`", async () => recordCliRun(new Store(dir), { ...early, results: [...early.results] })],
+  ])("still wait after %s, and missing containers are no less missing", async (_, first) => {
+    imported();
+    expect(await health()).toBe(503);
+    await first();
+    expect(new Store(dir).get("panel.lastRun")).toMatchObject({ failed: expect.any(Number) });
+    expect(await pending()).toBe(true);
+    expect(await profilesPending()).toBe(true);
+    expect(await health()).toBe(503);
+    // once they are applied, a service that is added later may be missing until the next Apply
+    result = ok;
+    await apply();
+    expect(await health()).toBe(503);
+    await save("vaapi");
+    expect(await health()).toBe(200);
+  });
+
   it("do not let the wizard skip its Apply", async () => {
     new Store(dir).set("panel.setupDone", undefined);
     expect(await req("POST", "/api/apply/auto")).toMatchObject({ started: false });
@@ -368,6 +403,49 @@ it("a Loge that is being set up says nothing before its first run", async () => 
   await save("vaapi");
   expect(await pending()).toBe(false);
   expect(await profilesPending()).toBe(false);
+});
+
+describe("an installation whose older version saved no such entry", () => {
+  const at = "2026-01-01T00:00:00.000Z";
+  const install = (values: (rev: number) => Record<string, unknown>) => {
+    const store = new Store(dir);
+    store.setAll({
+      "panel.setupDone": true,
+      "panel.follows": undefined,
+      "panel.lastApply": undefined,
+      "panel.lastRun": undefined,
+      ...values(store.get<number>("panel.rev") as number),
+    });
+  };
+  const good = (rev: number) => ({ ...ok, kind: "apply", at, rev });
+  const bad = (rev: number) => ({
+    ...good(rev),
+    kind: "test",
+    failed: 1,
+    results: [{ service: "loge", step: "test", status: "failed" }],
+  });
+
+  it.each([
+    ["an Apply", (rev: number) => ({ "panel.lastApply": good(rev), "panel.lastRun": good(rev) })],
+    ["an Apply and a failed test", (rev: number) => ({ "panel.lastApply": good(rev), "panel.lastRun": bad(rev) })],
+    ["an Apply only, from an import", (rev: number) => ({ "panel.lastApply": good(rev) })],
+  ])("with %s: no note, and no alarm for what is added before the next Apply", async (_, values) => {
+    install(values);
+    expect(await pending()).toBe(false);
+    expect(await profilesPending()).toBe(false);
+    expect(await health()).toBe(503);
+    await save("vaapi");
+    expect(await pending()).toBe(true);
+    expect(await health()).toBe(200);
+  });
+
+  it.each([
+    ["a failed test only", (rev: number) => ({ "panel.lastRun": bad(rev) })],
+    ["no result at all", () => ({})],
+  ])("with %s: no note", async (_, values) => {
+    install(values);
+    expect(await pending()).toBe(false);
+  });
 });
 
 describe("the profiles' page", () => {

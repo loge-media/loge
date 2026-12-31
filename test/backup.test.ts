@@ -56,7 +56,8 @@ const STATE = {
   "stream.user": { uuid: "abc", hash: "config hash" },
   jobs: { favourites: { at: "2026-11-01T00:00:00.000Z", status: "ok" } },
 };
-const PORTABLE = '{\n  "panel.setupDone": true\n}\n';
+/** What an import leaves of it: nothing is applied on the new host yet. */
+const PORTABLE = `${JSON.stringify({ "panel.setupDone": true, "panel.follows": { at: "", rev: -1, profilesRev: -1 } }, null, 2)}\n`;
 const USER = { id: "u1", name: "admin", email: "admin@loge.invalid" };
 
 /** A data dir as a set-up install leaves it, plus everything else that lives in /data and must stay out of a bundle. */
