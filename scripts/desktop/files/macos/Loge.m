@@ -59,6 +59,7 @@ static int cli(int argc, char **argv) {
 @property NSTimeInterval powerOff;
 @property(strong) dispatch_source_t ended;
 - (void)finish;
+- (void)over;
 @end
 
 /** The height of the title bar with the toolbar below, and of the pages' own bar (styles.css of the panel and the player). */
@@ -220,6 +221,8 @@ static NSDictionary *progressIn(NSData *line) {
 - (void)sessionEnds:(NSNotification *)n {
   self.leaving = YES;
   self.powerOff = NSProcessInfo.processInfo.systemUptime;
+  // it has quit and waits for the check of a new version: macOS does not ask again meanwhile (applicationShouldTerminate)
+  if (self.quitting && self.progress && !self.answered) [self over];
 }
 
 /** Whether the quit that is being answered comes from the end of the session: only then its event has a reason. */
@@ -362,11 +365,8 @@ static NSString *scripted(NSDictionary *d) {
          if (up) self.pid = [w[@"pid"] intValue];
          // closed while it started: only now is there a Loge to stop
          if (self.quitting) return [self finish];
-         if (self.hidden) {
-           self.hidden = NO;
-           [NSApp terminate:nil];
-           return;
-         }
+         // not from here: this block is in the main queue, and so would the answer be that terminate: waits for (over)
+         if (self.hidden) return [self performSelector:@selector(quitHidden) withObject:nil afterDelay:0];
          if (!up) {
            [self show:@"failed" detail:err.length ? err : [NSString stringWithFormat:@"exit code %d", code]];
            return;
@@ -378,6 +378,14 @@ static NSString *scripted(NSDictionary *d) {
          [self follow:self.pid];
          [self.web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:w[@"open"]]]];
        }];
+}
+
+/** The start is over and its window was closed meanwhile. */
+- (void)quitHidden {
+  // opened again in this very moment: it quits and comes back, as at any other time
+  if (!self.hidden) self.again = YES;
+  self.hidden = NO;
+  [NSApp terminate:nil];
 }
 
 /** An update takes over and opens the new app when it is done; this one must be gone first, and has nothing to stop. */
@@ -549,9 +557,9 @@ static void outside(NSURL *u) {
   [self.window makeKeyAndOrderFront:nil];
 }
 
-/** One window: closing it quits, as in System Settings. Loge runs as long as its window. */
+/** One window: closing it quits, as in System Settings. Loge runs as long as its window. macOS asks when it is hidden, too. */
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)a {
-  return YES;
+  return !self.hidden;
 }
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)a {
@@ -559,6 +567,8 @@ static void outside(NSURL *u) {
   BOOL session = sessionQuit();
   // now and then macOS asks once more right after the answer: "later" would leave the app behind for good, without a window
   if (self.answered) return self.again && !self.leaving && !session ? NSTerminateCancel : NSTerminateNow;
+  // the check of a new version takes minutes when it does not work; it goes on, or starts again next time, without this app
+  if (session && self.progress) return NSTerminateNow;
   if (self.quitting) {
     if (session) self.leaving = YES;
     return NSTerminateLater;

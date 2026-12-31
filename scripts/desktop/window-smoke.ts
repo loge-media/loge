@@ -47,11 +47,33 @@ if (process.argv[2] === "start") {
   const loge = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
   loge.unref();
   writeFileSync(at("pid"), String(loge.pid));
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  // a start that takes its time, and that the Mac's window can call off; the check of a new version cannot be called off
+  if (existsSync(at("slow"))) {
+    let off = false;
+    process.stdin.on("error", () => {}).on("data", (d) => { off ||= String(d).includes("quit"); });
+    for (let i = 0; i < 40 && !off; i++) await wait(100);
+    if (off) {
+      note("called off");
+      process.exit(1);
+    }
+  }
+  if (existsSync(at("check"))) {
+    process.stdout.on("error", () => {});
+    for (let i = 0; i < 12; i++) {
+      const waits = i < 6 ? "Jellyfin is starting" : "Everything runs";
+      const progress = { version: "0.0.2", from: "0.0.1", elapsedMs: i * 500, leftMs: 600_000, waits };
+      console.log(JSON.stringify({ progress }));
+      await wait(500);
+    }
+  }
   const home = process.env.LOGE_TEST_PAGE;
   console.log(JSON.stringify({ pid: loge.pid, open: home, home, watch: home, player: home + "player/", reopen: at("reopen") }));
+  // it listens no more
+  process.stdin.destroy();
 } else {
   note("stop");
-  await new Promise((r) => setTimeout(r, existsSync(at("quick")) ? 300 : 2000));
+  await new Promise((r) => setTimeout(r, existsSync(at("quick")) ? 300 : existsSync(at("long")) ? 8000 : 2000));
   try { process.kill(Number(readFileSync(at("pid"), "utf8"))); } catch {}
   note("stopped");
 }
@@ -77,10 +99,15 @@ interface System {
   open(env: Record<string, string>): Promise<number>;
   /** a double click while one is open or closing: it must not become a second one */
   again(env: Record<string, string>): Promise<void>;
+  /** ends it: the Dock's "Quit" on the Mac */
   close(pid: number): void;
+  /** the button in the window's corner */
+  cross(pid: number): void;
   shown(pid: number): boolean;
   running(pid: number): boolean;
   kill(): void;
+  /** the session ends (macOS) */
+  leave?(): void;
 }
 
 const alive = (pid: number) => {
@@ -115,8 +142,9 @@ function windows(): System {
       const p = exe(env);
       await until("the second Loge.exe stays", () => over(p));
     },
-    // the cross in the corner: WM_CLOSE
+    // WM_CLOSE, as from the cross in the corner
     close: (pid) => void execFileSync("taskkill", ["/PID", String(pid)], { stdio: "ignore" }),
+    cross: (pid) => void execFileSync("taskkill", ["/PID", String(pid)], { stdio: "ignore" }),
     shown: (pid) =>
       !["", "0"].includes(powershell(`(Get-Process -Id ${pid} -ErrorAction SilentlyContinue).MainWindowHandle`)),
     running: (pid) => started.some((p) => p.pid === pid && !over(p)),
@@ -147,11 +175,59 @@ public static class W {
 "@
 [W]::End(${p})`);
 
-/** Quits an app as the Dock does ("quit PID"), and looks whether it has a window on the screen ("shown PID"). */
+/**
+ * In the Mac's app itself, put there by dyld: what a program outside may not do without a permission. "cross" presses the
+ * red button; "leave" is a logout as an app sees one, the notice and then a quit with a reason. Both come from the run loop
+ * and not in a block of the main queue, as a click and an event of the system do: what waits in such a block hears nothing.
+ */
+const INSIDE = `
+#import <Cocoa/Cocoa.h>
+@interface LogeInside : NSObject
+@end
+@implementation LogeInside
++ (void)told:(NSNotification *)n {
+  [self performSelector:@selector(act:) withObject:n.object afterDelay:0 inModes:@[ NSRunLoopCommonModes ]];
+}
++ (void)act:(NSString *)what {
+  if ([what isEqual:@"cross"])
+    for (NSWindow *w in NSApp.windows)
+      if (w.visible && (w.styleMask & NSWindowStyleMaskClosable)) return [w performClose:nil];
+  if (![what isEqual:@"leave"]) return;
+  [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceWillPowerOffNotification object:NSWorkspace.sharedWorkspace];
+  NSAppleEventDescriptor *me = [NSAppleEventDescriptor descriptorWithProcessIdentifier:getpid()];
+  NSAppleEventDescriptor *quit = [NSAppleEventDescriptor appleEventWithEventClass:kCoreEventClass
+                                                                          eventID:kAEQuitApplication
+                                                                 targetDescriptor:me
+                                                                         returnID:kAutoGenerateReturnID
+                                                                    transactionID:kAnyTransactionID];
+  [quit setAttributeDescriptor:[NSAppleEventDescriptor descriptorWithEnumCode:'rlgo'] forKeyword:'why?'];
+  NSError *e;
+  if (![quit sendEventWithOptions:NSAppleEventSendNoReply timeout:5 error:&e]) NSLog(@"leave: %@", e);
+}
+@end
+__attribute__((constructor)) static void inside(void) {
+  // not in what the app starts
+  unsetenv("DYLD_INSERT_LIBRARIES");
+  if (![NSBundle.mainBundle.bundleIdentifier isEqual:@"test.loge.window"]) return;
+  [NSDistributedNotificationCenter.defaultCenter addObserver:LogeInside.class
+                                                    selector:@selector(told:)
+                                                        name:@"test.loge.window"
+                                                      object:nil
+                                          suspensionBehavior:NSNotificationSuspensionBehaviorDeliverImmediately];
+}
+`;
+/**
+ * Quits an app as the Dock does ("quit PID"), looks whether it has a window on the screen ("shown PID"), and tells the
+ * library above what to do ("tell WHAT").
+ */
 const HAND = `
 #import <Cocoa/Cocoa.h>
 int main(int argc, char **argv) {
   @autoreleasepool {
+    if (!strcmp(argv[1], "tell")) {
+      [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"test.loge.window" object:@(argv[2]) userInfo:nil deliverImmediately:YES];
+      return 0;
+    }
     pid_t pid = atoi(argv[2]);
     if (!strcmp(argv[1], "quit")) return ![[NSRunningApplication runningApplicationWithProcessIdentifier:pid] terminate];
     NSArray *all = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
@@ -180,6 +256,10 @@ function macos(): System {
   const hand = join(work, "hand");
   writeFileSync(`${hand}.m`, HAND);
   execFileSync("clang", ["-fobjc-arc", "-framework", "Cocoa", "-o", hand, `${hand}.m`], { stdio: "inherit" });
+  const inside = join(work, "inside.dylib");
+  writeFileSync(join(work, "inside.m"), INSIDE);
+  const library = ["-dynamiclib", "-fobjc-arc", "-framework", "Cocoa", "-o", inside, join(work, "inside.m")];
+  execFileSync("clang", library, { stdio: "inherit" });
   const pids = () =>
     (spawnSync("pgrep", ["-f", `${root}/Contents/MacOS/Loge`], { encoding: "utf8" }).stdout ?? "")
       .split("\n")
@@ -191,7 +271,7 @@ function macos(): System {
     });
   return {
     open: async (env) => {
-      open(env);
+      open({ ...env, DYLD_INSERT_LIBRARIES: inside });
       await until("the app does not start", () => pids().length > 0);
       return pids()[0] as number;
     },
@@ -201,6 +281,8 @@ function macos(): System {
       if (pids().length > 1) throw new Error("a second app runs");
     },
     close: (pid) => void execFileSync(hand, ["quit", String(pid)]),
+    cross: () => void execFileSync(hand, ["tell", "cross"]),
+    leave: () => void execFileSync(hand, ["tell", "leave"]),
     shown: (pid) => spawnSync(hand, ["shown", String(pid)]).status === 0,
     running: alive,
     kill: () => {
@@ -245,6 +327,7 @@ function stage(data: string) {
       if (log().join() !== want.join()) throw new Error(`expected ${want.join(", ")}`);
     },
     shown: (pid: number) => until("its window is not shown", () => system.shown(pid)),
+    hidden: (pid: number) => until("its window stays", () => !system.shown(pid)),
     gone: (pid: number) => until("the window's process still runs", () => !system.running(pid)),
     /** A window with its page up. */
     up: async () => {
@@ -292,6 +375,73 @@ await scene("opened again while an update takes over: the window goes, as before
   await s.asked(["start"]);
 });
 
+for (const [when, file] of [
+  ["while it starts", "slow"],
+  ["while a new version is checked", "check"],
+] as const) {
+  await scene(`closed ${when} and opened again: the same window, and one start`, async (s) => {
+    writeFileSync(join(s.data, file), "");
+    const w = await s.open();
+    await s.asked(["start"], 60_000);
+    await s.shown(w);
+    await sleep(700);
+    system.cross(w);
+    await s.hidden(w);
+    // long enough for a window that would go to be gone
+    await sleep(700);
+    if (!system.running(w)) throw new Error("it has ended");
+    await s.again();
+    await s.shown(w);
+    await sleep(6500);
+    await s.asked(["start"]);
+    if (!system.shown(w)) throw new Error("its window went when the start was over");
+    system.cross(w);
+    await s.gone(w);
+    await s.asked(ONCE);
+  });
+
+  await scene(`closed ${when} and left: it ends when the start is over, and nothing stays`, async (s) => {
+    writeFileSync(join(s.data, file), "");
+    const w = await s.open();
+    await s.asked(["start"], 60_000);
+    await s.shown(w);
+    await sleep(700);
+    system.cross(w);
+    await s.gone(w);
+    await s.asked(ONCE);
+  });
+}
+
+if (mac) {
+  await scene("a logout while the window is hidden and Loge starts: called off, and gone", async (s) => {
+    writeFileSync(join(s.data, "slow"), "");
+    const w = await s.open();
+    await s.asked(["start"], 60_000);
+    await s.shown(w);
+    await sleep(700);
+    system.cross(w);
+    await s.hidden(w);
+    system.leave?.();
+    await s.gone(w);
+    await s.asked(["start", "called off", "stop", "stopped"]);
+  });
+
+  for (const first of ["the window is hidden", "Loge was quit"])
+    await scene(`a logout after ${first} while a new version is checked: it does not wait for that`, async (s) => {
+      writeFileSync(join(s.data, "check"), "");
+      const w = await s.open();
+      await s.asked(["start"], 60_000);
+      await s.shown(w);
+      await sleep(700);
+      if (first === "Loge was quit") system.close(w);
+      else system.cross(w);
+      await s.hidden(w);
+      system.leave?.();
+      await until("it waits for the check", () => !system.running(w), 2500);
+      await s.asked(["start"]);
+    });
+}
+
 if (!mac) {
   await scene(
     "the update page closed and opened again: nothing starts, the update needs this process gone",
@@ -336,6 +486,8 @@ if (!mac) {
   });
 
   await scene("signing out after that double click: nothing opens again", async (s) => {
+    // it has to end after PowerShell is there to sign out
+    writeFileSync(join(s.data, "long"), "");
     const w = await s.up();
     system.close(w);
     await sleep(300);

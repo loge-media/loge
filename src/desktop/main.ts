@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { versions } from "../catalog.ts";
 import { sleep } from "../http.ts";
-import { onCallOff, updating } from "./calloff.ts";
+import { onCallOff, outlive, updating } from "./calloff.ts";
 import { ask, instanceHeld, ownLoge, type Status } from "./control.ts";
 import { buildId, bundle, dirs, openDirs, runningSocket } from "./paths.ts";
 import { runDesktop } from "./server.ts";
@@ -312,6 +312,7 @@ async function main(): Promise<number> {
   }
   const cmd = positionals[0] ?? "start";
   if (cmd === "run") return (await runDesktop()) ? -1 : 0;
+  if (cmd === "start" && values.window) outlive(process.stdout, process.stderr);
   if (cmd === "start" && values.window && process.platform !== "win32")
     onCallOff(process.stdin, {
       updating: () => updating(dirs().data),
