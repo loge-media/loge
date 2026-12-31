@@ -2078,6 +2078,58 @@ it("tells a screen reader how a run goes, and keeps the focus when its button go
   await page.close();
 });
 
+it("says that saved changes are not applied yet, instead of the last run's result", async () => {
+  const { page, api } = await open(390);
+  api["GET /api/run"] = { running: null, id: null, last: last(), pending: true };
+  await page.goto(`${url}/apply`);
+  await page.locator("#unapplied").getByText("Your saved changes are not applied yet.").waitFor();
+  expect(await page.getByText("All green").count()).toBe(0);
+  expect(await page.locator("#run.primary").textContent()).toBe("Apply");
+  expect(await overflow(page)).toBe(0);
+  // the run brings them in: its result counts again
+  api["POST /api/apply"] = { started: true, id: "run-1" };
+  const done = { ...last(), id: "run-1" };
+  await page.route("**/api/run/events", (route) =>
+    route.fulfill({ contentType: "text/event-stream", body: `event: done\ndata: ${JSON.stringify(done)}\n\n` }),
+  );
+  await page.locator("#run").click();
+  await page.getByText("All green").waitFor();
+  expect(await page.locator("#unapplied").count()).toBe(0);
+  // nothing saved since: as before
+  api["GET /api/run"] = { running: null, id: null, last: last(), pending: false };
+  await page.goto(`${url}/apply`);
+  await page.getByText("All green").waitFor();
+  expect(await page.locator("#run").textContent()).toBe("Run again");
+  expect(await page.locator("#unapplied").count()).toBe(0);
+  await page.close();
+});
+
+it("says in a sentence what the run is doing, with the images that are there", async () => {
+  const { page, api } = await open(390);
+  api["GET /api/run"] = { running: "apply", id: "run-1", last: null, pending: false };
+  // a stream that stays open, which a fulfilled route cannot give
+  await page.addInitScript(`{
+    const real = window.fetch;
+    window.fetch = (url, init) => String(url) !== "/api/run/events" ? real(url, init) : Promise.resolve(new Response(
+      new ReadableStream({ start: (c) => { window.say = (text) => c.enqueue(new TextEncoder().encode(text)); } })));
+  }`);
+  const say = (event: string, data: string) =>
+    page.evaluate(`window.say(${JSON.stringify(`event: ${event}\ndata: ${data}\n\n`)})`);
+  await page.goto(`${url}/apply`);
+  await page.getByText("Working…").waitFor();
+  expect(await page.locator("#run-now").count()).toBe(0);
+  await say("log", "[   1s] pull registry.example/fixture/radarr:1.0");
+  await say("progress", JSON.stringify({ stage: "images", ready: 3, total: 12, bytes: 1_440_000_000 }));
+  await page.locator("#run-now").getByText("Downloading the services: 3 of 12 ready, about 1.4 GB so far.").waitFor();
+  const bar = page.getByRole("progressbar", { name: "Services downloaded" });
+  expect([await bar.getAttribute("value"), await bar.getAttribute("max")]).toEqual(["3", "12"]);
+  expect(await overflow(page)).toBe(0);
+  await say("progress", JSON.stringify({ stage: "health" }));
+  await page.locator("#run-now").getByText("Waiting until every service answers.").waitFor();
+  expect(await bar.count()).toBe(0);
+  await page.close();
+});
+
 it("moves the focus to the heading of the next step, not on the first page", async () => {
   const { page, api } = await open(1280);
   const config = api["GET /api/config"] as Record<string, unknown>;

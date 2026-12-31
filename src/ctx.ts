@@ -5,6 +5,7 @@ import { parse } from "yaml";
 import { type Config, parseConfig, saveConfig } from "./config.ts";
 import type { Docker } from "./docker.ts";
 import type { NativeServices } from "./native.ts";
+import type { Tell } from "./progress.ts";
 import { hex, password, readFileSecret, type Store } from "./secrets.ts";
 
 export const SERVICE_PASSWORD = "services.pass";
@@ -88,6 +89,8 @@ export interface Ctx {
   /** container id of a managed service (Loge Desktop: its process id) */
   container(service: string): string | undefined;
   log(msg: string): void;
+  /** What the run is doing now, for the panel; unset where nobody looks. */
+  progress?: Tell;
   /** Why waiting any longer for this service is pointless ("keeps restarting …"); unset while it may still come up. */
   broken?(service: string): Promise<string | undefined>;
   /** Throws LockLostError once another process took over this run's lock: called before each container and each step. */

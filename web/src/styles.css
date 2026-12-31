@@ -534,9 +534,28 @@
   .changes li {
     margin: 4px 0;
   }
+  #run-now progress,
   #download-progress progress {
+    appearance: none;
+    display: block;
     width: 100%;
-    accent-color: #6fb6ff;
+    height: 8px;
+    border: 0;
+    border-radius: 4px;
+    overflow: hidden;
+    background: var(--line);
+  }
+  #run-now progress::-webkit-progress-bar,
+  #download-progress progress::-webkit-progress-bar {
+    background: var(--line);
+  }
+  #run-now progress::-webkit-progress-value,
+  #download-progress progress::-webkit-progress-value {
+    background: var(--accent);
+  }
+  #run-now progress::-moz-progress-bar,
+  #download-progress progress::-moz-progress-bar {
+    background: var(--accent);
   }
   #update-settings .check {
     margin-top: 16px;
@@ -1027,6 +1046,9 @@
     font-size: 12px;
     white-space: pre-wrap;
     word-break: break-all;
+  }
+  #run-now {
+    margin-bottom: 16px;
   }
   .runlog summary {
     margin-bottom: 8px;

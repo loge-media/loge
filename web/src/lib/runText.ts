@@ -1,6 +1,8 @@
 // A run's rows in words. The engine names its steps for itself ("health", "container"); a person reads what was done.
 
+import { CHECK_NET } from "../../../src/offline.ts";
 import { serviceName } from "../../../src/plugins/meta.ts";
+import type { Progress } from "../../../src/progress.ts";
 
 const STEPS: Record<string, string> = {
   health: "starts and answers",
@@ -12,15 +14,29 @@ const STEPS: Record<string, string> = {
 };
 const STATUS: Record<string, string> = { ok: "ok", done: "changed", failed: "failed", skipped: "skipped" };
 
+const size = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`);
+
+/** What a run is doing now, in a sentence. */
+export function progressText(p: Progress): string {
+  if (p.stage === "images") {
+    const came = p.bytes >= 1e6 ? `, about ${size(p.bytes)} so far` : "";
+    return `Downloading the services: ${p.ready} of ${p.total} ready${came}. Depending on your internet connection this can take a while.`;
+  }
+  if (p.stage === "containers") return "Starting the services.";
+  if (p.stage === "health") return "Waiting until every service answers.";
+  return "Connecting the services to each other.";
+}
+
 export const stepText = (step: string) => STEPS[step] ?? step;
 export const statusText = (status: string) => STATUS[status] ?? status;
 
 /**
  * What to do about a failed Apply. Without its media folder Loge changes nothing at all, a taken port stops one service
- * only, and a service that does not run is the cause of all that was skipped over it.
+ * only, without the internet a new run is all that helps, and a service that does not run is the cause of all that was
+ * skipped over it.
  */
 export function failedText(
-  results: { service: string; step: string; status: string }[],
+  results: { service: string; step: string; status: string; detail?: string }[],
   checks: { ok: boolean }[] = [],
 ): string {
   const failed = results.filter((r) => r.status === "failed");
@@ -28,6 +44,8 @@ export function failedText(
     return "Loge cannot use the media folder, so it stopped before it changed any service. The red row below says why.";
   if (failed.length && failed.every((r) => r.step === "port") && checks.every((c) => c.ok))
     return "Something else on this server has a port that Loge needs: the red rows below say which, and what to do. Everything else runs.";
+  if (failed.some((r) => r.detail?.includes(CHECK_NET)))
+    return `Loge could not get everything it needs from the internet. ${CHECK_NET}, then try again. The red rows below say what is missing; what depends on it can be red as well.`;
   const down = failed.filter((r) => r.step === "health").map((r) => serviceName(r.service));
   if (!down.length)
     return "Something did not work: the red rows below say what. Run it again first; a service that was still starting often answers the second time. If it fails again, open Services and read that service's log.";

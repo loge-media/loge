@@ -15,6 +15,7 @@ function Apply() {
     <RunPanel
       kind="apply"
       label="Apply"
+      pending
       intro="Bring the services in line with the saved settings. Safe to run any time: only what changed is touched."
     />
   );

@@ -1,6 +1,7 @@
 // One engine run at a time. Log lines and the final summary go to every subscriber (SSE) and stay for late ones.
 import { randomUUID } from "node:crypto";
 import type { StepResult } from "../ctx.ts";
+import type { Progress, Tell } from "../progress.ts";
 import { logCleaner } from "../scrub.ts";
 import type { Store } from "../secrets.ts";
 import { type RunLogWriter, startRunLog } from "./runLogs.ts";
@@ -109,7 +110,10 @@ export function recordCliRun(
   setLast(store, { ...r, kind: "apply", source: "cli", at: at.toISOString() } satisfies RunSummary, seen);
 }
 
-type Event = { event: "log"; data: string } | { event: "done"; data: RunSummary | null };
+type Event =
+  | { event: "log"; data: string }
+  | { event: "progress"; data: Progress }
+  | { event: "done"; data: RunSummary | null };
 type Sub = (e: Event) => void;
 
 export class Runner {
@@ -118,6 +122,8 @@ export class Runner {
   kind: string | undefined;
   /** the run in progress */
   id: string | undefined;
+  /** what it is doing now */
+  private now: Progress | undefined;
   private readonly store: Store;
   private readonly clean: (text: string) => string;
   /** results state.json did not take (a full disk): shown from here until a newer one is saved */
@@ -165,7 +171,10 @@ export class Runner {
   /** Start `job` unless a run is in progress; returns the run's id at once. `rev`: the configuration it applies. */
   start(
     kind: string,
-    job: (log: (m: string) => void) => Promise<Omit<RunSummary, "id" | "kind" | "at" | "source" | "rev">>,
+    job: (
+      log: (m: string) => void,
+      progress: Tell,
+    ) => Promise<Omit<RunSummary, "id" | "kind" | "at" | "source" | "rev">>,
     rev?: number,
   ): string {
     if (this.running) throw new Error(`a ${this.kind} run is in progress`);
@@ -173,6 +182,7 @@ export class Runner {
     this.kind = kind;
     this.id = id;
     this.lines = [];
+    this.now = undefined;
     const t0 = Date.now();
     let seen: ReturnType<typeof seenAtStart> | undefined;
     try {
@@ -192,7 +202,11 @@ export class Runner {
       this.store.set(CURRENT, { id, kind, at, ...(rev !== undefined ? { rev } : {}), ...kept }),
     );
     log(`${kind} started`);
-    job(log)
+    const progress: Tell = (p) => {
+      this.now = p;
+      for (const s of this.subs) s({ event: "progress", data: p });
+    };
+    job(log, progress)
       .catch(
         (e: unknown): Omit<RunSummary, "id" | "kind" | "at" | "source" | "rev"> => ({
           seconds: (Date.now() - t0) / 1000,
@@ -234,6 +248,7 @@ export class Runner {
       sub({ event: "done", data: this.last() ?? null });
       return () => {};
     }
+    if (this.now) sub({ event: "progress", data: this.now });
     this.subs.add(sub);
     return () => this.subs.delete(sub);
   }

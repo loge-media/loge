@@ -15,6 +15,7 @@ import { acquireRunLock, LockLostError } from "./lock.ts";
 import { ownImageMissing, resolveOwnImage } from "./own-image.ts";
 import { preseed, services } from "./plugins/index.ts";
 import { releaseServe } from "./plugins/tailnet.ts";
+import type { Tell } from "./progress.ts";
 import { attachSelf, prepareStorage, reconcile, reopenStorage, waitHealthy, watchContainers } from "./reconcile.ts";
 import { Store } from "./secrets.ts";
 import { cleanupProbes } from "./storage.ts";
@@ -79,8 +80,9 @@ export async function run(
    * `cli`: started from an image of its own, which may be another release than the installed one.
    * `record`: saves the result in state.json while the run lock is still held, so that an update or rollback that
    * takes the lock next cannot copy or restore the settings while that write is under way.
+   * `progress`: hears what the run is doing now.
    */
-  opts: { owner?: string; cli?: boolean; record?: (res: RunResult) => void } = {},
+  opts: { owner?: string; cli?: boolean; record?: (res: RunResult) => void; progress?: Tell } = {},
 ): Promise<RunResult> {
   // other processes (CLI apply, a job, another panel) must not change the same containers meanwhile
   const lock = acquireRunLock(dataDir, opts.owner ?? "apply", log);
@@ -92,7 +94,8 @@ export async function run(
     const store = new Store(dataDir);
     const refuse = opts.cli ? await checkRelease(docker, dataDir, store) : undefined;
     const beforeImageChange = refuse ?? (await updateSnapshot(docker, dataDir, log));
-    const res = await runLocked(dataDir, config, log, skipWire, { beforeImageChange, lockCheck: lock.check });
+    const { progress } = opts;
+    const res = await runLocked(dataDir, config, log, skipWire, { beforeImageChange, lockCheck: lock.check, progress });
     if (refuse && !res.failed) recordRelease(store); // every service is on this release's versions
     // the run that took the lock over settles an update's plan itself
     const lost = res.results.some((r) => r.service === "loge" && r.step === "lock");
@@ -135,7 +138,11 @@ async function runLocked(
   config: Config,
   log: (m: string) => void,
   skipWire: boolean,
-  opts: { beforeImageChange?: (svc: Service, id?: string) => Promise<void>; lockCheck?: () => void },
+  opts: {
+    beforeImageChange?: (svc: Service, id?: string) => Promise<void>;
+    lockCheck?: () => void;
+    progress?: Tell;
+  },
 ): Promise<RunResult> {
   const t0 = Date.now();
   const store = new Store(dataDir);
@@ -160,6 +167,7 @@ async function runLocked(
     container: (svc) => ids.get(svc),
     log,
     lockCheck: opts.lockCheck,
+    progress: opts.progress,
   };
   log(`loge ${versions.loge}: plugins ${config.plugins.join(", ")}, mode ${config.mode}`);
 
@@ -236,6 +244,7 @@ async function runLocked(
 
       ctx.lockCheck?.();
       log("waiting for services");
+      opts.progress?.({ stage: "health" });
       const health = await waitHealthy(ctx, wanted, ids);
       results.push(...health);
       // adopted ones answered with their key just now; a short wait covers one that is still starting after a recreate
@@ -274,6 +283,7 @@ async function runLocked(
           );
           return row ?? { service: id, step: "health", status: "ok" }; // an optional one is not waited for
         };
+        opts.progress?.({ stage: "setup" });
         results.push(...(await wire(ctx, present, healthy, look)));
       }
       if (config.plugins.includes("player") && config.access.discovery && !noImage)

@@ -192,6 +192,44 @@ describe("Docker client timeouts", () => {
     expect(Date.now() - started).toBeGreaterThan(300);
   });
 
+  it("says how much of each layer has come, also when a chunk ends inside a line", async () => {
+    const lines = [
+      { status: "Pulling fs layer", id: "a" },
+      { status: "Downloading", id: "a", progressDetail: { current: 10, total: 100 } },
+      { status: "Downloading", id: "b", progressDetail: { current: 5, total: 50 } },
+      { status: "Download complete", id: "a", progressDetail: { hidecounts: true } },
+      { status: "Download complete", id: "quick", progressDetail: { hidecounts: true } },
+      { status: "Extracting", id: "a", progressDetail: { current: 1, units: "s" } },
+      { status: "Downloading", id: "b", progressDetail: { current: 50, total: 50 } },
+    ];
+    const text = lines.map((l) => `${JSON.stringify(l)}\r\n`).join("");
+    const socket = await daemon((req, res) => {
+      if (!req.url?.includes("/images/create")) return;
+      res.write(text.slice(0, 80));
+      setTimeout(() => res.end(text.slice(80)), 20);
+    });
+    const seen: [string, number][] = [];
+    await new Docker(socket).pull("example/app:1.0", (id, bytes) => seen.push([id, bytes]));
+    expect(seen).toEqual([
+      ["a", 10],
+      ["b", 5],
+      ["a", 100],
+      ["b", 50],
+    ]);
+  });
+
+  it("gives the words of a pull that never began, not their JSON", async () => {
+    const why = 'Get "https://registry.example/v2/": dial tcp: lookup registry.example: no such host';
+    const socket = await daemon((req, res) => {
+      if (!req.url?.includes("/images/create")) return;
+      res.statusCode = 500;
+      res.end(`${JSON.stringify({ message: why })}\n`);
+    });
+    await expect(new Docker(socket).pull("registry.example/app:1.0")).rejects.toThrow(
+      new DockerError(500, `pull registry.example/app:1.0: ${why}`),
+    );
+  });
+
   it("waits for a helper as long as its own timeout, not the call timeout", async () => {
     const socket = await daemon((req, res) => {
       if (req.url?.endsWith("/wait")) setTimeout(() => res.end(JSON.stringify({ StatusCode: 0 })), 400);

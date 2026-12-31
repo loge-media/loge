@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { versions } from "./catalog.ts";
 import { type Docker, DockerError } from "./docker.ts";
 import { writeDurable } from "./fsutil.ts";
+import type { PullProgress } from "./progress.ts";
 import { ensureImage } from "./storage.ts";
 
 /**
@@ -28,9 +29,15 @@ function writePulled(dataDir: string, pulled: Pulled): void {
 }
 
 /** `ensureImage`, and a note when Loge had to pull it. Without the note the image is just never removed. */
-export async function pullOwn(docker: Docker, dataDir: string, ref: string, log?: (m: string) => void): Promise<void> {
+export async function pullOwn(
+  docker: Docker,
+  dataDir: string,
+  ref: string,
+  log?: (m: string) => void,
+  progress?: PullProgress,
+): Promise<void> {
   if (await docker.hasImage(ref)) return;
-  await ensureImage(docker, ref, log);
+  await ensureImage(docker, ref, log, undefined, progress);
   try {
     const { Id } = await docker.call<{ Id: string }>("GET", `/images/${encodeURIComponent(ref)}/json`);
     writePulled(dataDir, { ...readPulled(dataDir), [ref]: Id });

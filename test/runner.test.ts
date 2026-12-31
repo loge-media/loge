@@ -104,6 +104,32 @@ it("gives each run an id that its summary keeps, also for a run that throws", as
   }
 });
 
+it("tells a page that comes late what the run is doing now, and forgets it with the run", async () => {
+  const r = new Runner(store());
+  let end = () => {};
+  const wait = new Promise<void>((resolve) => {
+    end = resolve;
+  });
+  const images = { stage: "images", ready: 1, total: 3, bytes: 5 } as const;
+  r.start("apply", async (_log, progress) => {
+    progress({ stage: "images", ready: 0, total: 3, bytes: 0 });
+    progress(images);
+    await wait;
+    return ok;
+  });
+  const seen: unknown[] = [];
+  const done = new Promise<RunSummary | null>((resolve) => {
+    r.subscribe((e) => (e.event === "done" ? resolve(e.data) : e.event === "progress" && seen.push(e.data)));
+  });
+  expect(seen).toEqual([images]);
+  end();
+  // no part of the result
+  expect(JSON.stringify(await done)).not.toContain("images");
+  r.start("apply", async () => ok);
+  r.subscribe((e) => e.event === "progress" && seen.push(e.data));
+  expect(seen).toHaveLength(1);
+});
+
 describe("a state.json that cannot be written (#57)", () => {
   it("frees the run slot, tells the subscribers and keeps the result", async () => {
     const s = store();

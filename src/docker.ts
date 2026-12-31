@@ -1,6 +1,7 @@
 // Minimal Docker Engine API client over the unix socket (node:http, no dependencies).
 import { statSync } from "node:fs";
 import { request } from "node:http";
+import { StringDecoder } from "node:string_decoder";
 import { helperLabels } from "./helpers.ts";
 import { cmpVersion } from "./version.ts";
 
@@ -167,6 +168,42 @@ export interface ContainerSpec {
   healthcheck?: { test: string[]; intervalSeconds: number; timeoutSeconds: number; retries: number };
 }
 
+interface PullLine {
+  id?: string;
+  status?: string;
+  progressDetail?: { current?: number; total?: number };
+  error?: string;
+  message?: string;
+}
+function pullLine(line: string): PullLine {
+  try {
+    return (JSON.parse(line) as PullLine | null) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Reads the lines of a pull as they come; a chunk may end in the middle of one. Docker looks only now and then: the end of
+ * a layer comes without a number, and one that was quick had none at all. Unpacking counts something else.
+ */
+function pullLines(onLayer: (id: string, bytes: number) => void): (chunk: Buffer) => void {
+  const text = new StringDecoder("utf8");
+  const totals = new Map<string, number>();
+  let rest = "";
+  return (chunk) => {
+    const lines = (rest + text.write(chunk)).split("\n");
+    rest = lines.pop() ?? "";
+    for (const { id, status, progressDetail: d } of lines.map(pullLine)) {
+      if (!id) continue;
+      if (status === "Downloading" && d?.current) {
+        if (d.total) totals.set(id, d.total);
+        onLayer(id, d.current);
+      } else if (status === "Download complete" && totals.has(id)) onLayer(id, totals.get(id) as number);
+    }
+  };
+}
+
 /** "/srv/media:/media" as a mount that Docker refuses when the folder is not there. */
 function existingBind(mount: string) {
   const at = mount.lastIndexOf(":");
@@ -205,8 +242,9 @@ export class Docker {
     body?: unknown,
     headers: Record<string, string> = {},
     timeoutMs?: number,
+    onData?: (chunk: Buffer) => void,
   ): Promise<{ status: number; body: Buffer }> {
-    return this.send(method, `/v${await this.apiVersion()}${path}`, body, headers, timeoutMs);
+    return this.send(method, `/v${await this.apiVersion()}${path}`, body, headers, timeoutMs, onData);
   }
 
   /**
@@ -219,6 +257,7 @@ export class Docker {
     body?: unknown,
     headers: Record<string, string> = {},
     timeoutMs = this.timeoutMs,
+    onData?: (chunk: Buffer) => void,
   ): Promise<{ status: number; body: Buffer }> {
     return new Promise((resolve, reject) => {
       const payload =
@@ -236,7 +275,10 @@ export class Docker {
         },
         (res) => {
           const chunks: Buffer[] = [];
-          res.on("data", (c: Buffer) => chunks.push(c));
+          res.on("data", (c: Buffer) => {
+            chunks.push(c);
+            onData?.(c);
+          });
           res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks) }));
           res.on("error", reject);
         },
@@ -295,8 +337,11 @@ export class Docker {
     await this.call("DELETE", `/images/${encodeURIComponent(ref)}`, undefined, [200, 404], PULL_TIMEOUT_MS);
   }
 
-  /** Pull an image; the API streams progress JSON lines, an error shows up as {"error": …} in the stream. */
-  async pull(ref: string): Promise<void> {
+  /**
+   * Pull an image; the API streams progress JSON lines, an error shows up as {"error": …} in the stream. `onLayer` hears
+   * how many bytes of a layer have come.
+   */
+  async pull(ref: string, onLayer?: (id: string, bytes: number) => void): Promise<void> {
     const at = ref.lastIndexOf(":");
     const slash = ref.lastIndexOf("/");
     const [image, tag] = at > slash ? [ref.slice(0, at), ref.slice(at + 1)] : [ref, "latest"];
@@ -306,21 +351,14 @@ export class Docker {
       undefined,
       {},
       PULL_TIMEOUT_MS,
+      onLayer && pullLines(onLayer),
     );
     const text = res.body.toString("utf8");
-    const err = text
-      .split("\n")
-      .filter(Boolean)
-      .map((l) => {
-        try {
-          return JSON.parse(l) as { error?: string };
-        } catch {
-          return {};
-        }
-      })
-      .find((l) => l.error);
+    const lines = text.split("\n").filter(Boolean).map(pullLine);
+    const err = lines.find((l) => l.error)?.error;
+    // a pull that never began is answered with {"message": …}
     if (res.status !== 200 || err)
-      throw new DockerError(res.status, `pull ${ref}: ${err?.error ?? text.slice(0, 300)}`);
+      throw new DockerError(res.status, `pull ${ref}: ${err ?? lines[0]?.message ?? text.slice(0, 300)}`);
   }
 
   async ensureNetwork(name: string, labels: Record<string, string>): Promise<"created" | "exists"> {

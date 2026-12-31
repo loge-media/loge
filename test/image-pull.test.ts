@@ -1,6 +1,8 @@
 // Pulling an image: a second try for what passes, a plain word for Docker Hub's limit (#13).
 import { describe, expect, it } from "vitest";
 import { type Docker, DockerError } from "../src/docker.ts";
+import { pullProblem, registryOf } from "../src/offline.ts";
+import { type Progress, PullProgress } from "../src/progress.ts";
 import { ensureImage, pullErrorKind } from "../src/storage.ts";
 
 const HUB =
@@ -61,9 +63,36 @@ describe("a failed pull", () => {
     ]);
   });
 
-  it("ends with the registry's words after the third try", async () => {
+  it("ends after the third try with what to do, and the registry's words", async () => {
     const r = await pulling([reset, reset, reset, reset]);
-    expect([r.pulls, r.error]).toEqual([3, reset.message]);
+    expect(r.pulls).toBe(3);
+    expect(r.error).toMatch(/^Docker got no connection to Docker Hub\. Check the internet connection /);
+    expect(r.error).toContain(`Docker said: ${reset.message}`);
+  });
+
+  it("is told apart for a person: no address, no connection, a full disk, or the registry's own words", () => {
+    const ref = "ghcr.io/example/app:1";
+    for (const m of [
+      'Get "https://ghcr.io/v2/": dial tcp: lookup ghcr.io on 127.0.0.53:53: server misbehaving',
+      'failed to do request: Head "https://ghcr.io/v2/x": dial tcp: lookup ghcr.io: no such host',
+      "dial tcp: lookup ghcr.io on 192.168.1.1:53: read udp 192.168.1.10:4000->192.168.1.1:53: i/o timeout",
+    ])
+      expect(pullProblem(ref, m), m).toMatch(/^Docker could not look up the address of ghcr\.io \(DNS\)\./);
+    for (const m of [
+      "dial tcp 192.0.2.1:443: connect: network is unreachable",
+      "net/http: request canceled while waiting for connection (Client.Timeout exceeded while awaiting headers)",
+      "net/http: TLS handshake timeout",
+    ])
+      expect(pullProblem(ref, m), m).toMatch(/^Docker got no connection to ghcr\.io\./);
+    expect(pullProblem(ref, "write /usr/lib/x: no space left on device")).toMatch(/images is full/);
+    expect(pullProblem(ref, "manifest unknown")).toBeUndefined();
+    expect(pullProblem(ref, "received unexpected HTTP status: 503 Service Unavailable")).toBeUndefined();
+  });
+
+  it("knows the registry by its name", () => {
+    expect(registryOf("caddy:2")).toBe("Docker Hub");
+    expect(registryOf("example/app:1")).toBe("Docker Hub");
+    expect(registryOf("localhost:5000/app:1")).toBe("localhost:5000");
   });
 
   it("is not tried again when that changes nothing", async () => {
@@ -80,4 +109,23 @@ describe("a failed pull", () => {
     expect(r.error).toContain('"docker pull example/app:1" on the host');
     expect(r.error).toContain(HUB);
   });
+});
+
+it("adds up the images that load at the same time, and counts a layer they share once", () => {
+  const told: Progress[] = [];
+  const p = new PullProgress((x) => told.push(x));
+  p.start("a:1");
+  p.start("b:1");
+  p.start("b:1"); // two services on one image
+  p.layer("base", 100);
+  p.layer("base", 40); // a second try starts it again
+  p.layer("own", 7);
+  p.ready("a:1");
+  expect(told.at(-1)).toEqual({ stage: "images", ready: 1, total: 2, bytes: 107 });
+  // Docker reports many times a second: the page hears less
+  const before = told.length;
+  for (let n = 200; n < 300; n++) p.layer("base", n);
+  expect(told.length).toBe(before);
+  p.ready("b:1");
+  expect(told.at(-1)).toEqual({ stage: "images", ready: 2, total: 2, bytes: 306 });
 });
