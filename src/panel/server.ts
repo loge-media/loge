@@ -360,11 +360,11 @@ export async function finishUpdate(dataDir: string, docker: Docker, runner: Runn
   }
   // a job or `loge apply` that was quicker: the services follow after it, instead of the update ending here
   while (runner.running || lockHolder(dataDir)) await new Promise((r) => setTimeout(r, 1000));
-  const follow = async (log: (m: string) => void) => {
+  const follow: Parameters<Runner["start"]>[1] = async (log, _progress, record) => {
     log(`${plan.kind === "update" ? "update" : "rollback"} from Loge ${plan.from} to ${plan.to}: services follow`);
     try {
       if (plan.external) await roomToFollow(docker, dataDir, log);
-      const apply = () => run(dataDir, config, log, false, { owner: `panel ${plan.kind}` });
+      const apply = () => run(dataDir, config, log, false, { owner: `panel ${plan.kind}`, record });
       let res = await apply();
       // a service that just got a new image may answer late, or the registry was busy: what is done stays done
       for (let again = 0; res.failed && again < 2; again++) {

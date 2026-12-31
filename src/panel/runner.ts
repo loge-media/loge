@@ -30,9 +30,12 @@ export interface RunSummary {
   source?: "panel" | "cli";
   /**
    * the panel's configuration revision (`configRev`) the services follow since this run: the one it read, OTHER_FILE when
-   * it read none of the panel's; missing when unknown, and in summaries saved by older versions
+   * it read none of the panel's, or the one before when this run did not change that (see `followed`); missing when
+   * unknown, and in summaries saved by older versions
    */
   rev?: number;
+  /** the same for the profiles and the player's rules, which a run may not get to; NOT_IN_PLACE when that step failed */
+  profilesRev?: number;
   /** the run's log in <dataDir>/logs, see runLogs.ts; missing for command-line runs and older ones */
   log?: string;
 }
@@ -74,9 +77,35 @@ export function cliRev(dataDir: string, path: string, skipWire: boolean): number
   return skipWire ? undefined : revBeforeReading(dataDir);
 }
 
-/** The run the services follow: the last one, whatever its kind, that knows its configuration; else the last Apply. */
-const followed = (last: RunSummary | undefined, apply: RunSummary | undefined) =>
-  last?.rev !== undefined ? last : apply;
+const NOT_IN_PLACE = -1;
+
+/** Whether a run got the profiles and the player's rules in place; undefined: it did not get that far. */
+function profilesIn({ failed, results }: RunSummary): boolean | undefined {
+  if (!failed) return true;
+  const people = results.filter((r) => r.service === "jellyfin" && r.step === "household profiles");
+  const all = [...people, ...results.filter((r) => r.service === "player")];
+  if (all.some((r) => r.status === "failed")) return false;
+  return people.length > 0 && !all.some((r) => r.status === "skipped") ? true : undefined;
+}
+
+type Followed = Pick<RunSummary, "rev" | "profilesRev">;
+
+/** The settings the services follow, as the last run left it; for summaries of older versions, as the last Apply did. */
+function followed(last: RunSummary | undefined, apply: RunSummary | undefined): Followed {
+  const older = apply && (profilesIn(apply) ? apply.rev : NOT_IN_PLACE);
+  return { rev: last?.rev ?? apply?.rev, profilesRev: last?.profilesRev ?? apply?.profilesRev ?? older };
+}
+
+/** The same after `s`. `overtaken`: an Apply of another process came after it, while it did the rest of its work. */
+function followedAfter(s: RunSummary, before: Followed, overtaken: boolean): Followed {
+  if (overtaken || s.rev === undefined) return before;
+  const reached = profilesIn(s);
+  return {
+    // the page Updates shows such a failure, Apply does not: there, what waited goes on waiting
+    rev: s.failed && (s.kind === "update" || s.kind === "rollback") ? before.rev : s.rev,
+    profilesRev: reached ? s.rev : reached === false ? NOT_IN_PLACE : before.profilesRev,
+  };
+}
 
 /** What a run saw in `key` when it started: compared at its end (see setLast). */
 const mark = (store: Store, key: string): string => {
@@ -86,16 +115,24 @@ const mark = (store: Store, key: string): string => {
 export const seenAtStart = (store: Store) => ({ last: mark(store, LAST), apply: mark(store, LAST_APPLY) });
 
 /** The run stopped because another run took its lock over (src/engine.ts); one that never got the lock does not. */
-const lostItsLock = (s: RunSummary) =>
+const lostItsLock = (s: Pick<RunSummary, "results">) =>
   s.results.some((r) => r.service === "loge" && r.step === "lock" && r.status === "failed");
 
 /**
  * Both copies in one write: a restart, or a rollback that waits to restore the settings, does not get in between.
  * `seen`: what the run saw when it started. A run that lost its lock does not overwrite a result saved since then: that
  * is the run that took the lock over, and it describes the stack as it is now. Any other run's result is saved as ever
- * (a `loge apply` may end while a final test probes playback, after the test gave its lock back).
+ * (a `loge apply` may end while a final test probes playback, after the test gave its lock back), but it says that the
+ * services follow that Apply.
  */
-function setLast(store: Store, s: RunSummary, seen?: ReturnType<typeof seenAtStart>) {
+function setLast(
+  store: Store,
+  run: RunSummary,
+  seen?: ReturnType<typeof seenAtStart>,
+  overtaken = run.kind !== "apply" && seen !== undefined && mark(store, LAST_APPLY) !== seen.apply,
+) {
+  const before = followed(store.get<RunSummary>(LAST), store.get<RunSummary>(LAST_APPLY));
+  const s = { ...run, ...followedAfter(run, before, overtaken) };
   const keep = (key: string, saw: string) => seen !== undefined && lostItsLock(s) && mark(store, key) !== saw;
   store.setAll({
     ...(s.kind === "apply" && !keep(LAST_APPLY, seen?.apply ?? "") ? { [LAST_APPLY]: s } : {}),
@@ -116,7 +153,8 @@ export function recoverInterruptedRun(store: Store): boolean {
   }
   const t = Date.parse(cur.at);
   const when = Number.isNaN(t) ? cur.at : `${new Date(t).toISOString().slice(0, 16).replace("T", " ")} UTC`;
-  setLast(store, {
+  const since = store.get<RunSummary>(LAST_APPLY);
+  const summary = {
     id: cur.id,
     kind: cur.kind,
     at: cur.at,
@@ -134,7 +172,8 @@ export function recoverInterruptedRun(store: Store): boolean {
         detail: `Loge was restarted while this run was going (started ${when}). Run ${cur.kind === "test" ? "Test" : "Apply"} again.`,
       },
     ],
-  } satisfies RunSummary);
+  } satisfies RunSummary;
+  setLast(store, summary, undefined, cur.kind !== "apply" && since !== undefined && since.at > cur.at);
   store.set(CURRENT, undefined);
   return true;
 }
@@ -150,12 +189,7 @@ export function recordCliRun(
   /** seenAtStart() before the run: a result another run saved meanwhile stays */
   seen?: ReturnType<typeof seenAtStart>,
 ): void {
-  const rev = r.rev ?? followed(store.get<RunSummary>(LAST), store.get<RunSummary>(LAST_APPLY))?.rev;
-  setLast(
-    store,
-    { ...r, kind: "apply", source: "cli", at: at.toISOString(), ...(rev !== undefined ? { rev } : {}) },
-    seen,
-  );
+  setLast(store, { ...r, kind: "apply", source: "cli", at: at.toISOString() } satisfies RunSummary, seen);
 }
 
 type Event =
@@ -194,8 +228,8 @@ export class Runner {
     return this.read(LAST_APPLY);
   }
 
-  /** The run whose configuration the services follow: an Apply, a final test, or the run after an update or rollback. */
-  followed(): RunSummary | undefined {
+  /** The settings the services follow, and the profiles: since an Apply, a final test, or the run after an update. */
+  followed(): Followed {
     return followed(this.last(), this.lastApply());
   }
 
@@ -221,12 +255,17 @@ export class Runner {
     }
   }
 
-  /** Start `job` unless a run is in progress; returns the run's id at once. `rev`: the configuration it applies. */
+  /**
+   * Start `job` unless a run is in progress; returns the run's id at once. `rev`: the configuration it applies. A job that
+   * goes on after its engine run calls `record` as that does, still under the run lock (src/engine.ts): an Apply of
+   * another process that is saved later then counts as the later one.
+   */
   start(
     kind: string,
     job: (
       log: (m: string) => void,
       progress: Tell,
+      record: (res: Pick<RunSummary, "results">) => void,
     ) => Promise<Omit<RunSummary, "id" | "kind" | "at" | "source" | "rev">>,
     rev?: number,
   ): string {
@@ -259,7 +298,13 @@ export class Runner {
       this.now = p;
       for (const s of this.subs) s({ event: "progress", data: p });
     };
-    job(log, progress)
+    const record = (res: Pick<RunSummary, "results">) => {
+      if (!seen || lostItsLock(res)) return;
+      try {
+        seen.apply = mark(this.store, LAST_APPLY);
+      } catch {} // as above
+    };
+    job(log, progress, record)
       .catch(
         (e: unknown): Omit<RunSummary, "id" | "kind" | "at" | "source" | "rev"> => ({
           seconds: (Date.now() - t0) / 1000,

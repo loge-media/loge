@@ -165,9 +165,11 @@ export function buildApi(d: Deps) {
     try {
       return runner.start(
         kind,
-        async (log, progress) => {
+        async (log, progress, record) => {
           const owner = `panel ${kind}`;
-          const res = native ? await native.run(c, log, owner) : await run(dataDir, c, log, false, { owner, progress });
+          const res = native
+            ? await native.run(c, log, owner)
+            : await run(dataDir, c, log, false, { owner, progress, record });
           if (kind !== "test") return res;
           // Final test: this run must have changed nothing, and with streaming a probe title must play.
           const checks: Check[] = [
@@ -217,7 +219,7 @@ export function buildApi(d: Deps) {
   };
 
   /** Settings are saved that the services do not follow yet. */
-  const pending = () => (runner.followed()?.rev ?? configRev()) !== configRev();
+  const pending = () => (runner.followed().rev ?? configRev()) !== configRev();
   const stack = stackHealth({
     dataDir,
     store,
@@ -227,7 +229,7 @@ export function buildApi(d: Deps) {
     pending,
   });
 
-  const routes = { ...d, desired, runner, requireUser, need, ctxFor, notLocked, pending };
+  const routes = { ...d, desired, runner, requireUser, need, ctxFor, notLocked };
 
   return (
     new Hono<Env>()

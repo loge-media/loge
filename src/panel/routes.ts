@@ -37,8 +37,6 @@ export interface Routes extends Deps {
   need: () => Config;
   ctxFor: (config: Config) => ReturnType<typeof makeCtx>;
   notLocked: () => void;
-  /** the configuration was saved since the last Apply from the panel */
-  pending: () => boolean;
 }
 
 /** zod validation that answers 400 with `{error}` (thrown, so the RPC types only carry the success shape). */

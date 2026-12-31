@@ -8,14 +8,30 @@ import { versions } from "../src/catalog.ts";
 import type { Docker } from "../src/docker.ts";
 import { run } from "../src/engine.ts";
 import { acquireRunLock } from "../src/lock.ts";
-import type { RunSummary } from "../src/panel/runner.ts";
+import { type RunSummary, recordCliRun, recoverInterruptedRun } from "../src/panel/runner.ts";
 import { createApp, finishUpdate } from "../src/panel/server.ts";
+import { Store } from "../src/secrets.ts";
 import { readPlan, writePlan } from "../src/update.ts";
 
 const ok = { changed: 1, failed: 0, seconds: 0, results: [] };
 vi.mock("../src/engine.ts", async (original) => ({
   ...(await original<typeof import("../src/engine.ts")>()),
   run: vi.fn(),
+  // no Docker needed: the pages asked here list no profiles, and the final test's probe is the one below
+  makeCtx: vi.fn(async () => ({ config: { plugins: [] } })),
+}));
+vi.mock("../src/wire/household.ts", async (original) => ({
+  ...(await original<typeof import("../src/wire/household.ts")>()),
+  status: async () => [],
+}));
+/** The final test's probe title: `probing` is what happens while it plays, after the run has given its lock back. */
+let probing = async () => {};
+vi.mock("../src/probe.ts", async (original) => ({
+  ...(await original<typeof import("../src/probe.ts")>()),
+  streamProbe: async () => {
+    await probing();
+    return { ok: true, detail: "played" };
+  },
 }));
 /** The engine, as far as these runs see it: `during` happens while it works, `record` is called under its lock. */
 let during = async () => {};
@@ -48,6 +64,7 @@ const apply = async () => {
 
 beforeEach(async () => {
   during = async () => {};
+  probing = async () => {};
   result = ok;
   vi.mocked(run).mockReset();
   vi.mocked(run).mockImplementation(async (_dir, _config, _log, _skip, opts) => {
@@ -120,12 +137,80 @@ describe.each(["update", "rollback"] as const)("the run after an %s", (kind) => 
     expect(await profilesPending()).toBe(true);
   });
 
-  it("counts like a failed Apply when it fails: the failure shows, not the note", async () => {
-    await save("vaapi");
+  it("changes nothing about it when it fails: its failure is on Updates, not where one applies", async () => {
     result = { ...ok, failed: 1, results: [{ service: "radarr", step: "health", status: "failed" }] };
     await finish();
     expect(await pending()).toBe(false);
+    await save("vaapi");
+    await finish();
+    expect(await pending()).toBe(true);
     expect(made.runner.last()).toMatchObject({ kind, failed: 1 });
+    // the final test applies the same settings, and another update that fails does not take that back
+    result = ok;
+    await req("POST", "/api/test");
+    await ended();
+    expect(await pending()).toBe(false);
+    result = { ...ok, failed: 1 };
+    await finish();
+    expect(await pending()).toBe(false);
+  });
+
+  it("is the last word when `loge apply` came between two of its tries", async () => {
+    await save("vaapi");
+    let tries = 0;
+    vi.mocked(run).mockImplementation(async (_dir, _config, _log, _skip, opts) => {
+      const res = tries++ ? ok : { ...ok, failed: 1 };
+      opts?.record?.(res);
+      // the lock is free until the next try
+      if (tries === 1) recordCliRun(new Store(dir), { ...ok, rev: -1 });
+      return res;
+    });
+    await finish();
+    expect(tries).toBe(2);
+    expect(await pending()).toBe(false);
+  });
+});
+
+describe("the profiles' page", () => {
+  const people = { service: "jellyfin", step: "household profiles", status: "ok" } as const;
+  const test = async () => {
+    await req("POST", "/api/test");
+    await ended();
+  };
+
+  it("keeps the last word about the profiles when a run ends before it got to them", async () => {
+    result = { ...ok, results: [people] };
+    await apply();
+    expect(await profilesPending()).toBe(false);
+    result = { ...ok, failed: 1, results: [{ service: "storage", step: "mount", status: "failed" }] };
+    await test();
+    expect(await profilesPending()).toBe(false);
+    result = {
+      ...ok,
+      failed: 1,
+      results: [
+        { service: "radarr", step: "health", status: "failed" },
+        { ...people, status: "skipped" },
+      ],
+    };
+    await test();
+    expect(await profilesPending()).toBe(false);
+    // new settings that never got there are not in place, whatever the Apply page says
+    await save("vaapi");
+    await test();
+    expect(await pending()).toBe(false);
+    expect(await profilesPending()).toBe(true);
+    result = { ...ok, results: [people] };
+    await test();
+    expect(await profilesPending()).toBe(false);
+    // and one that got there and failed is
+    result = { ...ok, failed: 1, results: [{ ...people, status: "failed" }] };
+    await test();
+    expect(await profilesPending()).toBe(true);
+    // which one that does not get there does not take back
+    result = { ...ok, failed: 1 };
+    await test();
+    expect(await profilesPending()).toBe(true);
   });
 });
 
@@ -190,6 +275,51 @@ describe("loge apply", () => {
     expect(await pending()).toBe(false);
     // now the services follow the other file, and the panel's settings wait for an Apply
     expect(await cli("--config", join(other, "loge.yaml"), "--skip-wire")).toBe(0);
+    expect(await pending()).toBe(true);
+  });
+
+  it("that ends while the final test plays its probe title has the last word", async () => {
+    await req("PUT", "/api/config", {
+      mode: "streaming",
+      plugins: ["core", "streaming"],
+      sources: { streamAddons: ["example-addon"] },
+    });
+    const other = join(mkdtempSync(join(tmpdir(), "loge-other-")), "loge.yaml");
+    writeFileSync(
+      other,
+      "version: 1\nadmin: { user: admin, passwordFile: /data/secrets/admin.pass }\nstorage: { media: /srv/m, downloads: /srv/m/dl }\n",
+    );
+    let played = () => {};
+    const playing = new Promise<void>((started) => {
+      probing = () => {
+        started();
+        return new Promise((r) => {
+          played = r;
+        });
+      };
+    });
+    await req("POST", "/api/test");
+    await playing;
+    expect(await cli("--config", other)).toBe(0);
+    expect(await pending()).toBe(true);
+    played();
+    await ended();
+    expect(made.runner.last()).toMatchObject({ kind: "test", checks: expect.anything() });
+    expect(await pending()).toBe(true);
+    expect(await profilesPending()).toBe(true);
+    // the next final test brings the panel's settings back
+    probing = async () => {};
+    await req("POST", "/api/test");
+    await ended();
+    expect(await pending()).toBe(false);
+  });
+
+  it("before a restart that cut the final test's probe off has the last word, too", async () => {
+    await save("vaapi");
+    const store = new Store(dir);
+    store.set("panel.currentRun", { id: "t", kind: "test", at: new Date(Date.now() - 60_000).toISOString(), rev: 2 });
+    recordCliRun(store, { ...ok, rev: -1 });
+    expect(recoverInterruptedRun(store)).toBe(true);
     expect(await pending()).toBe(true);
   });
 
