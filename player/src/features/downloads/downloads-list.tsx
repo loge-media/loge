@@ -52,7 +52,7 @@ export function DownloadsList() {
               </p>
             )}
             {downloads.data && list.length === 0 && <p className="text-md text-ink-3">{t("download.none")}</p>}
-            <ul className="grid gap-2">
+            <ul className="grid grid-cols-1 gap-2">
               {list.map((d) => (
                 <Line key={d.id} download={d} busy={remove.isPending} onRemove={() => remove.mutate(d.id)} />
               ))}
@@ -70,7 +70,7 @@ function Line({ download: d, busy, onRemove }: { download: Download; busy: boole
   const title = downloadTitle(d, tr);
   const what = [d.maxBitrate === null ? t("quality.original") : null, resolutionLabel(d.height), sizeLabel(d, tr)];
   return (
-    <li className="grid gap-3 rounded-xl bg-surface-2 p-3.5 shadow-[inset_0_0_0_1px_var(--lg-line-faint)]">
+    <li className="grid grid-cols-1 gap-3 rounded-xl bg-surface-2 p-3.5 shadow-[inset_0_0_0_1px_var(--lg-line-faint)]">
       <div className="flex items-center gap-3.5">
         {d.item.poster && (
           <img

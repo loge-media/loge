@@ -47,7 +47,10 @@ export function TitlePicture({ backdrop, poster }: { backdrop: string | null; po
 
 /** Its name, as the picture that films have for it where there is one. That has its height before it is there. */
 export function TitleName({ name, logo }: { name: string; logo: string | null }) {
-  if (!logo) return <h1 className="text-display leading-[1.02] font-black tracking-tighter text-balance">{name}</h1>;
+  if (!logo)
+    return (
+      <h1 className="text-display leading-[1.02] font-black tracking-tighter text-balance wrap-anywhere">{name}</h1>
+    );
   return (
     <>
       <img

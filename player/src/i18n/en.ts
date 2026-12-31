@@ -257,6 +257,7 @@ export const en = {
   "item.similar": "More like this",
   "item.seasons": "Season",
   "item.episodes": "Episodes",
+  "item.episodesFailed": "The episodes can't be loaded right now.",
   "item.director": "Director",
   "item.writer": "Writer",
   "item.keep": "Keep",

@@ -17,6 +17,8 @@ import { errorText } from "../../lib/errors.ts";
 import { isArrow } from "../../lib/next-box.ts";
 import { isTouch } from "../../lib/touch.ts";
 import { useDocumentTitle } from "../../lib/use-document-title.ts";
+import { useFailure } from "../../lib/use-failure.ts";
+import { Failed } from "../../ui/empty-state.tsx";
 import { PosterCard, PosterGrid } from "../../ui/media.tsx";
 import { PageHeader } from "../../ui/page-header.tsx";
 
@@ -69,11 +71,15 @@ function SearchPage() {
     enabled: enabled && features.includes("requests"),
     staleTime: 60_000,
   });
+  const failure = useFailure(q, result, () => result.refetch({ cancelRefetch: false }));
+  const requestsFailure = useFailure(q, requests, () => requests.refetch({ cancelRefetch: false }));
   const data = result.data;
   const catalog = features.includes("streaming") ? (data?.catalog ?? []) : [];
   const missing = (requests.data?.results ?? []).filter((r) => !r.libraryId && r.availability !== "available");
   const found = (data?.library.length ?? 0) + catalog.length + missing.length;
-  const asking = enabled && (result.isPending || (features.includes("requests") && requests.isPending));
+  const searching = enabled && result.isPending && failure.error === null;
+  const asking =
+    searching || (enabled && features.includes("requests") && requests.isPending && requestsFailure.error === null);
 
   const keep = (typed: string) =>
     navigate({
@@ -157,27 +163,37 @@ function SearchPage() {
       <div
         ref={below}
         tabIndex={-1}
-        className="grid gap-10 pr-(--lg-gutter-r) pb-12 pl-(--lg-gutter-l) outline-none"
+        className="grid grid-cols-1 gap-10 pr-(--lg-gutter-r) pb-12 pl-(--lg-gutter-l) outline-none"
         onKeyDown={onKeyDown}
       >
         {!enabled && (text.trim() ? <p className="text-ink-3">{t("search.hint")}</p> : null)}
         {!text.trim() && <RecentSearches user={user} onSearch={search} onEmpty={() => input.current?.focus()} />}
-        <p role="status" className={enabled && result.isPending ? "text-ink-3" : "sr-only"}>
+        <p role="status" className={searching ? "text-ink-3" : "sr-only"}>
           {asking ? t("search.searching") : found > 0 ? tn("search.resultCount", found) : ""}
         </p>
         {enabled && (
           // biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: only listens; the links and buttons in it do the work
-          <div className="grid gap-10" onClick={onUse}>
-            {result.isError && <p className="text-ink-3">{errorText(result.error, tr)}</p>}
+          <div className="grid grid-cols-1 gap-10" onClick={onUse}>
+            {failure.error !== null && (
+              <Failed
+                onRetry={() => {
+                  failure.retry();
+                  if (requestsFailure.error !== null) requestsFailure.retry();
+                }}
+              >
+                {errorText(failure.error, tr)}
+              </Failed>
+            )}
             {data && !asking && found === 0 && (
-              <p role="status" className="text-ink-3">
+              <p role="status" className="wrap-anywhere text-ink-3">
                 {t("search.nothing", { q })}
               </p>
             )}
             {data && data.library.length > 0 && <CardSection title={t("search.library")} items={data.library} />}
             {catalog.length > 0 && <CardSection title={t("search.catalog")} items={catalog} preload={false} />}
-            {features.includes("requests") && requests.isError && (
-              <p className="text-ink-3">{t("search.requestsFailed")}</p>
+            {/* one message is enough when nothing answers */}
+            {features.includes("requests") && requestsFailure.error !== null && failure.error === null && (
+              <Failed onRetry={requestsFailure.retry}>{t("search.requestsFailed")}</Failed>
             )}
             {missing.length > 0 && <RequestSection title={t("search.notInLibrary")} items={missing} />}
           </div>

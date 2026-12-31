@@ -10,6 +10,7 @@ import { cn } from "../../lib/cn.ts";
 import { errorText } from "../../lib/errors.ts";
 import { formatNumber, formatTime } from "../../lib/format.ts";
 import { sized, srcSet } from "../../lib/image.ts";
+import { useFailure } from "../../lib/use-failure.ts";
 import { Artwork } from "../../ui/artwork.tsx";
 import { EmptyState, Failed } from "../../ui/empty-state.tsx";
 import { episodeLine } from "../../ui/media.tsx";
@@ -39,6 +40,11 @@ export function HistoryPage({
   const entries = query.data?.pages.flatMap((p) => p.entries) ?? [];
   const people = query.data?.pages[0]?.people ?? [];
   const more = useMore(query);
+  const failure = useFailure(person ?? "", query, () =>
+    query.isFetchNextPageError
+      ? query.fetchNextPage({ cancelRefetch: false })
+      : query.refetch({ cancelRefetch: false }),
+  );
   const mine = entries.some((e) => e.person.id === me.userId) || people.some((p) => p.id === me.userId);
 
   return (
@@ -70,12 +76,12 @@ export function HistoryPage({
       <div
         data-start
         data-empty={query.isSuccess ? "" : undefined}
-        className="grid gap-8 pr-(--lg-gutter-r) pb-12 pl-(--lg-gutter-l)"
+        className="grid grid-cols-1 gap-8 pr-(--lg-gutter-r) pb-12 pl-(--lg-gutter-l)"
       >
-        {query.isError && entries.length === 0 && (
-          <Failed onRetry={() => void query.refetch()}>{errorText(query.error, tr)}</Failed>
+        {failure.error !== null && entries.length === 0 && (
+          <Failed onRetry={failure.retry}>{errorText(failure.error, tr)}</Failed>
         )}
-        {query.isPending && <Skeleton />}
+        {query.isPending && failure.error === null && <Skeleton />}
         {query.isSuccess && entries.length === 0 && (
           <EmptyState icon={HistoryIcon} title={t("history.empty")} shape="landscape">
             {t("history.emptyBody")}
@@ -84,27 +90,19 @@ export function HistoryPage({
         {byDay(entries, new Date(), tr).map((day) => (
           <section key={day.key} aria-label={day.label} className="max-w-[880px]">
             <h2 className="mb-3 text-xl font-bold tracking-tight">{day.label}</h2>
-            <ul className="grid gap-2">
+            <ul className="grid grid-cols-1 gap-2">
               {day.entries.map((e) => (
                 <Entry key={e.id} entry={e} own={e.person.id === me.userId} />
               ))}
             </ul>
           </section>
         ))}
-        {query.isFetchingNextPage && (
+        {query.isFetchingNextPage && !failure.quiet && (
           <p role="status" className="text-sm text-ink-3">
             {t("history.more")}
           </p>
         )}
-        {query.isFetchNextPageError && (
-          <button
-            type="button"
-            className="lg-btn lg-btn-sm lg-btn-glass lg-glass w-fit"
-            onClick={() => void query.fetchNextPage()}
-          >
-            {t("common.retry")}
-          </button>
-        )}
+        {query.isFetchNextPageError && <Failed onRetry={failure.retry}>{errorText(query.error, tr)}</Failed>}
       </div>
       <div ref={more} aria-hidden="true" />
     </>
@@ -122,7 +120,7 @@ function useMore(query: {
   const { hasNextPage, isFetching, isFetchNextPageError, fetchNextPage } = query;
   useEffect(() => {
     const el = end.current;
-    // after a failure only the button asks again
+    // after a failure scrolling does not ask again (useFailure does)
     if (!el || !hasNextPage || isFetching || isFetchNextPageError) return;
     const io = new IntersectionObserver((seen) => seen.some((e) => e.isIntersecting) && void fetchNextPage(), {
       rootMargin: "800px",
@@ -167,7 +165,7 @@ function Entry({ entry: e, own }: { entry: HistoryEntry; own: boolean }) {
         />
       </div>
       <div className="min-w-0 flex-1">
-        <p className="text-md leading-snug text-pretty text-ink-2">
+        <p className="text-md leading-snug text-pretty wrap-anywhere text-ink-2">
           {before}
           <strong className="font-semibold text-ink">{title}</strong>
           {after}
