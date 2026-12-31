@@ -102,6 +102,19 @@ jWpGsQ1gsU66fD4IccpiDEh6ewFUXm/MVRDT6cmJZBgRf8rTIUMi//ze4TGfr79XvmyG6gxBcgMfjmPD
     expect(() => verifySignature(data, minisign(data, impostor), [key.pub])).toThrow(/does not fit/);
   });
 
+  it("with two keys, a signature by either one counts; by a third, or naming a key ID of neither, it does not", () => {
+    const first = testKey();
+    const second = testKey();
+    const both = [first.pub, second.pub];
+    expect(verifySignature(data, minisign(data, first), both)).toBe("test");
+    expect(verifySignature(data, minisign(data, second), both)).toBe("test");
+    expect(() => verifySignature(data, minisign(data, testKey()), both)).toThrow(/does not know/);
+    // made by the first key, but naming a key ID that is not in the list
+    expect(() => verifySignature(data, minisign(data, { ...first, id: testKey().id }), both)).toThrow(/does not know/);
+    // made by the first key, but naming the second
+    expect(() => verifySignature(data, minisign(data, { ...first, id: second.id }), both)).toThrow(/does not fit/);
+  });
+
   it("refuses a changed file, comment or signature, and anything that is none", () => {
     const sig = minisign(data, key);
     expect(() => verifySignature(Buffer.from("A manifest"), sig, [key.pub])).toThrow(/does not fit/);
@@ -184,6 +197,16 @@ describe("releases", () => {
     release("1.1.0-beta.1");
     release("1.1.0-beta.2").signature = undefined;
     expect((await newest(s, "beta"))?.release.version).toBe("1.1.0-beta.1");
+  });
+
+  it("with two keys a release signed with the second is offered, one signed with a third is not", async () => {
+    const reserve = testKey();
+    const s = server.source([key.pub, reserve.pub]);
+    release("1.0.0", {}, reserve);
+    expect((await newest(s, "stable"))?.release.version).toBe("1.0.0");
+    expect((await newest(s, "beta"))?.release.version).toBe("1.0.0");
+    release("1.1.0", {}, testKey());
+    await expect(newest(s, "stable")).rejects.toThrow(/does not know/);
   });
 
   it("a release published without its signature does not hide the signed one before it", async () => {
@@ -424,9 +447,14 @@ describe("an update", () => {
     });
 
   /** Up to the moment the tool starts: found, downloaded, agreed to, and the launcher's journal. */
-  async function agreed(from = OLD, to = NEW): Promise<void> {
-    release(to);
-    const u = updater(from);
+  async function agreed(
+    from = OLD,
+    to = NEW,
+    by = key,
+    over: Partial<Parameters<typeof createUpdater>[0]> = {},
+  ): Promise<void> {
+    release(to, {}, by);
+    const u = updater(from, over);
     await u.check();
     await u.download();
     u.approve(false);
@@ -498,6 +526,29 @@ describe("an update", () => {
     await old.check();
     expect(old.info()).toMatchObject({ phase: "offered", refused: expect.stringMatching(/you went back/) });
     await old.close();
+  });
+
+  it("a release signed with the second key the installed version ships goes all the way", async () => {
+    const reserve = testKey();
+    const source = server.source([key.pub, reserve.pub]);
+    await agreed(OLD, NEW, reserve, { source });
+    expect(await perform(data, source, { parts: parts(), timing })).toMatchObject({
+      phase: "confirmed",
+      from: OLD,
+      to: NEW,
+    });
+    expect(versionOf(program)).toBe(NEW);
+  });
+
+  it("a release agreed to under a key the tool was not given changes nothing", async () => {
+    const before = contents();
+    const other = testKey();
+    await agreed(OLD, NEW, other, { source: server.source([key.pub, other.pub]) });
+    const j = await go();
+    expect(j?.phase).toBe("aborted");
+    expect(j?.reason).toMatch(/does not know/);
+    expect(versionOf(program)).toBe(OLD);
+    expect(contents()).toEqual(before);
   });
 
   it("the way back goes after a week, with what it needs", async () => {
