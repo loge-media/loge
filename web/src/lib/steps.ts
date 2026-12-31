@@ -104,6 +104,8 @@ export const showsAdopt = (
 ) => !r || r.found.length > 0 || Object.keys(r.configured).length > 0 || (r.clashes?.length ?? 0) > 0;
 export const mainFor = (c: Partial<Cfg> | undefined) => MAIN.filter((s) => shown(s, c));
 export const settingsFor = (c: Partial<Cfg> | undefined) => SETTINGS.filter((s) => shown(s, c));
+/** Whether the panel has a page of its own at this path. */
+export const isPage = (path: string) => [...STEPS, ...MAIN, ...SETTINGS].some((s) => s.to === path);
 export const isSetting = (path: string) => SETTINGS.some((s) => s.to === path);
 
 export function nextStep(from: StepPath, c: Partial<Cfg> | undefined, seen: Seen = {}): StepPath {

@@ -40,6 +40,9 @@ when the panel cannot check it (it does not answer, or cannot make the session) 
 then sees what you typed. You can change your Loge password under Services → Logins. That also signs the player out where you
 used it.
 
+When your session ends while a page of the panel is open, the page asks for the login on top of itself and keeps what you
+typed. Signed in again, press the button once more.
+
 ## Who signs you in
 
 Loge's Caddy answers on the port of every service; the containers themselves publish none. So the panel's session cookie,
