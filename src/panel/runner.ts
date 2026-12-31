@@ -1,9 +1,11 @@
 // One engine run at a time. Log lines and the final summary go to every subscriber (SSE) and stay for late ones.
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { join } from "node:path";
 import type { StepResult } from "../ctx.ts";
 import type { Progress, Tell } from "../progress.ts";
 import { logCleaner } from "../scrub.ts";
-import type { Store } from "../secrets.ts";
+import { Store } from "../secrets.ts";
 import { type RunLogWriter, startRunLog } from "./runLogs.ts";
 
 export interface Check {
@@ -37,6 +39,84 @@ const CURRENT = "panel.currentRun";
 const LAST = "panel.lastRun";
 /** The last Apply on its own: a final test after it must not make the wizard apply the same settings again. */
 const LAST_APPLY = "panel.lastApply";
+/** The settings the services follow: every engine run writes it itself, while it still holds the run lock. */
+export const FOLLOWS = "panel.follows";
+
+export interface Follows {
+  at: string;
+  /** the configuration revision (`configRev`) the last run applied, or NONE; missing when unknown */
+  rev?: number;
+  /** the same for the profiles and the player's rules, which a run may not get to */
+  profilesRev?: number;
+}
+/** No revision of the panel's: another file, or profiles that are not in place. */
+const NONE = -1;
+/** Before the first run, and after an import (src/backup.ts). */
+export const NOTHING_APPLIED: Follows = { at: "", rev: NONE, profilesRev: NONE };
+
+/** Goes up with every saved change (sections or secrets): tells which saved settings a run has applied. */
+export const configRev = (store: Store): number => store.get<number>("panel.rev") ?? 0;
+
+/**
+ * The revision a run is about to read from loge.yaml. Ask before reading the file: a save in between then counts as not
+ * applied yet, instead of the other way round. Undefined when state.json cannot be read, which must not stop the run.
+ */
+export function revBeforeReading(dataDir: string): number | undefined {
+  try {
+    return configRev(new Store(dataDir));
+  } catch {
+    return undefined;
+  }
+}
+
+/** The same for `loge apply`, which may read another file; undefined with `--skip-wire`, which applies no settings. */
+export function cliRev(dataDir: string, path: string, skipWire: boolean): number | undefined {
+  try {
+    if (realpathSync(path) !== realpathSync(join(dataDir, "loge.yaml"))) return NONE;
+  } catch {
+    return undefined;
+  }
+  return skipWire ? undefined : revBeforeReading(dataDir);
+}
+
+type Applied = Pick<RunSummary, "kind" | "at" | "rev" | "failed" | "results">;
+
+/** Whether a run got the profiles and the player's rules in place; undefined: it did not get that far. */
+function profilesIn({ failed, results }: Applied): boolean | undefined {
+  if (!failed) return true;
+  const people = results.filter((r) => r.service === "jellyfin" && r.step === "household profiles");
+  const all = [...people, ...results.filter((r) => r.service === "player")];
+  if (all.some((r) => r.status === "failed")) return false;
+  return people.length > 0 && !all.some((r) => r.status === "skipped") ? true : undefined;
+}
+
+/**
+ * What the services follow after the run `s`; `before` is nothing when it is the first. Without a `rev` it applied no
+ * settings, or nobody knows which.
+ */
+function followsAfter(s: Applied, before = NOTHING_APPLIED): Follows {
+  // a failed Apply shows its failure where one applies; any other shows it on Updates or Test, so what waited goes on
+  const elsewhere = s.failed > 0 && s.kind !== "apply";
+  const profiles = profilesIn(s);
+  return {
+    at: s.at,
+    rev: elsewhere ? before.rev : (s.rev ?? before.rev),
+    profilesRev: profiles === false ? NONE : profiles ? (s.rev ?? before.profilesRev) : (before.profilesRev ?? NONE),
+  };
+}
+
+/**
+ * The entry; before the first run of a version that writes it, what the summaries saved until then say. Undefined: no run
+ * yet.
+ */
+function followsOf(get: <T extends { at: string }>(key: string) => T | undefined): Follows | undefined {
+  const runs = [get<RunSummary>(LAST_APPLY), get<RunSummary>(LAST)].filter((s) => s !== undefined);
+  const saved = get<Follows>(FOLLOWS);
+  if (saved || !runs.length) return saved;
+  // a final test's summary counts its checks, too: only failed steps say that settings were not applied
+  const steps = (s: RunSummary) => s.results.filter((r) => r.status === "failed").length;
+  return runs.reduce<Follows>((f, s) => followsAfter({ ...s, failed: steps(s) }, f), { at: "" });
+}
 
 /** What a run saw in `key` when it started: compared at its end (see setLast). */
 const mark = (store: Store, key: string): string => {
@@ -46,7 +126,7 @@ const mark = (store: Store, key: string): string => {
 export const seenAtStart = (store: Store) => ({ last: mark(store, LAST), apply: mark(store, LAST_APPLY) });
 
 /** The run stopped because another run took its lock over (src/engine.ts); one that never got the lock does not. */
-const lostItsLock = (s: RunSummary) =>
+const lostItsLock = (s: Pick<RunSummary, "results">) =>
   s.results.some((r) => r.service === "loge" && r.step === "lock" && r.status === "failed");
 
 /**
@@ -55,11 +135,12 @@ const lostItsLock = (s: RunSummary) =>
  * is the run that took the lock over, and it describes the stack as it is now. Any other run's result is saved as ever
  * (a `loge apply` may end while a final test probes playback, after the test gave its lock back).
  */
-function setLast(store: Store, s: RunSummary, seen?: ReturnType<typeof seenAtStart>) {
+function setLast(store: Store, s: RunSummary, seen?: ReturnType<typeof seenAtStart>, follows?: Follows) {
   const keep = (key: string, saw: string) => seen !== undefined && lostItsLock(s) && mark(store, key) !== saw;
   store.setAll({
     ...(s.kind === "apply" && !keep(LAST_APPLY, seen?.apply ?? "") ? { [LAST_APPLY]: s } : {}),
     ...(keep(LAST, seen?.last ?? "") ? {} : { [LAST]: s }),
+    ...(follows ? { [FOLLOWS]: follows } : {}),
   });
 }
 
@@ -99,15 +180,21 @@ export function recoverInterruptedRun(store: Store): boolean {
   return true;
 }
 
-/** `loge apply` from the command line: its result becomes the last run the panel and `loge doctor` show. */
+/**
+ * `loge apply` from the command line: its result becomes the last run the panel and `loge doctor` show. Called under the
+ * run lock. `rev`: see cliRev.
+ */
 export function recordCliRun(
   store: Store,
-  r: Omit<RunSummary, "id" | "kind" | "at" | "source">,
+  r: Omit<RunSummary, "id" | "kind" | "at" | "source" | "rev">,
   at = new Date(),
   /** seenAtStart() before the run: a result another run saved meanwhile stays */
   seen?: ReturnType<typeof seenAtStart>,
+  rev?: number,
 ): void {
-  setLast(store, { ...r, kind: "apply", source: "cli", at: at.toISOString() } satisfies RunSummary, seen);
+  const s = { ...r, kind: "apply", source: "cli", at: at.toISOString() } satisfies RunSummary;
+  const before = followsOf((key) => store.get(key));
+  setLast(store, s, seen, lostItsLock(s) ? undefined : followsAfter({ ...s, rev }, before));
 }
 
 type Event =
@@ -127,7 +214,7 @@ export class Runner {
   private readonly store: Store;
   private readonly clean: (text: string) => string;
   /** results state.json did not take (a full disk): shown from here until a newer one is saved */
-  private readonly unsaved = new Map<string, RunSummary>();
+  private readonly unsaved = new Map<string, { at: string }>();
   constructor(store: Store) {
     this.store = store;
     this.clean = logCleaner(store.dataDir);
@@ -146,11 +233,33 @@ export class Runner {
     return this.read(LAST_APPLY);
   }
 
-  private read(key: string): RunSummary | undefined {
-    const kept = this.unsaved.get(key);
-    if (!kept) return this.store.get<RunSummary>(key);
+  private follows = (): Follows | undefined => followsOf((key) => this.read(key));
+
+  /** Saved settings wait for a run. Not after an Apply from here with them: when that failed, its result says so. */
+  pending(): boolean {
+    return this.lastApply()?.rev !== configRev(this.store) && this.waits("rev");
+  }
+
+  /** The same for the profiles and the player's rules, which that Apply may not have got to. */
+  profilesPending(): boolean {
+    return this.waits("profilesRev");
+  }
+
+  private waits(what: "rev" | "profilesRev"): boolean {
+    const rev = configRev(this.store);
+    return (this.follows()?.[what] ?? rev) !== rev;
+  }
+
+  /** Saved settings wait, and the services follow earlier ones: what is missing may be new. */
+  awaitsMore(): boolean {
+    return this.pending() && this.follows()?.rev !== NONE;
+  }
+
+  private read<T extends { at: string } = RunSummary>(key: string): T | undefined {
+    const kept = this.unsaved.get(key) as T | undefined;
+    if (!kept) return this.store.get<T>(key);
     try {
-      const saved = this.store.get<RunSummary>(key);
+      const saved = this.store.get<T>(key);
       return saved && saved.at > kept.at ? saved : kept;
     } catch {
       return kept;
@@ -168,12 +277,16 @@ export class Runner {
     }
   }
 
-  /** Start `job` unless a run is in progress; returns the run's id at once. `rev`: the configuration it applies. */
+  /**
+   * Start `job` unless a run is in progress; returns the run's id at once. `rev`: the configuration it applies. The job
+   * calls `record` with the result of each engine run, while that holds the run lock (src/engine.ts).
+   */
   start(
     kind: string,
     job: (
       log: (m: string) => void,
       progress: Tell,
+      record: (res: Pick<RunSummary, "failed" | "results">) => void,
     ) => Promise<Omit<RunSummary, "id" | "kind" | "at" | "source" | "rev">>,
     rev?: number,
   ): string {
@@ -206,7 +319,17 @@ export class Runner {
       this.now = p;
       for (const s of this.subs) s({ event: "progress", data: p });
     };
-    job(log, progress)
+    const record = (res: Pick<RunSummary, "failed" | "results">) => {
+      if (lostItsLock(res)) return; // the run that took it over says what the services follow
+      let follows: Follows | undefined;
+      const saved = this.save("applied settings", () => {
+        follows = followsAfter({ ...res, kind, rev, at: new Date().toISOString() }, this.follows());
+        this.store.set(FOLLOWS, follows);
+      });
+      if (saved) this.unsaved.delete(FOLLOWS);
+      else if (follows) this.unsaved.set(FOLLOWS, follows);
+    };
+    job(log, progress, record)
       .catch(
         (e: unknown): Omit<RunSummary, "id" | "kind" | "at" | "source" | "rev"> => ({
           seconds: (Date.now() - t0) / 1000,

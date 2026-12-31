@@ -634,7 +634,8 @@ for (const engine of [chromium, webkit]) {
     it("says that the line is slow, not the source, and offers a lower quality for a stream from the internet", async () => {
       const page = await watch(DESK);
       await page.evaluate("localStorage.setItem('loge-player-quality', 'original')");
-      const plays = await slowly(page, [FHD], { mbit: 3 });
+      // The player counts on 70 % of the line: with 3 that is 2.1, and a machine that answers 30 ms late falls below the 2.
+      const plays = await slowly(page, [FHD], { mbit: 4 });
       await rewatch(page, plays);
       await stall(page);
       await page.getByText("Your connection is too slow").waitFor({ timeout: 12_000 });

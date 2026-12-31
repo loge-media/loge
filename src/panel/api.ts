@@ -28,7 +28,7 @@ import { operationRoutes } from "./operationRoutes.ts";
 import { profileRoutes } from "./profileRoutes.ts";
 import { type Deps, type Env, S, secretsIn, v } from "./routes.ts";
 import { listRunLogs, readRunLog } from "./runLogs.ts";
-import { type Check, Runner } from "./runner.ts";
+import { type Check, Runner, configRev as revOf } from "./runner.ts";
 import { setupRoutes } from "./setupRoutes.ts";
 import { sourceRoutes } from "./sourceRoutes.ts";
 import { hostnameOf } from "./sso.ts";
@@ -149,8 +149,7 @@ export function buildApi(d: Deps) {
     if (message) throw new HTTPException(409, { message });
   };
 
-  /** Goes up with every saved change (sections or secrets): what the wizard's Apply has applied, and what not yet. */
-  const configRev = () => store.get<number>("panel.rev") ?? 0;
+  const configRev = () => revOf(store);
   /**
    * The sections a person saved in the panel. Until a page is saved its values are the schema's defaults, and the wizard
    * may suggest better ones (the GPU it found, the browser's language). A configuration from before this list existed
@@ -166,9 +165,12 @@ export function buildApi(d: Deps) {
     try {
       return runner.start(
         kind,
-        async (log, progress) => {
+        async (log, progress, record) => {
           const owner = `panel ${kind}`;
-          const res = native ? await native.run(c, log, owner) : await run(dataDir, c, log, false, { owner, progress });
+          const res = native
+            ? await native.run(c, log, owner)
+            : await run(dataDir, c, log, false, { owner, progress, record });
+          if (native) record(res); // no other process runs there
           if (kind !== "test") return res;
           // Final test: this run must have changed nothing, and with streaming a probe title must play.
           const checks: Check[] = [
@@ -217,17 +219,16 @@ export function buildApi(d: Deps) {
     }
   };
 
-  const pending = () => (runner.lastApply()?.rev ?? configRev()) !== configRev();
   const stack = stackHealth({
     dataDir,
     store,
     docker: d.docker,
     desired,
     busy: () => runner.running || swapping(),
-    pending,
+    pending: () => runner.awaitsMore(),
   });
 
-  const routes = { ...d, desired, runner, requireUser, need, ctxFor, notLocked, pending };
+  const routes = { ...d, desired, runner, requireUser, need, ctxFor, notLocked };
 
   return (
     new Hono<Env>()
@@ -404,8 +405,7 @@ export function buildApi(d: Deps) {
           running: runner.kind ?? null,
           id: runner.id ?? null,
           last: runner.last() ?? null,
-          // saved, and not on the server yet; a final test applies the settings as well
-          pending: pending() && runner.last()?.rev !== configRev(),
+          pending: runner.pending(),
         }),
       )
       // the logs of the last runs, for the page to save as a file

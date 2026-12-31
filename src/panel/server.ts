@@ -46,7 +46,7 @@ import { API_TOKEN_HEADER, CLIENT_IP_HEADER, createAuth, type PanelAuth } from "
 import { Desired } from "./desired.ts";
 import { watchExposure } from "./exposure.ts";
 import { panelPortOf } from "./port.ts";
-import { Runner, recoverInterruptedRun } from "./runner.ts";
+import { Runner, recoverInterruptedRun, revBeforeReading } from "./runner.ts";
 import { buildSso, hostnameOf, type SsoDeps, tailnetOrigins } from "./sso.ts";
 
 /**
@@ -351,19 +351,21 @@ export async function finishUpdate(dataDir: string, docker: Docker, runner: Runn
   if (!plan) return;
   const path = join(dataDir, "loge.yaml");
   if (!existsSync(path)) return finishPlan(dataDir, plan, "done");
+  // a job or `loge apply` that was quicker: the services follow after it, instead of the update ending here. Only then
+  // the settings are read: what was saved and applied meanwhile must not be taken back.
+  while (runner.running || lockHolder(dataDir)) await new Promise((r) => setTimeout(r, 1000));
   let config: ReturnType<typeof loadConfig>;
+  const rev = revBeforeReading(dataDir);
   try {
     config = loadConfig(path);
   } catch (e) {
     return finishPlan(dataDir, plan, "failed", `loge.yaml: ${(e as Error).message}`);
   }
-  // a job or `loge apply` that was quicker: the services follow after it, instead of the update ending here
-  while (runner.running || lockHolder(dataDir)) await new Promise((r) => setTimeout(r, 1000));
-  runner.start(plan.kind, async (log) => {
+  const follow: Parameters<Runner["start"]>[1] = async (log, _progress, record) => {
     log(`${plan.kind === "update" ? "update" : "rollback"} from Loge ${plan.from} to ${plan.to}: services follow`);
     try {
       if (plan.external) await roomToFollow(docker, dataDir, log);
-      const apply = () => run(dataDir, config, log, false, { owner: `panel ${plan.kind}` });
+      const apply = () => run(dataDir, config, log, false, { owner: `panel ${plan.kind}`, record });
       let res = await apply();
       // a service that just got a new image may answer late, or the registry was busy: what is done stays done
       for (let again = 0; res.failed && again < 2; again++) {
@@ -386,5 +388,6 @@ export async function finishUpdate(dataDir: string, docker: Docker, runner: Runn
       finishPlan(dataDir, readPlan(dataDir) ?? plan, "failed", (e as Error).message);
       throw e;
     }
-  });
+  };
+  runner.start(plan.kind, follow, rev);
 }

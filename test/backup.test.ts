@@ -49,11 +49,15 @@ const YAML = "version: 1\nadmin: { user: admin, passwordFile: /data/secrets/admi
 const STATE = {
   "panel.setupDone": true,
   "panel.lastRun": { kind: "apply", failed: 0 },
+  "panel.lastApply": { kind: "apply", failed: 0, rev: 3 },
+  "panel.follows": { rev: 3, profilesRev: 3 },
+  "panel.currentRun": { kind: "test", rev: 3 },
   "sonarr.login": "hash of the password set there",
   "stream.user": { uuid: "abc", hash: "config hash" },
   jobs: { favourites: { at: "2026-11-01T00:00:00.000Z", status: "ok" } },
 };
-const PORTABLE = '{\n  "panel.setupDone": true\n}\n';
+/** What an import leaves of it: nothing is applied on the new host yet. */
+const PORTABLE = `${JSON.stringify({ "panel.setupDone": true, "panel.follows": { at: "", rev: -1, profilesRev: -1 } }, null, 2)}\n`;
 const USER = { id: "u1", name: "admin", email: "admin@loge.invalid" };
 
 /** A data dir as a set-up install leaves it, plus everything else that lives in /data and must stay out of a bundle. */
