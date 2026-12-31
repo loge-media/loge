@@ -51,9 +51,10 @@ static int cli(int argc, char **argv) {
 @property(strong) NSFileHandle *launcher;
 /**
  * hidden: closed while Loge started, to come back when it is opened again. again: opened while Loge ends, to start once more
- * afterwards. leaving: the session ends, nothing starts any more
+ * afterwards. leaving: the session ends, nothing starts any more. answered: Loge has ended and macOS knows whether the app
+ * goes, too
  */
-@property BOOL starting, quitting, buttons, updating, misplaced, hidden, checking, again, leaving;
+@property BOOL starting, quitting, buttons, updating, misplaced, hidden, checking, again, leaving, answered;
 @property(strong) dispatch_source_t ended;
 - (void)finish;
 @end
@@ -527,9 +528,9 @@ static void outside(NSURL *u) {
 
 /** The icon in the Dock, or the app opened once more. */
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)a hasVisibleWindows:(BOOL)visible {
-  // Loge ends undisturbed first (finish)
-  if (self.quitting) self.again = YES;
-  else [self showAgain];
+  // Loge ends undisturbed first (finish); after the answer nothing can change it any more
+  if (!self.quitting) [self showAgain];
+  else if (!self.answered) self.again = YES;
   return NO;
 }
 
@@ -553,6 +554,8 @@ static void outside(NSURL *u) {
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)a {
   if (self.updating || self.misplaced) return NSTerminateNow;
   BOOL session = sessionQuit();
+  // now and then macOS asks once more right after the answer: "later" would leave the app behind for good, without a window
+  if (self.answered) return self.again && !self.leaving && !session ? NSTerminateCancel : NSTerminateNow;
   if (self.quitting) {
     if (session) self.leaving = YES;
     return NSTerminateLater;
@@ -588,13 +591,19 @@ static void outside(NSURL *u) {
 
 /** Loge has ended: this app goes, too, or calls that off and starts Loge anew when it was opened meanwhile. Still one app. */
 - (void)over {
-  if (!self.again || self.leaving) return [NSApp replyToApplicationShouldTerminate:YES];
-  self.again = self.quitting = NO;
-  self.home = self.watch = self.player = self.reopen = nil;
-  [NSApp replyToApplicationShouldTerminate:NO];
-  [self showAgain];
-  [NSApp activateIgnoringOtherApps:YES];
-  [self start];
+  BOOL stays = self.again && !self.leaving;
+  self.answered = YES;
+  [NSApp replyToApplicationShouldTerminate:!stays];
+  if (!stays) return;
+  // a second question about the same quit comes within milliseconds, and must not end the Loge that starts here
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    if (self.leaving) return [NSApp terminate:nil];
+    self.again = self.quitting = self.answered = NO;
+    self.home = self.watch = self.player = self.reopen = nil;
+    [self showAgain];
+    [NSApp activateIgnoringOtherApps:YES];
+    [self start];
+  });
 }
 
 - (BOOL)applicationSupportsSecureRestorableState:(NSApplication *)a {

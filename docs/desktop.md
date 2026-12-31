@@ -102,7 +102,9 @@ What the window does:
   once more. It is never a second process, so no second Loge can meet the first on the data folder. Nothing starts again
   when the installer closes Loge (`--quit`), when an update takes over, or when the session ends. On Linux there is no
   window: the second launcher waits until the Loge that is ending is gone (`main.ts`).
-- The panel leaves out its "Quit Loge" there: it tells
+  On the Mac, macOS now and then asks a second time whether the app may quit, right after the answer (about one close in 50 hung on
+  macOS 15): once Loge has ended, that is answered at once, or the app would stay behind without a window.
+- The panel leaves out its "Quit Loge" in the window: it tells
   the window by ` LogeDesktop/<version>` at the end of the user agent (`web/src/lib/edition.ts`). In the browser (Linux, or
   an address typed elsewhere) nothing changes.
 - Only Loge's pages on 127.0.0.1 open inside; other http and https addresses go to the default browser, every other kind of
