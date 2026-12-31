@@ -2,6 +2,7 @@
 // upstream path is rebuilt from the match. Nothing outside this list reaches Jellyfin from a browser. The request path
 // is never forwarded as received: only the captured, validated parts are, in Jellyfin's spelling.
 import { MEDIA_PREFIX } from "./contracts.ts";
+import { AT_PARAM, LEAD_PARAM } from "./hls-time.ts";
 
 /** A Jellyfin item or media source id: 32 hex characters, or the dashed GUID that HLS addresses use. */
 const ID = "([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
@@ -54,6 +55,8 @@ const TOKEN_KEYS = new Set(["apikey", "api_key", "x-emby-token", "x-mediabrowser
  * into one value, `liveStreamId` names a stream that is open already. Films need neither.
  */
 const OVERRIDES = new Set(["params", "livestreamid"]);
+/** For the player's own server (hls-time.ts); Jellyfin would write it into every address of the playlist. */
+const IN_PLAYLIST = new Set([AT_PARAM.toLowerCase(), LEAD_PARAM.toLowerCase()]);
 /** The path of a subtitle says these already. */
 const IN_SUBTITLE_PATH = new Set(["itemid", "mediasourceid", "index", "format"]);
 
@@ -80,7 +83,7 @@ export function matchMedia(rawPath: string, rawQuery = ""): MediaMatch | undefin
   for (const r of RULES) {
     const m = r.re.exec(rest);
     if (!m) continue;
-    const query = cleanQuery(rawQuery, r.kind === "subtitle" ? IN_SUBTITLE_PATH : undefined);
+    const query = cleanQuery(rawQuery, r.kind === "subtitle" ? IN_SUBTITLE_PATH : IN_PLAYLIST);
     // An SVG would run script on the player's origin if it were ever opened as a page. Checked after decoding, since
     // Jellyfin reads `%66ormat` and `FORMAT` as `format` too.
     if (
