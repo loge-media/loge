@@ -1,0 +1,35 @@
+#!/bin/sh
+# Removing the package ends the Loge that still runs from it, whoever started it, and what it has started. dpkg says
+# "upgrade" when another version takes its place, by hand or by Loge's own update: that one leaves Loge running, and the next
+# start replaces it (app/src/desktop/main.ts). Only processes end here: settings and data are in the users' own folders.
+[ "$1" = remove ] || exit 0
+root=/opt/loge-desktop
+
+# What runs from this package, as /proc/<pid>, its older files included. Not what is in a container or another root: that
+# has a package of its own.
+running() {
+  find /proc/[0-9]*/exe -maxdepth 0 -lname "$root/*" 2>/dev/null | while read -r exe; do
+    if [ "${exe%/exe}/root" -ef / ]; then echo "${exe%/exe}"; fi
+  done
+}
+
+# Loge itself ends its services in order. Those that a killed Loge has left behind are asked themselves.
+told=" "
+i=0
+while [ "$i" -lt 90 ]; do
+  all=$(running)
+  [ -n "$all" ] || exit 0
+  [ "$i" -gt 0 ] || echo "Loge is still running and is stopped first ..."
+  loge=$(for p in $all; do
+    if tr '\0' ' ' 2>/dev/null <"$p/cmdline" | grep -qF "$root/app/src/desktop/main.ts "; then echo "$p"; fi
+  done)
+  for p in ${loge:-$all}; do
+    case "$told" in *" $p "*) continue ;; esac
+    told="$told$p "
+    kill -TERM "${p#/proc/}" 2>/dev/null
+  done
+  sleep 0.5
+  i=$((i + 1))
+done
+for p in $(running); do kill -KILL "${p#/proc/}" 2>/dev/null; done
+exit 0

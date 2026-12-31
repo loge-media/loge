@@ -94,6 +94,72 @@ it("a window that opens it with a late line counts on from there", async () => {
   expect(await text(page, "long")).toContain("in at most 11 minutes");
 });
 
+it("has a screen reader say what changes, and not the clock", async () => {
+  const trial = { version: "0.3.0", from: "0.2.2", elapsedMs: 0, leftMs: 810_000, waits: "Loge is starting" };
+  const { page, errors } = await open({ state: "checking", detail: "", ...trial });
+  // what a live region would announce: every change below one, but not in what is hidden from a screen reader
+  await page.evaluate(() => {
+    interface El {
+      nodeType: number;
+      parentElement: El | null;
+      closest(s: string): El | null;
+      ariaLive: string | null;
+      hidden: boolean;
+      textContent: string;
+    }
+    const g = globalThis as unknown as {
+      document: { body: unknown };
+      MutationObserver: new (f: (all: { target: El }[]) => void) => { observe(n: unknown, o: object): void };
+      said: string[];
+    };
+    g.said = [];
+    new g.MutationObserver((all) => {
+      for (const { target } of all) {
+        const at = target.nodeType === 1 ? target : target.parentElement;
+        const live = at?.closest('[role="status"], [role="alert"]');
+        if (!live || live.ariaLive === "off" || live.hidden || at?.closest('[aria-hidden="true"]')) continue;
+        g.said.push(live.textContent);
+      }
+    }).observe(g.document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["hidden"],
+    });
+  });
+  const said = () => page.evaluate<string[]>("said.splice(0)");
+  await page.clock.runFor(10_000);
+  await progress(page, { ...trial, elapsedMs: 11_000, leftMs: 799_000 });
+  await page.clock.runFor(5000);
+  expect(await text(page, "now")).toMatch(/^Loge is starting… 0:1[56]$/);
+  expect(await said()).toEqual([]);
+  await progress(page, { ...trial, elapsedMs: 20_000, leftMs: 790_000, waits: "Jellyfin is starting" });
+  expect(new Set(await said())).toEqual(new Set(["Jellyfin is starting…"]));
+  // too long: said once, and not again whenever a minute is over
+  await page.clock.runFor(105_000);
+  expect(new Set(await said())).toEqual(new Set([await text(page, "long")]));
+  const before = await text(page, "long");
+  await page.clock.runFor(180_000);
+  expect(await text(page, "long")).not.toBe(before);
+  expect(await said()).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+it("asks to move Loge first, calmly and without a button that changes nothing", async () => {
+  for (const [locale, title, folder] of [
+    ["en-US", "Move Loge to Applications first", "drag Loge into the Applications folder"],
+    ["de-CH", "Zieh Loge zuerst in „Programme“", "zieh Loge im Finder in den Ordner „Programme“"],
+  ] as const) {
+    const { page, errors } = await open({ state: "misplaced", detail: "" }, locale);
+    expect(await text(page, "title")).toBe(title);
+    expect(await text(page, "lead")).toContain(folder);
+    for (const id of ["again", "detail", "spin", "now", "long"]) expect(await shown(page, id), id).toBe(false);
+    expect(errors).toEqual([]);
+    await page.close();
+  }
+});
+
 it("keeps the other states as they were", async () => {
   const starting = await open({ state: "starting", detail: "" });
   expect(await text(starting.page, "title")).toBe("Starting Loge");

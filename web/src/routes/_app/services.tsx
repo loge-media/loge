@@ -8,6 +8,7 @@ import { authClient } from "../../lib/auth.ts";
 import { desktop, inWindow } from "../../lib/edition.ts";
 import { fileTime, saveText } from "../../lib/save.ts";
 import { session } from "../../lib/session.ts";
+import { logeStopped } from "../../lib/stopped.ts";
 import { Field, Notice, Spinner, Text } from "../../ui/form.tsx";
 import { PageHead } from "../../ui/page.tsx";
 import { WatchOnTv } from "../../ui/tv.tsx";
@@ -259,13 +260,7 @@ function nextTry(next: string): string {
 
 /** Loge Desktop in a browser: the way to end Loge, which closing the browser leaves running. In its own window that ends it. */
 function Quit() {
-  const [gone, setGone] = useState(false);
-  const quit = useMutation({
-    mutationFn: () => call(api.desktop.quit.$post()),
-    onSuccess: () => setGone(true),
-  });
-  if (gone)
-    return <Notice kind="ok">Loge has stopped. You can close this page; start Loge from your applications.</Notice>;
+  const quit = useMutation({ mutationFn: () => call(api.desktop.quit.$post()), onSuccess: logeStopped });
   return (
     <>
       <section className="card between" id="desktop-bar">
