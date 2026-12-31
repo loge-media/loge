@@ -11,7 +11,7 @@ import { errorText } from "../../lib/errors.ts";
 import { formatNumber, formatTime } from "../../lib/format.ts";
 import { sized, srcSet } from "../../lib/image.ts";
 import { Artwork } from "../../ui/artwork.tsx";
-import { EmptyState } from "../../ui/empty-state.tsx";
+import { EmptyState, Failed } from "../../ui/empty-state.tsx";
 import { episodeLine } from "../../ui/media.tsx";
 import { PageHeader } from "../../ui/page-header.tsx";
 import { ClearHistory } from "./clear-history.tsx";
@@ -67,11 +67,13 @@ export function HistoryPage({
           {mine && <ClearHistory />}
         </div>
       </PageHeader>
-      <div className="grid gap-8 pr-(--lg-gutter-r) pb-12 pl-(--lg-gutter-l)">
+      <div
+        data-start
+        data-empty={query.isSuccess ? "" : undefined}
+        className="grid gap-8 pr-(--lg-gutter-r) pb-12 pl-(--lg-gutter-l)"
+      >
         {query.isError && entries.length === 0 && (
-          <p role="alert" className="text-ink-3">
-            {errorText(query.error, tr)}
-          </p>
+          <Failed onRetry={() => void query.refetch()}>{errorText(query.error, tr)}</Failed>
         )}
         {query.isPending && <Skeleton />}
         {query.isSuccess && entries.length === 0 && (

@@ -96,7 +96,7 @@ export function ProfilePicker({ list, onSuccess }: { list: Profiles["profiles"];
 
   return (
     <>
-      <ul className="grid grid-cols-3 gap-3">
+      <ul data-start className="grid grid-cols-3 gap-3">
         {list.map((p) => {
           const opening = login.isPending && login.variables?.username === p.name;
           return (

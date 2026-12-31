@@ -16,27 +16,34 @@ const TOUCH = 2;
 
 /** Which box is next in that direction; -1 when there is none. */
 export function nextBox(from: Box, boxes: readonly Box[], key: Arrow): number {
-  let best = -1;
-  let least = Number.POSITIVE_INFINITY;
-  boxes.forEach((to, i) => {
-    let away: number;
-    let aside: number;
-    if (key === "ArrowUp" || key === "ArrowDown") {
-      away = key === "ArrowDown" ? to.top - from.bottom : from.top - to.bottom;
-      aside = Math.abs(to.left + to.right - from.left - from.right) / 2;
-    } else {
-      // only what is beside it: the end of a row is an end
-      if (Math.min(to.bottom, from.bottom) - Math.max(to.top, from.top) <= 0) return;
-      away = key === "ArrowRight" ? to.left - from.right : from.left - to.right;
-      aside = Math.abs(to.top - from.top);
-    }
-    if (away < -TOUCH) return;
-    // The nearest row first, in it the nearest column.
-    const far = Math.max(0, away) * 4 + aside;
-    if (far < least) {
-      least = far;
-      best = i;
-    }
-  });
-  return best;
+  return key === "ArrowUp" || key === "ArrowDown"
+    ? nextRow(from, boxes, key === "ArrowDown")
+    : beside(from, boxes, key === "ArrowRight");
+}
+
+const least = (all: readonly number[], of: (i: number) => number): number =>
+  all.reduce((best, i) => (best < 0 || of(i) < of(best) ? i : best), -1);
+
+/** Whether they share some height, as what stands in one row does. */
+const level = (a: Box, b: Box) => Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0;
+
+/** The nearest row, however short it is, and in it the nearest column. */
+function nextRow(from: Box, boxes: readonly Box[], down: boolean): number {
+  const away = (b: Box) => (down ? b.top - from.bottom : from.top - b.bottom);
+  const ahead = [...boxes.keys()].filter((i) => away(boxes[i] as Box) >= -TOUCH);
+  const nearest = boxes[least(ahead, (i) => away(boxes[i] as Box))];
+  if (!nearest) return -1;
+  return least(
+    ahead.filter((i) => level(boxes[i] as Box, nearest)),
+    (i) => Math.abs((boxes[i] as Box).left + (boxes[i] as Box).right - from.left - from.right),
+  );
+}
+
+/** Only what is beside it: the end of a row is an end. */
+function beside(from: Box, boxes: readonly Box[], right: boolean): number {
+  const away = (b: Box) => (right ? b.left - from.right : from.left - b.right);
+  return least(
+    [...boxes.keys()].filter((i) => level(boxes[i] as Box, from) && away(boxes[i] as Box) >= -TOUCH),
+    (i) => Math.max(0, away(boxes[i] as Box)) * 4 + Math.abs((boxes[i] as Box).top - from.top),
+  );
 }

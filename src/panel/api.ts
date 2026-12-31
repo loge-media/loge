@@ -271,7 +271,10 @@ export function buildApi(d: Deps) {
       })
       .post("/setup/token", setupLimit, v("json", z.object({ token: z.string().max(64) })), async (c) => {
         if (auth.hasAdmin()) throw new HTTPException(409, { message: "setup is done; sign in instead" });
-        if (!auth.checkToken(c.req.valid("json").token)) throw new HTTPException(403, { message: "wrong setup token" });
+        if (!auth.checkToken(c.req.valid("json").token))
+          throw new HTTPException(403, {
+            message: "wrong setup token: take the last one in the log, since every restart of Loge makes a new one",
+          });
         await setSignedCookie(c, SETUP_COOKIE, "ok", auth.secret, {
           httpOnly: true,
           sameSite: "Strict",

@@ -37,7 +37,11 @@ export function Screen({
           {eyebrow && <p className="lg-eyebrow mb-3">{eyebrow}</p>}
           <h1 className="text-3xl font-bold tracking-tight text-balance">{title}</h1>
           {children && <div className="mt-2.5 text-base leading-relaxed text-pretty text-ink-2">{children}</div>}
-          {actions && <div className="mt-7 flex flex-wrap justify-center gap-2.5">{actions}</div>}
+          {actions && (
+            <div data-start className="mt-7 flex flex-wrap justify-center gap-2.5">
+              {actions}
+            </div>
+          )}
         </div>
       </main>
     </div>

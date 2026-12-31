@@ -1,5 +1,6 @@
-import type { LucideIcon } from "lucide-react";
+import { type LucideIcon, RotateCw } from "lucide-react";
 import type { ReactNode } from "react";
+import { useT } from "../i18n/index.ts";
 import { cn } from "../lib/cn.ts";
 import { moodBackground } from "./poster-wall.tsx";
 
@@ -70,7 +71,7 @@ export interface EmptyStateProps {
 /** A page that has no content yet: a calm message over a fading grid of what is coming. */
 export function EmptyState({ icon: Icon, title, children, shape, className }: EmptyStateProps) {
   return (
-    <section className={cn("relative isolate overflow-x-clip", className)}>
+    <section data-empty className={cn("relative isolate overflow-x-clip", className)}>
       <GhostTiles
         shape={shape}
         count={shape === "landscape" ? 8 : 16}
@@ -84,5 +85,27 @@ export function EmptyState({ icon: Icon, title, children, shape, className }: Em
         <div className="mt-2.5 max-w-[46ch] text-base leading-relaxed text-pretty text-ink-2">{children}</div>
       </div>
     </section>
+  );
+}
+
+/** In place of what could not be loaded: what is wrong, and a button to ask again. */
+export function Failed({
+  children,
+  onRetry,
+  className,
+}: {
+  children: ReactNode;
+  onRetry: () => void;
+  className?: string;
+}) {
+  const { t } = useT();
+  return (
+    <div className={cn("grid justify-items-start gap-4 text-ink-3", className)}>
+      <p role="alert">{children}</p>
+      <button type="button" data-start className="lg-btn lg-btn-sm lg-btn-glass lg-glass" onClick={onRetry}>
+        <RotateCw aria-hidden="true" strokeWidth={2} />
+        {t("common.retry")}
+      </button>
+    </div>
   );
 }

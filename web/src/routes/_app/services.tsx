@@ -3,10 +3,11 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { serviceName } from "../../../../src/plugins/meta.ts";
-import { api, apiToken, call, errText, TOKEN_HEADER } from "../../lib/api.ts";
+import { api, apiToken, call, errText, NO_SESSION, SIGNED_OUT, TOKEN_HEADER } from "../../lib/api.ts";
 import { authClient } from "../../lib/auth.ts";
 import { desktop, inWindow } from "../../lib/edition.ts";
 import { fileTime, saveText } from "../../lib/save.ts";
+import { session } from "../../lib/session.ts";
 import { logeStopped } from "../../lib/stopped.ts";
 import { Field, Notice, Spinner, Text } from "../../ui/form.tsx";
 import { PageHead } from "../../ui/page.tsx";
@@ -148,6 +149,7 @@ function Logins() {
     if (next.length < 10) return setMsg({ kind: "error", text: "At least 10 characters." });
     setBusy(true);
     let player = "";
+    const ended = session.watch(false);
     const r = await authClient.changePassword({
       currentPassword: cur,
       newPassword: next,
@@ -163,6 +165,10 @@ function Logins() {
       },
     });
     setBusy(false);
+    if (r.error?.message === NO_SESSION) {
+      ended();
+      return setMsg({ kind: "error", text: SIGNED_OUT });
+    }
     if (r.error) return setMsg({ kind: "error", text: r.error.message ?? "The password was not changed." });
     setCur("");
     setNext("");

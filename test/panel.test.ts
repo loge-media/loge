@@ -48,7 +48,10 @@ describe("panel setup and auth", () => {
   it("needs the setup token before the admin can be created", async () => {
     expect(token).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
     expect((await post("/api/setup/admin", { user: "admin", password: "correct horse" })).status).toBe(403);
-    expect((await post("/api/setup/token", { token: "AAAA-BBBB-CCCC" })).status).toBe(403);
+    const wrong = await post("/api/setup/token", { token: "AAAA-BBBB-CCCC" });
+    expect(wrong.status).toBe(403);
+    // after a restart the log holds an older token, too: the message says which one counts
+    expect(((await wrong.json()) as { error: string }).error).toMatch(/last one in the log.*restart/);
     const ok = await post("/api/setup/token", { token: token.toLowerCase() });
     expect(ok.status).toBe(200);
     const setup = cookieOf(ok);

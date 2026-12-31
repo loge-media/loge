@@ -32,6 +32,15 @@ import { pieceFirst } from "../../features/player/hls-loader.ts";
 import { audioLanguage, spokenLanguages } from "../../features/player/language.ts";
 import { useLine } from "../../features/player/line.ts";
 import { lineSpeed } from "../../features/player/measure.ts";
+import {
+  ahead,
+  elsewhere,
+  type Jumps,
+  saysWhere,
+  streamAt,
+  WEBKIT_LEAD,
+  watchJumps,
+} from "../../features/player/open-at.ts";
 import { probeCaps } from "../../features/player/probe.ts";
 import { capOf, lowerStep, type Quality, stepLabel, useQuality } from "../../features/player/quality.ts";
 import {
@@ -77,6 +86,9 @@ export const Route = createFileRoute("/_app/watch/$id")({
   component: WatchPage,
   staticData: { startsAsPicked: true },
 });
+
+/** For a list the server may have to wait for its encoder, as for a piece: a minute, hls.js by itself gives it ten seconds. */
+const LIST_WAITS = { maxTimeToFirstByteMs: 60_000, maxLoadTimeMs: 90_000 };
 
 /** One opened stream: everything that, when it changes, means a new play session on the server. */
 interface Session {
@@ -463,6 +475,8 @@ function Player({
     };
 
     let letGo = () => {};
+    /** Only for a stream whose list is right for one place at a time. */
+    let jumps: Jumps | null = null;
     /** Not paused by anyone. */
     let runs = true;
     const watching = watchEnding(el, {
@@ -488,21 +502,37 @@ function Player({
           maxBufferLength: 60,
           backBufferLength: 60,
           fLoader: pieceFirst(HlsCtor),
+          // The list of a film that is only repacked waits for the piece to start with.
+          playlistLoadPolicy: {
+            default: { ...HlsCtor.DefaultConfig.playlistLoadPolicy.default, ...LIST_WAITS },
+          },
         });
         hls.current = h;
+        let url = play.url;
         const retries = new Retries();
         // A dropped connection: try again where it stopped before giving up. A server that converts slowly is not one:
         // as long as its encoder gets on, there is something to wait for.
         let backAt = Number.NEGATIVE_INFINITY;
         // hls.js does not ask by itself for a list it never got
-        const load = () => (h.levels.length ? h.startLoad() : h.loadSource(play.url));
+        const load = () => (h.levels.length ? h.startLoad() : h.loadSource(url));
+        /** Only for a stream that says where it starts: opens it anew there. */
+        let open = (_: number) => {};
+        let turn = 0;
         const again = async () => {
           const was = await untilBack(() => cancelled);
           if (cancelled) return;
           if (was) {
             backAt = performance.now();
             retries.came();
-            load();
+            if (!saysWhere(url)) return load();
+            // The server cuts the film elsewhere after a restart, so its list is asked for again. What is loaded plays on
+            // until then.
+            const mine = turn;
+            while (ahead(el) > 1) {
+              await new Promise((done) => window.setTimeout(done, 250));
+              if (cancelled || mine !== turn) return;
+            }
+            open(el.currentTime || r.pos);
             return;
           }
           const settles = performance.now() - backAt < SETTLES_MS;
@@ -525,9 +555,33 @@ function Player({
         h.on(HlsCtor.Events.FRAG_BUFFERED, (_e, { frag }) => {
           if (frag.endList) watching.lastPiece();
         });
-        h.loadSource(play.url);
+        let goOn = true;
+        let at = startSeconds;
+        h.loadSource(url);
         h.attachMedia(el);
-        h.on(HlsCtor.Events.MANIFEST_PARSED, () => void el.play().catch(() => undefined));
+        h.on(HlsCtor.Events.MANIFEST_PARSED, () => {
+          const to = saysWhere(url) ? elsewhere(el, at) : null;
+          if (to !== null) return open(to);
+          reopens = false;
+          if (goOn) void el.play().catch(() => undefined);
+        });
+        if (!saysWhere(url)) return;
+        // Until it is there the element says where it will be, and a jump of ten seconds counts from there.
+        if (at > 0) el.currentTime = at;
+        open = (to) => {
+          turn++;
+          r.pos = at = to;
+          // While it loads the element counts as paused.
+          if (el.readyState > 0) goOn = !el.paused;
+          reopens = true;
+          jumps?.opens(to);
+          url = streamAt(url, to);
+          h.config.startPosition = to;
+          h.loadSource(url);
+          el.currentTime = to;
+        };
+        jumps = watchJumps(el, () => r.pos, open);
+        jumps.opens(startSeconds);
       });
     } else {
       // A file or native HLS stream the element can't load or decode: say so instead of a black screen.
@@ -538,6 +592,20 @@ function Player({
       /** Loaded again where it broke off, and not a second got on since. */
       let again: number | null = null;
       let backAt = Number.NEGATIVE_INFINITY;
+      const load = () => {
+        jumps?.opens(at);
+        el.src = streamAt(play.url, at, WEBKIT_LEAD);
+        // Until it is there the element says where it will be, and a jump of ten seconds counts from there.
+        if (at > 0 && saysWhere(play.url)) el.currentTime = at;
+      };
+      const open = (to: number) => {
+        r.pos = at = to;
+        // While it loads the element counts as paused.
+        if (loaded) goOn = !el.paused;
+        loaded = false;
+        reopens = true;
+        load();
+      };
       const broke = async () => {
         const spot = loaded ? el.currentTime : at;
         // A browser may count a film that breaks off as paused. Nobody paused it, so what came before decides.
@@ -572,7 +640,7 @@ function Player({
           goOn = !el.paused || (stopped && ran);
           loaded = false;
           reopens = true;
-          el.src = play.url;
+          load();
           return;
         }
         setAway(false);
@@ -581,6 +649,8 @@ function Player({
         setOfferVersions(true);
       };
       const onMeta = () => {
+        const to = saysWhere(play.url) ? elsewhere(el, at) : null;
+        if (to !== null) return open(to);
         loaded = true;
         setAway(false);
         if (fromStream && !play.hls && isPlaceholder(el.duration * TICKS, item.runtimeTicks, item.kind)) {
@@ -597,6 +667,7 @@ function Player({
         reopens = false;
         if (goOn) void el.play().catch(() => undefined);
       };
+      if (play.hls && saysWhere(play.url)) jumps = watchJumps(el, () => r.pos, open);
       el.addEventListener("error", onError);
       el.addEventListener("loadedmetadata", onMeta);
       letGo = () => {
@@ -604,7 +675,7 @@ function Player({
         el.removeEventListener("loadedmetadata", onMeta);
         setAway(false);
       };
-      el.src = play.url;
+      load();
     }
 
     const onPlaying = () => {
@@ -639,6 +710,7 @@ function Player({
     return () => {
       cancelled = true;
       letGo();
+      jumps?.stop();
       watching.stop();
       el.removeEventListener("playing", onPlaying);
       el.removeEventListener("timeupdate", onTime);

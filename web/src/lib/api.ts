@@ -2,13 +2,14 @@
 import { queryOptions } from "@tanstack/react-query";
 import { hc, type InferResponseType } from "hono/client";
 import type { AppType } from "../../../src/panel/api.ts";
+import { session } from "./session.ts";
 
 /**
  * The API token: the second value the panel's API wants next to the session cookie. It comes with the answer to a
  * sign-in and lives in this origin's localStorage, where no other port of this host can read it (the cookie, which a
  * browser sends to every port, is not enough by itself).
  */
-const TOKEN_KEY = "loge.api-token";
+export const TOKEN_KEY = "loge.api-token";
 export const TOKEN_HEADER = "X-Loge-Token";
 export const apiToken = {
   get: (): string => {
@@ -23,10 +24,22 @@ export const apiToken = {
       if (t) localStorage.setItem(TOKEN_KEY, t);
       else localStorage.removeItem(TOKEN_KEY);
     } catch {}
+    if (t) session.signedIn();
   },
 };
 
-export const api = hc<AppType>("/api", { headers: () => ({ [TOKEN_HEADER]: apiToken.get() }) });
+/** What the server says to a request without a session (requireUser in src/panel/api.ts). */
+export const NO_SESSION = "login required";
+
+export const api = hc<AppType>("/api", {
+  headers: () => ({ [TOKEN_HEADER]: apiToken.get() }),
+  fetch: async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const ended = session.watch((init?.method ?? "GET") === "GET");
+    const res = await fetch(input, init);
+    if (res.status === 401 && (await errorOf(res.clone())).message === SIGNED_OUT) ended();
+    return res;
+  },
+});
 
 /** A non-2xx answer: the server's message, and the status for callers that treat some of them differently. */
 export class ApiError extends Error {
@@ -37,18 +50,23 @@ export class ApiError extends Error {
   }
 }
 
+export const SIGNED_OUT = "You were signed out before this went through. Sign in, then try again.";
+
+/** The error of a non-2xx answer: the server's `{error}` message, or the status where there is none. */
+export async function errorOf(res: { status: number; json(): Promise<unknown> }): Promise<ApiError> {
+  let msg = `${res.status}`;
+  try {
+    msg = ((await res.json()) as { error?: string }).error ?? msg;
+  } catch {}
+  return new ApiError(res.status, res.status === 401 && msg === NO_SESSION ? SIGNED_OUT : msg);
+}
+
 /** Await a Hono RPC call, throw the server's `{error}` message on a non-2xx answer. */
 export async function call<R extends { ok: boolean; status: number; json(): Promise<unknown> }>(
   p: Promise<R>,
 ): Promise<Awaited<ReturnType<R["json"]>>> {
   const res = await p;
-  if (!res.ok) {
-    let msg = `${res.status}`;
-    try {
-      msg = ((await res.json()) as { error?: string }).error ?? msg;
-    } catch {}
-    throw new ApiError(res.status, msg);
-  }
+  if (!res.ok) throw await errorOf(res);
   return (await res.json()) as Awaited<ReturnType<R["json"]>>;
 }
 
