@@ -5,13 +5,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { versions } from "../src/catalog.ts";
+import type { StepResult } from "../src/ctx.ts";
 import type { Docker } from "../src/docker.ts";
 import { run } from "../src/engine.ts";
 import { acquireRunLock } from "../src/lock.ts";
-import { type RunSummary, recordCliRun, recoverInterruptedRun } from "../src/panel/runner.ts";
+import { Runner, type RunSummary, recordCliRun, recoverInterruptedRun } from "../src/panel/runner.ts";
 import { createApp, finishUpdate } from "../src/panel/server.ts";
 import { Store } from "../src/secrets.ts";
 import { readPlan, writePlan } from "../src/update.ts";
+import { backupData, restoreData } from "../src/update-copy.ts";
 
 const ok = { changed: 1, failed: 0, seconds: 0, results: [] };
 vi.mock("../src/engine.ts", async (original) => ({
@@ -33,9 +35,12 @@ vi.mock("../src/probe.ts", async (original) => ({
     return { ok: true, detail: "played" };
   },
 }));
+const early = { ...ok, failed: 1, results: [{ service: "storage", step: "mount", status: "failed" }] } as const;
+/** `loge apply --config <another file>` in another process: it ends, and saves, at once. */
+const otherFile = () => recordCliRun(new Store(dir), ok, new Date(), undefined, -1);
 /** The engine, as far as these runs see it: `during` happens while it works, `record` is called under its lock. */
 let during = async () => {};
-let result: Omit<RunSummary, "kind" | "at"> = ok;
+let result: Omit<RunSummary, "kind" | "at" | "results"> & { results: readonly StepResult[] } = ok;
 
 process.env.NODE_ENV = "production";
 const docker = { listContainers: async () => [], inspect: async () => undefined } as unknown as Docker;
@@ -61,7 +66,24 @@ const apply = async () => {
   await req("POST", "/api/apply");
   await ended();
 };
+const finalTest = async () => {
+  await req("POST", "/api/test");
+  await ended();
+};
+/** state.json refuses what `which` says, as on a full disk, until the function this returns is called */
+const refuse = (which: (values: Record<string, unknown>) => boolean) => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const real = Store.prototype.setAll;
+  const spy = vi.spyOn(Store.prototype, "setAll").mockImplementation(function (this: Store, values) {
+    if (which(values)) throw new Error("no space left on device");
+    real.call(this, values);
+  });
+  return () => spy.mockRestore();
+};
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 beforeEach(async () => {
   during = async () => {};
   probing = async () => {};
@@ -69,8 +91,9 @@ beforeEach(async () => {
   vi.mocked(run).mockReset();
   vi.mocked(run).mockImplementation(async (_dir, _config, _log, _skip, opts) => {
     await during();
-    opts?.record?.(result);
-    return result;
+    const res = { ...result, results: [...result.results] };
+    opts?.record?.(res);
+    return res;
   });
   dir = mkdtempSync(join(tmpdir(), "loge-applied-"));
   made = await createApp(dir, docker);
@@ -162,21 +185,168 @@ describe.each(["update", "rollback"] as const)("the run after an %s", (kind) => 
       const res = tries++ ? ok : { ...ok, failed: 1 };
       opts?.record?.(res);
       // the lock is free until the next try
-      if (tries === 1) recordCliRun(new Store(dir), { ...ok, rev: -1 });
-      return res;
+      if (tries === 1) otherFile();
+      return { ...res, results: [] };
     });
     await finish();
     expect(tries).toBe(2);
     expect(await pending()).toBe(false);
   });
+
+  it("is the last word, too, when Loge restarts while it cleans up after the second try", async () => {
+    await save("vaapi");
+    let tries = 0;
+    let cleaning = () => {};
+    const cleans = new Promise<void>((r) => {
+      cleaning = r;
+    });
+    vi.mocked(run).mockImplementation(async (_dir, _config, _log, _skip, opts) => {
+      const res = { ...ok, results: [], failed: tries++ ? 0 : 1 };
+      opts?.record?.(res);
+      if (tries === 1) otherFile();
+      else {
+        cleaning();
+        await new Promise(() => {});
+      }
+      return res;
+    });
+    void finish().catch(() => {});
+    await cleans;
+    expect(recoverInterruptedRun(new Store(dir))).toBe(true);
+    expect(new Store(dir).get("panel.lastRun")).toMatchObject({ kind, failed: 1 });
+    expect(new Runner(new Store(dir)).pending()).toBe(false);
+    expect(new Runner(new Store(dir)).profilesPending()).toBe(false);
+  });
+
+  it.each(["the result", "anything"])("changes nothing when it fails and state.json does not take %s", async (what) => {
+    await save("vaapi");
+    result = { ...ok, failed: 1 };
+    const over = refuse((v) => what === "anything" || "panel.lastRun" in v);
+    await finish();
+    expect(await pending()).toBe(true);
+    over();
+    expect(made.runner.last()).toMatchObject({ kind, failed: 1 });
+    expect(await pending()).toBe(true);
+  });
+});
+
+describe("an Apply in the panel", () => {
+  it("shows its failure instead of the note, also when it did not start or was cut off", async () => {
+    await save("vaapi");
+    vi.mocked(run).mockRejectedValueOnce(new Error("Docker does not answer"));
+    await apply();
+    expect(made.runner.last()).toMatchObject({ kind: "apply", failed: 1 });
+    expect(await pending()).toBe(false);
+    // the profiles are not in place all the same
+    expect(await profilesPending()).toBe(true);
+    await save("qsv");
+    expect(await pending()).toBe(true);
+    const rev = new Store(dir).get("panel.rev");
+    new Store(dir).set("panel.currentRun", { id: "a", kind: "apply", at: new Date().toISOString(), rev });
+    expect(recoverInterruptedRun(new Store(dir))).toBe(true);
+    expect(await pending()).toBe(false);
+    expect(await profilesPending()).toBe(true);
+  });
+
+  it("that works leaves nothing waiting, also when state.json takes nothing", async () => {
+    otherFile();
+    expect(await pending()).toBe(true);
+    const over = refuse(() => true);
+    await apply();
+    expect(await pending()).toBe(false);
+    expect(await profilesPending()).toBe(false);
+    over();
+    // and what is saved later counts again
+    await new Promise((r) => setTimeout(r, 5));
+    otherFile();
+    expect(await pending()).toBe(true);
+    expect(await profilesPending()).toBe(true);
+  });
+
+  it("that lost its lock says nothing about it: the run that took it over does", async () => {
+    await save("vaapi");
+    result = { ...ok, failed: 1, results: [{ service: "loge", step: "lock", status: "failed" }] };
+    during = async () => otherFile();
+    await finalTest();
+    expect(await pending()).toBe(true);
+    expect(await profilesPending()).toBe(true);
+  });
+});
+
+it("a rollback brings back what the services followed together with the settings", async () => {
+  const copy = join(mkdtempSync(join(tmpdir(), "loge-copy-")), "b1");
+  await backupData(dir, copy);
+  await save("vaapi");
+  await apply();
+  await save("qsv");
+  await restoreData(dir, copy);
+  expect(await pending()).toBe(false);
+  expect(await profilesPending()).toBe(false);
+  await save("vaapi");
+  expect(await pending()).toBe(true);
+  // the other way round: what waited then waits again
+  await backupData(dir, copy);
+  await apply();
+  expect(await pending()).toBe(false);
+  await restoreData(dir, copy);
+  expect(await pending()).toBe(true);
+  expect(await profilesPending()).toBe(true);
 });
 
 describe("the profiles' page", () => {
   const people = { service: "jellyfin", step: "household profiles", status: "ok" } as const;
-  const test = async () => {
-    await req("POST", "/api/test");
-    await ended();
-  };
+  const test = finalTest;
+  /** state.json as a version that saved no "panel.follows" left it */
+  const byOlder = (values: Record<string, unknown>) =>
+    new Store(dir).setAll({
+      "panel.follows": undefined,
+      "panel.lastApply": undefined,
+      "panel.lastRun": undefined,
+      ...values,
+    });
+
+  it("says that the very first Apply did not get to them", async () => {
+    byOlder({});
+    expect(await profilesPending()).toBe(false);
+    result = early;
+    await apply();
+    expect(await profilesPending()).toBe(true);
+    expect(await pending()).toBe(false);
+    // nor do the containers alone, with `loge apply --skip-wire`
+    recordCliRun(new Store(dir), ok);
+    expect(await profilesPending()).toBe(true);
+    result = ok;
+    await apply();
+    expect(await profilesPending()).toBe(false);
+    // the same when it did not even start
+    byOlder({});
+    vi.mocked(run).mockRejectedValueOnce(new Error("Docker does not answer"));
+    await apply();
+    expect(await profilesPending()).toBe(true);
+  });
+
+  it("knows from the results of an older version what was applied", async () => {
+    await save("vaapi");
+    const rev = new Store(dir).get<number>("panel.rev") as number;
+    const old = { kind: "apply", at: "2026-01-01T00:00:00.000Z", ...ok, rev: rev - 1 };
+    byOlder({ "panel.lastApply": old, "panel.lastRun": old });
+    expect(await pending()).toBe(true);
+    expect(await profilesPending()).toBe(true);
+    // its final test came after that Apply, with today's settings
+    byOlder({ "panel.lastApply": old, "panel.lastRun": { ...old, kind: "test", rev } });
+    expect(await pending()).toBe(false);
+    expect(await profilesPending()).toBe(false);
+    // or this version's does
+    byOlder({ "panel.lastApply": old, "panel.lastRun": old });
+    await test();
+    expect(await pending()).toBe(false);
+    expect(await profilesPending()).toBe(false);
+    // `loge apply` did not say which settings it applied: nothing is claimed
+    const { rev: _, ...cli } = { ...old, source: "cli" };
+    byOlder({ "panel.lastApply": cli, "panel.lastRun": cli });
+    expect(await pending()).toBe(false);
+    expect(await profilesPending()).toBe(false);
+  });
 
   it("keeps the last word about the profiles when a run ends before it got to them", async () => {
     result = { ...ok, results: [people] };
@@ -218,7 +388,6 @@ describe("loge apply", () => {
   const argv = process.argv;
   afterEach(() => {
     process.argv = argv;
-    vi.restoreAllMocks();
   });
   /** src/main.ts as the command line runs it, in this process: the engine is the one above. */
   const cli = async (...args: string[]) => {
@@ -278,19 +447,15 @@ describe("loge apply", () => {
     expect(await pending()).toBe(true);
   });
 
-  it("that ends while the final test plays its probe title has the last word", async () => {
+  /** A final test up to where it plays its probe title: it has given its lock back. */
+  const playing = async () => {
     await req("PUT", "/api/config", {
       mode: "streaming",
       plugins: ["core", "streaming"],
       sources: { streamAddons: ["example-addon"] },
     });
-    const other = join(mkdtempSync(join(tmpdir(), "loge-other-")), "loge.yaml");
-    writeFileSync(
-      other,
-      "version: 1\nadmin: { user: admin, passwordFile: /data/secrets/admin.pass }\nstorage: { media: /srv/m, downloads: /srv/m/dl }\n",
-    );
     let played = () => {};
-    const playing = new Promise<void>((started) => {
+    const plays = new Promise<void>((started) => {
       probing = () => {
         started();
         return new Promise((r) => {
@@ -299,7 +464,42 @@ describe("loge apply", () => {
       };
     });
     await req("POST", "/api/test");
-    await playing;
+    await plays;
+    return () => played();
+  };
+
+  it("with --skip-wire during the final test's probe leaves what that applied", async () => {
+    const played = await playing();
+    expect(await cli("--skip-wire")).toBe(0);
+    expect(await pending()).toBe(false);
+    played();
+    await ended();
+    expect(await pending()).toBe(false);
+    expect(await profilesPending()).toBe(false);
+  });
+
+  it("that ends just before the final test saves its result has the last word", async () => {
+    await save("vaapi");
+    const real = Store.prototype.setAll;
+    let came = 0;
+    vi.spyOn(Store.prototype, "setAll").mockImplementation(function (this: Store, values) {
+      if ((values["panel.lastRun"] as RunSummary | undefined)?.kind === "test" && !came++) otherFile();
+      real.call(this, values);
+    });
+    await finalTest();
+    expect(came).toBe(1);
+    expect(made.runner.last()).toMatchObject({ kind: "test" });
+    expect(await pending()).toBe(true);
+    expect(await profilesPending()).toBe(true);
+  });
+
+  it("that ends while the final test plays its probe title has the last word", async () => {
+    const other = join(mkdtempSync(join(tmpdir(), "loge-other-")), "loge.yaml");
+    writeFileSync(
+      other,
+      "version: 1\nadmin: { user: admin, passwordFile: /data/secrets/admin.pass }\nstorage: { media: /srv/m, downloads: /srv/m/dl }\n",
+    );
+    const played = await playing();
     expect(await cli("--config", other)).toBe(0);
     expect(await pending()).toBe(true);
     played();
@@ -315,10 +515,11 @@ describe("loge apply", () => {
   });
 
   it("before a restart that cut the final test's probe off has the last word, too", async () => {
-    await save("vaapi");
+    await finalTest();
     const store = new Store(dir);
-    store.set("panel.currentRun", { id: "t", kind: "test", at: new Date(Date.now() - 60_000).toISOString(), rev: 2 });
-    recordCliRun(store, { ...ok, rev: -1 });
+    const rev = store.get("panel.rev");
+    store.set("panel.currentRun", { id: "t", kind: "test", at: new Date(Date.now() - 60_000).toISOString(), rev });
+    otherFile();
     expect(recoverInterruptedRun(store)).toBe(true);
     expect(await pending()).toBe(true);
   });

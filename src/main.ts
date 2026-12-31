@@ -49,7 +49,7 @@ async function apply(): Promise<number> {
   // recorded before the run lock goes: an update that takes the lock next must not find this write half-way
   const record = (res: Awaited<ReturnType<typeof run>>) => {
     try {
-      recordCliRun(new Store(dataDir), { ...res, rev }, new Date(), seen);
+      recordCliRun(new Store(dataDir), res, new Date(), seen, rev);
     } catch (e) {
       console.error(`could not record this run in state.json: ${(e as Error).message}`);
     }

@@ -16,7 +16,6 @@ import {
 } from "../wire/household.ts";
 import { addressesHidden, internalUrl, sync } from "../wire/player.ts";
 import { type Env, type Routes, v } from "./routes.ts";
-import { configRev } from "./runner.ts";
 
 export function profileRoutes({ dataDir, desired, need, store, runner, ctxFor, requireUser }: Routes) {
   const refuse = (e: unknown): never => {
@@ -48,7 +47,7 @@ export function profileRoutes({ dataDir, desired, need, store, runner, ctxFor, r
         /** Docker hides who is asking, so the player opens nothing without a real password (src/player/household.ts) */
         hidden,
         /** saved since a run got them in place: names and rules here may not be the ones in use */
-        pending: (runner.followed().profilesRev ?? configRev(store)) !== configRev(store),
+        pending: runner.profilesPending(),
       });
     })
     .post("/profiles/:id/password", requireUser, v("json", z.object({ password: z.string().max(200) })), async (c) => {

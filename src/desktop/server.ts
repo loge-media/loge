@@ -177,7 +177,11 @@ export async function runDesktop(): Promise<boolean> {
   if (store.get("panel.setupDone") && needsWiring(store, d.data, ports))
     runner.start(
       "apply",
-      (l) => native.run(loadConfig(join(d.data, "loge.yaml")), l, "start"),
+      async (l, _progress, record) => {
+        const res = await native.run(loadConfig(join(d.data, "loge.yaml")), l, "start");
+        record(res);
+        return res;
+      },
       revBeforeReading(d.data),
     );
   return true;

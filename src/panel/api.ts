@@ -170,6 +170,7 @@ export function buildApi(d: Deps) {
           const res = native
             ? await native.run(c, log, owner)
             : await run(dataDir, c, log, false, { owner, progress, record });
+          if (native) record(res); // no other process runs there
           if (kind !== "test") return res;
           // Final test: this run must have changed nothing, and with streaming a probe title must play.
           const checks: Check[] = [
@@ -218,15 +219,13 @@ export function buildApi(d: Deps) {
     }
   };
 
-  /** Settings are saved that the services do not follow yet. */
-  const pending = () => (runner.followed().rev ?? configRev()) !== configRev();
   const stack = stackHealth({
     dataDir,
     store,
     docker: d.docker,
     desired,
     busy: () => runner.running || swapping(),
-    pending,
+    pending: () => runner.pending(),
   });
 
   const routes = { ...d, desired, runner, requireUser, need, ctxFor, notLocked };
@@ -389,13 +388,12 @@ export function buildApi(d: Deps) {
         return c.json({ started: true, id: startRun("apply") });
       })
       // The wizard's Apply after Sources: starts only when these settings have not been applied yet. A reload, a second
-      // tab or another device finds the run that is going, or the result for these settings, and starts nothing. Only the
-      // panel's own Apply counts: `loge apply` in between does not skip the wizard's.
+      // tab or another device finds the run that is going, or the result for these settings, and starts nothing.
       .post("/apply/auto", requireUser, (c) => {
         if (runner.running)
           return c.json({ started: false, running: runner.kind ?? null, id: runner.id ?? null, last: null });
         const done = runner.lastApply();
-        if (done && done.source !== "cli" && done.rev === configRev())
+        if (done && done.rev === configRev())
           return c.json({ started: false, running: null, id: done.id ?? null, last: done });
         return c.json({ started: true, running: "apply", id: startRun("apply"), last: null });
       })
@@ -407,7 +405,7 @@ export function buildApi(d: Deps) {
           running: runner.kind ?? null,
           id: runner.id ?? null,
           last: runner.last() ?? null,
-          pending: pending(),
+          pending: runner.pending(),
         }),
       )
       // the logs of the last runs, for the page to save as a file
