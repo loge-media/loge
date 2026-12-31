@@ -1,6 +1,7 @@
 <!doctype html>
 <!-- What Loge's own window shows while Loge starts, or when it is not running (files/macos, files/windows). The window
-     replaces the placeholder with {"state": "starting" | "checking" | "updating" | "failed" | "stopped", "detail": "…"}.
+     replaces the placeholder with {"state": "starting" | "checking" | "updating" | "failed" | "stopped" | "misplaced",
+     "detail": "…"}.
      "checking": a new version proves itself at its first start, with the fields of Checking (src/desktop/update/handover.ts);
      the window passes later ones to progress(). -->
 <html lang="en">
@@ -39,7 +40,7 @@
   <h1 id="title">Starting Loge</h1>
   <p id="lead">The first start takes a moment.</p>
   <div class="spin" id="spin" role="status" aria-label="Starting"></div>
-  <p id="now" role="status" hidden></p>
+  <p id="now" hidden><span id="waits" role="status"></span><span id="clock" aria-hidden="true"></span></p>
   <p id="long" role="alert" hidden></p>
   <pre id="detail" hidden></pre>
   <button type="button" id="again" hidden>Start Loge again</button>
@@ -63,6 +64,11 @@
       updatingTo: (v) => `Loge is being updated to ${v}`,
       failed: ["Loge did not start", "This is what it said. Its logs are in the logs folder of Loge's data folder."],
       stopped: ["Loge has stopped", "It ended while this window was open."],
+      // only macOS says that (src/desktop/system.ts)
+      misplaced: [
+        "Move Loge to Applications first",
+        "Loge cannot run from where it is now. Close this window, drag Loge into the Applications folder and open it there.",
+      ],
       again: "Start Loge again",
       busy: "Starting",
       // the launcher's words (src/desktop/update/handover.ts), which are English
@@ -84,6 +90,10 @@
       updatingTo: (v) => `Loge wird auf ${v} aktualisiert`,
       failed: ["Loge ist nicht gestartet", "Das ist die Meldung. Mehr steht im Ordner „logs“ im Datenordner von Loge."],
       stopped: ["Loge wurde beendet", "Das ist passiert, während dieses Fenster offen war."],
+      misplaced: [
+        "Zieh Loge zuerst in „Programme“",
+        "Von hier aus kann Loge nicht laufen. Schließ dieses Fenster, zieh Loge im Finder in den Ordner „Programme“ und öffne es dort.",
+      ],
       again: "Loge neu starten",
       busy: "Startet",
       waits: (w) =>
@@ -107,33 +117,44 @@
     const t = Math.floor(ms / 1000);
     return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
   };
+  /** Only what is new: a screen reader reads a text that is written again as a new one. */
+  const write = (id, text) => {
+    if ($(id).textContent !== text) $(id).textContent = text;
+  };
   function render() {
     const from = s.from || T.before;
     const text = s.state === "checking" ? T.checking(s.version, from) : [...T[s.state]];
     // its detail is the version
     if (s.state === "updating" && s.detail) text[0] = T.updatingTo(s.detail);
-    $("title").textContent = text[0];
-    $("lead").textContent = text[1];
+    write("title", text[0]);
+    write("lead", text[1]);
     const busy = s.state === "starting" || s.state === "checking" || s.state === "updating";
     $("spin").hidden = !busy;
     const d = $("detail");
     d.textContent = busy ? "" : s.detail || "";
     d.hidden = busy || !s.detail;
-    $("again").hidden = busy;
+    // where it is, a new start would only say the same again
+    $("again").hidden = busy || s.state === "misplaced";
     tick();
   }
   function tick() {
     const checking = s.state === "checking";
     $("now").hidden = !checking;
-    $("long").hidden = true;
-    if (!checking) return;
+    if (!checking) {
+      $("long").hidden = true;
+      return;
+    }
     const gone = performance.now() - base.at;
     const elapsed = base.elapsedMs + gone;
-    $("now").textContent = `${T.waits(s.waits)}… ${clock(elapsed)}`;
+    write("waits", `${T.waits(s.waits)}…`);
+    // seen, not read out every second
+    write("clock", ` ${clock(elapsed)}`);
+    $("long").hidden = elapsed < LONG_MS;
     if (elapsed < LONG_MS) return;
     const minutes = Math.max(1, Math.ceil((base.leftMs - gone) / 60_000));
-    $("long").textContent = T.long(s.version, s.from || T.before, minutes);
-    $("long").hidden = false;
+    // read out once, and not again with every minute less
+    if ($("long").textContent) $("long").setAttribute("aria-live", "off");
+    write("long", T.long(s.version, s.from || T.before, minutes));
   }
   /** the window: what the launcher says while the new version proves itself */
   window.progress = (p) => {

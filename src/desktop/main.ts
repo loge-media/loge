@@ -3,6 +3,7 @@
 // stdout one line of JSON with the addresses it shows.
 // loge-desktop stop | restart | status: what they say. The start menu entry offers them, too. The window stops its own Loge
 // only: stop --pid N --version V leaves another one alone.
+// loge-desktop help | --help | -h: a short help.
 // loge-desktop run: the background process itself, in the foreground (src/desktop/server.ts).
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, renameSync, statSync } from "node:fs";
@@ -25,15 +26,41 @@ const STOP_MS = 40_000;
 /** After a trial that failed: Loge stops, the old program and data are put back, and it starts. */
 const BACK_MS = 120_000;
 
-const { values, positionals } = parseArgs({
-  allowPositionals: true,
-  options: {
-    "no-browser": { type: "boolean", default: false },
-    window: { type: "boolean", default: false },
-    pid: { type: "string" },
-    version: { type: "string" },
-  },
-});
+const HELP = `Usage: loge-desktop [start | restart] [--no-browser]
+       loge-desktop stop | status | help
+
+start      start Loge unless it runs, and open it in your browser; the same without a command
+restart    stop Loge and start it again
+stop       stop Loge and everything it has started
+status     say whether Loge runs, and what it runs
+help       show this text; the same as --help and -h
+
+--no-browser    do not open a browser: print the address, which signs you in once, within a minute`;
+
+/** Never Node's own error with its stack: whoever types this reads what is wrong, and where the help is. */
+function misused(what: string): never {
+  console.error(`${what}\n"loge-desktop --help" shows what there is.`);
+  process.exit(2);
+}
+
+function parse() {
+  try {
+    return parseArgs({
+      allowPositionals: true,
+      options: {
+        "no-browser": { type: "boolean", default: false },
+        window: { type: "boolean", default: false },
+        pid: { type: "string" },
+        version: { type: "string" },
+        help: { type: "boolean", short: "h", default: false },
+      },
+    });
+  } catch (e) {
+    // its first sentence; the others are for programmers
+    return misused((e as Error).message.split(". ")[0] as string);
+  }
+}
+const { values, positionals } = parse();
 
 const made = () => existsSync(dirs().data);
 /** Read anew each time: on Windows the pipe has a new name at every start of Loge, which it notes in the data folder. */
@@ -129,6 +156,11 @@ function giveWay(turn: Turn, mode: Mode): number {
 async function start(browser: boolean, window = false): Promise<number> {
   const wrong = misplaced();
   if (wrong) {
+    // no failure: Loge's window has a page of its own for it (files/splash.html)
+    if (window) {
+      console.log(JSON.stringify({ misplaced: true }));
+      return 0;
+    }
     tell(wrong);
     return 1;
   }
@@ -270,6 +302,10 @@ async function stop(
 }
 
 async function main(): Promise<number> {
+  if (values.help || positionals[0] === "help") {
+    console.log(HELP);
+    return 0;
+  }
   if (process.getuid?.() === 0) {
     console.error("Loge Desktop runs as your own user, not as root");
     return 2;
@@ -292,8 +328,7 @@ async function main(): Promise<number> {
     console.log(s ? JSON.stringify(s, null, 2) : "Loge is not running");
     return s ? 0 : 3;
   }
-  console.error("usage: loge-desktop [start|stop|restart|status] [--no-browser]");
-  return 2;
+  return misused(`Unknown command '${cmd}'`);
 }
 
 main().then(

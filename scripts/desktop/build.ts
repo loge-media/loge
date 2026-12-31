@@ -571,8 +571,10 @@ function deb(dir: string): string {
   cpSync(join(dir, "licenses/README.md"), at("usr/share/doc/loge-desktop/copyright"));
   const policy = "io.github.loge-media.desktop.policy";
   cpSync(join(files, policy), at("usr/share/polkit-1/actions", policy));
-  cpSync(join(files, "postrm"), at("DEBIAN/postrm"));
-  chmodSync(at("DEBIAN/postrm"), 0o755);
+  for (const script of ["prerm", "postrm"]) {
+    cpSync(join(files, script), at("DEBIAN", script));
+    chmodSync(at("DEBIAN", script), 0o755);
+  }
   sh("chmod", ["-R", "u=rwX,go=rX", join(pkg, "usr", "share")]);
   const kb = execFileSync("du", ["-sk", pkg], { encoding: "utf8" }).split("\t")[0];
   writeFileSync(

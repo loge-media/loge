@@ -71,7 +71,8 @@ What the window does:
 
 - It runs `loge-desktop start --window`, which starts Loge unless it runs and prints the addresses as one line of JSON
   (`WindowStart` in `src/desktop/main.ts`). Until then it shows `scripts/desktop/files/splash.html`, and that page again with
-  the error when Loge does not start, or with "Loge has stopped" when Loge ends while it is open; "Start Loge again" there.
+  the error when Loge does not start, or with "Loge has stopped" when Loge ends while it is open; "Start Loge again" there. An app opened from the disk image
+  (below) shows a page of its own: where to move Loge, and no button.
   At the first start after an update the launcher prints `{"progress": …}` lines before its answer (`Checking` in
   `src/desktop/update/handover.ts`): the page then says which version is checked, which one comes back if it does not
   work, what it waits for and for how long; after two minutes, that this takes too long and in how many minutes the old
@@ -114,8 +115,9 @@ the web engine does not play.
 ### Life cycle
 
 Linux: `loge-desktop` (menu entry "Loge") starts the background process unless it runs, and opens the player in the browser
-(the wizard until Loge is set up). Closing the browser leaves Loge running. "Quit Loge" in the panel or in the entry's context menu ends everything. `loge-desktop
-start|stop|restart|status` do the same in a terminal; on the Mac `Loge.app/Contents/MacOS/Loge start|…`, on Windows
+(the wizard until Loge is set up). Closing the browser leaves Loge running. "Quit Loge" in the panel or in the entry's context menu ends everything; the
+panel's page then says that Loge has stopped and asks nothing more. `loge-desktop
+start|stop|restart|status` do the same in a terminal, and `loge-desktop --help` lists them; on the Mac `Loge.app/Contents/MacOS/Loge start|…`, on Windows
 `loge-desktop.cmd` in the install folder. macOS and Windows: the window, see above.
 
 - One instance per data folder: a lock on `instance.lock`, an empty SQLite database in it. The system frees it with the process.
@@ -124,6 +126,9 @@ start|stop|restart|status` do the same in a terminal; on the Mac `Loge.app/Conte
   at every start (every user can list pipe names, so a fixed one could be taken first by somebody else); the launcher reads
   it from `control` in the data folder, with a key that is new at every start too. Every answer proves the key (an HMAC of
   the launcher's random number), so whoever takes the name of a Loge that has ended cannot answer in its place.
+- Removing the Linux package ends a Loge that still runs from it, of every user, and what it has started
+  (`scripts/desktop/files/prerm`). Another version over the installed one, by hand or by Loge's own update, leaves it
+  running: dpkg tells the two apart, and the next start replaces it.
 - If Loge itself is killed, the next start ends the services it left behind and what they had started, by process group and
   start time. On Windows they end with it: Node keeps what it starts in a job of its own.
 - A service counts as running only when its own process holds the port; another program there gets no password.
@@ -178,7 +183,8 @@ administrators, and one where somebody else may enter is refused (`loge-helper.e
 | Start | shell script | `Contents/MacOS/Loge`, the window | `Loge.exe`, the window |
 | ICU for .NET | in the bundle | the system's | the system's |
 
-The Mac app refuses to run from the disk image or from the temporary copy macOS makes of an app that was not moved.
+The Mac app refuses to run from the disk image or from the temporary copy macOS makes of an app that was not moved: its
+window asks to move Loge to the Applications folder. Closing it leaves an installed Loge that runs meanwhile alone.
 
 Windows specifics: AIOStreams' Node is started with `--use-system-ca`, so a virus scanner or a company network that
 inspects encrypted connections works there as in the browser. pnpm's links between packages cannot go into an installer:

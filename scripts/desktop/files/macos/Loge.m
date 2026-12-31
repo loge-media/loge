@@ -50,7 +50,7 @@ static int cli(int argc, char **argv) {
 /** to the launcher while it starts Loge (callOff) */
 @property(strong) NSFileHandle *launcher;
 /** hidden: closed while Loge started, to come back when it is opened again */
-@property BOOL starting, quitting, buttons, updating, hidden, checking;
+@property BOOL starting, quitting, buttons, updating, misplaced, hidden, checking;
 @property(strong) dispatch_source_t ended;
 - (void)finish;
 @end
@@ -334,6 +334,7 @@ static NSString *scripted(NSDictionary *d) {
          NSDictionary *w = code == 0 ? [NSJSONSerialization JSONObjectWithData:[out dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil] : nil;
          NSDictionary *u = [w isKindOfClass:NSDictionary.class] ? w[@"update"] : nil;
          if ([u isKindOfClass:NSDictionary.class]) return [self update:u];
+         if ([w isKindOfClass:NSDictionary.class] && w[@"misplaced"]) return [self misplace];
          BOOL up = [w isKindOfClass:NSDictionary.class] && [w[@"open"] isKindOfClass:NSString.class];
          if (up) self.pid = [w[@"pid"] intValue];
          // closed while it started: only now is there a Loge to stop
@@ -363,6 +364,17 @@ static NSString *scripted(NSDictionary *d) {
   [self show:@"updating" detail:[u[@"version"] isKindOfClass:NSString.class] ? u[@"version"] : @""];
   // long enough to read why the window goes
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [NSApp terminate:nil]; });
+}
+
+/**
+ * Opened on the disk image, or where macOS put a copy of it (src/desktop/system.ts): the page says where Loge belongs. It has
+ * started nothing, so it stops nothing either: an installed Loge that runs meanwhile goes on.
+ */
+- (void)misplace {
+  self.misplaced = YES;
+  if (self.quitting) return [NSApp replyToApplicationShouldTerminate:YES];
+  if (self.hidden) return [NSApp terminate:nil];
+  [self show:@"misplaced" detail:@""];
 }
 
 /** Loge itself ended: "stop" in a terminal, a crash, the end of the session. */
@@ -516,7 +528,7 @@ static void outside(NSURL *u) {
 }
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)a {
-  if (self.updating) return NSTerminateNow;
+  if (self.updating || self.misplaced) return NSTerminateNow;
   if (self.quitting) return NSTerminateLater;
   self.quitting = YES;
   [self.window orderOut:nil];

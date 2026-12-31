@@ -450,10 +450,27 @@ it("updates itself: from the check over the download to the restart, and back", 
 });
 
 it("quits", async () => {
+  await page.clock.install();
   await page.goto(`${url}/services`);
+  await page.locator("#svc-stats").waitFor();
+  await page.locator(".logs-btn").first().click();
+  await page.locator("#logtext").waitFor();
   await page.locator("#quit").click();
-  await page.getByText("Loge has stopped").waitFor();
+  await page.getByRole("heading", { name: "Loge has stopped" }).waitFor();
   await vi.waitFor(() => expect(quit).toHaveBeenCalledOnce());
+  // from here on nobody answers: the page says that Loge has stopped and nothing else, and asks no more
+  const asked: string[] = [];
+  const note = (r: { url(): string }) => void asked.push(new URL(r.url()).pathname);
+  page.on("request", note);
+  await page.route("**/api/**", (r) => r.abort());
+  await page.clock.runFor(200_000);
+  expect(asked).toEqual([]);
+  expect(await page.locator("#svc-stats, .services, #apps-login, #jobs, #main-nav, #mode, .notice.error").count()).toBe(
+    0,
+  );
+  expect(await page.getByText(/running|error|fetch/i).count()).toBe(0);
+  page.off("request", note);
+  await page.unroute("**/api/**");
   expect(apiErrors).toEqual([]);
   expect(errors).toEqual([]);
 });

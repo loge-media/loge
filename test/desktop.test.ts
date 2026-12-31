@@ -4,6 +4,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -748,6 +749,54 @@ describe("macOS", () => {
     expect(at("/Volumes/Loge")).toMatch(/Applications folder/);
     expect(at("/Volumes/External/Apps", false)).toBeUndefined();
     expect(at("/private/var/folders/x/T/AppTranslocation/1-2/d")).toMatch(/Applications folder/);
+  });
+
+  it.skipIf(win)("tells its window that it is misplaced, which is no failed start, and a terminal in words", () => {
+    // the launcher as a Mac runs it, from the copy that macOS makes
+    const at = join(tmp(), "AppTranslocation", "x");
+    for (const f of ["src", "package.json", "versions.json"]) cpSync(f, join(at, f), { recursive: true });
+    symlinkSync(join(process.cwd(), "node_modules"), join(at, "node_modules"));
+    const mac = 'data:text/javascript,Object.defineProperty(process,"platform",{value:"darwin"})';
+    const start = (...args: string[]) =>
+      spawnSync(process.execPath, ["--import", mac, join(at, "src/desktop/main.ts"), "start", ...args], {
+        encoding: "utf8",
+        input: "",
+        // on Linux there is no osascript to show it with; the data folder must not even be made
+        env: { ...process.env, LOGE_DESKTOP_DATA: join(at, "data") },
+      });
+    const window = start("--window");
+    expect(window.stdout).toBe('{"misplaced":true}\n');
+    expect([window.status, window.stderr]).toEqual([0, ""]);
+    if (process.platform !== "darwin") {
+      const terminal = start();
+      expect([terminal.status, terminal.stdout]).toEqual([1, ""]);
+      expect(terminal.stderr).toContain("Move Loge to the Applications folder first");
+    }
+    expect(existsSync(join(at, "data"))).toBe(false);
+  });
+
+  it("answers --help with a short help, and a wrong word with one line, never with Node's own error", () => {
+    const data = join(tmp(), "data");
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, ["src/desktop/main.ts", ...args], {
+        encoding: "utf8",
+        env: { ...process.env, LOGE_DESKTOP_DATA: data },
+      });
+    for (const args of [["--help"], ["-h"], ["help"], ["stop", "--help"]]) {
+      const r = run(...args);
+      expect([r.status, r.stderr], args.join(" ")).toEqual([0, ""]);
+      for (const word of ["start", "restart", "stop", "status", "--no-browser"]) expect(r.stdout).toContain(word);
+    }
+    for (const [arg, says] of [
+      ["--browser", "Unknown option '--browser'"],
+      ["strat", "Unknown command 'strat'"],
+      ["--pid", "Option '--pid <value>' argument missing"],
+    ] as const) {
+      const r = run(arg);
+      expect([r.status, r.stdout]).toEqual([2, ""]);
+      expect(r.stderr).toBe(`${says}\n"loge-desktop --help" shows what there is.\n`);
+    }
+    expect(existsSync(data)).toBe(false);
   });
 
   it("reads processes from the Windows helper, and what a process started, without one that took a reused number", () => {

@@ -45,6 +45,6 @@ them.
 
 ## Loge Desktop
 
-It is removed like any other program of your system. The Windows uninstaller asks about its data; on Linux and macOS the
+It is removed like any other program of your system. On Linux that also ends a Loge that is still running. The Windows uninstaller asks about its data; on Linux and macOS the
 data stays in the folder that holds [`logs`](desktop.md#logs) until you delete it, and so does the cache (`~/.cache/loge-desktop`,
 `~/Library/Caches/Loge`).
