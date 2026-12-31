@@ -499,6 +499,8 @@ The ways, none of them taken yet:
 - The window's web data (cookies) is per app, not per data folder: two Loge with different data folders at once share it.
 - A notarised image with the quarantine of a download (2026-12-24): macOS asks once whether to open the app and says that Apple
   found nothing; after "Open" everything runs from its place, and it does not ask again. Not tried without a network.
+- Quit with ⌘Q during the check of a new version, and then a logout that is called off: the app is gone, and Loge runs on without
+  a window once the check is over. Opening Loge brings the window back.
 - In about the last tenth of a second before the app has ended, a click on its icon is lost (macOS reports error −600); the
   next one opens Loge.
 - Not tried: macOS 13 and 14, the window on macOS 15, sleep, the firewall,

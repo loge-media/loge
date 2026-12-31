@@ -338,6 +338,8 @@ static NSString *scripted(NSDictionary *d) {
 /** A new version proves itself: what it waits for, on the page that is there, or on a new one. */
 - (void)checking:(NSDictionary *)p {
   self.progress = p;
+  // the session ended before the first of these lines: only now is it known that this start is a check (sessionEnds)
+  if (self.quitting && self.leaving && !self.answered) return [self over];
   if (self.quitting || self.updating) return;
   if (!self.checking) return [self show:@"checking" detail:@"" with:p];
   [self.web evaluateJavaScript:[NSString stringWithFormat:@"window.progress?.(%@)", scripted(p)] completionHandler:nil];

@@ -60,6 +60,8 @@ if (process.argv[2] === "start") {
   }
   if (existsSync(at("check"))) {
     process.stdout.on("error", () => {});
+    // its first line comes when the test says so
+    for (let i = 0; i < 200 && existsSync(at("silent")); i++) await wait(50);
     for (let i = 0; i < 12; i++) {
       const waits = i < 6 ? "Jellyfin is starting" : "Everything runs";
       const progress = { version: "0.0.2", from: "0.0.1", elapsedMs: i * 500, leftMs: 600_000, waits };
@@ -425,6 +427,25 @@ if (mac) {
     await s.gone(w);
     await s.asked(["start", "called off", "stop", "stopped"]);
   });
+
+  await scene(
+    "a logout before the first word of the check: it waits for that word, and not for the check",
+    async (s) => {
+      writeFileSync(join(s.data, "check"), "");
+      writeFileSync(join(s.data, "silent"), "");
+      const w = await s.open();
+      await s.asked(["start"], 60_000);
+      await s.shown(w);
+      await sleep(700);
+      system.leave?.();
+      await s.hidden(w);
+      await sleep(500);
+      if (!system.running(w)) throw new Error("it went before that word");
+      rmSync(join(s.data, "silent"));
+      await until("it waits for the check", () => !system.running(w), 2500);
+      await s.asked(["start"]);
+    },
+  );
 
   for (const first of ["the window is hidden", "Loge was quit"])
     await scene(`a logout after ${first} while a new version is checked: it does not wait for that`, async (s) => {
