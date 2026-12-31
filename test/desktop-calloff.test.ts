@@ -1,7 +1,8 @@
-// Quit in the Mac's window while Loge starts: the line its launcher gets (src/desktop/calloff.ts).
+// The Mac's window quits or goes while Loge starts: the line its launcher gets (src/desktop/calloff.ts).
+import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import { expect, it } from "vitest";
 import { CALL_OFF, onCallOff, updating } from "../src/desktop/calloff.ts";
@@ -58,4 +59,23 @@ it("knows from the journal whether one is under way (#84)", () => {
 it("is the line that the Mac's window writes", () => {
   const window = readFileSync(new URL("../scripts/desktop/files/macos/Loge.m", import.meta.url), "utf8");
   expect(window).toContain(`write(fd, ${JSON.stringify(CALL_OFF)}, ${CALL_OFF.length})`);
+});
+
+it("the check of a new version goes on when the window that reads its lines is gone", async () => {
+  const run = async (first: string) => {
+    const script = `import { outlive } from ${JSON.stringify(resolve("src/desktop/calloff.ts"))};
+      ${first}
+      for (let i = 0; i < 5; i++) {
+        console.log(JSON.stringify({ progress: i }));
+        await new Promise((r) => setTimeout(r, 50));
+      }`;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    // the window goes after the first line
+    child.stdout.once("data", () => child.stdout.destroy());
+    return new Promise((done) => child.on("exit", done));
+  };
+  if (process.platform !== "win32") expect(await run("")).not.toBe(0);
+  expect(await run("outlive(process.stdout, process.stderr);")).toBe(0);
 });

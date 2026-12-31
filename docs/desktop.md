@@ -96,7 +96,8 @@ What the window does:
   work leaves the old one running that has come back meanwhile, and so does a window whose Loge was restarted elsewhere
   (`loge-desktop restart` in a terminal). Quitting the app on the Mac (⌘Q) during a start calls the start off: the window
   writes a line to the launcher, which ends the Loge it has started (`src/desktop/calloff.ts`). Only the first start after
-  an update still goes on to its end, without the window: cut short, it would count as a version that does not work. Windows
+  an update still goes on to its end, without the window: cut short, it would count as a version that does not work. A
+  logout on the Mac does not wait for that end. Windows
   shutting down is never held up: Loge gets four seconds, then the job ends the rest.
 - Opening Loge again in the seconds it takes to end: it ends undisturbed, and then the same window comes back and starts it
   once more. It is never a second process, so no second Loge can meet the first on the data folder. Nothing starts again
@@ -326,7 +327,7 @@ settings and data stay; on the way back it says instead that they come back as t
 - **Cut short** (power, killed): the journal says how far it was. Before the swap it is given up; in the middle of the swap the
   old version comes back at the next start (Windows: at the next sign-in, too, because its launcher may be the part that is
   missing); after the swap the new version proves itself at its next start.
-- **The window closed, or killed, while the new version proves itself:** that goes on without it, and Loge opens again when the old
+- **The window closed, or killed, while the new version proves itself, or the Mac's user logged out:** that goes on without it, and Loge opens again when the old
   version is back, with the reason (below). A window that seems to stay is waited for once, also when the way back is
   refused and tried again later, and does not keep the old version away.
 - **After the way back** the page where Loge opens (`web/src/routes/open.tsx`, before the player or the start page) says
@@ -457,7 +458,7 @@ The ways, none of them taken yet:
   `scripts/desktop/update.json` with `http://127.0.0.1:PORT` addresses, the only ones allowed without https), sign their
   manifest with `minisign`, serve the folder. Never with a real installation's data folder.
 - `scripts/desktop/window-smoke.ts` (Windows and macOS, no installation): the real window with a stand-in for Loge behind it,
-  closed and opened again and during an update; on Windows also with `--quit` and at the end of a session. CI compiles both
+  closed and opened again, also while it starts and while a new version is checked, and during an update; on the Mac also a made-up logout; on Windows also with `--quit` and at the end of a session. CI compiles both
   windows and runs it for pull requests and master (the jobs `window-windows` and `window-macos`).
 - `pnpm desktop:smoke`: the built bundle with the real services and a made-up add-on that serves a generated film:
   setup, second Apply, the player (sign-in, suggestions, search, play, another audio track, subtitles, going on watching), direct play, transcoding, one service restarted, crashes, port conflict, restart, stop during
@@ -498,6 +499,10 @@ The ways, none of them taken yet:
 - The window's web data (cookies) is per app, not per data folder: two Loge with different data folders at once share it.
 - A notarised image with the quarantine of a download (2026-12-24): macOS asks once whether to open the app and says that Apple
   found nothing; after "Open" everything runs from its place, and it does not ask again. Not tried without a network.
+- Quit with ⌘Q during the check of a new version, and then a logout that is called off: the app is gone, and Loge runs on without
+  a window once the check is over. Opening Loge brings the window back.
+- In about the last tenth of a second before the app has ended, a click on its icon is lost (macOS reports error −600); the
+  next one opens Loge.
 - Not tried: macOS 13 and 14, the window on macOS 15, sleep, the firewall,
   hardware transcoding (off; VideoToolbox would be the way).
 
