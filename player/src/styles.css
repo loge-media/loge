@@ -326,6 +326,8 @@
   /* --- profile tiles (sign-in) --- */
   .lg-profile {
     display: grid;
+    /* a long name ends with "…" instead of making the tile wider than its column */
+    grid-template-columns: minmax(0, 1fr);
     justify-items: center;
     gap: 10px;
     width: 100%;

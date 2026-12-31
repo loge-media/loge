@@ -1375,6 +1375,13 @@ installed once for every page; the film has its own keys, and the search keeps w
   so each one that did something here ends here (`preventDefault`). Tested with Chromium's own arrow navigation, on no real television.
 - **Fields** keep their keys. On a television ↑ ↓ lead out of a field of one line: there is no Tab.
 
+### 2.7n When something does not load
+
+A page says what is missing and has one button, "Try again" (`Failed` in `player/src/ui/empty-state.tsx`): the start page, the
+lists, a title and its episodes, the search and the history. They ask again by themselves too (`player/src/lib/use-failure.ts`):
+after 5, 10, 20 and 40 seconds, then once a minute, and not while nobody looks at the page. The message stays while they ask and
+goes once the server has answered. An answer that does not change (a 4xx, such as a title that is gone) is not asked for again.
+
 ### 2.8 Language and text
 
 - **Audio and subtitles** follow `presets.language.prefer`, sent with the settings: the first listed language a version

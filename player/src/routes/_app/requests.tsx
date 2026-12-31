@@ -64,7 +64,7 @@ function RequestsPage() {
           </EmptyState>
         )}
         {list.length > 0 && (
-          <ul className="grid max-w-[860px] gap-3">
+          <ul className="grid max-w-[860px] grid-cols-1 gap-3">
             {list.map((r) => (
               <RequestRow key={r.id} request={r} />
             ))}

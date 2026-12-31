@@ -7,6 +7,7 @@ import { desktop } from "../../../../web/src/lib/edition.ts";
 import { useT } from "../../i18n/index.ts";
 import { formatLongDate } from "../../lib/format.ts";
 import { sized } from "../../lib/image.ts";
+import { useFailure } from "../../lib/use-failure.ts";
 import { EmptyState, Failed } from "../../ui/empty-state.tsx";
 import { episodeLine, metaLine, PosterCard, Row, RowSkeleton, WideCard } from "../../ui/media.tsx";
 import { PosterWall } from "../../ui/poster-wall.tsx";
@@ -25,6 +26,8 @@ export function StartPage({ me }: { me: Me }) {
   const canMark = useCanMark();
   const [now] = useState(() => new Date());
   const home = useQuery(homeQuery);
+  const failure = useFailure("home", home, () => home.refetch({ cancelRefetch: false }));
+  const pending = home.isPending && failure.error === null;
   const suggestions = useSuggestions();
   const { features, history } = useConfig();
   useLibraryAhead(
@@ -71,14 +74,14 @@ export function StartPage({ me }: { me: Me }) {
 
       {/* not before the library has answered: the suggestions can be faster, and are not what comes first */}
       <div data-start={data && ""} className="grid grid-cols-1 gap-(--lg-row-gap) pt-1.5 pb-10">
-        {(home.isPending || (empty && suggestions.loading && !suggestions.any)) && (
+        {(pending || (empty && suggestions.loading && !suggestions.any)) && (
           <>
-            <RowSkeleton wide={home.isPending} />
+            <RowSkeleton wide={pending} />
             <RowSkeleton />
           </>
         )}
-        {home.isError && (
-          <Failed onRetry={() => void home.refetch()} className="pl-(--lg-gutter-l)">
+        {failure.error !== null && (
+          <Failed onRetry={failure.retry} className="pl-(--lg-gutter-l)">
             {t("start.unreachable")}
           </Failed>
         )}

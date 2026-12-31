@@ -6,6 +6,7 @@ import { desktop } from "../../../../web/src/lib/edition.ts";
 import type { MessageKey } from "../../i18n/en.ts";
 import { useT } from "../../i18n/index.ts";
 import { cn } from "../../lib/cn.ts";
+import { useFailure } from "../../lib/use-failure.ts";
 import { EmptyState, Failed } from "../../ui/empty-state.tsx";
 import { PosterCard, PosterGrid, PosterSkeletons } from "../../ui/media.tsx";
 import { PageHeader } from "../../ui/page-header.tsx";
@@ -77,8 +78,11 @@ export function LibraryPage({
 
   const sentinel = useRef<HTMLDivElement>(null);
   const { isFetching, isFetchingNextPage, fetchNextPage } = query;
-  /** The next page did not come: only the button asks again, or a list at its end would ask without a pause. */
+  /** The next page did not come: scrolling does not ask again, or a list at its end would do so without a pause. */
   const endMissing = query.isFetchNextPageError;
+  const failure = useFailure(`${userId} ${kind} ${sort}`, query, () =>
+    endMissing ? fetchNextPage({ cancelRefetch: false }) : query.refetch({ cancelRefetch: false }),
+  );
   const hasNextPage = query.hasNextPage && !changing && !old && !endMissing;
   useEffect(() => {
     const el = sentinel.current;
@@ -125,8 +129,8 @@ export function LibraryPage({
         </fieldset>
       </PageHeader>
       <div data-start className="pr-(--lg-gutter-r) pb-12 pl-(--lg-gutter-l)">
-        {query.isError && !endMissing && (
-          <Failed onRetry={() => void query.refetch()} className="mb-5">
+        {failure.error !== null && !endMissing && (
+          <Failed onRetry={failure.retry} className="mb-5">
             {t("library.unreachable")}
           </Failed>
         )}
@@ -145,13 +149,13 @@ export function LibraryPage({
             ))}
             {others.length === 0 && items.length > screen && <PosterSkeletons count={items.length - screen} />}
             {/* a kept list that is not confirmed yet holds its place, so going back ends where one was */}
-            {(query.isPending || unconfirmed || isFetchingNextPage) && (
+            {((query.isPending && failure.error === null) || unconfirmed || (isFetchingNextPage && !failure.quiet)) && (
               <PosterSkeletons count={unconfirmed ? known.length : SKELETON} />
             )}
           </PosterGrid>
         )}
         {endMissing && (
-          <Failed onRetry={() => void fetchNextPage()} className="mt-8">
+          <Failed onRetry={failure.retry} className="mt-8">
             {t("library.unreachable")}
           </Failed>
         )}
