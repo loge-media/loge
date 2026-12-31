@@ -4,6 +4,7 @@ import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import type { Me } from "../../../../src/player/contracts.ts";
 import { useT } from "../../i18n/index.ts";
 import { ApiError, api } from "../../lib/api.ts";
+import { isTouch } from "../../lib/touch.ts";
 import { loginErrorText } from "./session.ts";
 
 export function LoginForm({ onSuccess }: { onSuccess: (me: Me) => void }) {
@@ -17,9 +18,9 @@ export function LoginForm({ onSuccess }: { onSuccess: (me: Me) => void }) {
   const [showPassword, setShowPassword] = useState(false);
   const [missingUser, setMissingUser] = useState(false);
 
-  // Desktop users can type right away; on touch screens the keyboard would cover the page, so nothing is focused.
+  // Desktop users can type right away, and so can a remote; on touch screens the keyboard would cover the page, so nothing is focused.
   useEffect(() => {
-    if (window.matchMedia?.("(pointer: fine)").matches) userRef.current?.focus();
+    if (!isTouch()) userRef.current?.focus();
   }, []);
 
   const login = useMutation({

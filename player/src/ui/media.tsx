@@ -17,9 +17,13 @@ export function Row({ title, children, aside }: { title: string; children: React
     <section aria-label={title} className="min-w-0">
       <div className="mb-3 flex items-baseline justify-between gap-4 pr-(--lg-gutter-r) pl-(--lg-gutter-l)">
         <h2 className="text-2xl font-bold tracking-tight">{title}</h2>
-        {aside}
+        {aside && (
+          <span data-arrows="aside" className="contents">
+            {aside}
+          </span>
+        )}
       </div>
-      <ul className="lg-row flex snap-x scroll-pr-(--lg-gutter-r) scroll-pl-(--lg-gutter-l) gap-3 overflow-x-auto pr-(--lg-gutter-r) pb-2 pl-(--lg-gutter-l)">
+      <ul className="lg-row -mt-1.5 flex snap-x scroll-pr-(--lg-gutter-r) scroll-pl-(--lg-gutter-l) gap-3 overflow-x-auto pt-1.5 pr-(--lg-gutter-r) pb-2 pl-(--lg-gutter-l)">
         {children}
       </ul>
     </section>
@@ -179,7 +183,11 @@ export function WideCard({
           {inner}
         </Link>
       )}
-      {actions > 0 && <div className="absolute right-0 -bottom-1 flex">{action}</div>}
+      {actions > 0 && (
+        <div data-arrows="skip" className="absolute right-0 -bottom-1 flex">
+          {action}
+        </div>
+      )}
     </li>
   );
 }

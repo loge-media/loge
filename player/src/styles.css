@@ -271,6 +271,19 @@
     outline-offset: 2px;
   }
 
+  /* What the arrows or Tab move to stops below the top bar, with the heading of its row, and above the edge. */
+  @media (min-height: 600px) {
+    #main :is(a, button) {
+      scroll-margin-block: calc(var(--lg-topbar-h) + 52px) 40px;
+    }
+
+    @media (max-width: 767px) {
+      #main :is(a, button) {
+        scroll-margin-bottom: calc(var(--lg-tabbar-h) + env(safe-area-inset-bottom) + 24px);
+      }
+    }
+  }
+
   ::selection {
     background: rgba(var(--lg-accent-rgb), 0.35);
   }

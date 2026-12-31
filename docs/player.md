@@ -1353,6 +1353,28 @@ things go wrong at the end (Jellyfin 12.2):
 So a stream is over at the end of its list, when its last piece has come and the film stands still for 3 seconds, or when it
 stands still for 15 seconds within the last 5. The player says nothing about a slow line or server there.
 
+### 2.7m With nothing but arrows
+
+A television's remote has arrows, OK and Back. They lead from the profiles to the film (`player/src/features/shell/arrow-keys.ts`,
+installed once for every page; the film has its own keys, and the search keeps what it does in its field and list):
+
+- **From tile to tile.** ↑ ↓ go to the nearest row, however short, and there to the nearest column; ← → stay in the row. Above
+  the page is the bar, entered at the link to the page one is on. On the way down from there one comes back to where one was.
+- **What the arrows pass by:** a card's small round buttons (`data-arrows="skip"`), which the title's page has as well, and a row's
+  "All" (`data-arrows="aside"`), which comes after the row's last card. Tab goes to all of them. An arrow does not open a menu whose
+  button it only passes; Enter does.
+- **Something always has the focus.** A page says where it begins (`data-start`): the first profile, "Resume" or "Play", the first
+  poster, "Try again" when the library is away. Without anything in it (`data-empty`) it is the page's link in the bar. When a page
+  opens the focus goes there as soon as it is drawn, and stays with somebody who has moved on by then. A button that is off while
+  it saves gets it back.
+- **Back** (the browser's, or the button on the page) returns to the very link that led away, also when others lead to the same page.
+- **Only for who steers.** That is a television, known by its browser's name, and everybody whose last move was with an arrow.
+  After a mouse, a finger or Tab a page opens as ever, with the focus on `<main>` for a screen reader. In any browser
+  the first arrow begins. Where nothing lies in that direction ↑ ↓ scroll the page.
+- **No double steps.** Some televisions' browsers move the focus by themselves. They leave a key alone that a page has used,
+  so each one that did something here ends here (`preventDefault`). Tested with Chromium's own arrow navigation, on no real television.
+- **Fields** keep their keys. On a television ↑ ↓ lead out of a field of one line: there is no Tab.
+
 ### 2.8 Language and text
 
 - **Audio and subtitles** follow `presets.language.prefer`, sent with the settings: the first listed language a version
