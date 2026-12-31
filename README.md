@@ -91,6 +91,8 @@ docker compose up -d
 docker compose logs loge
 ```
 
+If the log shows more than one token, the last one counts: until there is an account, every restart makes a new one.
+
 If it says "permission denied", your user may not use Docker yet: put `sudo` in front, or [see here](docs/install.md#permission-denied).
 
 **3.** Open `http://<address of this computer>:8080` and enter the token. The setup asks what you want to watch and how, where your

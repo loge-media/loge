@@ -331,7 +331,11 @@ export async function serve(dataDir: string): Promise<() => Promise<void>> {
   const token = auth.token();
   if (token) {
     const line = "=".repeat(56);
-    console.log(`\n${line}\n  Setup token: ${token}\n  Open http://<this host>:${PANEL_PORT} and enter it.\n${line}\n`);
+    const which =
+      "  Only the last token in this log is valid: until there\n  is an account, every restart of Loge makes a new one.";
+    console.log(
+      `\n${line}\n  Setup token: ${token}\n  Open http://<this host>:${PANEL_PORT} and enter it.\n${which}\n${line}\n`,
+    );
   }
   return () => space.release();
 }

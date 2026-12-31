@@ -2,7 +2,7 @@
 // and a backup of the settings to download.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { api, call, errText, type RunSummary } from "../../lib/api.ts";
 import { docs } from "../../lib/docs.ts";
@@ -130,6 +130,88 @@ function ByCompose(p: {
           name an older one. That one would start on data the newer one has used already.
         </p>
       ) : null}
+    </div>
+  );
+}
+
+/** The tag of an image name: "latest" when it names none, nothing when it is pinned by digest only. */
+function tagOf(image: string): string | undefined {
+  const [name = "", digest] = image.split("@");
+  return /:([^:/]+)$/.exec(name)?.[1] ?? (digest ? undefined : "latest");
+}
+
+/** The tags CI moves to each newer build (docs/release.md, "Image tags"). */
+const MOVING = ["latest", "edge"];
+const isRelease = (image: string) => /^\d+\.\d+\.\d+$/.test(tagOf(image) ?? "");
+
+/**
+ * The server offers finished releases only (src/releases.ts). A Loge that is none of them has newer builds or test
+ * versions which the check does not see: say so, and how to get one.
+ */
+function ByHand(p: { current: string; image: string; compose: { service: string; files?: string } | null }) {
+  const { current, image, compose } = p;
+  const tag = tagOf(image);
+  const moving = !!tag && MOVING.includes(tag);
+  const test = !moving && current.includes("-");
+  return (
+    <div id="by-hand">
+      <p>Loge looks only for finished releases, with a number like 1.2.3. None is newer than this Loge {current}.</p>
+      {moving ? (
+        <p>
+          It runs from the image tag <code>{tag}</code>. A newer build under the same tag is not shown here. To get one:
+        </p>
+      ) : test ? (
+        <p>
+          It is a test version. A newer test version is not shown here, only the finished release once it is out. To get
+          a newer test version (
+          <a href="https://github.com/loge-media/loge/releases" target="_blank" rel="noreferrer">
+            all versions
+          </a>
+          ):
+        </p>
+      ) : (
+        <p>
+          Its image has no version number in the name, so it may be a build between two releases. Newer builds are not
+          shown here. To get one:
+        </p>
+      )}
+      <ol className="howto">
+        <li>Download the backup below.</li>
+        {compose ? (
+          <li>
+            {moving ? (
+              <>
+                Run <code>docker compose pull {compose.service}</code>, then{" "}
+              </>
+            ) : (
+              <>
+                In your Compose file{compose.files ? <FileName name={compose.files} /> : null}, set the image of the
+                service {compose.service} to the newer version. Then run{" "}
+              </>
+            )}
+            <code>docker compose up -d {compose.service}</code>, in the folder and with the options you started it with.
+            With Portainer or a NAS's container app, do the same there.
+          </li>
+        ) : (
+          <li>
+            {moving ? (
+              <>
+                Run <code>docker pull {image}</code>, then make
+              </>
+            ) : (
+              "Make"
+            )}{" "}
+            the container anew{moving ? "" : " with the newer image"} (
+            <a href={docs("updates.md#updating-by-hand")} target="_blank" rel="noreferrer">
+              how that works
+            </a>
+            ).
+          </li>
+        )}
+        <li>
+          Open <Link to="/apply">Apply</Link>. If no run has started by itself, start one: it brings the services along.
+        </li>
+      </ol>
     </div>
   );
 }
@@ -279,7 +361,20 @@ function UpdatesPage() {
               )}
             </div>
           ) : (
-            <h2 id="uptodate">{d.check ? "Loge is up to date." : "Not checked yet."}</h2>
+            <>
+              <h2 id="uptodate">
+                {!d.check
+                  ? "Not checked yet."
+                  : d.check.error
+                    ? "The last check did not work."
+                    : d.image && !isRelease(d.image)
+                      ? "No newer release found."
+                      : "Loge is up to date."}
+              </h2>
+              {d.check && !d.check.error && d.image && !isRelease(d.image) ? (
+                <ByHand current={d.current} image={d.image} compose={d.compose} />
+              ) : null}
+            </>
           )}
           <div className="between checked">
             <small className="muted">{d.check ? `Last checked ${when(d.check.at)}` : ""}</small>

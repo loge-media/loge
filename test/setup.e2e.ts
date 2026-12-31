@@ -119,7 +119,7 @@ async function createAdmin(page: Page, token: string) {
   const submit = page.locator('button[type="submit"]');
   await page.locator("#token").fill("wrong");
   await submit.click();
-  await page.getByText("wrong setup token").waitFor();
+  await page.getByText("wrong setup token: take the last one in the log").waitFor();
   await page.locator("#token").fill(token);
   await submit.click();
   await page.locator("#password").fill("wizard-test-only");

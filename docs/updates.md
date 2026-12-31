@@ -1,6 +1,6 @@
 # Updates
 
-- [Before the first release](#before-the-first-release)
+- [Updating by hand](#updating-by-hand)
 - [From the first release on](#from-the-first-release-on)
 - [What stays on the disk](#what-stays-on-the-disk)
 - [How it works inside](#how-it-works-inside), for people who want to know, or whose update got stuck:
@@ -10,14 +10,16 @@
   [old images](#old-images), [files](#files)
 - [Installs from before the first release](#installs-from-before-the-first-release)
 
-## Before the first release
+## Updating by hand
 
-There is no release yet: `:latest` is the newest build of `master`. Nothing is copied before such an update, so
-[make a backup](backup.md) first.
+There is no release yet: `:latest` is the newest build of `master`. The "Updates" page looks for finished releases (`X.Y.Z`)
+only. It shows neither a newer build under the tag `latest` or `edge` nor a newer test version (`X.Y.Z-rc.1`), so you fetch
+those yourself. Loge copies nothing before an update that keeps the version number, so [make a backup](backup.md) first.
 
 - **Compose:** `docker compose pull`, then `docker compose up -d`.
 - **`docker run`:** `docker pull ghcr.io/loge-media/loge-server:latest`, then `docker rm -f loge` and [the same command](install.md#docker-run)
   as on the first day. The settings are in the volume `loge-data` and stay.
+- **A test version** has a tag of its own that never moves: put the newer one in your Compose file or in the commands.
 
 Then press Apply in the panel (Settings → Apply), so that the services follow.
 

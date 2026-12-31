@@ -96,7 +96,7 @@ yourself: whoever knows it can often read along.
 
 One of the jobs, "Check the download apps", runs once an hour. It turns red when Prowlarr, Sonarr or Radarr report an error of
 their own (download client unreachable, root folder missing, …) or the media folder has less than 5 % or 10 GiB free. Below
-15 % it warns.
+15 % it warns. That one of them has an update is left out: Loge pins their versions, and a release of Loge brings the newer ones.
 
 ## Monitoring
 
