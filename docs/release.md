@@ -214,8 +214,9 @@ certificates above: it tells Loge that a release is Loge's, not Windows or macOS
 
 Loge knows the public keys in `keys` of `scripts/desktop/update.json`; a build takes them along. It checks Ed25519
 signatures only. The person who releases keeps the secret key, `loge-ed25519.key`, and its password on a computer of their
-own. Both go nowhere near the repository or GitHub, and are kept twice: without them no installed Loge can be updated any
-more. Only versions built with the key update themselves; older ones need one installation by hand.
+own. Both go nowhere near the repository or GitHub, and are kept twice. When they are lost, only the
+[reserve key](#the-reserve-key) can still sign updates; without either, no installed Loge can be updated any more. Only
+versions built with the key update themselves; older ones need one installation by hand.
 
 A key pair is made once, with minisign 2 and a password, in a folder without older keys:
 
@@ -226,7 +227,10 @@ minisign -G -E -p loge-ed25519.pub -s loge-ed25519.key
 - `-E` is needed: since minisign 2, `-G` alone makes an SLH-DSA key, which Loge refuses.
 - When one of the two files exists, minisign stops. Never add `-f`: it would replace that key for good.
 - The second line of `loge-ed25519.pub` belongs in `keys`. It starts with `RW`; `U0` would be an SLH-DSA key.
-- For a change to a new key, ship a release with both in `keys` first.
+- For a change to a new key, ship a release with both in `keys` first, signed with a key that installs already know,
+  and sign with the new key only after a long while. An installed Loge looks at the newest release only: when that is
+  signed with a key it does not know, it offers no older one. So an install that skipped the release with both keys
+  stays where it is once it sees only releases signed with the new key.
 
 For each release, on the draft, before "Publish", in a checkout of the repository (`gh` signed in, `minisign` installed):
 
@@ -271,21 +275,24 @@ of each platform: [docs/desktop.md](desktop.md#open).
 Since 2026-12-31 `keys` holds two keys: the one releases are signed with, and a reserve. The reserve is made the same
 way, with its own password, and kept apart from the first: not on the same computer and not in the same backup, so
 that one mishap cannot take both. As long as the first key is there, the reserve signs nothing. Every Loge Desktop
-built with both keys takes a release signed with either; a version built before the reserve was added knows the
-first key only.
+built with both keys takes a release signed with either. Builds from before know the first key only; none of them
+was published, so that concerns test builds.
 
 - **The first key is lost** (both copies, or its password): sign the next release with the reserve
   (`--key` names it; `sign-draft` checks the signature against every key in `update.json`). Installs that know the
-  reserve update as before. In that release, replace the lost key in `keys` with a new reserve. Versions that know
-  only the lost key cannot update any more and need one installation by hand.
+  reserve update as before, also one that was offline for a while. In that release, replace the lost key in `keys`
+  with a new reserve. Only an install that does not know the reserve needs one installation by hand.
 - **The first key is, or may be, in someone else's hands**: the reserve does not undo that. Every installed Loge
   Desktop goes on taking what the stolen key signs until it has installed a version that no longer lists it. (A
   stolen key alone does not reach them: it also takes a release published on this repository's release page.) What
   the reserve allows is to ship that version: remove the stolen key from `keys`, add a new reserve, sign the release
-  with the old reserve, and publish it at once, saying why in its notes. Each install that takes it trusts the stolen
-  key no more. An install that was offline meanwhile, or that took a release signed with the stolen key first, is not
-  helped by this: it needs one installation by hand, and whoever had the key may have run anything on it.
-- In both cases the reserve is the release key from then on, and the new reserve is again kept apart from it.
+  with the old reserve, and publish it at once, saying why in its notes. An install that takes it trusts the stolen
+  key no more, but only while that version stays installed: the way back after a failed update, and the way back by
+  hand within seven days, bring back the old program with its old `keys`, and with them the stolen key. On a computer
+  where an update signed with the stolen key has run, an installation by hand only gives Loge its trust back; the
+  computer itself counts as compromised.
+- In both cases the reserve is the release key from then on, and the new reserve is again kept apart from it. As for
+  any change of key (above): the release that brings a new key is signed with one that installs already know.
 
 ### Before a release is published
 
