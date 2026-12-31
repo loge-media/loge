@@ -1,9 +1,11 @@
 // One engine run at a time. Log lines and the final summary go to every subscriber (SSE) and stay for late ones.
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { join } from "node:path";
 import type { StepResult } from "../ctx.ts";
 import type { Progress, Tell } from "../progress.ts";
 import { logCleaner } from "../scrub.ts";
-import type { Store } from "../secrets.ts";
+import { Store } from "../secrets.ts";
 import { type RunLogWriter, startRunLog } from "./runLogs.ts";
 
 export interface Check {
@@ -26,7 +28,10 @@ export interface RunSummary {
   checks?: Check[];
   /** who ran it; missing on runs recorded before 0.2.2, which were all panel runs */
   source?: "panel" | "cli";
-  /** the panel's configuration revision the run started from (see `configRev`); missing for command-line runs */
+  /**
+   * the panel's configuration revision (`configRev`) the services follow since this run: the one it read, OTHER_FILE when
+   * it read none of the panel's; missing when unknown, and in summaries saved by older versions
+   */
   rev?: number;
   /** the run's log in <dataDir>/logs, see runLogs.ts; missing for command-line runs and older ones */
   log?: string;
@@ -37,6 +42,41 @@ const CURRENT = "panel.currentRun";
 const LAST = "panel.lastRun";
 /** The last Apply on its own: a final test after it must not make the wizard apply the same settings again. */
 const LAST_APPLY = "panel.lastApply";
+
+/** Goes up with every saved change (sections or secrets): tells which saved settings a run has applied. */
+export const configRev = (store: Store): number => store.get<number>("panel.rev") ?? 0;
+
+/**
+ * The same for a run that reads loge.yaml itself. Ask before reading the file: a save in between then counts as not
+ * applied yet, instead of the other way round. Undefined when state.json cannot be read, which must not stop the run.
+ */
+export function revBeforeReading(dataDir: string): number | undefined {
+  try {
+    return configRev(new Store(dataDir));
+  } catch {
+    return undefined;
+  }
+}
+
+/** No revision of the panel's: the services follow `loge apply --config <another file>`. */
+const OTHER_FILE = -1;
+
+/**
+ * The revision `loge apply` is about to read from `path`; undefined as above, when the panel has no loge.yaml, and with
+ * `--skip-wire`: that applies no settings, only the containers follow.
+ */
+export function cliRev(dataDir: string, path: string, skipWire: boolean): number | undefined {
+  try {
+    if (realpathSync(path) !== realpathSync(join(dataDir, "loge.yaml"))) return OTHER_FILE;
+  } catch {
+    return undefined;
+  }
+  return skipWire ? undefined : revBeforeReading(dataDir);
+}
+
+/** The run the services follow: the last one, whatever its kind, that knows its configuration; else the last Apply. */
+const followed = (last: RunSummary | undefined, apply: RunSummary | undefined) =>
+  last?.rev !== undefined ? last : apply;
 
 /** What a run saw in `key` when it started: compared at its end (see setLast). */
 const mark = (store: Store, key: string): string => {
@@ -99,7 +139,10 @@ export function recoverInterruptedRun(store: Store): boolean {
   return true;
 }
 
-/** `loge apply` from the command line: its result becomes the last run the panel and `loge doctor` show. */
+/**
+ * `loge apply` from the command line: its result becomes the last run the panel and `loge doctor` show. Without a `rev`
+ * in `r` (see cliRev) the services stay at the revision they had.
+ */
 export function recordCliRun(
   store: Store,
   r: Omit<RunSummary, "id" | "kind" | "at" | "source">,
@@ -107,7 +150,12 @@ export function recordCliRun(
   /** seenAtStart() before the run: a result another run saved meanwhile stays */
   seen?: ReturnType<typeof seenAtStart>,
 ): void {
-  setLast(store, { ...r, kind: "apply", source: "cli", at: at.toISOString() } satisfies RunSummary, seen);
+  const rev = r.rev ?? followed(store.get<RunSummary>(LAST), store.get<RunSummary>(LAST_APPLY))?.rev;
+  setLast(
+    store,
+    { ...r, kind: "apply", source: "cli", at: at.toISOString(), ...(rev !== undefined ? { rev } : {}) },
+    seen,
+  );
 }
 
 type Event =
@@ -144,6 +192,11 @@ export class Runner {
   /** The last Apply, also when a final test came after it. */
   lastApply(): RunSummary | undefined {
     return this.read(LAST_APPLY);
+  }
+
+  /** The run whose configuration the services follow: an Apply, a final test, or the run after an update or rollback. */
+  followed(): RunSummary | undefined {
+    return followed(this.last(), this.lastApply());
   }
 
   private read(key: string): RunSummary | undefined {

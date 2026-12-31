@@ -42,6 +42,8 @@ docker run --rm ghcr.io/loge-media/loge-server --help
 
 It reconciles `loge.yaml` once, prints a table and exits. Running it again is safe.
 
+With `--config` it reads another file. The panel then says that its own settings are not applied, until the next Apply there.
+
 With `--dry-run` it only says what it would do to each container (create, recreate and why, start, stop) and which images it would
 pull. `--json` prints that as JSON.
 

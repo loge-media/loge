@@ -28,7 +28,7 @@ import { operationRoutes } from "./operationRoutes.ts";
 import { profileRoutes } from "./profileRoutes.ts";
 import { type Deps, type Env, S, secretsIn, v } from "./routes.ts";
 import { listRunLogs, readRunLog } from "./runLogs.ts";
-import { type Check, Runner } from "./runner.ts";
+import { type Check, Runner, configRev as revOf } from "./runner.ts";
 import { setupRoutes } from "./setupRoutes.ts";
 import { sourceRoutes } from "./sourceRoutes.ts";
 import { hostnameOf } from "./sso.ts";
@@ -149,8 +149,7 @@ export function buildApi(d: Deps) {
     if (message) throw new HTTPException(409, { message });
   };
 
-  /** Goes up with every saved change (sections or secrets): what the wizard's Apply has applied, and what not yet. */
-  const configRev = () => store.get<number>("panel.rev") ?? 0;
+  const configRev = () => revOf(store);
   /**
    * The sections a person saved in the panel. Until a page is saved its values are the schema's defaults, and the wizard
    * may suggest better ones (the GPU it found, the browser's language). A configuration from before this list existed
@@ -217,7 +216,8 @@ export function buildApi(d: Deps) {
     }
   };
 
-  const pending = () => (runner.lastApply()?.rev ?? configRev()) !== configRev();
+  /** Settings are saved that the services do not follow yet. */
+  const pending = () => (runner.followed()?.rev ?? configRev()) !== configRev();
   const stack = stackHealth({
     dataDir,
     store,
@@ -387,12 +387,13 @@ export function buildApi(d: Deps) {
         return c.json({ started: true, id: startRun("apply") });
       })
       // The wizard's Apply after Sources: starts only when these settings have not been applied yet. A reload, a second
-      // tab or another device finds the run that is going, or the result for these settings, and starts nothing.
+      // tab or another device finds the run that is going, or the result for these settings, and starts nothing. Only the
+      // panel's own Apply counts: `loge apply` in between does not skip the wizard's.
       .post("/apply/auto", requireUser, (c) => {
         if (runner.running)
           return c.json({ started: false, running: runner.kind ?? null, id: runner.id ?? null, last: null });
         const done = runner.lastApply();
-        if (done && done.rev === configRev())
+        if (done && done.source !== "cli" && done.rev === configRev())
           return c.json({ started: false, running: null, id: done.id ?? null, last: done });
         return c.json({ started: true, running: "apply", id: startRun("apply"), last: null });
       })
@@ -404,8 +405,7 @@ export function buildApi(d: Deps) {
           running: runner.kind ?? null,
           id: runner.id ?? null,
           last: runner.last() ?? null,
-          // saved, and not on the server yet; a final test applies the settings as well
-          pending: pending() && runner.last()?.rev !== configRev(),
+          pending: pending(),
         }),
       )
       // the logs of the last runs, for the page to save as a file
