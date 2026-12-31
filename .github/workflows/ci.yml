@@ -63,6 +63,38 @@ jobs:
           node-version: 24
       - run: node scripts/audit.ts
 
+  # Loge Desktop's windows, which only a Windows and a Mac can compile and open: with a stand-in for Loge behind them
+  window-windows:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 # zizmor: ignore[cache-poisoning] v4 caches only with cache:
+        with:
+          node-version: 24
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\desktop\windows-programs.ps1 -Out "$env:RUNNER_TEMP\programs" -Libraries
+      - run: node scripts\desktop\window-smoke.ts "$env:RUNNER_TEMP\programs"
+
+  window-macos:
+    runs-on: macos-15
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 # zizmor: ignore[cache-poisoning] v4 caches only with cache:
+        with:
+          node-version: 24
+      # as scripts/desktop/build.ts compiles it
+      - run: mkdir "$RUNNER_TEMP/programs" && clang -arch arm64 -mmacosx-version-min=13.5 -O2 -Wall -Werror -fobjc-arc -framework Cocoa -framework WebKit -o "$RUNNER_TEMP/programs/Loge" scripts/desktop/files/macos/Loge.m
+      - run: node scripts/desktop/window-smoke.ts "$RUNNER_TEMP/programs"
+
   # The built image against the runner's real Docker daemon: apply, run lock, helper cleanup, doctor, export/import.
   smoke:
     needs: check

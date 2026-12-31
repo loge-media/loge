@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { chromium, type Page } from "playwright";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { waitingFor } from "../src/desktop/update/handover.ts";
+import { proves, waitingFor } from "../src/desktop/update/handover.ts";
 
 const html = readFileSync(new URL("../scripts/desktop/files/splash.html", import.meta.url), "utf8");
 /** As the windows serialize it: nothing in it can end the script. */
@@ -177,6 +177,63 @@ it("keeps the other states as they were", async () => {
 
   const updating = await open({ state: "updating", detail: "0.2.2" });
   expect(await text(updating.page, "title")).toBe("Loge is being updated to 0.2.2");
+  expect(await text(updating.page, "lead")).toContain("Your settings and data stay");
+});
+
+it("says on the way back that the settings and data are the earlier ones, not that they stay", async () => {
+  for (const [locale, title, lead, wrong] of [
+    ["en-US", "Loge goes back to 0.2.2", "with your settings and data as they were before the update", "stay"],
+    ["de-CH", "Loge wechselt zurück auf 0.2.2", "mit deinen Einstellungen und Daten von vor dem Update", "bleiben"],
+  ] as const) {
+    const { page, errors } = await open({ state: "updating", detail: "0.2.2", back: true }, locale);
+    expect(await text(page, "title")).toBe(title);
+    expect(await text(page, "lead")).toContain(lead);
+    expect(await text(page, "lead")).not.toContain(wrong);
+    expect(await shown(page, "spin")).toBe(true);
+    for (const id of ["again", "detail", "now", "long"]) expect(await shown(page, id), id).toBe(false);
+    expect(errors).toEqual([]);
+    await page.close();
+  }
+});
+
+it("gives the reason of a way back in German, too", async () => {
+  const trial = { state: "checking", detail: "", version: "0.3.0", from: "0.2.2", elapsedMs: 0, leftMs: 810_000 };
+  const { page, errors } = await open({ ...trial, waits: "Loge is starting" }, "de-DE");
+  // the reasons as they are made, with a clock that runs a second at each look
+  const why = (services?: object) => {
+    let t = 0;
+    return proves({
+      status: async () => (services ? ({ state: "running", services } as never) : undefined),
+      now: () => t,
+      pause: async () => {
+        t += 1000;
+      },
+    });
+  };
+  const up = { jellyfin: "running", player: "running", aiostreams: "running" };
+  const said: string[] = [];
+  for (const reason of [
+    await why({ ...up, jellyfin: "failed" }),
+    await why({ ...up, player: "failed" }),
+    await why({ ...up, aiostreams: "failed" }),
+    await why({ ...up, jellyfin: "starting" }),
+    await why(),
+    "Loge did not start",
+  ]) {
+    await progress(page, { ...trial, waits: `It does not work here (${reason}). Loge goes back` });
+    said.push(
+      ((await text(page, "waits")) ?? "").replace(/^Es läuft hier nicht \((.*)\)\. Loge wechselt zurück…$/, "$1"),
+    );
+  }
+  expect(said).toEqual([
+    "Jellyfin läuft damit nicht",
+    "der Player läuft damit nicht",
+    "AIOStreams läuft damit nicht",
+    "die Dienste waren nicht rechtzeitig bereit",
+    "Loge hat sich gleich nach dem Start beendet",
+    "Loge ist nicht gestartet",
+  ]);
+  expect(errors).toEqual([]);
 });
 
 it("speaks German on a German computer, and English on every other", async () => {

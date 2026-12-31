@@ -49,8 +49,11 @@ static int cli(int argc, char **argv) {
 @property pid_t pid;
 /** to the launcher while it starts Loge (callOff) */
 @property(strong) NSFileHandle *launcher;
-/** hidden: closed while Loge started, to come back when it is opened again */
-@property BOOL starting, quitting, buttons, updating, misplaced, hidden, checking;
+/**
+ * hidden: closed while Loge started, to come back when it is opened again. again: opened while Loge ends, to start once more
+ * afterwards. leaving: the session ends, nothing starts any more
+ */
+@property BOOL starting, quitting, buttons, updating, misplaced, hidden, checking, again, leaving;
 @property(strong) dispatch_source_t ended;
 - (void)finish;
 @end
@@ -200,9 +203,25 @@ static NSDictionary *progressIn(NSData *line) {
                                           return e;
                                         }];
 
+  // logging out, a restart, a shutdown: said before the apps are asked to quit
+  [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self
+                                                     selector:@selector(sessionEnds:)
+                                                         name:NSWorkspaceWillPowerOffNotification
+                                                       object:nil];
+
   [self.window makeKeyAndOrderFront:nil];
   [NSApp activateIgnoringOtherApps:YES];
   [self start];
+}
+
+- (void)sessionEnds:(NSNotification *)n {
+  self.leaving = YES;
+}
+
+/** Whether the quit that is being answered comes from the end of the session: only then its event has a reason. */
+static BOOL sessionQuit(void) {
+  const AEKeyword reason = 'why?'; // kAEQuitReason
+  return [[NSAppleEventManager sharedAppleEventManager].currentAppleEvent attributeDescriptorForKeyword:reason] != nil;
 }
 
 /** With an empty toolbar the title bar is as high as the pages' bar, and macOS centres the buttons in it. */
@@ -361,7 +380,9 @@ static NSString *scripted(NSDictionary *d) {
 - (void)update:(NSDictionary *)u {
   self.updating = YES;
   if (self.quitting) return [NSApp replyToApplicationShouldTerminate:YES];
-  [self show:@"updating" detail:[u[@"version"] isKindOfClass:NSString.class] ? u[@"version"] : @""];
+  [self show:@"updating"
+      detail:[u[@"version"] isKindOfClass:NSString.class] ? u[@"version"] : @""
+        with:[u[@"back"] isEqual:@YES] ? @{@"back" : @YES} : nil];
   // long enough to read why the window goes
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [NSApp terminate:nil]; });
 }
@@ -506,7 +527,9 @@ static void outside(NSURL *u) {
 
 /** The icon in the Dock, or the app opened once more. */
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)a hasVisibleWindows:(BOOL)visible {
-  [self showAgain];
+  // Loge ends undisturbed first (finish)
+  if (self.quitting) self.again = YES;
+  else [self showAgain];
   return NO;
 }
 
@@ -529,7 +552,13 @@ static void outside(NSURL *u) {
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)a {
   if (self.updating || self.misplaced) return NSTerminateNow;
-  if (self.quitting) return NSTerminateLater;
+  BOOL session = sessionQuit();
+  if (self.quitting) {
+    if (session) self.leaving = YES;
+    return NSTerminateLater;
+  }
+  // a logout that was called off long ago does not count
+  self.leaving = session;
   self.quitting = YES;
   [self.window orderOut:nil];
   // what plays stops now, not when Loge has ended
@@ -554,7 +583,18 @@ static void outside(NSURL *u) {
 - (void)finish {
   NSMutableArray *args = [NSMutableArray arrayWithObjects:@"stop", @"--version", self.version, nil];
   if (self.pid > 0) [args addObjectsFromArray:@[ @"--pid", [NSString stringWithFormat:@"%d", self.pid] ]];
-  [self run:args wait:60 progress:nil done:^(int code, NSString *out, NSString *err) { [NSApp replyToApplicationShouldTerminate:YES]; }];
+  [self run:args wait:60 progress:nil done:^(int code, NSString *out, NSString *err) { [self over]; }];
+}
+
+/** Loge has ended: this app goes, too, or calls that off and starts Loge anew when it was opened meanwhile. Still one app. */
+- (void)over {
+  if (!self.again || self.leaving) return [NSApp replyToApplicationShouldTerminate:YES];
+  self.again = self.quitting = NO;
+  self.home = self.watch = self.player = self.reopen = nil;
+  [NSApp replyToApplicationShouldTerminate:NO];
+  [self showAgain];
+  [NSApp activateIgnoringOtherApps:YES];
+  [self start];
 }
 
 - (BOOL)applicationSupportsSecureRestorableState:(NSApplication *)a {

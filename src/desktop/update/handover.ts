@@ -32,10 +32,20 @@ export const source = () => read<Source>(fileURLToPath(new URL("../../../update.
 export interface Turn {
   /** the version Loge is about to be */
   version: string;
+  /** that is the version before, with the settings and data from before the update: only for what is said meanwhile */
+  back?: true;
   /** Windows: the window has to start this itself, for what the launcher starts ends with the window */
   command?: string;
   args?: string[];
 }
+
+const goesBack = (j: Journal): Turn => ({ version: j.from, back: true });
+
+/** The same for a terminal and a notification as the window's page says (scripts/desktop/files/splash.html). */
+export const announced = (t: Turn) =>
+  t.back
+    ? `Loge goes back to ${t.version}, with your settings and data as they were before the update, and starts by itself in a moment`
+    : `Loge is being updated to ${t.version} and starts by itself in a moment`;
 
 /** Everything the tool needs, out of the program's folder. */
 function layTool(dataDir: string, node: string): string[] {
@@ -59,10 +69,10 @@ function begin(dataDir: string, j: Journal, node: string, window: boolean): Turn
   // what an earlier tool left says nothing about this one, also when the clock went back since
   const { left: _, ...earlier } = j;
   write(files(dataDir).journal, { ...earlier, launched: new Date().toISOString() } satisfies Journal);
-  const version = j.kind === "back" || j.phase === "reverting" || j.phase === "swapping" ? j.from : j.to;
-  if (window && process.platform === "win32") return { version, command, args };
+  const turn = j.kind === "back" || j.phase === "reverting" || j.phase === "swapping" ? goesBack(j) : { version: j.to };
+  if (window && process.platform === "win32") return { ...turn, command, args };
   spawn(command, args, { cwd: dataDir, detached: true, windowsHide: true, stdio: "ignore" }).unref();
-  return { version };
+  return turn;
 }
 
 export interface Here {
@@ -132,8 +142,8 @@ const LAUNCHER_MS = 120_000;
 /** The update went through while this launcher waited: it is of the version that is gone, and the tool opens the other. */
 function replaced(h: Here): Turn | undefined {
   const j = read<Journal>(files(h.dataDir).journal);
-  const version = j?.phase === "confirmed" ? j.to : j?.phase === "reverted" ? j.from : h.version;
-  return version === h.version ? undefined : { version };
+  const turn = j?.phase === "confirmed" ? { version: j.to } : j?.phase === "reverted" ? goesBack(j) : undefined;
+  return turn?.version === h.version ? undefined : turn;
 }
 
 const nextLook = (h: Here) => (ended(read<Journal>(files(h.dataDir).journal)) ? replaced(h) : decide(h));
@@ -145,7 +155,7 @@ function decide(h: Here): Turn | "trial" | undefined {
   if (instanceHeld(f.dir)) {
     j = read<Journal>(f.journal);
     if (j?.phase === "swapped") return j.to === h.version ? "trial" : { version: j.to };
-    if (j && !ended(j)) return { version: j.kind === "back" || j.phase === "reverting" ? j.from : j.to };
+    if (j && !ended(j)) return j.kind === "back" || j.phase === "reverting" ? goesBack(j) : { version: j.to };
     return replaced(h); // it is done and about to end
   }
   // it was cut short: the power, a restart of the computer
@@ -339,9 +349,8 @@ export function record(h: Here & { build: string }): Record {
       try {
         const j = read<Journal>(f.journal);
         // another start was first
-        if (!j || ended(j)) return j?.phase === "reverted" ? { version: j.from } : undefined;
-        if (instanceHeld(f.dir) || (j.phase === "reverting" && toolComes(f)))
-          return problem ? { version: j.from } : undefined;
+        if (!j || ended(j)) return j?.phase === "reverted" ? goesBack(j) : undefined;
+        if (instanceHeld(f.dir) || (j.phase === "reverting" && toolComes(f))) return problem ? goesBack(j) : undefined;
         // the tool is gone, with a restart of the computer in between
         if (problem)
           return begin(

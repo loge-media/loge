@@ -3,7 +3,7 @@
      replaces the placeholder with {"state": "starting" | "checking" | "updating" | "failed" | "stopped" | "misplaced",
      "detail": "…"}.
      "checking": a new version proves itself at its first start, with the fields of Checking (src/desktop/update/handover.ts);
-     the window passes later ones to progress(). -->
+     the window passes later ones to progress(). "updating": the detail is the version, with "back" the one before. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -62,6 +62,10 @@
       ],
       updating: ["Loge is being updated", "This window closes, and Loge opens again by itself. Your settings and data stay."],
       updatingTo: (v) => `Loge is being updated to ${v}`,
+      back: (v) => [
+        `Loge goes back to ${v}`,
+        "This window closes, and Loge opens again by itself, with your settings and data as they were before the update.",
+      ],
       failed: ["Loge did not start", "This is what it said. Its logs are in the logs folder of Loge's data folder."],
       stopped: ["Loge has stopped", "It ended while this window was open."],
       // only macOS says that (src/desktop/system.ts)
@@ -88,6 +92,10 @@
         "Dieses Fenster schließt sich, und Loge öffnet sich von selbst wieder. Deine Einstellungen und Daten bleiben.",
       ],
       updatingTo: (v) => `Loge wird auf ${v} aktualisiert`,
+      back: (v) => [
+        `Loge wechselt zurück auf ${v}`,
+        "Dieses Fenster schließt sich, und Loge öffnet sich von selbst wieder, mit deinen Einstellungen und Daten von vor dem Update.",
+      ],
       failed: ["Loge ist nicht gestartet", "Das ist die Meldung. Mehr steht im Ordner „logs“ im Datenordner von Loge."],
       stopped: ["Loge wurde beendet", "Das ist passiert, während dieses Fenster offen war."],
       misplaced: [
@@ -104,7 +112,20 @@
           "AIOStreams is loading": "AIOStreams lädt",
           "Everything runs": "Prüft, ob alles läuft",
         })[w || "Loge is starting"] ||
-        w.replace(/^It does not work here \((.*)\)\. Loge goes back$/, "Es läuft hier nicht ($1). Loge wechselt zurück"),
+        w.replace(
+          /^It does not work here \((.*)\)\. Loge goes back$/,
+          (_, why) => `Es läuft hier nicht (${T.why(why)}). Loge wechselt zurück`,
+        ),
+      // the reasons of proves() in src/desktop/update/handover.ts, and the launcher's own
+      why: (w) =>
+        ({
+          "jellyfin does not run with it": "Jellyfin läuft damit nicht",
+          "player does not run with it": "der Player läuft damit nicht",
+          "aiostreams does not run with it": "AIOStreams läuft damit nicht",
+          "its services were not ready in time": "die Dienste waren nicht rechtzeitig bereit",
+          "Loge ended right after its start": "Loge hat sich gleich nach dem Start beendet",
+          "Loge did not start": "Loge ist nicht gestartet",
+        })[w] || w,
       long: (v, from, min) =>
         `Das dauert länger als üblich. Läuft Loge ${v} nicht, wechselt Loge in höchstens ${min} ${min === 1 ? "Minute" : "Minuten"} von selbst zurück auf ${from}. Bitte Loge so lange nicht beenden und nicht löschen.`,
     },
@@ -123,9 +144,10 @@
   };
   function render() {
     const from = s.from || T.before;
-    const text = s.state === "checking" ? T.checking(s.version, from) : [...T[s.state]];
+    const back = s.state === "updating" && s.back;
+    const text = s.state === "checking" ? T.checking(s.version, from) : back ? T.back(s.detail || from) : [...T[s.state]];
     // its detail is the version
-    if (s.state === "updating" && s.detail) text[0] = T.updatingTo(s.detail);
+    if (s.state === "updating" && s.detail && !back) text[0] = T.updatingTo(s.detail);
     write("title", text[0]);
     write("lead", text[1]);
     const busy = s.state === "starting" || s.state === "checking" || s.state === "updating";

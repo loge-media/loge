@@ -4,7 +4,8 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\desktop\windows-programs.ps1 -Out C:\somewhere
 #
 # WebView2's SDK comes from NuGet, checked against the SHA-256 in components.json. Nothing is installed.
-param([Parameter(Mandatory = $true)][string]$Out)
+# -Libraries puts what Loge.exe needs next to it there, too: to run it as it is (window-smoke.ts).
+param([Parameter(Mandatory = $true)][string]$Out, [switch]$Libraries)
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
@@ -32,7 +33,9 @@ try {
     if ($LASTEXITCODE -or -not ($result -contains "compiled")) { throw "csc failed: $result" }
   } finally { Pop-Location }
   New-Item -ItemType Directory -Force $Out | Out-Null
-  foreach ($f in @("Loge.exe", "loge-helper.exe")) { Copy-Item (Join-Path $work $f) (Join-Path $Out $f) }
+  $files = @("Loge.exe", "loge-helper.exe")
+  if ($Libraries) { $files += @("Loge.exe.config", "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll") }
+  foreach ($f in $files) { Copy-Item (Join-Path $work $f) (Join-Path $Out $f) }
   Get-ChildItem $Out | ForEach-Object { "$($_.Name) $((Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower())" }
 } finally {
   Remove-Item -Recurse -Force $work

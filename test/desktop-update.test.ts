@@ -25,6 +25,7 @@ import { acquireInstance, instanceHeld, ownLoge, type Status } from "../src/desk
 import { download } from "../src/desktop/update/download.ts";
 import { newest, Unsigned } from "../src/desktop/update/feed.ts";
 import {
+  announced,
   type Checking,
   checking,
   type Here,
@@ -1270,7 +1271,9 @@ describe("an update", () => {
       const tool = acquireInstance(f.dir);
       expect(takeTurn(here(NEW))).toBe("trial");
       expect(takeTurn(here(OLD))).toEqual({ version: NEW });
-      expect(record(here(NEW)).finish("it broke")).toEqual({ version: OLD });
+      expect(record(here(NEW)).finish("it broke")).toEqual({ version: OLD, back: true });
+      expect(announced({ version: NEW })).toContain(`is being updated to ${NEW}`);
+      expect(announced({ version: OLD, back: true })).toMatch(/goes back to .* as they were before the update/);
       expect(read<Trial>(f.trial)).toMatchObject({ state: "failed", reason: "it broke" });
       expect(read<Journal>(f.journal)?.phase).toBe("swapped");
       tool?.release();
@@ -1298,7 +1301,7 @@ describe("an update", () => {
           return promisify(execFile)(process.execPath, args).then((r) => JSON.parse(r.stdout) as unknown);
         }),
       );
-      expect(turns).toEqual(Array(5).fill({ version: OLD }));
+      expect(turns).toEqual(Array(5).fill({ version: OLD, back: true }));
       await expect.poll(() => read<Journal>(files(data).journal)?.phase, { timeout: 15_000 }).toBe("reverted");
       expect(versionOf(program)).toBe(OLD);
       expect(readFileSync(join(data, "logs/update.log"), "utf8").match(/: reverted/g)).toHaveLength(1);

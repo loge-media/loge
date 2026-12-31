@@ -17,7 +17,7 @@ import { ask, instanceHeld, ownLoge, type Status } from "./control.ts";
 import { buildId, bundle, dirs, openDirs, runningSocket } from "./paths.ts";
 import { runDesktop } from "./server.ts";
 import { misplaced, notify, openBrowser } from "./system.ts";
-import { checking, PROVES_MS, proves, record, type Turn, takeTurn, waitingFor } from "./update/handover.ts";
+import { announced, checking, PROVES_MS, proves, record, type Turn, takeTurn, waitingFor } from "./update/handover.ts";
 import { files, type Journal, type Mode, read } from "./update/journal.ts";
 
 /** A first start on Windows, with the virus scanner reading every file, takes a while. */
@@ -146,7 +146,7 @@ function giveWay(turn: Turn, mode: Mode): number {
   // the window ends without stopping anything
   if (mode === "window") console.log(JSON.stringify({ update: turn }));
   else {
-    const message = `Loge is being updated to ${turn.version} and starts by itself in a moment`;
+    const message = announced(turn);
     console.error(message);
     if (mode === "browser" && !process.stderr.isTTY) notify(message);
   }
