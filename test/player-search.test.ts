@@ -430,4 +430,11 @@ describe("the arrows between results", () => {
     expect(at(0, "ArrowUp")).toBe(-1);
     expect(at(4, "ArrowDown")).toBe(-1);
   });
+
+  it("does not leave out a short row on the way (2026-12-28)", () => {
+    const from = box(900, 0);
+    // a row that ends far to the left, and right behind it one that has something straight below
+    expect(nextBox(from, [box(0, 110), box(110, 110), box(900, 160)], "ArrowDown")).toBe(1);
+    expect(nextBox(box(900, 320), [box(0, 110), box(110, 110), box(900, 0)], "ArrowUp")).toBe(1);
+  });
 });

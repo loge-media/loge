@@ -2,7 +2,7 @@
 // Keys: ↓/↑ choose a folder, Tab or Enter opens it, Enter on a path picks it, Ctrl+Enter picks at once, Alt+↑ goes up,
 // Esc closes.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 import { errText } from "../lib/api.ts";
 import { Notice, Spinner } from "./form.tsx";
 import { Icon } from "./icon.tsx";
@@ -54,9 +54,13 @@ export function FolderPicker(p: {
   const target = l?.exists ? (prefix ? child(dir, prefix) : dir) : null;
   const isNew = !!prefix && !exact;
 
-  useEffect(() => {
-    dialog.current?.showModal();
+  // a layout effect: its end runs while the dialog is still in the page. Only close() gives the focus back to the button
+  // that opened it; a dialog that is just removed takes the focus along.
+  useLayoutEffect(() => {
+    const d = dialog.current;
+    d?.showModal();
     input.current?.focus();
+    return () => d?.close();
   }, []);
 
   const type = (v: string) => {

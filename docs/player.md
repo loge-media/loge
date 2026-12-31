@@ -1077,6 +1077,34 @@ position in it, then open the stream. Safari on an iPhone picks its own order. T
 Jellyfin's 6 seconds: it can only cut a copied film at a keyframe but lists pieces of equal length, so with 3 seconds and a
 keyframe every 5 it would list 100 pieces where there are 60, and the film would hang near its end.
 
+**The list is wrong, and the player believes it.** A film that is only repacked can be cut at its keyframes alone. Jellyfin
+lists its pieces at equal distances all the same: the piece listed at 246 s begins at 244.1, or at 259. A player takes the
+list's word for the piece it starts with, and its clock is off from then on: subtitles come early (up to 19 s were
+measured), a jump lands elsewhere, and "Resume" is remembered wrongly. The pieces have the right time in them. So the
+address of such a stream says where it is opened, and the player server (`hls-time.ts`) looks into the piece that has that
+place and puts the list right there. Nothing more is converted for that; the player needs the piece in any case. A film
+that is converted is cut where it is listed, and has no such address.
+
+What an app that plays HLS itself has to do:
+
+- `"url"` from `/play` has `LogeAt=<seconds>` in it when this counts, with the place from `startTicks`. Open it as it is.
+- For a jump to a place that is not loaded, open the same address anew with `LogeAt` set to that place, and start there. The
+  list is right for this one place only. Where it is loaded already, jump as usual.
+- The list comes when the piece is there, so give it as long as a piece (60 s or more). A 504 means the same as for one.
+  A 404 for the list means that a newer request took its place, or that the playback was reported as stopped.
+- After the server was away, let what is loaded play out and then open the address anew where the film is. An encoder that
+  starts again cuts at other places.
+- A player that begins to load before the place adds `LogeLead=<seconds>` (30 at most), and the list is right from there on.
+  WebKit takes 12 to 18 s. `#EXT-X-START` in the list says the place once more.
+- Without `LogeAt` in the address there is nothing to do, also with an older server.
+
+The browser's player does the same (`open-at.ts`). hls.js reads the time out of the pieces, but not when it is off by more
+than a piece's length.
+
+Each place gets a play session of its own at Jellyfin (`runs.ts`). Two encoders cut the same film at different places, and
+under one session the pieces of both would lie in one folder: seconds of the film are missing where they meet. The old one
+is ended. The player keeps the `playSessionId` it knows and reports with that. The names are kept by signed-in device.
+
 **The first piece may take long.** A slow server, or one with two films at once, can need a minute until it has a piece.
 Jellyfin says in `GET /Sessions` how far its encoder is in the film. While that number changes, the player server goes on
 waiting for the piece, 5 minutes at most. When it has not changed for 30 s the request ends with 504, as it does when
@@ -1324,6 +1352,28 @@ things go wrong at the end (Jellyfin 12.2):
 
 So a stream is over at the end of its list, when its last piece has come and the film stands still for 3 seconds, or when it
 stands still for 15 seconds within the last 5. The player says nothing about a slow line or server there.
+
+### 2.7m With nothing but arrows
+
+A television's remote has arrows, OK and Back. They lead from the profiles to the film (`player/src/features/shell/arrow-keys.ts`,
+installed once for every page; the film has its own keys, and the search keeps what it does in its field and list):
+
+- **From tile to tile.** ↑ ↓ go to the nearest row, however short, and there to the nearest column; ← → stay in the row. Above
+  the page is the bar, entered at the link to the page one is on. On the way down from there one comes back to where one was.
+- **What the arrows pass by:** a card's small round buttons (`data-arrows="skip"`), which the title's page has as well, and a row's
+  "All" (`data-arrows="aside"`), which comes after the row's last card. Tab goes to all of them. An arrow does not open a menu whose
+  button it only passes; Enter does.
+- **Something always has the focus.** A page says where it begins (`data-start`): the first profile, "Resume" or "Play", the first
+  poster, "Try again" when the library is away. Without anything in it (`data-empty`) it is the page's link in the bar. When a page
+  opens the focus goes there as soon as it is drawn, and stays with somebody who has moved on by then. A button that is off while
+  it saves gets it back.
+- **Back** (the browser's, or the button on the page) returns to the very link that led away, also when others lead to the same page.
+- **Only for who steers.** That is a television, known by its browser's name, and everybody whose last move was with an arrow.
+  After a mouse, a finger or Tab a page opens as ever, with the focus on `<main>` for a screen reader. In any browser
+  the first arrow begins. Where nothing lies in that direction ↑ ↓ scroll the page.
+- **No double steps.** Some televisions' browsers move the focus by themselves. They leave a key alone that a page has used,
+  so each one that did something here ends here (`preventDefault`). Tested with Chromium's own arrow navigation, on no real television.
+- **Fields** keep their keys. On a television ↑ ↓ lead out of a field of one line: there is no Tab.
 
 ### 2.8 Language and text
 
