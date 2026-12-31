@@ -88,22 +88,32 @@ function profilesIn({ failed, results }: Applied): boolean | undefined {
   return people.length > 0 && !all.some((r) => r.status === "skipped") ? true : undefined;
 }
 
-/** What the services follow after the run `s`. Without a `rev` it applied no settings, or nobody knows which. */
-function followsAfter(s: Applied, before: Follows | undefined): Follows {
-  // a failed Apply shows its failure where one applies; one of these shows it on Updates, so what waited goes on waiting
-  const elsewhere = s.failed > 0 && (s.kind === "update" || s.kind === "rollback");
+/**
+ * What the services follow after the run `s`; `before` is nothing when it is the first. Without a `rev` it applied no
+ * settings, or nobody knows which.
+ */
+function followsAfter(s: Applied, before: Follows = { at: "", rev: NONE, profilesRev: NONE }): Follows {
+  // a failed Apply shows its failure where one applies; any other shows it on Updates or Test, so what waited goes on
+  const elsewhere = s.failed > 0 && s.kind !== "apply";
   const profiles = profilesIn(s);
   return {
     at: s.at,
-    rev: elsewhere ? before?.rev : (s.rev ?? before?.rev),
-    profilesRev: profiles === false ? NONE : profiles ? (s.rev ?? before?.profilesRev) : (before?.profilesRev ?? NONE),
+    rev: elsewhere ? before.rev : (s.rev ?? before.rev),
+    profilesRev: profiles === false ? NONE : profiles ? (s.rev ?? before.profilesRev) : (before.profilesRev ?? NONE),
   };
 }
 
-/** The entry; before the first run of a version that writes it, what the summaries saved until then say. */
+/**
+ * The entry; before the first run of a version that writes it, what the summaries saved until then say. Undefined: no run
+ * yet.
+ */
 function followsOf(get: <T extends { at: string }>(key: string) => T | undefined): Follows | undefined {
   const runs = [get<RunSummary>(LAST_APPLY), get<RunSummary>(LAST)].filter((s) => s !== undefined);
-  return get<Follows>(FOLLOWS) ?? runs.reduce<Follows | undefined>((f, s) => followsAfter(s, f), undefined);
+  const saved = get<Follows>(FOLLOWS);
+  if (saved || !runs.length) return saved;
+  // a final test's summary counts its checks, too: only failed steps say that settings were not applied
+  const steps = (s: RunSummary) => s.results.filter((r) => r.status === "failed").length;
+  return runs.reduce<Follows>((f, s) => followsAfter({ ...s, failed: steps(s) }, f), { at: "" });
 }
 
 /** What a run saw in `key` when it started: compared at its end (see setLast). */
@@ -225,14 +235,20 @@ export class Runner {
 
   /** Saved settings wait for a run. Not after an Apply from here with them: when that failed, its result says so. */
   pending(): boolean {
-    const rev = configRev(this.store);
-    return this.lastApply()?.rev !== rev && (this.follows()?.rev ?? rev) !== rev;
+    return this.lastApply()?.rev !== configRev(this.store) && this.waits("rev");
   }
 
   /** The same for the profiles and the player's rules, which that Apply may not have got to. */
   profilesPending(): boolean {
+    return this.waits("profilesRev");
+  }
+
+  private waits(what: "rev" | "profilesRev"): boolean {
+    const follows = this.follows();
+    // no run yet: a Loge that is being set up says nothing, imported settings wait for their first Apply
+    if (!follows) return this.store.get("panel.setupDone") === true;
     const rev = configRev(this.store);
-    return (this.follows()?.profilesRev ?? rev) !== rev;
+    return (follows[what] ?? rev) !== rev;
   }
 
   private read<T extends { at: string } = RunSummary>(key: string): T | undefined {

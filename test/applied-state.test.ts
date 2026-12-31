@@ -1,9 +1,10 @@
 // "Not applied yet" (GET /api/run, /api/profiles) after the runs that do not start on the Apply page: the one after an
 // update or rollback, and `loge apply`. What counts is the configuration the run read, not what is saved when it ends.
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { portableState } from "../src/backup.ts";
 import { versions } from "../src/catalog.ts";
 import type { StepResult } from "../src/ctx.ts";
 import type { Docker } from "../src/docker.ts";
@@ -28,11 +29,12 @@ vi.mock("../src/wire/household.ts", async (original) => ({
 }));
 /** The final test's probe title: `probing` is what happens while it plays, after the run has given its lock back. */
 let probing = async () => {};
+let probed = { ok: true, detail: "played" };
 vi.mock("../src/probe.ts", async (original) => ({
   ...(await original<typeof import("../src/probe.ts")>()),
   streamProbe: async () => {
     await probing();
-    return { ok: true, detail: "played" };
+    return probed;
   },
 }));
 const early = { ...ok, failed: 1, results: [{ service: "storage", step: "mount", status: "failed" }] } as const;
@@ -87,6 +89,7 @@ afterEach(() => {
 beforeEach(async () => {
   during = async () => {};
   probing = async () => {};
+  probed = { ok: true, detail: "played" };
   result = ok;
   vi.mocked(run).mockReset();
   vi.mocked(run).mockImplementation(async (_dir, _config, _log, _skip, opts) => {
@@ -148,16 +151,15 @@ describe.each(["update", "rollback"] as const)("the run after an %s", (kind) => 
     expect(await pending()).toBe(true);
   });
 
-  it("does not have what was saved after it read the settings", async () => {
-    // another process works: the run waits for it, with the configuration it has read
+  it("has what was saved while it waited for another process", async () => {
     const lock = acquireRunLock(dir, "job x");
     const done = finish();
     await save("vaapi");
     lock.release();
     await done;
-    expect(vi.mocked(run).mock.lastCall?.[1].hardware.transcode).not.toBe("vaapi");
-    expect(await pending()).toBe(true);
-    expect(await profilesPending()).toBe(true);
+    expect(vi.mocked(run).mock.lastCall?.[1].hardware.transcode).toBe("vaapi");
+    expect(await pending()).toBe(false);
+    expect(await profilesPending()).toBe(false);
   });
 
   it("changes nothing about it when it fails: its failure is on Updates, not where one applies", async () => {
@@ -293,6 +295,81 @@ it("a rollback brings back what the services followed together with the settings
   expect(await profilesPending()).toBe(true);
 });
 
+describe("a final test", () => {
+  it("whose own run fails leaves the note, as its failure is on Test", async () => {
+    await save("vaapi");
+    result = early;
+    await finalTest();
+    expect(made.runner.last()).toMatchObject({ kind: "test", failed: expect.any(Number) });
+    expect(await pending()).toBe(true);
+    // and takes nothing back that was applied
+    result = ok;
+    await apply();
+    result = early;
+    await finalTest();
+    expect(await pending()).toBe(false);
+  });
+
+  it("of which only the probe fails has applied the settings", async () => {
+    await req("PUT", "/api/config", {
+      mode: "streaming",
+      plugins: ["core", "streaming"],
+      sources: { streamAddons: ["example-addon"] },
+    });
+    result = { ...ok, changed: 0 };
+    probed = { ok: false, detail: "nothing plays" };
+    await finalTest();
+    expect(made.runner.last()).toMatchObject({ kind: "test", failed: 1 });
+    expect(await pending()).toBe(false);
+    expect(await profilesPending()).toBe(false);
+    // the same from the result alone, as an older version left it
+    new Store(dir).set("panel.follows", undefined);
+    expect(await pending()).toBe(false);
+  });
+});
+
+describe("imported settings", () => {
+  /** state.json as `loge import` puts it on a new host */
+  const imported = () => writeFileSync(join(dir, "state.json"), portableState(readFileSync(join(dir, "state.json"))));
+  beforeEach(() => new Store(dir).set("panel.setupDone", true));
+
+  it.each([[() => {}], [() => new Store(dir).set("panel.currentRun", { id: "x", kind: "apply", at: "t", rev: 1 })]])(
+    "wait for their first Apply, also when the export was made during a run",
+    async (busy) => {
+      busy();
+      imported();
+      expect(recoverInterruptedRun(new Store(dir))).toBe(false);
+      expect(await pending()).toBe(true);
+      expect(await profilesPending()).toBe(true);
+      // the containers alone, or a run that fails, change nothing about that
+      recordCliRun(new Store(dir), ok);
+      result = early;
+      await finalTest();
+      expect(await pending()).toBe(true);
+      expect(await profilesPending()).toBe(true);
+      result = ok;
+      await apply();
+      expect(await pending()).toBe(false);
+      expect(await profilesPending()).toBe(false);
+    },
+  );
+
+  it("do not let the wizard skip its Apply", async () => {
+    new Store(dir).set("panel.setupDone", undefined);
+    expect(await req("POST", "/api/apply/auto")).toMatchObject({ started: false });
+    imported();
+    expect(await req("POST", "/api/apply/auto")).toMatchObject({ started: true });
+    await ended();
+  });
+});
+
+it("a Loge that is being set up says nothing before its first run", async () => {
+  new Store(dir).setAll({ "panel.follows": undefined, "panel.lastApply": undefined, "panel.lastRun": undefined });
+  await save("vaapi");
+  expect(await pending()).toBe(false);
+  expect(await profilesPending()).toBe(false);
+});
+
 describe("the profiles' page", () => {
   const people = { service: "jellyfin", step: "household profiles", status: "ok" } as const;
   const test = finalTest;
@@ -367,7 +444,7 @@ describe("the profiles' page", () => {
     expect(await profilesPending()).toBe(false);
     // new settings that never got there are not in place, whatever the Apply page says
     await save("vaapi");
-    await test();
+    await apply();
     expect(await pending()).toBe(false);
     expect(await profilesPending()).toBe(true);
     result = { ...ok, results: [people] };

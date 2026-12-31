@@ -90,14 +90,14 @@ function uncovered(dataDir: string, files: Map<string, Buffer>): string[] {
 /**
  * state.json for an import. Besides the panel's own keys it holds marks of what a run already did inside the services
  * ("this user exists", "this password is set"). On a host whose service volumes are new those marks are wrong and make
- * the next Apply skip the work, so only the panel's keys come along; the last run, and which settings the services
- * follow, are the old host's and stay out too.
+ * the next Apply skip the work, so only the panel's keys come along; what its runs did is about the old host's
+ * services and stays out too, so that the panel says the settings are still to be applied here.
  * The one exception is whose Jellyfin account belongs to which profile: a Jellyfin that is still there has the accounts,
  * and Loge takes none that it cannot tell for its own. `replaced` is the state.json the import replaces.
  */
 export function portableState(state: Buffer | undefined, replaced?: Buffer): Buffer {
   const all = parseState(state);
-  const old = ["panel.lastRun", "panel.follows"];
+  const old = ["panel.lastRun", "panel.lastApply", "panel.currentRun", "panel.follows"];
   const keep = Object.fromEntries(Object.entries(all).filter(([k]) => k.startsWith("panel.") && !old.includes(k)));
   const accounts = restoredAccounts(all[ACCOUNTS_KEY], parseState(replaced)[ACCOUNTS_KEY]);
   if (Object.keys(accounts).length) keep[ACCOUNTS_KEY] = accounts;
