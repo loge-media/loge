@@ -46,6 +46,9 @@ let refuse: (i: Item) => Problem[] | undefined = () => undefined;
 let delFails = false;
 let profiles = [{ id: 1 }];
 let clock = 0;
+/** how long Prowlarr takes to add one, as it asks the site first; it adds it also when nobody waits any more */
+let adding = 0;
+let late: Item[] = [];
 let ctx: Ctx;
 
 const masked = (i: Item) => ({
@@ -64,6 +67,14 @@ beforeEach(() => {
   refuse = () => undefined;
   delFails = false;
   profiles = [{ id: 1 }];
+  adding = 0;
+  late = [];
+  const limits = new WeakMap<AbortSignal, number>();
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    const { signal } = new AbortController();
+    limits.set(signal, ms);
+    return signal;
+  });
   const config = parseConfig({
     version: 1,
     storage: { media: "/srv/media", downloads: "/srv/media/downloads" },
@@ -97,6 +108,10 @@ beforeEach(() => {
     if (method === "POST") {
       clock++;
       const made = { ...body, id: clock, added: new Date(Date.now() + clock * 1000).toISOString() };
+      if (init?.signal && adding > (limits.get(init.signal) ?? 0)) {
+        late.push(made);
+        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      }
       list.push(made);
       return Response.json(masked(made), { status: 201 });
     }
@@ -262,6 +277,51 @@ it("tries a site that is down again after a day, or at once with other fields", 
   refuse = () => undefined;
   vi.setSystemTime(Date.now() + DAY);
   expect((await apply(withKey(KEY), "b")).detail).toBe("added Site a");
+});
+
+it("waits for a slow site, so that the indexer stays Loge's", async () => {
+  adding = 3 * 60_000;
+  expect((await apply("a")).detail).toBe("added Site a");
+  expect((await apply(withKey(KEY))).detail).toBe("updated Site a");
+  expect((await apply()).detail).toBe("removed Site a");
+});
+
+it("says so when one shows up that Loge sent without an answer, and never touches it: it may be the user's", async () => {
+  await apply("b");
+  adding = DAY;
+  expect((await apply("a", "b")).detail).toContain("left out for now");
+  adding = 0;
+  list.push(...late);
+  const before = structuredClone(find("a"));
+  const r = await apply("a", "b");
+  expect(r.detail).toMatch(/^warning: a is in Prowlarr, but Loge had no answer when it sent it there/);
+  expect(r.detail).toContain("delete it in Prowlarr and Apply again");
+  expect(await apply("a", "b")).toEqual({ status: "ok", detail: "2 present" }); // said once
+  await apply(withKey(KEY), "b");
+  await apply("b");
+  expect(writes()).toEqual([]);
+  expect(find("a")).toEqual(before);
+});
+
+it("knows of one it sent when Loge itself ends before the answer, and tries again at once when it is not there", async () => {
+  await apply("b");
+  /** what is in state.json while Prowlarr still asks the site */
+  let ended: unknown;
+  refuse = () => {
+    ended = structuredClone(ctx.store.get("prowlarr.failed"));
+    return undefined;
+  };
+  await apply("a", "b");
+  const made = find("a") as Item;
+  const cutShort = () => {
+    ctx.store.set("prowlarr.failed", structuredClone(ended));
+    ctx.store.set("prowlarr.added", {});
+  };
+  cutShort();
+  expect((await apply("a", "b")).detail).toMatch(/^warning: a is in Prowlarr, but Loge had no answer/);
+  cutShort();
+  list = list.filter((i) => i !== made);
+  expect((await apply("a", "b")).detail).toBe("added Site a");
 });
 
 it("fails only when no indexer works", async () => {

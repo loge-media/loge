@@ -5,6 +5,7 @@
 import { type AsUser, CARD_FIELDS } from "./as-user.ts";
 import { titleKey } from "./catalogue.ts";
 import type { Suggestion } from "./contracts.ts";
+import { UpstreamError } from "./http.ts";
 import { type Dto, dedupeByProvider } from "./jellyfin-map.ts";
 import { fromItem } from "./suggestions.ts";
 import { forms, matchRank } from "./title-match.ts";
@@ -34,7 +35,8 @@ export class LibraryTitles {
   /** `user:kinds` → their titles, the one asked for last at the end */
   readonly #kept = new Map<string, Index>();
   readonly #flights = new Map<string, Promise<Index>>();
-  readonly #failed = new Map<string, number>();
+  /** the last answer that was none, and when */
+  readonly #failed = new Map<string, { at: number; err: unknown }>();
 
   constructor(now: () => number) {
     this.#now = now;
@@ -54,7 +56,9 @@ export class LibraryTitles {
     const age = kept ? now - kept.at : Number.POSITIVE_INFINITY;
     if (kept && age < FRESH_MS) return this.#used(key, kept);
     let flight = this.#flights.get(key);
-    if (!flight && !(kept && now - (this.#failed.get(key) ?? Number.NEGATIVE_INFINITY) < RETRY_MS)) {
+    const failed = this.#failed.get(key);
+    const wait = failed !== undefined && now - failed.at < RETRY_MS;
+    if (!flight && !wait) {
       flight = this.#read(api, types)
         .then((index) => {
           if (this.#flights.get(key) === flight) {
@@ -64,7 +68,8 @@ export class LibraryTitles {
           return index;
         })
         .catch((err) => {
-          this.#failed.set(key, this.#now());
+          // a refused sign-in is about that one, not about Jellyfin: the user's next sign-in is asked for anew
+          if (!(err instanceof UpstreamError && err.status === 401)) this.#failed.set(key, { at: this.#now(), err });
           throw err;
         })
         .finally(() => {
@@ -75,7 +80,7 @@ export class LibraryTitles {
       flight.catch(() => undefined);
     }
     if (kept && age < MAX_AGE_MS) return this.#used(key, kept);
-    if (!flight) throw new Error("the library did not answer");
+    if (!flight) throw failed?.err;
     return flight;
   }
 

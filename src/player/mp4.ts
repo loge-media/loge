@@ -143,6 +143,39 @@ function edits(buf: Buffer, trak: Box): { mediaTime: number; empty: number } {
 }
 
 /**
+ * When a piece's first picture is shown, in seconds of the film. The piece may be cut off behind its index. The encoder
+ * writes the time to sort its pictures on top, and the header's edit takes it off again. Null without a picture.
+ */
+export function pieceTime(head: Buffer, init: Init): number | null {
+  const track = init.tracks.find((t) => t.video);
+  for (let at = 0; track && at + 8 <= head.length; ) {
+    const size = head.readUInt32BE(at);
+    if (size < 8 || at + size > head.length) return null;
+    if (head.toString("latin1", at + 4, at + 8) === "moof") {
+      const moof = boxes(head, at, at + size)[0] as Box;
+      for (const traf of boxes(head, moof.body, moof.end)) {
+        if (traf.type !== "traf" || head.readUInt32BE(need(head, traf, "tfhd").body + 4) !== track.id) continue;
+        const { body } = need(head, traf, "tfdt");
+        const dts = head[body] === 1 ? Number(head.readBigInt64BE(body + 4)) : head.readUInt32BE(body + 4);
+        const shown = dts + firstOffset(head, need(head, traf, "trun")) - track.mediaTime;
+        return shown / track.timescale + track.empty / init.timescale;
+      }
+    }
+    at += size;
+  }
+  return null;
+}
+
+/** How much later than decoded a fragment's first sample is shown. */
+function firstOffset(buf: Buffer, trun: Box): number {
+  const flags = buf.readUInt32BE(trun.body) & 0xffffff;
+  if (!(flags & 0x800)) return 0;
+  const before = [0x01, 0x04, 0x100, 0x200, 0x400].filter((f) => flags & f).length;
+  const at = trun.body + 8 + 4 * before;
+  return buf[trun.body] === 1 ? buf.readInt32BE(at) : buf.readUInt32BE(at);
+}
+
+/**
  * Whether two headers describe the same encoding: after a break the encoder starts anew, and its samples must fit the
  * ones that are there. Only what a sample is decoded with counts (`stsd`) and the clocks.
  */

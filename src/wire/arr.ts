@@ -32,7 +32,7 @@ function client(ctx: Ctx, app: Arr) {
   const headers = { "X-Api-Key": ctx.secrets.apiKey(app) };
   return {
     get: <T>(path: string) => json<T>(base + path, { headers }),
-    post: <T>(path: string, body: unknown) => json<T>(base + path, { headers, body }),
+    post: <T>(path: string, body: unknown, timeoutMs?: number) => json<T>(base + path, { headers, body, timeoutMs }),
     put: <T>(path: string, body: unknown) => json<T>(base + path, { method: "PUT", headers, body }),
     del: (path: string) => json(base + path, { method: "DELETE", headers }),
   };

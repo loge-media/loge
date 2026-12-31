@@ -132,6 +132,8 @@ export function fakeJellyfin() {
     closed: false,
     /** `/Users/Me` alone gives no useful answer, while films still come */
     meDown: false,
+    /** `/Items` answers these questions with 503, while the rest still comes */
+    listDown: null as ((query: URLSearchParams) => boolean) | null,
     /** what PlaybackInfo waits for before it answers */
     hang: null as Promise<void> | null,
     /** when anybody played any title last */
@@ -163,10 +165,37 @@ export function fakeJellyfin() {
     original: {} as { data?: string; date?: string; status?: number; shift?: number },
     /** called for every piece before it is answered; a number is the status of a refusal */
     onPiece: null as ((n: number) => number | undefined | Promise<number | undefined>) | null,
+    /** a copied film's pieces begin to come and then stand still */
+    stalls: false,
     /** the pieces given out, and the encoders that run: device id → title */
     given: [] as number[],
     encoders: new Map<string, string>(),
     mostEncoders: 0,
+    /** a film Jellyfin only repacks: how long it is, and where its keyframes are */
+    copied: null as { seconds: number; keys: number[] } | null,
+    /** its encoders, by play session: when each piece begins that lies on the disk, and the piece it started with last */
+    runs: new Map<string, { first: number; starts: Map<number, number>; times: number }>(),
+  };
+  /** Like Jellyfin: starts again for a piece before the first or far ahead, at the keyframe there, and cuts from there on. */
+  const beginOf = (n: number, session: string): number => {
+    const { keys } = state.copied as { keys: number[] };
+    const run = state.runs.get(session) ?? { first: Number.POSITIVE_INFINITY, starts: new Map(), times: 0 };
+    state.runs.set(session, run);
+    // What lies there is given out, whoever made it.
+    const there = run.starts.get(n);
+    if (there !== undefined) return there;
+    const last = Math.max(...[...run.starts.keys()].filter((i) => i < n));
+    if (n < run.first || n > last + 4) {
+      const begin = keys.findLast((k) => k <= n * 6 + 0.5) ?? 0;
+      Object.assign(run, { first: n, times: run.times + 1 });
+      run.starts.set(n, begin);
+      return begin;
+    }
+    for (let i = last + 1; i <= n; i++) {
+      const before = run.starts.get(i - 1) as number;
+      run.starts.set(i, keys.find((k) => k >= before + 6) ?? before + 6);
+    }
+    return run.starts.get(n) as number;
   };
   let nextPlay = 0;
 
@@ -175,7 +204,7 @@ export function fakeJellyfin() {
     const url = new URL(c.req.url);
     const body = c.req.method === "GET" || c.req.method === "HEAD" ? "" : await c.req.raw.clone().text();
     calls.push({ method: c.req.method, path: url.pathname, query: url.searchParams, headers: c.req.raw.headers, body });
-    if (down) return c.text("down", 503);
+    if (down || (url.pathname === "/Items" && state.listDown?.(url.searchParams))) return c.text("down", 503);
     await next();
   });
 
@@ -403,7 +432,9 @@ export function fakeJellyfin() {
             ],
             ...state.source,
             SupportsDirectPlay: false,
-            TranscodingUrl: transcodingUrl(id, token),
+            TranscodingUrl: state.copied
+              ? `/videos/${id}/master.m3u8?DeviceId=dev&MediaSourceId=${IDS.streamSource}&PlaySessionId=${playSessionId}&VideoCodec=hevc&TranscodeReasons=AudioCodecNotSupported&ApiKey=${token}`
+              : transcodingUrl(id, token),
             TranscodingSubProtocol: "hls",
           },
         ],
@@ -523,8 +554,9 @@ export function fakeJellyfin() {
       return c.body(body, 200, { "Content-Type": "application/vnd.apple.mpegurl" });
     }
     const token = tokenOf(c.req.raw.headers);
+    const own = state.copied ? `&PlaySessionId=${new URL(c.req.url).searchParams.get("PlaySessionId")}` : "";
     return c.body(
-      `#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=6192000\nmain.m3u8?DeviceId=dev&MediaSourceId=${IDS.streamSource}&ApiKey=${token}&VideoCodec=h264\n`,
+      `#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=6192000\nmain.m3u8?DeviceId=dev&MediaSourceId=${IDS.streamSource}${own}&ApiKey=${token}&VideoCodec=h264\n`,
       200,
       { "Content-Type": "application/vnd.apple.mpegurl" },
     );
@@ -541,6 +573,13 @@ export function fakeJellyfin() {
       const list = Array.from({ length: state.pieces }, (_, n) => `#EXTINF:3.0,\n${uri(n)}\n`).join("");
       return c.body(`#EXTM3U\n#EXT-X-MAP:URI="${uri(-1)}"\n${list}#EXT-X-ENDLIST\n`);
     }
+    if (state.copied) {
+      const uri = (n: number) =>
+        `hls1/main/${n}.mp4?DeviceId=${device}&PlaySessionId=${q.get("PlaySessionId")}&ApiKey=${token}`;
+      const count = Math.ceil(state.copied.seconds / 6);
+      const list = Array.from({ length: count }, (_, n) => `#EXTINF:6.000000, nodesc\n${uri(n)}\n`).join("");
+      return c.body(`#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-MAP:URI="${uri(-1)}"\n${list}#EXT-X-ENDLIST\n`);
+    }
     const own = `${version ? `MediaSourceId=${version}&` : ""}ApiKey=${token}`;
     return c.body(
       `#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-MAP:URI="hls1/main/-1.mp4?${own}&x=1"\n#EXTINF:6.0,\nhls1/main/0.mp4?${own}&runtimeTicks=0\n#EXT-X-ENDLIST\n`,
@@ -552,6 +591,15 @@ export function fakeJellyfin() {
     const device = new URL(c.req.url).searchParams.get("DeviceId") ?? "";
     if (!device.startsWith("loge-download-")) {
       await state.piece;
+      if (state.copied) {
+        const n = Number.parseInt(c.req.param("seg"), 10);
+        const session = new URL(c.req.url).searchParams.get("PlaySessionId") ?? "";
+        const refused = await state.onPiece?.(n);
+        if (refused) return c.body(null, refused as 500);
+        const bytes = new Uint8Array(n < 0 ? initSegment() : piece(1, beginOf(n, session)));
+        if (!state.stalls) return c.body(bytes);
+        return c.body(new ReadableStream({ start: (ctl) => ctl.enqueue(bytes.slice(0, 20)) }));
+      }
       return c.body("SEGMENT", 200, { "Content-Type": "video/mp4" });
     }
     if (!user(c)) return c.body(null, 401);

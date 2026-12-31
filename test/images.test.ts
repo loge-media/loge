@@ -105,6 +105,16 @@ it("removes nothing when a copy does not tell what it ran on", async () => {
   expect(h.deleted).toEqual([]);
 });
 
+it("a copy that was cut short, while it was made or removed, is no way back and stops nothing", async () => {
+  const h = host();
+  await pull(h, OLD, "seerr:1", "radarr:1");
+  copy("0.0.2-x", { "image.jellyfin": "radarr:1", "loge.release": "0.0.2" });
+  mkdirSync(join(dir, "update/0.0.3-x.part/data"), { recursive: true });
+  copy("0.0.4-x.part", "{ cut");
+  mkdirSync(join(dir, "update/0.0.1-x.dropped/data"), { recursive: true });
+  expect((await prune(h)).removed).toEqual([OLD, "seerr:1"]);
+});
+
 it("goes on when Docker says an image is in use, and stops at any other error without forgetting it", async () => {
   const h = host();
   await pull(h, OLD, "seerr:1");

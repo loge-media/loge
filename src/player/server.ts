@@ -34,6 +34,7 @@ import { peopleRoutes } from "./routes/people.ts";
 import { requestRoutes } from "./routes/requests.ts";
 import { searchRoutes } from "./routes/search.ts";
 import { suggestionRoutes } from "./routes/suggestions.ts";
+import { Runs } from "./runs.ts";
 import { SearchHistoryStore } from "./search-history.ts";
 import { csrf, hostGuard, netMiddleware, requireSession, requireSettings, securityHeaders } from "./security.ts";
 import { SeerrClient } from "./seerr.ts";
@@ -183,10 +184,17 @@ export function createPlayer(opts: PlayerOptions): Player {
       now,
       logger,
     }),
+    runs: new Runs(),
     lastPlayed: new LastPlayed(opts.dataDir, now, (detail) => logger.warn("lastplayed.unsaved", { detail })),
     history: new WatchHistory(opts.dataDir, now, (detail) => logger.warn("history.unsaved", { detail })),
     searches: new SearchHistoryStore(opts.dataDir, now, (detail) => logger.warn("searches.unsaved", { detail })),
-    goneAccounts: new GoneAccounts(() => [services.lastPlayed, services.searches, services.apps, services.downloads]),
+    goneAccounts: new GoneAccounts(() => [
+      services.history,
+      services.lastPlayed,
+      services.searches,
+      services.apps,
+      services.downloads,
+    ]),
     sealer: () => {
       const secret = settings.current()?.session.secret;
       if (!secret) return null;

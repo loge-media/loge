@@ -1077,6 +1077,34 @@ position in it, then open the stream. Safari on an iPhone picks its own order. T
 Jellyfin's 6 seconds: it can only cut a copied film at a keyframe but lists pieces of equal length, so with 3 seconds and a
 keyframe every 5 it would list 100 pieces where there are 60, and the film would hang near its end.
 
+**The list is wrong, and the player believes it.** A film that is only repacked can be cut at its keyframes alone. Jellyfin
+lists its pieces at equal distances all the same: the piece listed at 246 s begins at 244.1, or at 259. A player takes the
+list's word for the piece it starts with, and its clock is off from then on: subtitles come early (up to 19 s were
+measured), a jump lands elsewhere, and "Resume" is remembered wrongly. The pieces have the right time in them. So the
+address of such a stream says where it is opened, and the player server (`hls-time.ts`) looks into the piece that has that
+place and puts the list right there. Nothing more is converted for that; the player needs the piece in any case. A film
+that is converted is cut where it is listed, and has no such address.
+
+What an app that plays HLS itself has to do:
+
+- `"url"` from `/play` has `LogeAt=<seconds>` in it when this counts, with the place from `startTicks`. Open it as it is.
+- For a jump to a place that is not loaded, open the same address anew with `LogeAt` set to that place, and start there. The
+  list is right for this one place only. Where it is loaded already, jump as usual.
+- The list comes when the piece is there, so give it as long as a piece (60 s or more). A 504 means the same as for one.
+  A 404 for the list means that a newer request took its place, or that the playback was reported as stopped.
+- After the server was away, let what is loaded play out and then open the address anew where the film is. An encoder that
+  starts again cuts at other places.
+- A player that begins to load before the place adds `LogeLead=<seconds>` (30 at most), and the list is right from there on.
+  WebKit takes 12 to 18 s. `#EXT-X-START` in the list says the place once more.
+- Without `LogeAt` in the address there is nothing to do, also with an older server.
+
+The browser's player does the same (`open-at.ts`). hls.js reads the time out of the pieces, but not when it is off by more
+than a piece's length.
+
+Each place gets a play session of its own at Jellyfin (`runs.ts`). Two encoders cut the same film at different places, and
+under one session the pieces of both would lie in one folder: seconds of the film are missing where they meet. The old one
+is ended. The player keeps the `playSessionId` it knows and reports with that. The names are kept by signed-in device.
+
 **The first piece may take long.** A slow server, or one with two films at once, can need a minute until it has a piece.
 Jellyfin says in `GET /Sessions` how far its encoder is in the film. While that number changes, the player server goes on
 waiting for the piece, 5 minutes at most. When it has not changed for 30 s the request ends with 504, as it does when
@@ -1219,7 +1247,7 @@ about the position, and it is emptied after 30 days. So the player keeps a list 
 | --- | --- |
 | Who sees what | Administrators the whole household, or one person of it. Everybody else their own. `GET /api/history` decides that, not the page: `?user=` of somebody else is a 403 |
 | What counts | Films and episodes from 2 minutes on. A pause of up to 3 hours is the same entry; what was watched to the end begins a new one |
-| How long | A year, at most 20,000 entries for the household. An account that is deleted takes its entries with it. The versions it played last, its searches, its signed-in devices and its downloads go one run of the job later: only an account that two lists in a row do not have is gone, and an empty or missing list says nothing |
+| How long | A year, at most 20,000 entries for the household. An account that is deleted takes its entries with it, and so go the versions it played last, its searches, its signed-in devices and its downloads. Only an account that two lists in a row do not have is gone, as one may be made while a list is on its way, and an empty or missing list says nothing |
 | Deleting | `DELETE /api/history`, for everybody and only one's own. What began before that does not come back from Jellyfin's log |
 | Names and covers | The name is kept, for a title that is gone later. Cover and link are looked up with the rights of who asks |
 

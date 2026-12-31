@@ -406,6 +406,26 @@ describe("a new front door that does not start", () => {
     expect(own(host).filter((n) => n.includes("caddy"))).toEqual(["loge-caddy"]);
   });
 
+  it("is the front door also when the old one cannot be removed, and the next Apply does that", async () => {
+    const { host, before } = await running();
+    const { remove } = host.docker;
+    host.docker.remove = async (id) => {
+      if (id === before) throw new Error("driver failed to remove root filesystem");
+      return remove(id);
+    };
+    const run = await apply(host);
+    expect(run.failed).toEqual([]);
+    expect(run.ids.get("caddy")).toBe(host.named("loge-caddy")?.id);
+    expect(run.ids.get("caddy")).not.toBe(before);
+    expect(host.opens(AUDIOBOOKS)).toBe("loge-caddy");
+    expect(log.join("\n")).toContain("driver failed to remove root filesystem");
+    host.docker.remove = remove;
+    expect((await apply(host)).failed).toEqual([]);
+    expect(own(host).filter((n) => n.includes("caddy"))).toEqual(["loge-caddy"]);
+    await apply(host);
+    expect(host.did).toEqual([]);
+  });
+
   it("says that the way in is closed when the one before does not start again either", async () => {
     const { host } = await running();
     const real = host.docker.start;

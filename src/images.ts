@@ -46,6 +46,8 @@ function neededByCopies(dataDir: string): { refs: string[]; releases: string[] }
   const dir = join(dataDir, "update");
   if (!existsSync(dir)) return { refs, releases };
   for (const e of readdirSync(dir, { withFileTypes: true })) {
+    // one that was cut short while it was made or removed: no way back leads there (src/update-copy.ts)
+    if (/\.(part|dropped)$/.test(e.name)) continue;
     if (!e.isDirectory() || !existsSync(join(dir, e.name, "data"))) continue;
     const state = JSON.parse(readFileSync(join(dir, e.name, "data", "state.json"), "utf8")) as Record<string, unknown>;
     const ran = Object.entries(state).flatMap(([k, v]) => (/^image\./.test(k) && typeof v === "string" ? [v] : []));

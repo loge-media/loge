@@ -46,10 +46,17 @@ interface Failure {
   rejected?: boolean;
   /** shown to the user; never holds a field's value */
   why?: string;
+  /** sent to Prowlarr, which has not answered: it may be added all the same */
+  sent?: boolean;
 }
 
 /** How long an indexer that could not be added is left alone before the next try. */
 const RETRY_AFTER_MS = 24 * 3600_000;
+/**
+ * Prowlarr asks the site before it answers, more than once and up to 100 s each time, and adds the indexer also when
+ * nobody waits any more (seen with 2.6.5). Loge would then have no record of adding it.
+ */
+const ADD_MS = 4 * 60_000;
 
 const hash = (v: unknown) =>
   createHash("sha256")
@@ -200,7 +207,8 @@ export async function indexers(ctx: Ctx): Promise<Outcome> {
       delete failed[key];
     } catch (e) {
       const f = failure(e, w);
-      failed[key] = { at: Date.now(), ...f, ...(e instanceof Unlisted ? { unlisted: true } : {}) };
+      const sent = failed[key]?.sent ? { sent: true } : {};
+      failed[key] = { at: Date.now(), ...f, ...sent, ...(e instanceof Unlisted ? { unlisted: true } : {}) };
       tried.add(key);
       console.log(`prowlarr: ${w.name}: ${withoutValues(e instanceof Error ? e.message : String(e), w.fields)}`);
     }
@@ -208,9 +216,20 @@ export async function indexers(ctx: Ctx): Promise<Outcome> {
   };
   const due = (key: string, w: Wanted) => {
     const f = failed[key];
-    if (!f || f.unlisted) return true;
+    // `sent` without a reason: Loge ended before the answer came
+    if (!f || f.unlisted || (f.sent && !f.why)) return true;
     if (f.fields !== undefined && f.fields !== hashAll(w.fields)) return true;
     return !f.rejected && Date.now() - f.at >= RETRY_AFTER_MS;
+  };
+
+  /** Noted before it goes out: neither the wait nor Loge itself may last until the answer. */
+  const send = async (key: string, w: Wanted, r: Indexer) => {
+    failed[key] = { at: Date.now(), fields: hashAll(w.fields), sent: true };
+    save();
+    return c.post<Indexer>("/indexer", r, ADD_MS).catch((e: unknown) => {
+      if (e instanceof HttpError) delete failed[key]?.sent;
+      throw e;
+    });
   };
 
   const add = async (key: string, w: Wanted) => {
@@ -221,11 +240,11 @@ export async function indexers(ctx: Ctx): Promise<Outcome> {
     r.appProfileId = profile;
     for (const [k, v] of Object.entries(w.fields)) setField(r, k, v);
     let via = "";
-    const made = await c.post<Indexer>("/indexer", r).catch(async (e: unknown) => {
+    const made = await send(key, w, r).catch(async (e: unknown) => {
       if (!/cloudflare|flaresolverr|403|challenge/i.test(e instanceof Error ? e.message : String(e))) throw e;
       r.tags = [...(r.tags ?? []), await tagId(ctx, "prowlarr", "flaresolverr")];
       via = " (via FlareSolverr)";
-      return c.post<Indexer>("/indexer", r);
+      return send(key, w, r);
     });
     known[key] = {
       fields: hashes(w.fields),
@@ -287,6 +306,10 @@ export async function indexers(ctx: Ctx): Promise<Outcome> {
     if (!k) {
       // there already, from the user or an older Loge: which of the two cannot be told, so it is not Loge's to change
       known[key] = { fields: hashes(w.fields) };
+      if (failed[key]?.sent)
+        notes.push(
+          `${w.name} is in Prowlarr, but Loge had no answer when it sent it there and cannot tell whether this is that one, so it leaves it alone. For it to follow Sources, delete it in Prowlarr and Apply again`,
+        );
       delete failed[key];
     } else if (hashAll(hashes(w.fields)) === hashAll(k.fields)) delete failed[key];
     else if (k.loge) {
