@@ -2,7 +2,9 @@
 import type { Ctx, StepResult } from "../ctx.ts";
 import { HttpError, StopWaiting } from "../http.ts";
 import { LockLostError } from "../lock.ts";
+import { CHECK_NET, netProblem } from "../offline.ts";
 import { steps } from "../plugins/index.ts";
+import { serviceName } from "../plugins/meta.ts";
 import { accountsOf } from "./household.ts";
 
 const WAITS = "not healthy: ";
@@ -19,6 +21,23 @@ function noAnswer(e: unknown, alone: boolean): boolean {
     /fetch failed|is not running|is just starting/.test(message) ||
     (alone && /timeout|terminated|aborted/i.test(message))
   );
+}
+
+/** Whatever these ask for is on the internet: the others also pass on that another service did not answer them. */
+const ONLINE = new Set(["aiostreams"]);
+
+/**
+ * A failed step in words, when nothing but the network was in the way: the service answered and could not reach the
+ * internet itself, or Loge got no answer from the service. fetch() says "fetch failed" for both.
+ */
+export function inWords(e: unknown, service: string, needs: string[]): string {
+  const { message, cause } = e as Error;
+  if (e instanceof HttpError && ONLINE.has(service) && netProblem(message))
+    return `${serviceName(service)} could not reach an address on the internet. ${CHECK_NET}, then try again; the other side may also be down for the moment. It said: ${message}`;
+  if (message !== "fetch failed") return message;
+  const names = new Intl.ListFormat("en", { type: "disjunction" }).format(needs.map(serviceName));
+  const why = cause instanceof Error && cause.message ? `${message}: ${cause.message}` : message;
+  return `Loge got no answer from ${names || serviceName(service)}. It may still be starting: try again in a minute (${why})`;
 }
 
 /**
@@ -72,7 +91,7 @@ export async function wire(
         waits()
       )
         continue;
-      out.push({ service: s.service, step: s.step, status: "failed", detail: message });
+      out.push({ service: s.service, step: s.step, status: "failed", detail: inWords(e, s.service, s.needs) });
     }
   }
   return out;

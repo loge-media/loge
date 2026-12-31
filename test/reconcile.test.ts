@@ -1,11 +1,15 @@
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { type Service, specHash } from "../src/catalog.ts";
 import type { Ctx } from "../src/ctx.ts";
 import type { ContainerSummary, Docker } from "../src/docker.ts";
 import { StopWaiting, until } from "../src/http.ts";
 import { LockLostError } from "../src/lock.ts";
+import type { Progress } from "../src/progress.ts";
 import { crashLine, planContainer, planOff, reconcile, waitHealthy } from "../src/reconcile.ts";
 
 const svc: Service = { id: "app", plugin: "core", spec: { image: "example/app:1" } };
@@ -414,6 +418,34 @@ describe("the decision that Apply and its preview share (#6)", () => {
     await reconcile(ctxOf(docker), [svc], async () => {});
     expect(calls).toEqual(["stop books", "remove discovery"]);
   });
+});
+
+it("says that images load and containers start; a second run without changes loads and changes nothing", async () => {
+  const { docker } = fakeDocker();
+  let here = false;
+  const dir = mkdtempSync(join(tmpdir(), "loge-progress-"));
+  Object.assign(docker, {
+    hasImage: async () => here,
+    pull: async (_ref: string, onLayer?: (id: string, bytes: number) => void) => {
+      onLayer?.("layer", 9);
+      here = true;
+    },
+    call: async () => ({ Id: "sha256:1" }),
+  });
+  const ctx = ctxOf(docker);
+  Object.assign(ctx.store, { dataDir: dir });
+  const told: Progress[] = [];
+  const run = () => reconcile({ ...ctx, progress: (p) => told.push(p) }, [svc], async () => {});
+  expect((await run()).results).toMatchObject([{ status: "done", detail: "created" }]);
+  expect(told).toEqual([
+    { stage: "images", ready: 0, total: 1, bytes: 0 },
+    { stage: "images", ready: 1, total: 1, bytes: 9 },
+    { stage: "containers" },
+  ]);
+  told.length = 0;
+  expect((await run()).results).toMatchObject([{ status: "ok", detail: "unchanged" }]);
+  expect(told).toEqual([{ stage: "containers" }]);
+  rmSync(dir, { recursive: true, force: true });
 });
 
 describe("an update whose image could not be pulled (#39)", () => {

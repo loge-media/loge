@@ -6,7 +6,9 @@ import { versions } from "./catalog.ts";
 import { type Config, downloadsAdopted, nasVolume, redactMountError, storageLayout } from "./config.ts";
 import { type Docker, DockerError, onSynology } from "./docker.ts";
 import { sleep } from "./http.ts";
+import { pullProblem } from "./offline.ts";
 import { arrApps, DOWNLOAD_CATEGORY, META } from "./plugins/meta.ts";
+import type { PullProgress } from "./progress.ts";
 
 export interface StorageCheck {
   ok: boolean;
@@ -318,12 +320,16 @@ export async function ensureImage(
   ref: string,
   log?: (m: string) => void,
   waits = PULL_WAITS_MS,
+  progress?: PullProgress,
 ): Promise<void> {
   if (await docker.hasImage(ref)) return;
   log?.(`pull ${ref}`);
+  progress?.start(ref);
   for (let i = 0; ; i++) {
     try {
-      return await docker.pull(ref);
+      await docker.pull(ref, progress && ((id, bytes) => progress.layer(id, bytes)));
+      progress?.ready(ref);
+      return;
     } catch (e) {
       // anything else did not come from the registry: Docker itself cannot be reached
       if (!(e instanceof DockerError)) throw e;
@@ -334,7 +340,10 @@ export async function ensureImage(
           `Docker Hub allows only so many downloads without a login per internet address, and this one has used them up. Wait a few hours and run Apply again, or run "docker login" and "docker pull ${ref}" on the host: Loge then uses that image (the login alone does not help, Loge cannot use it). Docker Hub said: ${e.message}`,
         );
       const wait = waits[i];
-      if (kind === "final" || wait === undefined) throw e;
+      if (kind === "final" || wait === undefined) {
+        const why = pullProblem(ref, e.message);
+        throw why ? new DockerError(e.status, `${why} Docker said: ${e.message}`) : e;
+      }
       log?.(`${e.message.trim()}; trying again in ${wait / 1000} s`);
       await sleep(wait);
     }

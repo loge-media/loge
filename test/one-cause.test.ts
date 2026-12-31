@@ -2,9 +2,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../src/config.ts";
 import type { Ctx, StepResult } from "../src/ctx.ts";
+import { HttpError } from "../src/http.ts";
 import { steps } from "../src/plugins/index.ts";
 import { waitHealthy, watchContainers } from "../src/reconcile.ts";
-import { oneCause, wire } from "../src/wire/index.ts";
+import { inWords, oneCause, wire } from "../src/wire/index.ts";
 import { apiKeyStep, installPlugin, ready, readyOrRestored } from "../src/wire/jellyfin.ts";
 import { failedText } from "../web/src/lib/runText.ts";
 
@@ -27,6 +28,37 @@ afterEach(() => vi.unstubAllGlobals());
 
 /** Jellyfin's own steps; those of the others need more of a context than there is here. */
 const jellyfinOnly = new Set(["jellyfin"]);
+
+describe("a step that failed over the network, in words", () => {
+  it("sends the user to the connection when the service could not get out", () => {
+    const said = "POST /api/v1/user → 400 Failed to fetch manifest for Fixture: fetch failed";
+    const detail = inWords(new HttpError(400, "", said), "aiostreams", ["aiostreams"]);
+    expect(detail).toMatch(
+      /^Stream search \(AIOStreams\) could not reach an address on the internet\. Check the internet/,
+    );
+    expect(detail).toContain(said);
+    expect(failedText([{ service: "aiostreams", step: "user + config", status: "failed", detail }])).toMatch(
+      /Check the internet connection, then try again/,
+    );
+  });
+
+  it("does not blame the internet for a service at home that gave no answer", () => {
+    const e = new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED 192.0.2.1:8096") });
+    const detail = inWords(e, "jellyfin", ["jellyfin"]);
+    expect(detail).toBe(
+      "Loge got no answer from Media server (Jellyfin). It may still be starting: try again in a minute (fetch failed: connect ECONNREFUSED 192.0.2.1:8096)",
+    );
+    expect(failedText([{ service: "jellyfin", step: "x", status: "failed", detail }])).not.toContain("internet");
+    // Radarr about its download client
+    const client = new HttpError(400, "", "POST /api/v3/downloadclient → 400 Connection refused (qbittorrent:8080)");
+    expect(inWords(client, "radarr", ["radarr"])).toBe(client.message);
+  });
+
+  it("leaves every other error as it is", () => {
+    const e = new HttpError(400, "", "POST /api/v1/user → 400 Invalid credentials");
+    expect(inWords(e, "aiostreams", ["aiostreams"])).toBe(e.message);
+  });
+});
 
 describe("the wiring after a service has stopped working", () => {
   // as with "Restarting (139)" in the report: /health had answered once, every later call failed by itself

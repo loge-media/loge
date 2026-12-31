@@ -2,6 +2,7 @@
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { goOnWithout, META, type PluginId, serviceName } from "../../../src/plugins/meta.ts";
+import type { Progress } from "../../../src/progress.ts";
 import {
   ApiError,
   api,
@@ -13,13 +14,13 @@ import {
   type RunSummary,
   TOKEN_HEADER,
 } from "../lib/api.ts";
-import { detailText, failedText, statusText, stepText } from "../lib/runText.ts";
+import { detailText, failedText, progressText, statusText, stepText } from "../lib/runText.ts";
 import { saveText } from "../lib/save.ts";
 import { Checks, Notice, Spinner } from "./form.tsx";
 import { PageHead } from "./page.tsx";
 
 type Row = RunSummary["results"][number];
-type RunState = { running: string | null; id: string | null; last: RunSummary | null };
+type RunState = { running: string | null; id: string | null; last: RunSummary | null; pending: boolean };
 
 /** The run's steps in four groups a person can read at a glance; each opens to its rows. */
 const GROUPS: { id: string; title: string; has: (r: Row) => boolean; sum: (rows: Row[]) => string }[] = [
@@ -225,6 +226,7 @@ async function followEvents(
 
 export function RunLog(p: { onDone: (s: RunSummary | null) => void }) {
   const [lines, setLines] = useState<string[]>([]);
+  const [now, setNow] = useState<Progress | null>(null);
   const box = useRef<HTMLPreElement>(null);
   const done = useRef(p.onDone);
   done.current = p.onDone;
@@ -240,6 +242,7 @@ export function RunLog(p: { onDone: (s: RunSummary | null) => void }) {
     };
     followEvents("/api/run/events", stop.signal, (event, data) => {
       if (event === "log") setLines((l) => [...l, data]);
+      else if (event === "progress") setNow(JSON.parse(data) as Progress);
       else if (event === "done") finish(data && data !== "null" ? (JSON.parse(data) as RunSummary) : null);
     }).then(
       () => finish(null),
@@ -255,12 +258,22 @@ export function RunLog(p: { onDone: (s: RunSummary | null) => void }) {
     if (box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [lines]);
   return (
-    <details open className="runlog">
-      <summary>
-        <Spinner /> Working…
-      </summary>
-      <pre ref={box}>{lines.join("\n")}</pre>
-    </details>
+    <>
+      {now ? (
+        <div id="run-now">
+          <p>{progressText(now)}</p>
+          {now.stage === "images" ? (
+            <progress aria-label="Services downloaded" value={now.ready} max={now.total} />
+          ) : null}
+        </div>
+      ) : null}
+      <details open className="runlog">
+        <summary>
+          <Spinner /> Working…
+        </summary>
+        <pre ref={box}>{lines.join("\n")}</pre>
+      </details>
+    </>
   );
 }
 
@@ -278,6 +291,8 @@ export function RunPanel(p: {
    * second tab or another device follows the run that goes, or shows the result for these settings, and starts nothing.
    */
   autostart?: boolean;
+  /** say so when saved changes wait for a run, instead of showing the result of the last one */
+  pending?: boolean;
   next?: { label: string; go: () => void };
   /** a way on when nothing but optional checks failed (the final test: streaming that does not play yet) */
   without?: { label: string; note: string; go: () => void };
@@ -297,6 +312,8 @@ export function RunPanel(p: {
   const [phase, setPhase] = useState<"loading" | "idle" | "running" | "lost" | "done">("loading");
   const [summary, setSummary] = useState<RunSummary | null>(null);
   const [err, setErr] = useState("");
+  /** the settings page: something was saved since the last run, whose result says nothing about it then */
+  const [unapplied, setUnapplied] = useState(false);
   /** a run went on this page: only then is its end news */
   const [followed, setFollowed] = useState(false);
   /** Stays while the buttons come and go, so it keeps the focus of the one that was pressed. */
@@ -330,6 +347,7 @@ export function RunPanel(p: {
   const attach = (kind: string, id: string | null) => {
     run.current = { kind, id };
     setFollowed(true);
+    setUnapplied(false);
     setPhase("running");
   };
   const start = async () => {
@@ -433,7 +451,10 @@ export function RunPanel(p: {
         if (gone) return;
         if (r.running) attach(r.running, r.id);
         else if (p.autostart) void auto();
-        else if (r.last && r.last.kind === p.kind) {
+        else if (p.pending && r.pending) {
+          setUnapplied(true);
+          setPhase("idle");
+        } else if (r.last && r.last.kind === p.kind) {
           setSummary(r.last);
           setPhase("done");
         } else setPhase("idle");
@@ -481,6 +502,13 @@ export function RunPanel(p: {
           )}
         </div>
         {phase === "running" ? <RunLog onDone={(s) => (s ? settle(s) : setPhase("lost"))} /> : null}
+        {unapplied && phase === "idle" ? (
+          <Notice kind="warn">
+            <p id="unapplied">
+              Your saved changes are not applied yet. Press “{p.label}” to bring the services in line with them.
+            </p>
+          </Notice>
+        ) : null}
         {failed && p.kind === "apply" ? (
           <Notice kind="warn">
             <p id="run-failed">{failedText(summary.results, summary.checks)}</p>

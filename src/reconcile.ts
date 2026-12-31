@@ -13,6 +13,7 @@ import { LockLostError } from "./lock.ts";
 import { hasNoted, keepNetworks, offOwnNetwork, startOnNetworks } from "./networks.ts";
 import { META } from "./plugins/meta.ts";
 import { busyPort, outgoing } from "./ports.ts";
+import { PullProgress } from "./progress.ts";
 import { logCleaner } from "./scrub.ts";
 import {
   blindContainers,
@@ -182,9 +183,11 @@ export async function reconcile(
   await ctx.docker.ensureNetwork(NETWORK, LABELS);
 
   // Pull in parallel, everything else in order.
+  const progress = ctx.progress && new PullProgress(ctx.progress);
   const pulls = await Promise.allSettled(
-    wanted.map((s) => pullOwn(ctx.docker, ctx.store.dataDir, s.spec.image, ctx.log)),
+    wanted.map((s) => pullOwn(ctx.docker, ctx.store.dataDir, s.spec.image, ctx.log, progress)),
   );
+  ctx.progress?.({ stage: "containers" });
   /** why the front door cannot be touched: what an interrupted run left could not be put right */
   let unsettled: string | undefined;
   for (const svc of wanted)

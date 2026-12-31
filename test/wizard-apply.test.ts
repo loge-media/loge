@@ -121,6 +121,27 @@ describe("the wizard's Apply", () => {
     expect(run).toHaveBeenCalledTimes(3);
   });
 
+  it("says that saved changes are not applied, until a run started with them", async () => {
+    const pending = async () => ((await (await req("GET", "/api/run")).json()) as { pending: boolean }).pending;
+    expect(await pending()).toBe(false);
+    await req("PUT", "/api/config", { hardware: { transcode: "vaapi" } });
+    expect(await pending()).toBe(true);
+    // the same settings saved again change nothing about that
+    await req("PUT", "/api/config", { hardware: { transcode: "vaapi" } });
+    expect(await pending()).toBe(true);
+    await req("POST", "/api/apply");
+    await settled();
+    expect(await pending()).toBe(false);
+    // a final test brings the services in line as well
+    await req("PUT", "/api/config", { hardware: { transcode: "qsv" } });
+    expect(await pending()).toBe(true);
+    await req("POST", "/api/test");
+    await settled();
+    expect(await pending()).toBe(false);
+    await req("POST", "/api/apply");
+    await settled();
+  });
+
   it("shows a failed result instead of trying again by itself", async () => {
     vi.mocked(run).mockResolvedValueOnce({
       changed: 0,

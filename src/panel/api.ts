@@ -166,9 +166,9 @@ export function buildApi(d: Deps) {
     try {
       return runner.start(
         kind,
-        async (log) => {
+        async (log, progress) => {
           const owner = `panel ${kind}`;
-          const res = native ? await native.run(c, log, owner) : await run(dataDir, c, log, false, { owner });
+          const res = native ? await native.run(c, log, owner) : await run(dataDir, c, log, false, { owner, progress });
           if (kind !== "test") return res;
           // Final test: this run must have changed nothing, and with streaming a probe title must play.
           const checks: Check[] = [
@@ -400,7 +400,13 @@ export function buildApi(d: Deps) {
         return c.json({ started: true, id: startRun("test") });
       })
       .get("/run", requireUser, (c) =>
-        c.json({ running: runner.kind ?? null, id: runner.id ?? null, last: runner.last() ?? null }),
+        c.json({
+          running: runner.kind ?? null,
+          id: runner.id ?? null,
+          last: runner.last() ?? null,
+          // saved, and not on the server yet; a final test applies the settings as well
+          pending: pending() && runner.last()?.rev !== configRev(),
+        }),
       )
       // the logs of the last runs, for the page to save as a file
       .get("/run/logs", requireUser, (c) => c.json(listRunLogs(dataDir), 200, { "Cache-Control": "no-store" }))

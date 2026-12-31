@@ -4,6 +4,7 @@
 - [Logs](#logs)
 - [A port is taken](#a-port-is-taken)
 - [The media folder is not there](#the-media-folder-is-not-there)
+- [A service cannot be downloaded](#a-service-cannot-be-downloaded)
 - [Jellyfin stays at "starting"](#jellyfin-stays-at-starting)
 - [Docker is slow](#docker-is-slow)
 - [Two runs at once](#two-runs-at-once)
@@ -53,6 +54,13 @@ the panel. It tries once a minute, ten times.
 If the media folder's disk is not mounted, Apply stops and makes nothing in its place, and Doctor says so. Mount it and run Apply
 again: that also restarts the services that had started without it. Loge recognises the folder by its own folders in it (Movies,
 TV, …) and writes no marker into yours.
+
+## A service cannot be downloaded
+
+Docker downloads the services, about 5 GB the first time. While that goes the page says how many are ready. Loge tries each one
+three times; after that the red row says what was in the way: no address for the registry (DNS), no connection, a full disk, or
+Docker Hub's limit. Docker's own words are behind it. `docker pull` with the image's name on the computer Loge runs on shows
+whether it works there. Then press Apply again: what is there already is not downloaded a second time.
 
 ## Jellyfin stays at "starting"
 
