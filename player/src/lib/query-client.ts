@@ -1,5 +1,6 @@
 import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
 import { ApiError, isSessionExpired, sessionLost } from "./api.ts";
+import { mayPass } from "./errors.ts";
 
 export interface QueryClientHooks {
   /** Server-side failures worth a client-log line. 4xx and "offline" are expected and stay out of the logs. */
@@ -25,7 +26,7 @@ export function createQueryClient(hooks: QueryClientHooks = {}): QueryClient {
         staleTime: 60_000,
         refetchOnWindowFocus: true,
         // 4xx answers won't change on a retry; network hiccups and 5xx get one more try.
-        retry: (count, error) => count < 1 && !(error instanceof ApiError && error.status >= 400 && error.status < 500),
+        retry: (count, error) => count < 1 && mayPass(error),
       },
       mutations: { retry: 0 },
     },

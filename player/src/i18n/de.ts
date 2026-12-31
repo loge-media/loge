@@ -262,6 +262,7 @@ export const de: Catalog = {
   "item.similar": "Ähnliche Titel",
   "item.seasons": "Staffel",
   "item.episodes": "Folgen",
+  "item.episodesFailed": "Die Folgen lassen sich gerade nicht laden.",
   "item.director": "Regie",
   "item.writer": "Drehbuch",
   "item.keep": "Behalten",

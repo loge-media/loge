@@ -47,8 +47,9 @@ import { errorText } from "../../lib/errors.ts";
 import { formatNumber, languageName } from "../../lib/format.ts";
 import { sized } from "../../lib/image.ts";
 import { useDocumentTitle } from "../../lib/use-document-title.ts";
+import { useFailure } from "../../lib/use-failure.ts";
 import { Failed } from "../../ui/empty-state.tsx";
-import { episodeLabel, metaLine, Row, WideCard } from "../../ui/media.tsx";
+import { episodeLabel, metaLine, Row, RowSkeleton, WideCard } from "../../ui/media.tsx";
 
 export const Route = createFileRoute("/_app/item/$id")({
   // Not waited for: the page shows what is known already. A link that is pointed at asks too.
@@ -61,13 +62,14 @@ function ItemPage() {
   const tr = useT();
   const { id } = Route.useParams();
   const item = useQuery(itemQuery(id));
+  const failure = useFailure(id, item, () => item.refetch({ cancelRefetch: false }));
   const preview = previewOf(id);
   const shown = item.data ?? preview;
   useDocumentTitle(item.data?.name ?? tr.t("action.details"));
 
   return (
     <div className="relative isolate">
-      {(item.data || !item.isError) && (
+      {(item.data || failure.error === null) && (
         <TitlePicture backdrop={shown?.backdrop ?? null} poster={shown?.poster ?? null} />
       )}
       {/* Stays when the details come: a transition ends with an element it was shown (page-transition.ts). */}
@@ -79,9 +81,9 @@ function ItemPage() {
             {/* Key: a different title gets fresh state (version choice). */}
             <Detail key={item.data.id} item={item.data} />
           </>
-        ) : item.isError ? (
+        ) : failure.error !== null ? (
           <div className="pt-[calc(160px+var(--lg-topbar-inset))] pr-(--lg-gutter-r) pl-(--lg-gutter-l) text-ink-3">
-            <Failed onRetry={() => void item.refetch()}>{errorText(item.error, tr)}</Failed>
+            <Failed onRetry={failure.retry}>{errorText(failure.error, tr)}</Failed>
           </div>
         ) : (
           <PreviewPage preview={preview} />
@@ -424,11 +426,12 @@ function Seasons({ series, seasons }: { series: ItemDetail; seasons: Season[] })
     enabled: Boolean(seasonId),
     staleTime: 30_000,
   });
+  const failure = useFailure(seasonId, episodes, () => episodes.refetch({ cancelRefetch: false }));
   const nameOf = (s: Season) => (s.index != null ? t("meta.season", { n: s.index }) : s.name);
   const season = seasons.find((s) => s.id === seasonId);
   return (
     <section aria-label={t("item.episodes")} className="min-w-0">
-      <fieldset className="mb-3 flex flex-wrap gap-2 pr-(--lg-gutter-r) pl-(--lg-gutter-l)">
+      <fieldset className="mb-3 flex min-w-0 flex-wrap gap-2 pr-(--lg-gutter-r) pl-(--lg-gutter-l)">
         <legend className="sr-only">{t("item.seasons")}</legend>
         {seasons.map((s) => (
           <button
@@ -436,9 +439,12 @@ function Seasons({ series, seasons }: { series: ItemDetail; seasons: Season[] })
             type="button"
             aria-pressed={s.id === seasonId}
             onClick={() => setSeasonId(s.id)}
-            className={cn("lg-btn lg-btn-sm", s.id === seasonId ? "lg-btn-primary" : "lg-btn-glass lg-glass")}
+            className={cn(
+              "lg-btn lg-btn-sm max-w-full",
+              s.id === seasonId ? "lg-btn-primary" : "lg-btn-glass lg-glass",
+            )}
           >
-            {nameOf(s)}
+            <span className="truncate">{nameOf(s)}</span>
           </button>
         ))}
         {canMark && season?.played !== undefined && (
@@ -454,6 +460,21 @@ function Seasons({ series, seasons }: { series: ItemDetail; seasons: Season[] })
           />
         )}
       </fieldset>
+      {failure.error !== null && !episodes.data ? (
+        <Failed onRetry={failure.retry} className="pr-(--lg-gutter-r) pl-(--lg-gutter-l)">
+          {t("item.episodesFailed")}
+        </Failed>
+      ) : (
+        episodes.isPending && (
+          // as high as the cards with their two lines, so what is below stays where it is
+          <div className="pb-11">
+            <p role="status" className="sr-only">
+              {t("common.loading")}
+            </p>
+            <RowSkeleton wide />
+          </div>
+        )
+      )}
       <ul className="lg-row -mt-1.5 flex snap-x scroll-pr-(--lg-gutter-r) scroll-pl-(--lg-gutter-l) gap-3 overflow-x-auto pt-1.5 pr-(--lg-gutter-r) pb-2 pl-(--lg-gutter-l)">
         {episodes.data?.episodes.map((e) => (
           <WideCard

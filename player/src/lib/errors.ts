@@ -16,6 +16,15 @@ export function errorText(err: unknown, tr: Translator): string {
   return tr.t("errorScreen.body");
 }
 
+/** Whether the same question may get an answer later. A 4xx does not change; no connection, a 5xx and the like do. */
+export const mayPass = (err: unknown): boolean => !(err instanceof ApiError && err.status >= 400 && err.status < 500);
+
+/** Soon at first, for a server that restarts; then less and less, so a longer outage is not met with questions. */
+const WAIT_S = [5, 10, 20, 40, 60];
+
+/** How long the page waits before it asks again by itself, after so many tries in vain (use-failure.ts). */
+export const askAgainMs = (tries: number): number => (WAIT_S[Math.min(tries, WAIT_S.length - 1)] ?? 60) * 1000;
+
 /** No answer, or a gateway that could not reach Loge's server. */
 export function isOffline(err: unknown): boolean {
   return err instanceof ApiError && (err.code === "network" || err.status === 502 || err.status === 504);
