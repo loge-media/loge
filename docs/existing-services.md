@@ -32,3 +32,8 @@ which before it does. Mostly it adds what is missing. Two things go further:
 | Overseerr | no: it works with Plex only and is left alone |
 
 With your own Seerr or Bazarr, Loge creates none and only adds a missing Radarr or Sonarr connection to yours.
+
+Give your own Bazarr's container a fixed host name (`--hostname bazarr`, or `hostname:` in Compose). Without one, Docker
+names it after the start of its ID, and about one in 140 of those (such as `4251246e9407`) read as a number to Bazarr:
+it then refuses every change to its settings, also the connection Loge adds. Loge names this when it happens. Loge's own
+Bazarr has a fixed host name.

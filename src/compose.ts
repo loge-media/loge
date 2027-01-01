@@ -33,6 +33,7 @@ function composeService(s: ContainerSpec, text: (v: string) => string) {
   return {
     image: s.image,
     container_name: s.name,
+    hostname: s.hostname,
     restart: s.restart ?? "unless-stopped",
     user: s.user,
     init: s.init || undefined,

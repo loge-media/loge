@@ -166,6 +166,8 @@ export interface ContainerSpec {
   tmpfs?: Record<string, string>;
   /** replaces the image's HEALTHCHECK (the player runs from the panel's image, whose check asks the panel) */
   healthcheck?: { test: string[]; intervalSeconds: number; timeoutSeconds: number; retries: number };
+  /** the name the container has for itself; without it Docker takes the first 12 hex digits of its id */
+  hostname?: string;
 }
 
 interface PullLine {
@@ -436,7 +438,7 @@ export class Docker {
         };
         RestartCount?: number;
         Mounts?: { Type: string; Name?: string; Destination: string }[];
-        Config: { Labels: Record<string, string> };
+        Config: { Labels: Record<string, string>; Hostname?: string };
         HostConfig?: { PortBindings?: Record<string, { HostIp?: string; HostPort?: string }[] | null> | null };
         NetworkSettings?: {
           Networks?: Record<string, { IPAddress?: string; GlobalIPv6Address?: string }>;
@@ -470,6 +472,7 @@ export class Docker {
       ...(spec.user ? { User: spec.user } : {}),
       ...(spec.cmd ? { Cmd: spec.cmd } : {}),
       ...(spec.entrypoint ? { Entrypoint: spec.entrypoint } : {}),
+      ...(spec.hostname ? { Hostname: spec.hostname } : {}),
       ...(spec.healthcheck
         ? {
             Healthcheck: {

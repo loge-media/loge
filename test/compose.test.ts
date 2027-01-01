@@ -115,7 +115,12 @@ describe("loge compose", () => {
       expect(plain(got.entrypoint)).toEqual(spec.entrypoint);
       expect(got.volumes ?? []).toEqual(spec.mounts ?? []);
       expect(got.ports ?? []).toEqual(Object.entries(spec.ports ?? {}).map(([h, p]) => `${h}:${p}`));
-      expect([got.user, got.init, got.read_only]).toEqual([spec.user, spec.init, spec.readOnly]);
+      expect([got.user, got.init, got.read_only, got.hostname]).toEqual([
+        spec.user,
+        spec.init,
+        spec.readOnly,
+        spec.hostname,
+      ]);
       expect(got.cap_drop).toEqual(spec.capDrop);
       expect(got.network_mode).toBe(spec.network === "host" ? "host" : undefined);
     }
