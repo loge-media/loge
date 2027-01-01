@@ -180,6 +180,8 @@ class Window : Form
     readonly Panel bar = new Panel();
     readonly string name;
     string home, player, splash, reopen;
+    /** the newest navigation, when it goes to a page of Loge; 0 when it goes to one of this window's own (Splash) */
+    ulong newest;
     /** read once: what this window's Loge is (StopArgs) */
     readonly string version = Version();
     int pid;
@@ -312,13 +314,14 @@ class Window : Form
         web.CoreWebView2.PermissionRequested += delegate (object o, CoreWebView2PermissionRequestedEventArgs p) { p.State = CoreWebView2PermissionState.Deny; };
         web.CoreWebView2.SourceChanged += delegate { bar.Visible = !full && Plain(); };
         // Edge's own error page has no way back. The status alone does not tell: a page that gives way to another while it loads
-        // is "ConnectionAborted", and one of ours in its place would stop the other, and then itself, without an end
-        ulong error = 0;
-        web.CoreWebView2.ContentLoading += delegate (object o, CoreWebView2ContentLoadingEventArgs c) { if (c.IsErrorPage) error = c.NavigationId; };
+        // is "ConnectionAborted", and one of ours in its place would stop the other, and then itself, without an end. So it has to
+        // be Edge's page that is there, whichever navigation brought it: when Edge tries again by itself, it only stays
+        bool edges = false;
+        web.CoreWebView2.ContentLoading += delegate (object o, CoreWebView2ContentLoadingEventArgs c) { edges = c.IsErrorPage; };
         web.CoreWebView2.NavigationCompleted += delegate (object o, CoreWebView2NavigationCompletedEventArgs n)
         {
             CoreWebView2WebErrorStatus w = n.WebErrorStatus;
-            if (!n.IsSuccess && n.NavigationId == error)
+            if (!n.IsSuccess && edges && n.NavigationId == newest)
                 Splash("failed", "The page does not answer" + (w == CoreWebView2WebErrorStatus.Unknown ? "." : " (" + w + ")."));
         };
         web.CoreWebView2.ProcessFailed += delegate (object o, CoreWebView2ProcessFailedEventArgs f)
@@ -462,7 +465,11 @@ class Window : Form
 
     void OnNavigation(object o, CoreWebView2NavigationStartingEventArgs e)
     {
-        if (Ours(e.Uri)) return;
+        if (Ours(e.Uri))
+        {
+            newest = e.Uri.StartsWith("http:") ? e.NavigationId : 0;
+            return;
+        }
         e.Cancel = true;
         Outside(e.Uri);
     }
