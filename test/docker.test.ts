@@ -300,13 +300,13 @@ describe("Docker client timeouts", () => {
       res.write(text.slice(0, 80));
       setTimeout(() => res.end(text.slice(80)), 20);
     });
-    const seen: [string, number][] = [];
-    await new Docker(socket).pull("example/app:1.0", (id, bytes) => seen.push([id, bytes]));
+    const seen: [string, number, boolean][] = [];
+    await new Docker(socket).pull("example/app:1.0", (...x) => seen.push(x));
     expect(seen).toEqual([
-      ["a", 10],
-      ["b", 5],
-      ["a", 100],
-      ["b", 50],
+      ["a", 10, false],
+      ["b", 5, false],
+      ["a", 100, true],
+      ["b", 50, true],
     ]);
   });
 

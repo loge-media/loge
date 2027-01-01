@@ -202,7 +202,7 @@ function StoragePage() {
     <div className="grid2">
       <Field
         label={`Media folder${where}`}
-        hint={kind === "local" ? "Movies/ and TV/ are created below it." : "/ = the share itself."}
+        hint={`${kind === "local" ? "" : "/ = the share itself. "}Films you already have belong in Movies/ below it, series in TV/. Loge makes these folders if they are not there.`}
       >
         <div className="row">
           <Text id="media" value={s.media} onChange={(v) => setMedia(v)} />
@@ -558,6 +558,11 @@ function StoragePage() {
       {test.data?.warning ? (
         <Notice kind="warn">
           <span id="shared-root">{test.data.warning}</span>
+        </Notice>
+      ) : null}
+      {test.data?.loose ? (
+        <Notice kind="warn">
+          <span id="loose-films">{test.data.loose}</span>
         </Notice>
       ) : null}
       {owner && (owner.text || (owner.uidgid && owner.uidgid !== `${s.uid}:${s.gid}`)) ? (

@@ -438,8 +438,9 @@ it("says that images load and containers start; a second run without changes loa
   const run = () => reconcile({ ...ctx, progress: (p) => told.push(p) }, [svc], async () => {});
   expect((await run()).results).toMatchObject([{ status: "done", detail: "created" }]);
   expect(told).toEqual([
-    { stage: "images", ready: 0, total: 1, bytes: 0 },
-    { stage: "images", ready: 1, total: 1, bytes: 9 },
+    { stage: "images", ready: 0, total: 1, bytes: 0, loading: false },
+    { stage: "images", ready: 0, total: 1, bytes: 9, loading: true },
+    { stage: "images", ready: 1, total: 1, bytes: 9, loading: true },
     { stage: "containers" },
   ]);
   told.length = 0;

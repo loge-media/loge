@@ -1,5 +1,5 @@
 // Pulling an image: a second try for what passes, a plain word for Docker Hub's limit (#13).
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { type Docker, DockerError } from "../src/docker.ts";
 import { pullProblem, registryOf } from "../src/offline.ts";
 import { type Progress, PullProgress } from "../src/progress.ts";
@@ -121,11 +121,48 @@ it("adds up the images that load at the same time, and counts a layer they share
   p.layer("base", 40); // a second try starts it again
   p.layer("own", 7);
   p.ready("a:1");
-  expect(told.at(-1)).toEqual({ stage: "images", ready: 1, total: 2, bytes: 107 });
+  expect(told.at(-1)).toEqual({ stage: "images", ready: 1, total: 2, bytes: 107, loading: true });
   // Docker reports many times a second: the page hears less
   const before = told.length;
   for (let n = 200; n < 300; n++) p.layer("base", n);
   expect(told.length).toBe(before);
   p.ready("b:1");
-  expect(told.at(-1)).toEqual({ stage: "images", ready: 2, total: 2, bytes: 306 });
+  expect(told.at(-1)).toEqual({ stage: "images", ready: 2, total: 2, bytes: 306, loading: true });
+});
+
+it("says that data comes in, too, when Docker starts a layer again", () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const told: Progress[] = [];
+    const p = new PullProgress((x) => told.push(x));
+    const layer = (bytes: number) => {
+      vi.advanceTimersByTime(1_000);
+      p.layer("big", bytes);
+      return told.length;
+    };
+    const before = layer(900);
+    expect(layer(10)).toBe(before + 1);
+    expect(layer(20)).toBe(before + 2);
+    expect(layer(20)).toBe(before + 2); // the same again is no news
+    expect(told.at(-1)).toMatchObject({ bytes: 900 }); // the page never counts back
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("says at once when no download is going any more: Docker then unpacks, and silence means nothing", () => {
+  const told: Progress[] = [];
+  const p = new PullProgress((x) => told.push(x));
+  const loading = () => (told.at(-1) as { loading: boolean }).loading;
+  p.start("a:1");
+  expect(loading()).toBe(false); // nothing has begun: it waits for its turn
+  p.layer("one", 10);
+  p.layer("two", 10);
+  expect(loading()).toBe(true);
+  p.layer("one", 50, true);
+  expect(loading()).toBe(true);
+  p.layer("two", 10, true);
+  expect(loading()).toBe(false);
+  p.layer("three", 1);
+  expect(loading()).toBe(true);
 });

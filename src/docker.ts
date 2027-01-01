@@ -188,11 +188,14 @@ function pullLine(line: string): PullLine {
   }
 }
 
+/** How many bytes of a layer have come, and whether that is all of it. */
+type OnLayer = (id: string, bytes: number, whole: boolean) => void;
+
 /**
  * Reads the lines of a pull as they come; a chunk may end in the middle of one. Docker looks only now and then: the end of
  * a layer comes without a number, and one that was quick had none at all. Unpacking counts something else.
  */
-function pullLines(onLayer: (id: string, bytes: number) => void): (chunk: Buffer) => void {
+function pullLines(onLayer: OnLayer): (chunk: Buffer) => void {
   const text = new StringDecoder("utf8");
   const totals = new Map<string, number>();
   let rest = "";
@@ -203,8 +206,8 @@ function pullLines(onLayer: (id: string, bytes: number) => void): (chunk: Buffer
       if (!id) continue;
       if (status === "Downloading" && d?.current) {
         if (d.total) totals.set(id, d.total);
-        onLayer(id, d.current);
-      } else if (status === "Download complete" && totals.has(id)) onLayer(id, totals.get(id) as number);
+        onLayer(id, d.current, d.current === d.total);
+      } else if (status === "Download complete" && totals.has(id)) onLayer(id, totals.get(id) as number, true);
     }
   };
 }
@@ -361,7 +364,7 @@ export class Docker {
    * Pull an image; the API streams progress JSON lines, an error shows up as {"error": …} in the stream. `onLayer` hears
    * how many bytes of a layer have come.
    */
-  async pull(ref: string, onLayer?: (id: string, bytes: number) => void, timeoutMs = PULL_TIMEOUT_MS): Promise<void> {
+  async pull(ref: string, onLayer?: OnLayer, timeoutMs = PULL_TIMEOUT_MS): Promise<void> {
     const at = ref.lastIndexOf(":");
     const slash = ref.lastIndexOf("/");
     const [image, tag] = at > slash ? [ref.slice(0, at), ref.slice(at + 1)] : [ref, "latest"];

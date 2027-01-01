@@ -8,6 +8,7 @@ import { type Ctx, done, type Outcome, ok, WARNING } from "../ctx.ts";
 import { cardFor, type Decoders, decodersFrom, type Gpu, renderNode, scanDrm } from "../hardware.ts";
 import { http, json, sleep, until } from "../http.ts";
 import { arrApps } from "../plugins/meta.ts";
+import { VIDEO } from "../storage.ts";
 import { cmpVersion } from "../version.ts";
 import { arrClient } from "./arr.ts";
 import { apiKey, comesUp, jfHeaders, ready } from "./jellyfin-users.ts";
@@ -544,8 +545,6 @@ export async function transcoding(ctx: Ctx, gpus: Gpu[] = scanDrm()): Promise<Ou
   return (same ? ok : done)(detail);
 }
 
-/** What Jellyfin plays as a film or an episode; other files alone (notes, pictures) are no reason to scan. */
-const VIDEO = /\.(3gp|asf|avi|divx|flv|iso|m2ts|m4v|mk3d|mkv|mov|mp4|mpe?g|mts|ogm|ogv|strm|ts|vob|webm|wmv|wtv)$/i;
 /** How many folders `hasVideo` opens at most: only a library with no title yet is looked at, so this is plenty. */
 const LOOK_INTO = 40;
 
