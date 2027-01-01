@@ -8,7 +8,8 @@
 //   GET  /api/open/player                 the player (B2.3): the panel makes the Jellyfin session itself, hands it to the
 //                                         player's internal listener and sends the browser to the player's
 //                                         /auth/handoff#code=… page; no /.loge/ on the player's origin, and the player
-//                                         never sees or accepts the panel's cookie
+//                                         never sees or accepts the panel's cookie. With ?path=/login ("Watch now") the
+//                                         page asks who is watching first, and uses the code only where it cannot ask
 //   POST /api/player/sign-in              the player asks whether what somebody typed there is the Loge login (its own
 //                                         token, never a browser): a one-time code like the one above, or none
 //   POST /.loge/signin                    code or Loge session → a Jellyfin session through Quick Connect, written into
@@ -209,7 +210,9 @@ export function buildSso(d: SsoDeps) {
         if (!host) return c.text("no Host header", 400);
         const epoch = auth.epoch();
         const user = userOf(await auth.session(c.req.raw.headers));
-        if (!user) return c.redirect(`/login?next=${encodeURIComponent("/api/open/player")}`, 302);
+        const who = c.req.query("path") === "/login";
+        if (!user)
+          return c.redirect(`/login?next=${encodeURIComponent(`/api/open/player${who ? "?path=/login" : ""}`)}`, 302);
         const origin = playerOrigin(cfg, host, c.req.header("x-forwarded-proto") === "https");
         const not = taken(origin);
         if (not) return c.text(not, 409);
@@ -222,7 +225,7 @@ export function buildSso(d: SsoDeps) {
         }
         console.log(`sign-in: ${user} → Loge player${via(c)}`);
         // in the fragment: it stays out of logs, proxies and Referer
-        return c.redirect(`${origin}/auth/handoff#code=${encodeURIComponent(code)}`, 302);
+        return c.redirect(`${origin}/auth/handoff#code=${encodeURIComponent(code)}${who ? "&who=1" : ""}`, 302);
       })
       .post("/api/player/sign-in", async (c) => {
         c.header("Cache-Control", "no-store");

@@ -575,6 +575,18 @@ describe("Open from the panel", () => {
     expect(signIn.jellyfin).not.toHaveBeenCalled();
   });
 
+  it('lets the player ask who is watching first, for "Watch now" only', async () => {
+    const ask = async (path: string, Cookie = session) =>
+      (await get(`/api/open/player?path=${path}`, { Host: "nas:8080", ...(Cookie ? { Cookie } : {}) })).headers.get(
+        "location",
+      );
+    const code = `http://nas:8090/auth/handoff#code=${"C".repeat(43)}`;
+    expect(await ask("/login")).toBe(`${code}&who=1`);
+    for (const other of ["/", "/films", "//example.org/login"]) expect(await ask(other)).toBe(code);
+    // kept over the panel's own sign-in
+    expect(await ask("/login", "")).toBe(`/login?next=${encodeURIComponent("/api/open/player?path=/login")}`);
+  });
+
   it("mints a session only for a link typed or clicked in the panel, not for another site's", async () => {
     const calls = () => (signIn.player as ReturnType<typeof vi.fn>).mock.calls.length;
     for (const site of ["cross-site", "same-site", "Cross-Site"]) {

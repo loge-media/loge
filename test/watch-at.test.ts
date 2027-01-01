@@ -29,6 +29,18 @@ const look = (p: Omit<Partial<Args>, "config"> & { config?: object }) =>
 const urls = (p: Parameters<typeof look>[0]) => look(p)?.addresses.map((a) => a.url);
 
 describe("where to watch", () => {
+  it("asks who is watching on the way the panel signs in, and leaves every other way as it is", () => {
+    expect(look({})?.watch).toBe("/api/open/player?path=/login");
+    expect(look({ services: [service("jellyfin")], app: null })?.watch).toBe("/api/open/jellyfin");
+    // no sign-in by the panel there: the player shows its own page to whoever is not signed in
+    const own = look({
+      services: [service("jellyfin", { adopted: true }), service("player")],
+      config: { adopt: { jellyfin: { container: "mine" } } },
+    });
+    expect(own?.watch).toBe(own?.open);
+    expect(own?.ownLogin).toBe(true);
+  });
+
   it("is Loge's player when it runs, and Jellyfin in every other case", () => {
     expect(look({})).toMatchObject({ app: "player", open: "/api/open/player", addresses: [home] });
     const jellyfin = { app: "jellyfin", open: "/api/open/jellyfin", addresses: [{ url: "http://192.168.1.10:8096" }] };

@@ -63,6 +63,11 @@ formatter), 4 (Seerr 3.5.0 user lookup and import), 7 (plain-HTTP behaviour in F
   `Referer`); the page posts the code to `POST /api/auth/handoff`, the player checks the token with `/Users/Me` and
   sets its cookie. The player never reads the panel's cookie, and the panel never accepts the player's. `FRONT` gets
   no player entry; the player has its own branch in `/api/open/player`.
+  "Watch now" on Services goes the same way with `?path=/login`, which adds `&who=1` to the fragment: where the player
+  shows profiles to this visitor, the page leads to them (`/login?who=true`) and leaves the code to expire, so nobody
+  watches as the administrator by accident. Without profiles, or where a PIN does not count, it uses the code. "Open" in
+  the player's row signs in as Loge's user either way. All tabs of a browser share one session, so the others hear of a
+  sign-in and ask who it is now: a page shows the new account, a film of the last one ends.
 - **D5 Jellyfin keeps tailnet port 443.** Moving the player to 443 (and Jellyfin to 8920) would break "existing
   clients keep working": `saveConfig` already wrote `jellyfin: 443` into every tailnet install, a new `player: 443`
   default would make those files invalid, and TV apps have Jellyfin's address typed in. So `access.tailscale.ports.player`
@@ -1239,7 +1244,9 @@ activity log has the start and the end of every playback in every app, but only 
 about the position, and it is emptied after 30 days. So the player keeps a list of its own (`src/player/history.ts`,
 `history.json` in its data volume; an update keeps it), from two sources that tell the same playbacks:
 
-- the player's own reports (`/api/items/<id>/progress`, from the browser and Loge's apps), at once;
+- the player's own reports (`/api/items/<id>/progress`, from the browser and Loge's apps), at once. One about a film that
+  another account opened (`src/player/openers.ts`: somebody else has signed in from another tab since) counts for nobody,
+  neither here nor in Jellyfin; its "stop" still ends the encoder. What an app brings from the way (`at`) is its own;
 - the job `watch-history` (`src/wire/history.ts`), which reads Jellyfin's log every 5 minutes with the controller's key. That
   adds Jellyfin's other apps, and whatever the player missed.
 

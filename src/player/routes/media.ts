@@ -441,6 +441,7 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
         remote: src.Protocol === "Http" || src.IsRemote === true,
       };
       s.playing.opened(info.PlaySessionId, { encoded: videoTranscode, remote: body.remote });
+      s.openers.opened(info.PlaySessionId, session);
       s.lastPlayed.opened(info.PlaySessionId, src);
       s.history.opened(info.PlaySessionId, src.RunTimeTicks ?? null);
       s.logger.info("play.start", { user: session.name, playMethod: method, transcodeReasons: transcodeReasons(src) });
@@ -484,10 +485,12 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
     const app = c.get("app");
     if (app) s.tickets[p.event === "stop" ? "stop" : "keep"](app.id, p.playSessionId);
     const api = jf(c);
-    const { deviceId } = c.get("session");
+    const session = c.get("session");
+    // What was watched on the way belongs to whoever brings it.
+    const { userId, deviceId } = p.at === undefined ? s.openers.of(p.playSessionId, session) : session;
     // Before anything is waited for: who still looks for a piece must not start an encoder behind it.
     const run = s.runs[p.event === "stop" ? "ended" : "id"](deviceId, p.playSessionId);
-    const watcher = { id: api.userId, name: c.get("session").name };
+    const watcher = { id: api.userId, name: session.name };
     if (p.at === undefined) s.playing.reported(p.playSessionId, p);
     else {
       try {
@@ -510,6 +513,13 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
       SubtitleStreamIndex: p.subtitleIndex,
       CanSeek: true,
     };
+    // Never leave a transcode running on the server after the player closed.
+    const ended = () => api.del("/Videos/ActiveEncodings", { deviceId, playSessionId: run }).catch(() => null);
+    // Somebody else has signed in from another tab since (openers.ts): nothing of it is theirs.
+    if (userId !== session.userId) {
+      if (p.event === "stop") await ended();
+      return c.json({ ok: true } satisfies Ok);
+    }
     const path =
       p.event === "start"
         ? "/Sessions/Playing"
@@ -521,10 +531,7 @@ export function mediaRoutes(s: Services): Hono<AppEnv> {
         await api.post(path, report);
         s.lastPlayed.reported(api.userId, id, p.playSessionId, p.event);
       }
-      if (p.event === "stop") {
-        // Never leave a transcode running on the server after the player closed.
-        await api.del("/Videos/ActiveEncodings", { deviceId, playSessionId: run }).catch(() => null);
-      }
+      if (p.event === "stop") await ended();
       const play = p.silent || p.at !== undefined ? null : s.history.reported(watcher, id, p);
       if (play) {
         // Its name, for the history. Without an answer the controller brings the playback in a few minutes.

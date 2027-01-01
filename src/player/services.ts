@@ -14,6 +14,7 @@ import type { JellyfinClient } from "./jellyfin.ts";
 import type { LastPlayed } from "./last-played.ts";
 import type { Logger } from "./log.ts";
 import type { Cidr, Net, TrustedProxies } from "./net.ts";
+import type { Openers } from "./openers.ts";
 import type { Playing } from "./playing.ts";
 import type { LoginLimiter, WindowLimiter } from "./ratelimit.ts";
 import type { Runs } from "./runs.ts";
@@ -39,6 +40,8 @@ export interface Services {
   catalogue: Catalogue;
   /** which version a resume point belongs to */
   lastPlayed: LastPlayed;
+  /** whose playback it is */
+  openers: Openers;
   /** which encoder at Jellyfin belongs to a playback */
   runs: Runs;
   /** who watched what, and when */

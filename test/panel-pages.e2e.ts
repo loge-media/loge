@@ -1296,7 +1296,7 @@ it("starts Services with the way to watch, where the wizard ends: Loge's player,
     };
     await page.reload();
     await card.getByText("are in Loge's player").waitFor();
-    expect(await now.getAttribute("href")).toBe("/api/open/player");
+    expect(await now.getAttribute("href")).toBe("/api/open/player?path=/login");
     expect(await card.locator(".address").allTextContents()).toEqual([
       "http://192.168.1.20:8090",
       "https://play.example.org",
@@ -1304,7 +1304,8 @@ it("starts Services with the way to watch, where the wizard ends: Loge's player,
     await card.getByText("shows how each person gets in").waitFor();
     expect(await overflow(page)).toBe(0);
 
-    // the player's own row leads the same way: past a sign-in Loge has no user for, and nowhere when only a proxy knows
+    // the player's own row signs in as Loge's user, without asking who is watching; else it leads the same way: past a
+    // sign-in Loge has no user for, and nowhere when only a proxy knows
     const row = page.locator("#svc-player").getByRole("link", { name: "Open" });
     expect(await row.getAttribute("href")).toBe("/api/open/player");
     config.access = { mode: "proxy" };

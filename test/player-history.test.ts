@@ -171,7 +171,7 @@ describe("what the player hears itself", () => {
         { mediaSourceId: IDS.source, subtitleIndex: -1, profile: {}, maxBitrate: 1_000_000 },
         cookie,
       );
-    const report = async (event: string, positionTicks: number, over = {}) => {
+    const report = async (event: string, positionTicks: number, over = {}, by = cookie) => {
       const body = {
         ...{
           event,
@@ -182,7 +182,7 @@ describe("what the player hears itself", () => {
         },
         ...{ method: "DirectPlay", audioIndex: 1, subtitleIndex: -1, ...over },
       };
-      expect((await h.post(`/api/items/${IDS.film}/progress`, body, cookie)).status).toBe(200);
+      expect((await h.post(`/api/items/${IDS.film}/progress`, body, by)).status).toBe(200);
     };
     const watch = async (minutes: number, to: number, over = {}) => {
       await open();
@@ -241,6 +241,36 @@ describe("what the player hears itself", () => {
     writeFileSync(file, `${before} `);
     await push(h, [told]);
     expect(readFileSync(file, "utf8")).toBe(`${before} `);
+  });
+
+  it("somebody else signs in from another tab meanwhile: nothing of the film is theirs, and its encoder ends", async () => {
+    const { h, cookie, watch, report } = await setup();
+    await watch(0, 0);
+    const device = h.jf.calls.findLast((c) => c.path === "/Videos/ActiveEncodings")?.query.get("deviceId");
+    const ben = await h.login("ben");
+    for (const restarted of [false, true]) {
+      await h.post(
+        `/api/items/${IDS.film}/play`,
+        { mediaSourceId: IDS.source, subtitleIndex: -1, profile: {}, maxBitrate: 1_000_000 },
+        cookie,
+      );
+      // what it was opened as is forgotten then: the next report tells
+      if (restarted) await h.restart();
+      await report("start", 0, { method: "Transcode" });
+      const before = h.jf.calls.length;
+      h.advance(40 * MIN);
+      await report("progress", 0.4 * FULL, { method: "Transcode" }, ben);
+      await report("stop", 0.5 * FULL, { method: "Transcode" }, ben);
+      const told = h.jf.calls.slice(before).filter((c) => c.method !== "GET");
+      expect(told.map((c) => `${c.method} ${c.path}`)).toEqual(["DELETE /Videos/ActiveEncodings"]);
+      expect(Object.fromEntries(told[0]?.query ?? [])).toMatchObject({ deviceId: device, playSessionId: PS });
+      expect((await read(h, ben)).entries).toEqual([]);
+      expect([...h.player.services.lastPlayed.accounts()]).toEqual([ADA]);
+      expect(h.player.services.playing.blocks(false)).toBe(false);
+    }
+    // what an app brings from the way is whose it says, whoever opened something under that name
+    await report("stop", 0.6 * FULL, { at: h.now() - 5 * HOUR }, ben);
+    expect((await read(h, ben)).entries.map((e) => e.person.name)).toEqual(["ben"]);
   });
 
   it("watched on the way and reported later: at the time it was watched, also when the position is out of date", async () => {
