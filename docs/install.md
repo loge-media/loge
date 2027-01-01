@@ -46,7 +46,8 @@ docker compose up -d
 docker compose logs loge     # shows the one-time setup token
 ```
 
-If the log shows more than one token, the last one counts: until there is an account, every restart of Loge makes a new one.
+If the log is still empty, wait a second and ask again. If it shows more than one token, the last one counts: until there is
+an account, every restart of Loge makes a new one.
 
 Keep `container_name: loge` and the volume's `name: loge-data`: the commands on the other pages use both.
 
@@ -109,6 +110,8 @@ After that:
    quality and the [extras](#extras) are on this page too.
 2. **Storage:** a folder on the host, or a NAS share over SMB or NFS. Each is tested by writing to it. A folder that already
    has files keeps its owner, and the panel offers to run the services as that owner.
+   Films you already have belong in the folder `Movies` inside it, series in `TV`: Loge looks nowhere else. Best is a folder for
+   each, such as `Movies/Example Film (2020)/` and `TV/Example Series (2020)/Season 01/`.
 3. **Access:** at home only, own domain with automatic HTTPS, your own proxy, or Tailscale.
    [More on this](access.md).
 4. **Hardware:** the graphics chip for converting video. One that is found is picked for you.

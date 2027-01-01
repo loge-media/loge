@@ -65,7 +65,10 @@ export function oldDockerNote(
 
 /** How long a Docker call may stay silent (no bytes either way) before it is given up: 60 s, `DOCKER_TIMEOUT_MS` on slow hosts. */
 export const DEFAULT_TIMEOUT_MS = 60_000;
-/** A pull streams progress lines; ten silent minutes mean the daemon or the registry is stuck. */
+/**
+ * A pull streams progress lines; ten silent minutes mean the daemon or the registry is stuck. Docker downloads only a few
+ * layers at a time and says nothing about an image that waits, so the silence of all pulls together counts.
+ */
 export const PULL_TIMEOUT_MS = 600_000;
 /** `/exec/<id>/start` answers only when the command ends (a tool's sync can go quiet for minutes). */
 export const EXEC_TIMEOUT_MS = 600_000;
@@ -219,6 +222,8 @@ export class Docker {
   private readonly socketPath: string;
   private readonly timeoutMs: number;
   private api?: Promise<string>;
+  /** when any pull last said something (`performance.now()`) */
+  private pullHeard = Number.NEGATIVE_INFINITY;
   constructor(
     socketPath = process.env.DOCKER_SOCKET ?? "/var/run/docker.sock",
     timeoutMs = timeoutFromEnv(process.env.DOCKER_TIMEOUT_MS),
@@ -248,13 +253,16 @@ export class Docker {
     headers: Record<string, string> = {},
     timeoutMs?: number,
     onData?: (chunk: Buffer) => void,
+    heard?: () => number,
   ): Promise<{ status: number; body: Buffer }> {
-    return this.send(method, `/v${await this.apiVersion()}${path}`, body, headers, timeoutMs, onData);
+    return this.send(method, `/v${await this.apiVersion()}${path}`, body, headers, timeoutMs, onData, heard);
   }
 
   /**
    * One request over the socket. `timeoutMs` is an idle timeout: the call fails once the daemon has sent nothing for
    * that long, so a hung daemon cannot block a run (and its lock) forever, while a pull that keeps streaming goes on.
+   * `heard`: when the daemon last said something about this elsewhere (`performance.now()`, which a corrected clock
+   * does not move); the time counts from then.
    */
   private send(
     method: string,
@@ -263,6 +271,7 @@ export class Docker {
     headers: Record<string, string> = {},
     timeoutMs = this.timeoutMs,
     onData?: (chunk: Buffer) => void,
+    heard?: () => number,
   ): Promise<{ status: number; body: Buffer }> {
     return new Promise((resolve, reject) => {
       const payload =
@@ -289,11 +298,20 @@ export class Docker {
         },
       );
       req.on("error", (e) => reject(explainSocketError(e, this.socketPath)));
-      req.setTimeout(timeoutMs, () => {
+      let again: ReturnType<typeof setTimeout> | undefined;
+      req.on("close", () => clearTimeout(again));
+      const silent = () => {
+        const left = heard ? heard() + timeoutMs - performance.now() : 0;
+        if (left > 0) {
+          // not req.setTimeout: a request tells of its timeout only once
+          again = setTimeout(silent, left);
+          return;
+        }
         const where = path.replace(/^\/v[\d.]+/, "");
         reject(new DockerError(0, `Docker did not answer ${method} ${where} within ${timeoutMs / 1000} s`));
         req.destroy();
-      });
+      };
+      req.setTimeout(timeoutMs, silent);
       if (payload) req.write(payload);
       req.end();
     });
@@ -346,24 +364,29 @@ export class Docker {
    * Pull an image; the API streams progress JSON lines, an error shows up as {"error": …} in the stream. `onLayer` hears
    * how many bytes of a layer have come.
    */
-  async pull(ref: string, onLayer?: OnLayer): Promise<void> {
+  async pull(ref: string, onLayer?: OnLayer, timeoutMs = PULL_TIMEOUT_MS): Promise<void> {
     const at = ref.lastIndexOf(":");
     const slash = ref.lastIndexOf("/");
     const [image, tag] = at > slash ? [ref.slice(0, at), ref.slice(at + 1)] : [ref, "latest"];
+    const lines = onLayer && pullLines(onLayer);
     const res = await this.raw(
       "POST",
       `/images/create?fromImage=${encodeURIComponent(image)}&tag=${encodeURIComponent(tag)}`,
       undefined,
       {},
-      PULL_TIMEOUT_MS,
-      onLayer && pullLines(onLayer),
+      timeoutMs,
+      (chunk) => {
+        this.pullHeard = performance.now();
+        lines?.(chunk);
+      },
+      () => this.pullHeard,
     );
     const text = res.body.toString("utf8");
-    const lines = text.split("\n").filter(Boolean).map(pullLine);
-    const err = lines.find((l) => l.error)?.error;
+    const said = text.split("\n").filter(Boolean).map(pullLine);
+    const err = said.find((l) => l.error)?.error;
     // a pull that never began is answered with {"message": …}
     if (res.status !== 200 || err)
-      throw new DockerError(res.status, `pull ${ref}: ${err ?? lines[0]?.message ?? text.slice(0, 300)}`);
+      throw new DockerError(res.status, `pull ${ref}: ${err ?? said[0]?.message ?? text.slice(0, 300)}`);
   }
 
   async ensureNetwork(name: string, labels: Record<string, string>): Promise<"created" | "exists"> {

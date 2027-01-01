@@ -1115,6 +1115,11 @@
     border: 1px solid var(--line);
     border-radius: var(--radius-card);
   }
+  /* what follows a list or a row of buttons does not touch it */
+  .rows + .card,
+  .row + .stats {
+    margin-top: 16px;
+  }
   .rows > .svc {
     display: flex;
     align-items: center;

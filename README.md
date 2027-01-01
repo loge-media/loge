@@ -91,13 +91,17 @@ docker compose up -d
 docker compose logs loge
 ```
 
-If the log shows more than one token, the last one counts: until there is an account, every restart makes a new one.
+If the log is still empty, wait a second and ask again. If it shows more than one token, the last one counts: until there is an
+account, every restart makes a new one.
 
 If it says "permission denied", your user may not use Docker yet: put `sudo` in front, or [see here](docs/install.md#permission-denied).
 
-**3.** Open `http://<address of this computer>:8080` and enter the token. The setup asks what you want to watch and how, where your
-films are, and who watches. Then it installs what is needed for that. How long that takes depends mostly on your
-internet connection.
+**3.** Open `http://<address of this computer>:8080` and enter the token (on Linux, `hostname -I` shows the address first). The setup
+asks what you want to watch and how, where your films are, and who watches. Then it installs what is needed for that. How long
+that takes depends mostly on your internet connection.
+
+Films you already have belong in a folder `Movies`, series in `TV`, both inside the media folder you pick:
+[an example](docs/install.md#what-the-setup-asks).
 
 <img src="docs/images/setup.webp" alt="The first page of the setup: films, series, anime or audiobooks, and below it the choice between streaming, downloading or both">
 

@@ -249,6 +249,33 @@ it("opens a service's log under its own row and keeps the navigation on screen",
   await page.close();
 });
 
+it("keeps a space between the services and the card below them, and below the buttons on Doctor", async () => {
+  const { page, api } = await open(1280);
+  api["GET /api/config"] = {
+    ...(api["GET /api/config"] as object),
+    config: {
+      mode: "download",
+      content: ["movies"],
+      plugins: ["core", "downloads"],
+      storage: { media: "/srv/media", downloads: "/srv/media/downloads" },
+      sources: {},
+    },
+  };
+  api["GET /api/services"] = [service("jellyfin"), service("radarr")];
+  api["GET /api/doctor"] = { at, version: "1.0.0", checks: [], report: "" };
+  const gap = async (above: string, below: string) => {
+    const [a, b] = await Promise.all([page.locator(above).boundingBox(), page.locator(below).boundingBox()]);
+    return a && b ? b.y - (a.y + a.height) : undefined;
+  };
+  await page.goto(`${url}/services`);
+  await page.locator(".rows.services + .card").waitFor();
+  expect(await gap(".rows.services", ".rows.services + .card")).toBeGreaterThanOrEqual(12);
+  await page.goto(`${url}/doctor`);
+  await page.locator("#doctor-stats").waitFor();
+  expect(await gap(".row:has(#doctor-again)", "#doctor-stats")).toBeGreaterThanOrEqual(12);
+  await page.close();
+});
+
 it("saves a service's log and the logs of the last runs as files", async () => {
   const { page, api } = await open(390);
   const name = "2026-01-02T03-04-05-000Z-apply.log";
