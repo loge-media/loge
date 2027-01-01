@@ -110,9 +110,9 @@ it("tells a page that comes late what the run is doing now, and forgets it with 
   const wait = new Promise<void>((resolve) => {
     end = resolve;
   });
-  const images = { stage: "images", ready: 1, total: 3, bytes: 5 } as const;
+  const images = { stage: "images", ready: 1, total: 3, bytes: 5, loading: true } as const;
   r.start("apply", async (_log, progress) => {
-    progress({ stage: "images", ready: 0, total: 3, bytes: 0 });
+    progress({ stage: "images", ready: 0, total: 3, bytes: 0, loading: false });
     progress(images);
     await wait;
     return ok;

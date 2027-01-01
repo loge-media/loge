@@ -27,6 +27,12 @@ export function progressText(p: Progress): string {
   return "Connecting the services to each other.";
 }
 
+/** How long nothing may come in before the page says so. */
+export const QUIET_MS = 30_000;
+/** True also when it is Docker that is slow, and when the line is back: a run does not wait for it for long. */
+export const QUIET_TEXT =
+  "No new data has come in for half a minute. Is your internet connection working? If something is missing at the end, press “Try again”: Loge then downloads only what is missing.";
+
 export const stepText = (step: string) => STEPS[step] ?? step;
 export const statusText = (status: string) => STATUS[status] ?? status;
 

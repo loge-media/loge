@@ -14,7 +14,7 @@ function Install() {
     <RunPanel
       kind="apply"
       label="Install"
-      intro="Loge now downloads the services (Docker images, a few hundred megabytes each), starts them and connects them to each other. The first run takes a few minutes."
+      intro="Loge now downloads the services (Docker images, up to about 2 GB in all), starts them and connects them to each other. With a fast internet connection this takes a few minutes, at 10 Mbit/s about half an hour."
       skip={cfg.setupDone ? undefined : {}}
       next={{ label: next === "/sources" ? "Continue to sources" : "Continue", go: () => nav({ to: next }) }}
     />
