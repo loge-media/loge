@@ -1,7 +1,8 @@
 # Loge Desktop
 
 Streaming for one person on one laptop: no Docker, WSL, VM, terminal or runtime to install. State: 2026-12-26, Linux x64,
-macOS on Apple Silicon and Windows x64. Early, and not published: there is no download yet.
+macOS on Apple Silicon and Windows x64. Early: 0.3.0-rc.1 is a test version, on the
+[releases page](https://github.com/loge-media/loge/releases).
 
 | System | Package | Where it opens |
 |---|---|---|

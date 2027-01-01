@@ -52,6 +52,11 @@ Keep `container_name: loge` and the volume's `name: loge-data`: the commands on 
 
 Only Loge itself is in this file. It creates the other containers by itself, so they do not show up in `docker compose ps`.
 
+**Which tag.** Until the first finished release, `:latest` is the newest build of `master`, as `:edge` is. The test version
+0.3.0-rc.1 has the tag `:0.3.0-rc.1`, which never moves: put it in place of `latest` to run exactly that version. The
+"Updates" page offers finished releases only, so it shows 0.3.0 once that is out, but not a newer test version
+([Updates](updates.md#updating-by-hand)).
+
 ## `docker run`
 
 The same without a file:

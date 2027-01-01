@@ -19,8 +19,9 @@ When a report is right, the fix and an advisory come out together, with your nam
 
 ## Which versions get fixes
 
-There is no release yet. Fixes go to `master` and with it into the image `ghcr.io/loge-media/loge-server:latest`. Once there are
-releases, the newest one gets them.
+There is no finished release yet, only test versions (0.3.0-rc.1). Fixes go to `master`, with it into the image
+`ghcr.io/loge-media/loge-server:latest`, and into the next test version. Once there are finished releases, the newest one gets
+them.
 
 ## What belongs here
 

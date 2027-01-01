@@ -63,7 +63,8 @@ opens them. Loge itself does not use the file, and it must not run next to Loge.
 
 ## Without a panel
 
-Name the release each time, from the first run on. There is [no release yet](../README.md#where-it-stands); this is for later:
+Name the release each time, from the first run on. Until the [first finished release](../README.md#where-it-stands) that is
+the test version, `0.3.0-rc.1`:
 
 ```sh
 docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v loge-data:/data \
