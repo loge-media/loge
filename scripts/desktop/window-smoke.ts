@@ -19,7 +19,6 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 const programs = process.argv[2];
 const mac = process.platform === "darwin";
@@ -29,7 +28,10 @@ if ((process.platform !== "win32" && !mac) || !programs) {
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** In the place of src/desktop/main.ts: notes what the window asks for, and answers as Loge does. */
+/**
+ * In the place of src/desktop/main.ts: notes what the window asks for, and answers as Loge does. A start and an end last as
+ * long as the scene's file for it is there, not a number of seconds: a runner may take ten of them for one look at a window.
+ */
 const LOGE = `
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -37,6 +39,11 @@ import { join } from "node:path";
 const data = process.env.LOGE_DESKTOP_DATA;
 const at = (f) => join(data, f);
 const note = (w) => appendFileSync(at("log"), w + "\\n");
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+/** two minutes at most: nothing may stay when the test itself is gone */
+const held = async (f, ms, each = () => {}) => {
+  for (let i = 0; i * ms < 120_000 && existsSync(at(f)) && each(i) !== false; i++) await wait(ms);
+};
 if (process.argv[2] === "start") {
   note("start");
   if (existsSync(at("update"))) {
@@ -44,15 +51,15 @@ if (process.argv[2] === "start") {
     console.log(JSON.stringify({ update: { version: "0.0.1", back: true } }));
     process.exit(0);
   }
-  const loge = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+  // five minutes at most, too
+  const loge = spawn(process.execPath, ["-e", "setTimeout(() => {}, 300_000)"], { detached: true, stdio: "ignore" });
   loge.unref();
   writeFileSync(at("pid"), String(loge.pid));
-  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   // a start that takes its time, and that the Mac's window can call off; the check of a new version cannot be called off
   if (existsSync(at("slow"))) {
     let off = false;
     process.stdin.on("error", () => {}).on("data", (d) => { off ||= String(d).includes("quit"); });
-    for (let i = 0; i < 40 && !off; i++) await wait(100);
+    await held("slow", 50, () => !off);
     if (off) {
       note("called off");
       process.exit(1);
@@ -61,13 +68,12 @@ if (process.argv[2] === "start") {
   if (existsSync(at("check"))) {
     process.stdout.on("error", () => {});
     // its first line comes when the test says so
-    for (let i = 0; i < 200 && existsSync(at("silent")); i++) await wait(50);
-    for (let i = 0; i < 12; i++) {
+    await held("silent", 50);
+    await held("check", 500, (i) => {
       const waits = i < 6 ? "Jellyfin is starting" : "Everything runs";
       const progress = { version: "0.0.2", from: "0.0.1", elapsedMs: i * 500, leftMs: 600_000, waits };
       console.log(JSON.stringify({ progress }));
-      await wait(500);
-    }
+    });
   }
   const home = process.env.LOGE_TEST_PAGE;
   console.log(JSON.stringify({ pid: loge.pid, open: home, home, watch: home, player: home + "player/", reopen: at("reopen") }));
@@ -75,7 +81,9 @@ if (process.argv[2] === "start") {
   process.stdin.destroy();
 } else {
   note("stop");
-  await new Promise((r) => setTimeout(r, existsSync(at("quick")) ? 300 : existsSync(at("long")) ? 8000 : 2000));
+  await held("clicking", 50);
+  await wait(existsSync(at("quick")) ? 300 : 2000);
+  await held("long", 50);
   try { process.kill(Number(readFileSync(at("pid"), "utf8"))); } catch {}
   note("stopped");
 }
@@ -88,12 +96,42 @@ const inside = mac ? join(root, "Contents", "Resources") : root;
 mkdirSync(join(inside, "app", "src", "desktop"), { recursive: true });
 mkdirSync(join(inside, "runtime"));
 copyFileSync(process.execPath, join(inside, "runtime", mac ? "node" : "node.exe"));
-copyFileSync(fileURLToPath(new URL("files/splash.html", import.meta.url)), join(inside, "splash.html"));
 writeFileSync(join(inside, "app", "package.json"), '{ "type": "module" }\n');
 writeFileSync(join(inside, "app", "src", "desktop", "main.ts"), LOGE);
-const page = createServer((_, res) => res.end("<!doctype html><title>Loge</title>")).listen(0, "127.0.0.1");
+/** how often a window has gone to Loge's page */
+let visits = 0;
+/** every address that was asked for; a scene that looks for one puts its own number behind it */
+const seen = new Set<string>();
+/** what the window's own page has said, in order */
+let states: string[] = [];
+const page = createServer((req, res) => {
+  const url = req.url ?? "";
+  const [path, n] = url.split("?");
+  seen.add(url);
+  if (url === "/") visits++;
+  if (url.startsWith("/state/")) states.push(url.slice(7));
+  // a page of Loge that goes on to one that never comes, and then to another. When that one never was asked for, it all
+  // begins again: the page itself cannot look, WebKit sends nothing for a page that is about to go
+  if (path === "/twice" || (path === "/second" && !seen.has(`/held?${n}`)))
+    return res.end(`<!doctype html><script>
+      const to = (where, then) => setTimeout(() => { location.href = where + "?${n}"; then?.(); }, 300);
+      onload = () => to("/held", () => to("/second"));
+    </script>`);
+  if (path === "/second") return res.end(`<!doctype html><script>setTimeout(() => fetch("/stays?${n}"), 700)</script>`);
+  // never answered: the page that asks for it goes on loading
+  if (path !== "/held") res.end("<!doctype html><title>Loge</title>");
+}).listen(0, "127.0.0.1");
 await new Promise((r) => page.once("listening", r));
 const home = `http://127.0.0.1:${(page.address() as AddressInfo).port}/`;
+
+/** The window's own page, which tells this test what it says; with `held`, an address never answered, it never has loaded. */
+function splash(held = "") {
+  const html = readFileSync(new URL("files/splash.html", import.meta.url), "utf8");
+  const more = `<script>new Image().src = "${home}state/" + s.state;</script>${held && `<script src="${home}${held}"></script>`}`;
+  const open = html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, "");
+  if (open === html || !html.includes("</body>")) throw new Error("splash.html is not as this test knows it");
+  writeFileSync(join(inside, "splash.html"), open.replace("</body>", `${more}</body>`));
+}
 
 /** What a scene does with a window; `pid` is the window's process. */
 interface System {
@@ -251,9 +289,11 @@ function macos(): System {
   const plist = Object.entries({ ...entries, CFBundleShortVersionString: "0.0.2" }).map(
     ([k, v]) => `<key>${k}</key><string>${v}</string>`,
   );
+  // as scripts/desktop/build.ts: the page is on this computer
+  const local = "<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>";
   writeFileSync(
     join(root, "Contents", "Info.plist"),
-    `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>${plist.join("")}</dict></plist>`,
+    `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>${plist.join("")}${local}</dict></plist>`,
   );
   const hand = join(work, "hand");
   writeFileSync(`${hand}.m`, HAND);
@@ -299,6 +339,8 @@ let scenes = 0;
 /** One try with a data folder of its own. */
 async function scene(what: string, run: (s: ReturnType<typeof stage>) => Promise<void>) {
   const s = stage(join(work, `data-${++scenes}`));
+  states = [];
+  splash();
   try {
     await run(s);
     console.log(`ok      ${what}`);
@@ -307,6 +349,7 @@ async function scene(what: string, run: (s: ReturnType<typeof stage>) => Promise
     console.log(`FAILED  ${what}: ${(e as Error).message}\n        asked of Loge: ${s.log().join(", ")}`);
   }
   system.kill();
+  for (const f of ["slow", "silent", "check", "clicking", "long"]) s.over(f);
   // on the Mac no job ends the stand-in with its window
   try {
     process.kill(Number(readFileSync(join(s.data, "pid"), "utf8")));
@@ -315,13 +358,16 @@ async function scene(what: string, run: (s: ReturnType<typeof stage>) => Promise
 function stage(data: string) {
   mkdirSync(data);
   const env = { LOGE_DESKTOP_DATA: data, LOGE_TEST_PAGE: home };
-  const log = () => (existsSync(join(data, "log")) ? readFileSync(join(data, "log"), "utf8").trim().split("\n") : []);
+  const log = () =>
+    existsSync(join(data, "log")) ? readFileSync(join(data, "log"), "utf8").split("\n").filter(Boolean) : [];
   const s = {
     data,
     env,
     log,
     open: () => system.open(env),
     again: () => system.again(env),
+    /** what the stand-in does as long as `file` is there is over */
+    over: (file: string) => rmSync(join(data, file), { force: true }),
     /** Loge.exe --quit, the installer's */
     quit: () => exe(env, "--quit"),
     asked: async (want: string[], ms = 20_000) => {
@@ -353,10 +399,12 @@ await scene("closed: Loge ends, and the window with it", async (s) => {
 
 await scene("closed and opened again at once, twice: ends in order, then opens once", async (s) => {
   const w = await s.up();
+  writeFileSync(join(s.data, "clicking"), "");
   system.close(w);
   await sleep(300);
   await s.again();
   await s.again();
+  s.over("clicking");
   await s.asked([...ONCE, "start"]);
   await s.shown(w);
   await sleep(3000);
@@ -377,6 +425,49 @@ await scene("opened again while an update takes over: the window goes, as before
   await s.asked(["start"]);
 });
 
+await scene("Loge answers before the window's own page has loaded: the window goes to Loge's page", async (s) => {
+  const held = `held?${scenes}`;
+  splash(held);
+  writeFileSync(join(s.data, "slow"), "");
+  const before = visits;
+  const w = await s.open();
+  await until("its own page does not load", () => seen.has(`/${held}`), 60_000);
+  s.over("slow");
+  await until("it does not go to Loge's page", () => visits > before);
+  await sleep(700);
+  if (states.includes("failed")) throw new Error("it says that the page does not answer");
+  system.close(w);
+  await s.gone(w);
+  await s.asked(ONCE);
+});
+
+await scene("a page gives way to another while it loads: the window stays with that one", async (s) => {
+  const n = scenes;
+  s.env.LOGE_TEST_PAGE = `${home}twice?${n}`;
+  const w = await s.open();
+  await until("the first page does not load", () => seen.has(`/held?${n}`), 60_000);
+  await until("the other page is not there", () => seen.has(`/stays?${n}`));
+  if (states.includes("failed")) throw new Error("it says that the page does not answer");
+  system.close(w);
+  await s.gone(w);
+  await s.asked(ONCE);
+});
+
+await scene("Loge's page does not answer: the window says so, and stays with it", async (s) => {
+  const nobody = createServer().listen(0, "127.0.0.1");
+  await new Promise((r) => nobody.once("listening", r));
+  s.env.LOGE_TEST_PAGE = `http://127.0.0.1:${(nobody.address() as AddressInfo).port}/`;
+  await new Promise((r) => nobody.close(r));
+  const w = await s.open();
+  await until("it does not say so", () => states.includes("failed"));
+  await sleep(1000);
+  if (states.filter((t) => t === "failed").length !== 1 || states.at(-1) !== "failed")
+    throw new Error(`it said ${states.join(", ")}`);
+  system.close(w);
+  await s.gone(w);
+  await s.asked(ONCE);
+});
+
 for (const [when, file] of [
   ["while it starts", "slow"],
   ["while a new version is checked", "check"],
@@ -394,7 +485,10 @@ for (const [when, file] of [
     if (!system.running(w)) throw new Error("it has ended");
     await s.again();
     await s.shown(w);
-    await sleep(6500);
+    const before = visits;
+    s.over(file);
+    await until("it does not go to Loge's page", () => visits > before);
+    await sleep(700);
     await s.asked(["start"]);
     if (!system.shown(w)) throw new Error("its window went when the start was over");
     system.cross(w);
@@ -409,8 +503,33 @@ for (const [when, file] of [
     await s.shown(w);
     await sleep(700);
     system.cross(w);
+    await s.hidden(w);
+    await s.asked(["start"]);
+    s.over(file);
     await s.gone(w);
     await s.asked(ONCE);
+  });
+
+  await scene(`closed ${when}, opened again just after that: ends in order, then opens once`, async (s) => {
+    writeFileSync(join(s.data, file), "");
+    const w = await s.open();
+    await s.asked(["start"], 60_000);
+    await s.shown(w);
+    await sleep(700);
+    system.cross(w);
+    await s.hidden(w);
+    writeFileSync(join(s.data, "clicking"), "");
+    s.over(file);
+    await s.asked(["start", "stop"]);
+    const before = visits;
+    await s.again();
+    s.over("clicking");
+    await until("it does not go to Loge's page", () => visits > before);
+    await s.shown(w);
+    await s.asked([...ONCE, "start"]);
+    system.cross(w);
+    await s.gone(w);
+    await s.asked([...ONCE, ...ONCE]);
   });
 }
 
@@ -473,8 +592,10 @@ if (!mac) {
       const w = await s.open();
       await s.asked(["start"], 60_000);
       await sleep(800);
+      writeFileSync(join(s.data, "clicking"), "");
       system.close(w);
       await s.again();
+      s.over("clicking");
       await s.gone(w);
       await sleep(1000);
       await s.asked(ONCE);
@@ -483,10 +604,12 @@ if (!mac) {
 
   await scene("the installer after that double click: nothing opens again", async (s) => {
     const w = await s.up();
+    writeFileSync(join(s.data, "clicking"), "");
     system.close(w);
     await sleep(300);
     await s.again();
     const quit = s.quit();
+    s.over("clicking");
     await until("--quit does not end", () => over(quit), 60_000);
     if (quit.exitCode !== 0) throw new Error(`--quit: exit code ${quit.exitCode}`);
     await s.gone(w);
@@ -497,9 +620,11 @@ if (!mac) {
 
   await scene("a double click while the installer closes Loge: nothing opens again", async (s) => {
     const w = await s.up();
+    writeFileSync(join(s.data, "clicking"), "");
     const quit = s.quit();
     await s.asked(["start", "stop"]);
     await s.again();
+    s.over("clicking");
     await until("--quit does not end", () => over(quit), 60_000);
     await s.gone(w);
     await sleep(2000);
