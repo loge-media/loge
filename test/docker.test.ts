@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { Docker, DockerError, explainSocketError, oldDockerNote, onSynology, pickApiVersion } from "../src/docker.ts";
 
 describe("Docker older than 28", () => {
@@ -236,6 +236,53 @@ describe("Docker client timeouts", () => {
     expect(Date.now() - started).toBeGreaterThan(450);
     expect(Date.now() - started).toBeLessThan(2000);
   });
+
+  // the clock of a board without one of its own, or of a VM that was paused, is put right while the images come in
+  for (const [way, to] of [
+    ["back", "2001-01-01"],
+    ["ahead", "2100-01-01"],
+  ] as const)
+    it(`counts the same when the clock is put ${way} meanwhile`, async () => {
+      const line = `${JSON.stringify({ status: "Downloading" })}\n`;
+      let ends = true;
+      let waiting: ServerResponse | undefined;
+      const socket = await daemon((req, res) => {
+        if (req.url?.includes("waits")) {
+          waiting = res;
+          return;
+        }
+        let n = 0;
+        const t = setInterval(() => {
+          res.write(line);
+          if (++n < 12) return;
+          clearInterval(t);
+          if (!ends) return;
+          res.end(line);
+          waiting?.end(line);
+        }, 50);
+      });
+      const docker = new Docker(socket);
+      const both = async () => {
+        const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+        const jump = setTimeout(() => clock.mockReturnValue(Date.parse(to)), 325); // between two lines
+        const started = performance.now();
+        try {
+          const all = ["waits", "comes"].map((x) => docker.pull(`example/${x}:1.0`, undefined, 300));
+          const said = await Promise.allSettled(all);
+          return { said: said.map((e) => e.status), ms: performance.now() - started };
+        } finally {
+          clearTimeout(jump);
+          clock.mockRestore();
+        }
+      };
+      // the one that waits is kept as long as the other one comes in
+      expect((await both()).said).toEqual(["fulfilled", "fulfilled"]);
+      // and both are given up once that has stopped
+      ends = false;
+      const { said, ms } = await both();
+      expect(said).toEqual(["rejected", "rejected"]);
+      expect(ms).toBeLessThan(2000);
+    }, 10_000);
 
   it("says how much of each layer has come, also when a chunk ends inside a line", async () => {
     const lines = [

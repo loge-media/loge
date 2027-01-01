@@ -219,8 +219,8 @@ export class Docker {
   private readonly socketPath: string;
   private readonly timeoutMs: number;
   private api?: Promise<string>;
-  /** when any pull last said something (ms since 1970) */
-  private pullHeard = 0;
+  /** when any pull last said something (`performance.now()`) */
+  private pullHeard = Number.NEGATIVE_INFINITY;
   constructor(
     socketPath = process.env.DOCKER_SOCKET ?? "/var/run/docker.sock",
     timeoutMs = timeoutFromEnv(process.env.DOCKER_TIMEOUT_MS),
@@ -258,7 +258,8 @@ export class Docker {
   /**
    * One request over the socket. `timeoutMs` is an idle timeout: the call fails once the daemon has sent nothing for
    * that long, so a hung daemon cannot block a run (and its lock) forever, while a pull that keeps streaming goes on.
-   * `heard`: when the daemon last said something about this elsewhere (ms since 1970); the time counts from then.
+   * `heard`: when the daemon last said something about this elsewhere (`performance.now()`, which a corrected clock
+   * does not move); the time counts from then.
    */
   private send(
     method: string,
@@ -297,7 +298,7 @@ export class Docker {
       let again: ReturnType<typeof setTimeout> | undefined;
       req.on("close", () => clearTimeout(again));
       const silent = () => {
-        const left = heard ? heard() + timeoutMs - Date.now() : 0;
+        const left = heard ? heard() + timeoutMs - performance.now() : 0;
         if (left > 0) {
           // not req.setTimeout: a request tells of its timeout only once
           again = setTimeout(silent, left);
@@ -372,7 +373,7 @@ export class Docker {
       {},
       timeoutMs,
       (chunk) => {
-        this.pullHeard = Date.now();
+        this.pullHeard = performance.now();
         lines?.(chunk);
       },
       () => this.pullHeard,
