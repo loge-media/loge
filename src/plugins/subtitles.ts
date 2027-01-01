@@ -18,6 +18,9 @@ export const subtitles: Plugin = {
       health: "/",
       spec: {
         image: need("bazarr"),
+        // Bazarr reads its own host name as a setting, and a Docker id such as 4251246e9407 or 9559998582e8 reads as a
+        // number there: it then resets the setting and refuses the next settings change (#248). Its own name never does.
+        hostname: "bazarr",
         env: { PUID: String(c.storage.uid), PGID: String(c.storage.gid), TZ: c.timezone },
         mounts: [`${vol("bazarr")}:/config`, ...storageLayout(c).mounts],
       },

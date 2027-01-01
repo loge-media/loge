@@ -1,10 +1,12 @@
 import { mkdtempSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { type Service, specHash, versions, volumesOf } from "../src/catalog.ts";
+import { containerSpec, type Service, specHash, versions, volumesOf } from "../src/catalog.ts";
 import { configSchema, parseConfig } from "../src/config.ts";
 import { Secrets } from "../src/ctx.ts";
+import { Docker } from "../src/docker.ts";
 import { setOwnImageForTest } from "../src/own-image.ts";
 import { activePlugins, jobs, services, siteHosts, steps } from "../src/plugins/index.ts";
 import {
@@ -179,6 +181,35 @@ describe("plugin manifests", () => {
     const bazarr = services(all, secrets).find((s) => s.id === "bazarr");
     // same /media path as Sonarr/Radarr, so subtitles land next to the video without path mapping
     expect(bazarr?.spec.mounts).toContain("/m:/media");
+  });
+
+  it("gives Bazarr a host name of its own, and no other container one (#248)", async () => {
+    const made = services(all, secrets);
+    const bazarr = made.find((s) => s.id === "bazarr") as Service;
+    expect(bazarr.spec.hostname).toBe("bazarr");
+    expect(made.filter((s) => s.spec.hostname).map((s) => s.id)).toEqual(["bazarr"]);
+    // a Bazarr made before gets it at the next Apply; every other container keeps its hash and stays
+    const before = { ...bazarr, spec: { ...bazarr.spec, hostname: undefined } };
+    expect(specHash(before)).not.toBe(specHash(bazarr));
+
+    let body = "";
+    const server = createServer((req, res) => {
+      req.on("data", (d) => {
+        body += d;
+      });
+      req.on("end", () => {
+        res.writeHead(req.url === "/version" ? 200 : 201, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(req.url === "/version" ? { ApiVersion: "1.47" } : { Id: "x" }));
+      });
+    });
+    const socket = join(dir, "docker.sock");
+    await new Promise<void>((ok) => server.listen(socket, ok));
+    try {
+      await new Docker(socket).create(containerSpec(bazarr, specHash(bazarr)));
+    } finally {
+      server.close();
+    }
+    expect(JSON.parse(body).Hostname).toBe("bazarr");
   });
 
   it("collects steps and jobs only from active plugins", () => {

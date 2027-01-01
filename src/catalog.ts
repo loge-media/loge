@@ -79,6 +79,8 @@ export function specHash(svc: Service): string {
     ...(s.healthcheck ? { healthcheck: s.healthcheck } : {}),
     ...(s.noNewPrivileges ? { noNewPrivileges: true } : {}),
     ...(svc.hostNetwork ? { hostNetwork: true } : {}),
+    // 2027-01: only when set, so only the containers that get one are made anew
+    ...(s.hostname ? { hostname: s.hostname } : {}),
   });
   return createHash("sha256").update(canonical).digest("hex").slice(0, 16);
 }

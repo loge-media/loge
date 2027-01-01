@@ -980,7 +980,8 @@ EXTRA=()
 
 say "the same stack gets a Seerr (wishes) and a Bazarr (subs) of its own, set up by its owner"
 docker run -d --name wishes --network homelab -p 15055:5055 "$(jq -r .images.seerr "$VERSIONS")" >/dev/null
-docker run -d --name subs --network homelab -p 16767:6767 "${lsio[@]}" -v "$ROOT/theirs/tv:/tv" \
+# a fixed host name: Bazarr cannot save its settings when the one Docker makes up reads as a number (#248)
+docker run -d --name subs --hostname subs --network homelab -p 16767:6767 "${lsio[@]}" -v "$ROOT/theirs/tv:/tv" \
   -v "$ROOT/theirs/movies:/movies" "$(jq -r .images.bazarr "$VERSIONS")" >/dev/null
 W=http://127.0.0.1:15055/api/v1
 B=http://127.0.0.1:16767/api

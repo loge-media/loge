@@ -243,6 +243,26 @@ export async function adopted(ctx: Ctx): Promise<Outcome> {
     hint =
       '; it has no language profile yet, so it fetches nothing: tick "Add Loge\'s language profile" under Existing stack, or add one in Bazarr (Settings → Languages)';
   if (!form.length) return ok(`your own Bazarr; ${notes.join(", ")}${hint}`);
-  await b.form("/system/settings", form);
+  await b.form("/system/settings", form).catch(async (e: unknown) => {
+    const host = await numberHost(ctx);
+    if (!host) throw e;
+    throw new Error(
+      `your Bazarr (${mine}) did not take the settings, probably because its host name ${host} reads as a number to Bazarr, which then refuses changes to its settings. Give its container a fixed host name (docker run --hostname, or hostname: in Compose), make it anew and apply again (${e instanceof Error ? e.message : String(e)})`,
+      { cause: e },
+    );
+  });
   return done(`${notes.join(", ")}${hint}`);
+}
+
+/**
+ * A host name that Bazarr reads as a number (#248): digits, with at most one `e` among them. Docker gives a container
+ * without a host name of its own the first 12 hex digits of its id, and about 1 in 140 of those look like that.
+ */
+export const readsAsNumber = (host: string): boolean => /^\d+(e\d+)?$/i.test(host);
+
+/** The adopted Bazarr's host name, when it is one of those. Only asked after a failed save: it never fails itself. */
+async function numberHost(ctx: Ctx): Promise<string | undefined> {
+  const id = endpoints(ctx.store).bazarr?.container;
+  const host = id ? (await ctx.docker.inspect(id).catch(() => undefined))?.Config.Hostname : undefined;
+  return host && readsAsNumber(host) ? host : undefined;
 }

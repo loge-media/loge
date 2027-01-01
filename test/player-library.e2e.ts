@@ -35,13 +35,27 @@ let hold: Promise<void> | null = null;
 let refuses = false;
 /** Each list asked of Jellyfin and each cover: `films DateCreated 0`, `cover <id>` */
 let asked: string[] = [];
+/** The Jellyfin logins seen so far, and those that were there before this test */
+const seen = new Set<string>();
+let earlier = new Set<string>();
+
+/**
+ * Whether a question to Jellyfin is this test's. The page of the test before may still have covers on their way when it is
+ * closed, and a busy machine answers them after the next test has begun (#242); each sign-in has a login of its own.
+ */
+function ours(req: Request): boolean {
+  const login = /jftoken\d+/.exec(`${req.headers.get("authorization")} ${req.headers.get("x-emby-token")}`)?.[0];
+  if (!login) return true;
+  seen.add(login);
+  return !earlier.has(login);
+}
 
 async function libraryList(req: Request, url: URL): Promise<Response> {
   const q = url.searchParams;
   const [by = ""] = (q.get("SortBy") ?? "").split(",");
   const start = Number(q.get("StartIndex"));
   const kind = q.get("IncludeItemTypes") === "Movie" ? "films" : "series";
-  asked.push(`${kind} ${by} ${start}`);
+  if (ours(req)) asked.push(`${kind} ${by} ${start}`);
   if (refuses) return new Response("down", { status: 503 });
   const who = (await (await jf.app.fetch(new Request("http://jellyfin.test/Users/Me", req))).json()) as {
     Name: string;
@@ -71,7 +85,7 @@ const upstream = (async (input: string | URL | Request, init?: RequestInit) => {
   }
   const cover = /^\/Items\/([0-9a-f]{32})\/Images\/Primary$/i.exec(url.pathname)?.[1];
   if (cover && films.some((f) => f.id === cover)) {
-    asked.push(`cover ${cover}`);
+    if (ours(req)) asked.push(`cover ${cover}`);
     return new Response(PIXEL, { headers: { "Content-Type": "image/png" } });
   }
   const opened = films.find((f) => url.pathname === `/Items/${f.id}`);
@@ -125,6 +139,7 @@ beforeEach(async () => {
   hold = null;
   refuses = false;
   asked = [];
+  earlier = new Set(seen);
   context = await browser.newContext({ locale: "en-US", viewport: { width: 390, height: 844 }, hasTouch: true });
 });
 afterEach(() => context.close());
