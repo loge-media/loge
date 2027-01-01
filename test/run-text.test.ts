@@ -27,10 +27,12 @@ describe("a run's rows in words", () => {
   });
 
   it("says what a run does now", () => {
-    expect(progressText({ stage: "images", ready: 3, total: 12, bytes: 1_440_000_000 })).toMatch(
+    expect(progressText({ stage: "images", ready: 3, total: 12, bytes: 1_440_000_000, loading: true })).toMatch(
       /^Downloading the services: 3 of 12 ready, about 1\.4 GB so far\./,
     );
-    expect(progressText({ stage: "images", ready: 0, total: 1, bytes: 0 })).toContain("0 of 1 ready. Depending");
+    expect(progressText({ stage: "images", ready: 0, total: 1, bytes: 0, loading: false })).toContain(
+      "0 of 1 ready. Depending",
+    );
     expect(progressText({ stage: "health" })).toBe("Waiting until every service answers.");
   });
 

@@ -23,6 +23,7 @@ import {
   checkStorage,
   FOLDERS_KEY,
   foreignOwnerWarning,
+  looseWarning,
   STORAGE_KNOWN_KEY,
   sharedRootWarning,
   suggestedOwner,
@@ -115,7 +116,8 @@ export function setupRoutes({
             cfg = trialStorage(b.storage, b.secrets);
           } catch (e) {
             const msg = (e as Error).message;
-            return c.json({ ok: false, lines: [{ ok: false, text: msg }], error: msg, warning: null, owner: null });
+            const lines = [{ ok: false, text: msg }];
+            return c.json({ ok: false, lines, error: msg, warning: null, loose: null, owner: null });
           }
           // Nothing is saved yet: what the test makes goes again. While something else runs it stays, as it always did.
           let lock: ReturnType<typeof acquireRunLock> | undefined;
@@ -125,7 +127,7 @@ export function setupRoutes({
             if (!(e instanceof LockedError)) throw e;
           }
           const known = store.get(FOLDERS_KEY);
-          const res = await checkStorage(docker, cfg, undefined, { known, tidy: !!lock }).finally(() =>
+          const res = await checkStorage(docker, cfg, undefined, { known, tidy: !!lock, loose: true }).finally(() =>
             lock?.release(),
           );
           // the top of a share that already holds a library: say so before anything is installed on it
@@ -136,7 +138,16 @@ export function setupRoutes({
           // (a failed write test says it in its error already.) No owner to offer when it is root's, unreadable or
           // not the same for every folder.
           const owner = note ? { text: res.ok ? note : null, uidgid: suggestedOwner(res) } : null;
-          return c.json({ ok: res.ok, lines: res.lines, error: res.error, hardlinks: res.hardlinks, warning, owner });
+          const loose = looseWarning(cfg, res) ?? null;
+          return c.json({
+            ok: res.ok,
+            lines: res.lines,
+            error: res.error,
+            hardlinks: res.hardlinks,
+            warning,
+            loose,
+            owner,
+          });
         },
       )
       // the storage dialogs: what a NAS offers, which version mounts, the folders on a share

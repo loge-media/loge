@@ -171,7 +171,7 @@ function StartPage() {
                   {
                     value: "download",
                     label: "Download only",
-                    hint: "the classic way: request, download, keep; works without any account",
+                    hint: "the classic way: request, download, keep; works without any account. Also right if you only want to watch films you already have",
                   },
                 ]}
               />

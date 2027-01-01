@@ -14,7 +14,7 @@ import {
   type RunSummary,
   TOKEN_HEADER,
 } from "../lib/api.ts";
-import { detailText, failedText, progressText, statusText, stepText } from "../lib/runText.ts";
+import { detailText, failedText, progressText, QUIET_MS, QUIET_TEXT, statusText, stepText } from "../lib/runText.ts";
 import { saveText } from "../lib/save.ts";
 import { Checks, Notice, Spinner } from "./form.tsx";
 import { PageHead } from "./page.tsx";
@@ -227,6 +227,7 @@ async function followEvents(
 export function RunLog(p: { onDone: (s: RunSummary | null) => void }) {
   const [lines, setLines] = useState<string[]>([]);
   const [now, setNow] = useState<Progress | null>(null);
+  const [quiet, setQuiet] = useState(false);
   const box = useRef<HTMLPreElement>(null);
   const done = useRef(p.onDone);
   done.current = p.onDone;
@@ -257,6 +258,13 @@ export function RunLog(p: { onDone: (s: RunSummary | null) => void }) {
   useEffect(() => {
     if (box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [lines]);
+  // every bit that comes in is told: none for a while, in the middle of a download, is a line that is down
+  useEffect(() => {
+    setQuiet(false);
+    if (now?.stage !== "images" || !now.loading) return;
+    const timer = setTimeout(() => setQuiet(true), QUIET_MS);
+    return () => clearTimeout(timer);
+  }, [now]);
   return (
     <>
       {now ? (
@@ -264,6 +272,11 @@ export function RunLog(p: { onDone: (s: RunSummary | null) => void }) {
           <p>{progressText(now)}</p>
           {now.stage === "images" ? (
             <progress aria-label="Services downloaded" value={now.ready} max={now.total} />
+          ) : null}
+          {quiet ? (
+            <Notice kind="warn">
+              <span id="run-quiet">{QUIET_TEXT}</span>
+            </Notice>
           ) : null}
         </div>
       ) : null}

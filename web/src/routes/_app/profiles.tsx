@@ -62,6 +62,14 @@ function meanings(on: {
 /** Not crypto.randomUUID: the panel is often opened over plain HTTP, where browsers leave that out. */
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => (b % 36).toString(36)).join("");
 
+/** Why a name will not do, before it is saved: the server's own words for it are for a file (src/config.ts). */
+function nameProblem(name: string, others: readonly Profile[], admin: string | undefined): string | null {
+  const is = (x: string | undefined) => x?.trim().toLowerCase() === name.trim().toLowerCase();
+  if (is(admin))
+    return `“${name.trim()}” is already your login for this panel, and a profile needs a name of its own. Add an initial, for example “${name.trim()} B”.`;
+  return others.some((x) => is(x.name)) ? `There is already a profile called “${name.trim()}”.` : null;
+}
+
 function ProfilesPage() {
   const page = usePage("/profiles");
   const c = page.cfg.config;
@@ -69,6 +77,7 @@ function ProfilesPage() {
   const [people, setPeople] = useState<Profile[]>(saved);
   const [name, setName] = useState("");
   const [err, setErr] = useState("");
+  const [nameErr, setNameErr] = useState("");
   // over Tailscale only by the way in Loge makes itself: elsewhere the setting means "at home" (src/wire/player.ts)
   const tailnet = c.access?.mode === "tailscale";
   const before: OpenProfiles =
@@ -90,9 +99,13 @@ function ProfilesPage() {
   const change = (id: string, patch: Partial<Profile>) =>
     setPeople((all) => all.map((p) => (p.id === id ? { ...p, ...patch } : p)));
 
+  /** The list with the name that was typed; null when that one will not do. */
   const add = () => {
     const n = name.trim();
     if (!n) return people;
+    const why = nameProblem(n, people, c.admin?.user);
+    setNameErr(why ?? "");
+    if (why) return null;
     // the first one is whoever sets Loge up: they need not ask themselves
     const next = [...people, { id: newId(), name: n, newTitles: people.length ? ("ask" as const) : ("auto" as const) }];
     setPeople(next);
@@ -104,6 +117,9 @@ function ProfilesPage() {
     setErr("");
     // a name typed and not added yet counts: leaving it out would lose it without a word
     const list = add();
+    if (!list) return;
+    const why = list.map((p, i) => nameProblem(p.name, list.slice(0, i), c.admin?.user)).find((x) => x);
+    if (why) return setErr(why);
     try {
       // the section is saved as a whole: what else is in it stays
       const changed = {
@@ -225,12 +241,20 @@ function ProfilesPage() {
             label="Name of a new person"
             placeholder={people.length ? "Name" : "Your name"}
             value={name}
-            onChange={setName}
+            onChange={(v) => {
+              setName(v);
+              setNameErr("");
+            }}
           />
           <button type="submit" disabled={!name.trim() || people.length >= 20}>
             {people.length ? "Add" : "Add me"}
           </button>
         </form>
+        {nameErr ? (
+          <Notice kind="error">
+            <span id="name-taken">{nameErr}</span>
+          </Notice>
+        ) : null}
         {saved.some((x) => !people.some((p) => p.id === x.id)) ? (
           <p className="muted" id="removed-note">
             Removed people can no longer sign in after the next Apply. Their history stays: add the same name again to

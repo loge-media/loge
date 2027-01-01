@@ -30,6 +30,8 @@ export interface StorageCheck {
   gone?: true;
   /** Folders for media or downloads that were not there at all before this check (as on the host or the NAS). */
   absent?: string[];
+  /** A video in the media folder that is in none of Loge's folders (as on the host or the NAS). See `looseWarning`. */
+  loose?: string;
   /** What an Apply keeps of a check that passed, for the next one. See `gone`. */
   folders?: Folders;
 }
@@ -66,6 +68,22 @@ export function absentWarning(r: Pick<StorageCheck, "absent">): string | undefin
   if (!a?.length) return undefined;
   const one = a.length === 1;
   return `${a.join(" and ")} ${one ? "is" : "are"} not there yet; Apply makes ${one ? "it" : "them"}, empty. If you have films there already, check the spelling, and that the disk is mounted.`;
+}
+
+/** What Jellyfin plays as a film or an episode; other files alone (notes, pictures) are no library. */
+export const VIDEO =
+  /\.(3gp|asf|avi|divx|flv|iso|m2ts|m4v|mk3d|mkv|mov|mp4|mpe?g|mts|ogm|ogv|strm|ts|vob|webm|wmv|wtv)$/i;
+
+/** For a storage test: films somebody already has, where Loge does not look for them. */
+export function looseWarning(c: Config, r: Pick<StorageCheck, "loose">): string | undefined {
+  if (!r.loose) return undefined;
+  const at = (folder: string) => `${c.storage.media.replace(/\/+$/, "")}/${folder}`;
+  const apps = arrApps(c.content);
+  const to = [
+    ...(apps.includes("radarr") ? [`films in ${at("Movies")}`] : []),
+    ...(apps.includes("sonarr") ? [`series in ${at("TV")}`] : []),
+  ];
+  return `Loge looks for ${to.join(" and ")} only, and there are videos elsewhere in the media folder, for example ${r.loose}. Move what Loge should show.`;
 }
 
 /** Marks a storage whose library folders Loge has used in a run: from then on what is in them is (also) Loge's. */
@@ -327,7 +345,7 @@ export async function ensureImage(
   progress?.start(ref);
   for (let i = 0; ; i++) {
     try {
-      await docker.pull(ref, progress && ((id, bytes) => progress.layer(id, bytes)));
+      await docker.pull(ref, progress && ((id, bytes, whole) => progress.layer(id, bytes, whole)));
       progress?.ready(ref);
       return;
     } catch (e) {
@@ -382,6 +400,8 @@ export interface StorageOpts {
    * held all the while, or an Apply could have found them and count on them.
    */
   tidy?: boolean;
+  /** look for videos outside Loge's folders, too (`loose`) */
+  loose?: boolean;
 }
 
 /**
@@ -396,7 +416,7 @@ export async function checkStorage(
   opts: StorageOpts = {},
 ): Promise<StorageCheck> {
   const undo: (() => Promise<unknown>)[] = [];
-  const r = await check(docker, c, log, opts.known, opts.tidy ? undo : undefined);
+  const r = await check(docker, c, log, opts, opts.tidy ? undo : undefined);
   for (const f of undo.reverse()) await f().catch(() => {}); // an empty folder that stays is no reason to fail
   return r;
 }
@@ -405,7 +425,7 @@ async function check(
   docker: Docker,
   c: Config,
   log: ((m: string) => void) | undefined,
-  known: unknown,
+  { known, loose }: StorageOpts,
   /** filled with how to remove what the check makes */
   undo: (() => Promise<unknown>)[] | undefined,
 ): Promise<StorageCheck> {
@@ -624,10 +644,13 @@ async function check(
         lines.push({ ok: false, text: "downloads and media are separate mounts: imports will copy files" });
       }
     }
+    const aside =
+      loose && apps.length ? await looseVideo(run, [...dirs, st.movies, st.tv], own, !!c.storage.nas) : undefined;
     return {
       ok: true,
       lines,
       folders,
+      ...(aside ? { loose: shown(aside) } : {}),
       ...(absent.length ? { absent } : {}),
       ...(hardlinks === undefined ? {} : { hardlinks }),
       ...(existing?.length ? { existing } : {}),
@@ -637,6 +660,23 @@ async function check(
     const msg = (e as Error).message;
     return fail(lines, msg, !!missingFolder(msg) && (await onSynology(docker)));
   }
+}
+
+/**
+ * A video outside `own` in the media folder, at most as deep as `Films/A Film (2020)/film.mkv`. Only a hint hangs on it: a
+ * large or slow disk gets ten seconds, and folders with a dot, @ or # in front (recycle bins, a NAS's own) are left out.
+ */
+async function looseVideo(
+  run: (script: string, user?: string) => Promise<{ code: number; output: string }>,
+  own: string[],
+  user: string,
+  nas: boolean,
+): Promise<string | undefined> {
+  const skip = own.filter((d) => d.startsWith("/media/")).map((d) => `-path ${q(d)}`);
+  const script = `timeout 10 find /media -mindepth 1 -maxdepth 3 \\( ${[...skip, "-name '.*'", "-name '@*'", "-name '#*'"].join(" -o ")} \\) -prune -o -type f -print 2>/dev/null | grep -iEm1 ${q(VIDEO.source)}; exit 0`;
+  const r = await run(script, nas ? user : undefined).catch(() => undefined);
+  const found = r?.output.split("\n")[0]?.trim();
+  return found?.startsWith("/media/") ? found : undefined;
 }
 
 /** The write test's line for a folder whose owner the services' user cannot read. */

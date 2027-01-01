@@ -1562,6 +1562,21 @@ it("says why there is no list of addresses", async () => {
   await page.close();
 });
 
+it("says where films belong, and names one that lies elsewhere", async () => {
+  const { page, api } = await open(390);
+  const loose =
+    "Loge looks for films in /srv/media/Movies and series in /srv/media/TV only, and there are videos elsewhere.";
+  api["POST /api/storage/test"] = { ok: true, lines: [], hardlinks: true, warning: null, loose, owner: null };
+  await page.goto(`${url}/storage`);
+  await page.getByText("Films you already have belong in Movies/ below it, series in TV/.").waitFor();
+  await page.locator("#save").click();
+  await page.locator("#loose-films").getByText(loose).waitFor();
+  expect(await overflow(page)).toBe(0);
+  // it is a hint: the way on is open
+  expect(await page.locator("#save").textContent()).not.toBe("Test");
+  await page.close();
+});
+
 it("says when a folder with files belongs to someone else, and offers to run as its owner", async () => {
   const { page, api } = await open(390);
   const note = "/srv/media/Movies already has files and belongs to 1026:100. Loge leaves its owner as it is.";
@@ -2154,6 +2169,100 @@ it("says in a sentence what the run is doing, with the images that are there", a
   await say("progress", JSON.stringify({ stage: "health" }));
   await page.locator("#run-now").getByText("Waiting until every service answers.").waitFor();
   expect(await bar.count()).toBe(0);
+  await page.close();
+});
+
+it("says when nothing comes in during a download, and not while Docker unpacks or only waits", async () => {
+  const { page, api } = await open(390);
+  api["GET /api/run"] = { running: "apply", id: "run-1", last: null, pending: false };
+  await page.clock.install();
+  await page.addInitScript(`{
+    const real = window.fetch;
+    window.fetch = (url, init) => String(url) !== "/api/run/events" ? real(url, init) : Promise.resolve(new Response(
+      new ReadableStream({ start: (c) => { window.say = (text) => c.enqueue(new TextEncoder().encode(text)); } })));
+  }`);
+  const images = async (ready: number, bytes: number, loading: boolean) => {
+    const data = JSON.stringify({ stage: "images", ready, total: 12, bytes, loading });
+    await page.evaluate(`window.say(${JSON.stringify(`event: progress\ndata: ${data}\n\n`)})`);
+    await page.locator("#run-now").getByText(`${ready} of 12 ready`).waitFor();
+  };
+  const quiet = page.locator("#run-quiet");
+  await page.goto(`${url}/apply`);
+  await page.getByText("Working…").waitFor();
+  await images(0, 0, false);
+  await page.clock.runFor(60_000);
+  expect(await quiet.count()).toBe(0);
+  await images(1, 5_000_000, true);
+  await page.clock.runFor(25_000);
+  await images(2, 6_000_000, true);
+  await page.clock.runFor(25_000);
+  expect(await quiet.count()).toBe(0);
+  await page.clock.runFor(6_000);
+  await quiet.getByText("No new data has come in for half a minute").waitFor();
+  expect(await overflow(page)).toBe(0);
+  // it comes in again; then the last download is through, and the rest is Docker's work
+  await images(3, 7_000_000, true);
+  await expect.poll(() => quiet.count()).toBe(0);
+  await images(4, 8_000_000, false);
+  await page.clock.runFor(60_000);
+  expect(await quiet.count()).toBe(0);
+  await page.close();
+});
+
+it("says on Services that missing ones wait for an Apply, and leads there", async () => {
+  const { page, api } = await open(390);
+  const missing = { state: "missing", status: "", healthy: null };
+  api["GET /api/services"] = [service("jellyfin", missing), service("radarr", missing)];
+  api["GET /api/run"] = { running: null, id: null, last: null, pending: true };
+  await page.goto(`${url}/services`);
+  const note = page.locator("#not-applied");
+  await note.getByText("2 services are still missing. Apply installs what is missing.").waitFor();
+  expect(await overflow(page)).toBe(0);
+  await page.locator("#to-apply").click();
+  await page.waitForURL("**/apply");
+  // one that is missing although everything is applied is another matter
+  api["GET /api/run"] = { running: null, id: null, last: last(), pending: false };
+  await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith("/api/run")),
+    page.getByRole("link", { name: "Services", exact: true }).first().click(),
+  ]);
+  await page.locator("#svc-stats").waitFor();
+  await expect.poll(() => note.count()).toBe(0);
+  await page.close();
+});
+
+it("says at once when a profile's name is taken, in words for the person who typed it", async () => {
+  const { page, api } = await open(390);
+  const saved = (api["GET /api/config"] as { config: { admin?: { user: string } } }).config;
+  saved.admin = { user: "dora" };
+  let sent = 0;
+  page.on("request", (r) => {
+    if (r.method() === "PUT") sent++;
+  });
+  await page.goto(`${url}/profiles`);
+  const name = page.locator("#new-person");
+  const taken = page.locator("#name-taken");
+  await name.fill("Dora");
+  await page.getByRole("button", { name: "Add me" }).click();
+  await taken.getByText("“Dora” is already your login for this panel").waitFor();
+  expect(await page.locator("[data-profile]").count()).toBe(0);
+  expect(await overflow(page)).toBe(0);
+  // typed and not added: saving says the same
+  await page.locator("#save").click();
+  await taken.waitFor();
+  await name.fill("Dora B");
+  expect(await taken.count()).toBe(0);
+  await name.press("Enter");
+  await page.locator('[data-profile="Dora B"]').waitFor();
+  await name.fill("dora b");
+  await name.press("Enter");
+  await taken.getByText("There is already a profile called “dora b”.").waitFor();
+  await name.fill("");
+  // and for a name that is changed in the list
+  await page.getByLabel("Name of Dora B").fill("DORA");
+  await page.locator("#save").click();
+  await page.getByText("“DORA” is already your login for this panel").waitFor();
+  expect(sent).toBe(0);
   await page.close();
 });
 
