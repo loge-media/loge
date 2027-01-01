@@ -5,6 +5,7 @@
 - [A port is taken](#a-port-is-taken)
 - [The media folder is not there](#the-media-folder-is-not-there)
 - [A service cannot be downloaded](#a-service-cannot-be-downloaded)
+- ["exec format error" after a power cut](#exec-format-error-after-a-power-cut)
 - [Jellyfin stays at "starting"](#jellyfin-stays-at-starting)
 - [Docker is slow](#docker-is-slow)
 - [Two runs at once](#two-runs-at-once)
@@ -62,6 +63,41 @@ three times; after that the red row says what was in the way: no address for the
 Docker Hub's limit. Docker's own words are behind it. `docker pull` with the image's name on the computer Loge runs on shows
 whether it works there. Then press Apply again: what is there already is not downloaded a second time.
 
+## "exec format error" after a power cut
+
+The power went out while Docker downloaded the services, and now one of them keeps restarting. Its red row or its log says
+`exec format error`, sometimes only that it keeps restarting. Apply does not help. Files of the download that were not on the
+disk yet are empty, and Docker takes the image for complete all the same. An orderly restart of the computer does no such harm.
+
+Make Docker forget the image, on the computer Loge runs on:
+
+```sh
+# which services do not run, each with its image
+docker ps -a --filter name=loge- --filter status=restarting --filter status=exited --format '{{.Names}}  {{.Image}}'
+
+# what the service itself says
+docker logs --tail 5 <name>
+
+# for each one with this error: remove the container, then its image
+docker rm -f <name>
+docker rmi <image>
+
+# once at the end: what is left of the download that was cut off
+docker image prune -f
+```
+
+Then press Apply: it downloads the image again and makes the container anew.
+
+- **Settings and data of the service stay.** They are in Docker volumes (`loge-…`) and in your media folder, outside the
+  container. That is so for the front door (Caddy) too: its certificates are in the volume `loge-caddy-data`, and what it serves
+  comes from Loge.
+- **Do not leave out the last command.** Docker keeps the broken files for some hours after a download that was cut off, and
+  would use them again. `docker image prune` looks at the whole computer: it removes every image without a name that no
+  container uses, not only Loge's.
+
+An image for another kind of processor ends with the same words. Loge's services do not get there: Docker picks the right image
+by itself, and on ARM it already refuses Loge's own ("no matching manifest"), [as there is none yet](install.md).
+
 ## Jellyfin stays at "starting"
 
 It may have been cut off while it changed its database, by a power cut for example. The next Apply repairs that:
@@ -76,7 +112,7 @@ silent for 10 minutes, helper containers for their own time limit). `DOCKER_TIME
 
 Only one run changes containers at a time. While the panel or a job runs, `apply` prints who is running and exits with code 3,
 and the panel refuses Apply while a run from the shell is going. The lock is `/data/run.lock`; one without a sign of life for a
-minute is taken over.
+minute is taken over. So after a power cut in the middle of a run, Apply can say for up to a minute that this run is still going.
 
 A run whose lock looked stale for over a minute (a paused container, a clock step) and was taken over by another run stops before
 its next container or step with a failed "loge / lock" step. What it did until then stays in its result. So the two do not go on
