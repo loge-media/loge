@@ -311,14 +311,15 @@ class Window : Form
         web.CoreWebView2.ContainsFullScreenElementChanged += delegate { FullScreen(web.CoreWebView2.ContainsFullScreenElement); };
         web.CoreWebView2.PermissionRequested += delegate (object o, CoreWebView2PermissionRequestedEventArgs p) { p.State = CoreWebView2PermissionState.Deny; };
         web.CoreWebView2.SourceChanged += delegate { bar.Visible = !full && Plain(); };
+        // Edge's own error page has no way back. The status alone does not tell: a page that gives way to another while it loads
+        // is "ConnectionAborted", and one of ours in its place would stop the other, and then itself, without an end
+        ulong error = 0;
+        web.CoreWebView2.ContentLoading += delegate (object o, CoreWebView2ContentLoadingEventArgs c) { if (c.IsErrorPage) error = c.NavigationId; };
         web.CoreWebView2.NavigationCompleted += delegate (object o, CoreWebView2NavigationCompletedEventArgs n)
         {
-            // Edge's own error page has no way back
             CoreWebView2WebErrorStatus w = n.WebErrorStatus;
-            if (!n.IsSuccess && (w == CoreWebView2WebErrorStatus.CannotConnect || w == CoreWebView2WebErrorStatus.ConnectionAborted
-                || w == CoreWebView2WebErrorStatus.ConnectionReset || w == CoreWebView2WebErrorStatus.Disconnected
-                || w == CoreWebView2WebErrorStatus.ServerUnreachable || w == CoreWebView2WebErrorStatus.Timeout))
-                Splash("failed", "The page does not answer (" + w + ").");
+            if (!n.IsSuccess && n.NavigationId == error)
+                Splash("failed", "The page does not answer" + (w == CoreWebView2WebErrorStatus.Unknown ? "." : " (" + w + ")."));
         };
         web.CoreWebView2.ProcessFailed += delegate (object o, CoreWebView2ProcessFailedEventArgs f)
         {
