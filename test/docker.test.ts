@@ -192,6 +192,51 @@ describe("Docker client timeouts", () => {
     expect(Date.now() - started).toBeGreaterThan(300);
   });
 
+  // Docker downloads a few layers at a time and says nothing about an image that waits for its turn: with a slow
+  // connection that is far longer than ten minutes.
+  it("does not give up on a pull that waits while another one comes in", async () => {
+    const done = `${JSON.stringify({ status: "Downloaded newer image" })}\n`;
+    let waiting: ServerResponse | undefined;
+    const socket = await daemon((req, res) => {
+      if (req.url?.includes("waits")) {
+        waiting = res;
+        return;
+      }
+      let n = 0;
+      const t = setInterval(() => {
+        res.write(`${JSON.stringify({ status: "Downloading" })}\n`);
+        if (++n < 20) return;
+        clearInterval(t);
+        res.end(done);
+        waiting?.end(done);
+      }, 50);
+    });
+    const docker = new Docker(socket);
+    const started = Date.now();
+    await Promise.all([
+      docker.pull("example/waits:1.0", undefined, 300),
+      docker.pull("example/comes:1.0", undefined, 300),
+    ]);
+    expect(Date.now() - started).toBeGreaterThan(900);
+  });
+
+  it("gives up on pulls once none of them has said anything for that long", async () => {
+    const socket = await daemon((req, res) => {
+      if (!req.url?.includes("stops")) return;
+      for (const ms of [0, 100, 200]) setTimeout(() => res.write(`${JSON.stringify({ status: "Downloading" })}\n`), ms);
+    });
+    const docker = new Docker(socket);
+    const started = Date.now();
+    const ends = await Promise.allSettled([
+      docker.pull("example/waits:1.0", undefined, 300),
+      docker.pull("example/stops:1.0", undefined, 300),
+    ]);
+    expect(ends.map((e) => e.status)).toEqual(["rejected", "rejected"]);
+    expect(String((ends[0] as PromiseRejectedResult).reason)).toMatch(/waits.* within 0\.3 s/);
+    expect(Date.now() - started).toBeGreaterThan(450);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
   it("says how much of each layer has come, also when a chunk ends inside a line", async () => {
     const lines = [
       { status: "Pulling fs layer", id: "a" },

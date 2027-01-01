@@ -95,6 +95,75 @@ describe("the schedule after the clock was moved back (#62)", () => {
   });
 });
 
+describe("right after a run", () => {
+  const setup = () => {
+    const dir = mkdtempSync(join(tmpdir(), "loge-jobs-"));
+    writeFileSync(
+      join(dir, "loge.yaml"),
+      stringify({
+        version: 1,
+        mode: "download",
+        storage: { media: "/m", downloads: "/m/dl" },
+        admin: { passwordFile: "/x" },
+        plugins: ["core", "downloads"],
+      }),
+    );
+    const store = new Store(dir);
+    store.set("panel.setupDone", true);
+    return { dir, store };
+  };
+  const id = "first-imports";
+  const noServices = async () => {
+    throw new Error("no services here");
+  };
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("the jobs start at once: the first films are not to wait for the next minute", async () => {
+    const { dir, store } = setup();
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    let busy = true;
+    const stop = startJobs(dir, store, () => busy, noServices);
+    vi.advanceTimersByTime(5_000);
+    expect(jobStates(store)[id]).toBeUndefined();
+    busy = false;
+    vi.advanceTimersByTime(1_000);
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(jobStates(store)[id]?.status).toBe("failed"));
+    stop();
+  });
+
+  it("without a run nothing starts before its minute", async () => {
+    const { dir, store } = setup();
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const stop = startJobs(dir, store, () => false, noServices);
+    vi.advanceTimersByTime(59_000);
+    vi.useRealTimers();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(jobStates(store)).toEqual({});
+    stop();
+  });
+
+  it("one that was skipped as its services were missing tries again; the others keep their interval", async () => {
+    const { dir, store } = setup();
+    const at = new Date().toISOString();
+    const kept = { at, status: "ok" };
+    store.set("jobs", { [id]: { at, status: "skipped", detail: "missing: jellyfin" }, "download-health": kept });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    let busy = true;
+    const stop = startJobs(dir, store, () => busy, noServices);
+    vi.advanceTimersByTime(1_000);
+    busy = false;
+    vi.advanceTimersByTime(1_000);
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(jobStates(store)["settings-backup"]?.status).toBe("failed"));
+    await vi.waitFor(() => expect(jobStates(store)[id]?.status).toBe("failed"));
+    expect(jobStates(store)["download-health"]).toEqual(kept);
+    stop();
+  });
+});
+
 describe("a job that hangs (#84)", () => {
   const setup = () => {
     const dir = mkdtempSync(join(tmpdir(), "loge-jobs-"));

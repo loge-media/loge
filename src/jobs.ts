@@ -161,7 +161,10 @@ export function nextRun(job: Pick<Job, "everyMinutes">, last: JobState): number 
 export const due = (job: Pick<Job, "everyMinutes">, last: JobState | undefined, now: number): boolean =>
   !last || fromTheFuture(last.at, now) || !(now < nextRun(job, last));
 
-/** Check every minute which jobs are due. Returns a stop function. */
+/**
+ * Check every minute which jobs are due, and right after a run: the first films are not to wait for the next minute, when
+ * someone opens the player. One that was skipped as its services were missing is due then, too. Returns a stop function.
+ */
 export function startJobs(
   dataDir: string,
   store: Store,
@@ -169,14 +172,18 @@ export function startJobs(
   ctxOf: MakeCtx = makeCtx,
 ): () => void {
   let running = false;
+  let afterRun = false;
   const tick = async () => {
     const path = join(dataDir, "loge.yaml");
     if (running || engineBusy() || !existsSync(path) || !store.get("panel.setupDone")) return;
     running = true;
+    const ran = afterRun;
+    afterRun = false;
     try {
       const states = jobStates(store);
       for (const job of jobs(loadConfig(path))) {
-        if (!due(job, states[job.id], Date.now())) continue;
+        const last = states[job.id];
+        if (!due(job, last, Date.now()) && !(ran && last?.status === "skipped")) continue;
         // runJob records failures itself; one job's trouble must not hold up the others.
         const s = await runJob(dataDir, store, job, () => {}, ctxOf).catch(
           (e: Error): JobState => ({ at: new Date().toISOString(), status: "failed", detail: e.message }),
@@ -190,6 +197,19 @@ export function startJobs(
     }
   };
   const t = setInterval(tick, 60_000);
+  let wasBusy = false;
+  const end = setInterval(() => {
+    const busy = engineBusy();
+    if (wasBusy && !busy) {
+      afterRun = true;
+      void tick();
+    }
+    wasBusy = busy;
+  }, 1_000);
   t.unref();
-  return () => clearInterval(t);
+  end.unref();
+  return () => {
+    clearInterval(t);
+    clearInterval(end);
+  };
 }
