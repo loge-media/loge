@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { panelUrl } from "../../../../web/src/lib/edition.ts";
 import { WATCH } from "../../../../web/src/lib/window-bar.ts";
 import { useT } from "../../i18n/index.ts";
+import { useDocumentTitle } from "../../lib/use-document-title.ts";
 import { Screen } from "../shell/screen.tsx";
 import { safeRedirect } from "./session.ts";
 
@@ -21,6 +22,7 @@ export function signInBack(): string | undefined {
 /** Loge Desktop has no passwords: the panel signs the browser in, and sends it back with a one-time code. */
 export function DesktopSignIn({ back }: { back: string | undefined }) {
   const { t } = useT();
+  useDocumentTitle(t("login.submit"));
   const [stuck, setStuck] = useState(() => Date.now() - Number(sessionStorage.getItem(AT)) < AGAIN_MS);
   useEffect(() => {
     if (stuck) return;

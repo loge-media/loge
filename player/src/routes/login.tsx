@@ -6,8 +6,6 @@ import { DesktopSignIn } from "../features/auth/desktop-sign-in.tsx";
 import { LoginPage } from "../features/auth/login-page.tsx";
 import { consumeSignedOut, meQueryKey, meQueryOptions, safeRedirect } from "../features/auth/session.ts";
 import { homeQuery } from "../features/home/queries.ts";
-import { useT } from "../i18n/index.ts";
-import { useDocumentTitle } from "../lib/use-document-title.ts";
 
 interface LoginSearch {
   redirect?: string;
@@ -35,8 +33,6 @@ export const Route = createFileRoute("/login")({
 });
 
 function LoginRoute() {
-  const { t } = useT();
-  useDocumentTitle(t("login.submit"));
   const router = useRouter();
   const { redirect: target } = Route.useSearch();
   const { queryClient } = Route.useRouteContext();

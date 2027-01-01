@@ -1608,7 +1608,90 @@ describe("the Loge player in a browser", () => {
     return ((await issued.json()) as { code: string }).code;
   };
 
+  const BEN_WITH_PIN = [{ userId: USERS.ben.id, name: "ben", lock: "pin", requests: true, keep: true }] as const;
+  /** From the question who is watching to ben's own page. */
+  const pickBen = async (page: Page) => {
+    await page.getByRole("button", { name: "ben, with PIN" }).click();
+    await page.getByLabel("PIN or password").fill(USERS.ben.password);
+    await page.keyboard.press("Enter");
+    await page.waitForURL(`${base}/`);
+    await page.getByRole("button", { name: "Account of ben" }).waitFor();
+  };
+
+  it("somebody else is picked in another tab: the film of the one before ends, is not theirs, and every tab says who it is", async () => {
+    await configure();
+    try {
+      const { page } = await signedIn();
+      await configure({ profiles: [...BEN_WITH_PIN] });
+      const list = await page.context().newPage();
+      await list.goto(`${base}/films`);
+      await list.getByRole("button", { name: "Account of ada" }).waitFor();
+      await playFilm(page);
+      await expect.poll(() => playedSeconds(page), { timeout: 5_000 }).toBeGreaterThan(1);
+      const mark = jf.calls.length;
+
+      const other = await page.context().newPage();
+      await other.goto(`${base}/auth/handoff#code=${await codeForAda()}&who=1`);
+      await pickBen(other);
+
+      await page.waitForURL(`${base}/`);
+      for (const tab of [page, list]) await tab.getByRole("button", { name: "Account of ben" }).waitFor();
+      expect(new URL(list.url()).pathname).toBe("/films");
+      await until(() => callsTo("/Videos/ActiveEncodings", mark).length > 0, "the transcode clean-up");
+      const bens = jf.calls.slice(mark).filter((c) => {
+        const token = /Token="([^"]+)"/.exec(c.headers.get("authorization") ?? "")?.[1];
+        return token !== undefined && jf.tokens.get(token) === USERS.ben.id;
+      });
+      expect(bens.some((c) => c.path === "/Videos/ActiveEncodings")).toBe(true);
+      expect(bens.filter((c) => c.path.startsWith("/Sessions/Playing"))).toEqual([]);
+    } finally {
+      await closeAll();
+      await configure();
+    }
+  });
+
+  it('"Watch now" still asks when the page is loaded anew meanwhile, and when the profiles cannot be asked for twice', async () => {
+    await configure({ profiles: [...BEN_WITH_PIN] });
+    try {
+      const { page } = await open();
+      const who = page.getByRole("heading", { name: "Who's watching?" });
+      const code = await codeForAda();
+      let asked = 0;
+      await page.route("**/api/profiles", () => void asked++);
+      await page.goto(`${base}/auth/handoff#code=${code}&who=1`);
+      await expect.poll(() => asked).toBe(1);
+      expect(page.url()).toBe(`${base}/auth/handoff?who=1`);
+      await page.unroute("**/api/profiles");
+      await page.reload();
+      await who.waitFor();
+      expect(await page.title()).toBe("Who's watching? · Loge");
+
+      await page.route("**/api/profiles", async (route) => {
+        if (++asked === 1) await route.continue();
+        else await route.fulfill({ status: 502, json: { error: "upstream-error" } });
+      });
+      asked = 0;
+      await page.goto("about:blank");
+      await page.goto(`${base}/auth/handoff#code=${code}&who=1`);
+      await who.waitFor();
+      await expect.poll(() => asked).toBe(2);
+      await page.waitForTimeout(300);
+      await who.waitFor();
+
+      // not their PIN after all: the keyboard goes on from where it was
+      await page.getByRole("button", { name: "ben, with PIN" }).click();
+      await page.getByLabel("PIN or password").waitFor();
+      await page.getByRole("button", { name: "Other profile" }).click();
+      const focused = () => page.evaluate("document.activeElement?.getAttribute('aria-label')");
+      await expect.poll(focused).toBe("ben, with PIN");
+    } finally {
+      await closeAll();
+      await configure();
+    }
+  });
+
   it('"Watch now" asks who is watching, also when Loge\'s user is signed in, and signs in by itself without profiles', async () => {
+    await configure();
     const { page } = await open();
     const who = page.getByRole("heading", { name: "Who's watching?" });
     const account = (name: string) => page.getByRole("button", { name: `Account of ${name}` });
@@ -1616,9 +1699,7 @@ describe("the Loge player in a browser", () => {
     await page.goto(`${base}/auth/handoff#code=${await codeForAda()}&who=1`);
     await page.waitForURL(`${base}/`);
     await account("ada").waitFor();
-    await configure({
-      profiles: [{ userId: USERS.ben.id, name: "ben", lock: "pin", requests: true, keep: true }],
-    });
+    await configure({ profiles: [...BEN_WITH_PIN] });
     try {
       const code = await codeForAda();
       const sent: string[] = [];

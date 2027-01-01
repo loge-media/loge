@@ -73,6 +73,8 @@ export function createApp(): { queryClient: QueryClient; router: AppRouter } {
  */
 function forgetOtherAccounts(queryClient: QueryClient, router: AppRouter): void {
   let last: string | undefined;
+  const tabs = new BroadcastChannel("loge.signed-in");
+  tabs.onmessage = () => void queryClient.invalidateQueries({ queryKey: meQueryKey });
   queryClient.getQueryCache().subscribe((event) => {
     if (
       event.type !== "updated" ||
@@ -80,6 +82,8 @@ function forgetOtherAccounts(queryClient: QueryClient, router: AppRouter): void 
       hashKey(event.query.queryKey) !== hashKey(meQueryKey)
     )
       return;
+    // set by a sign-in on this page, not an answer about the session
+    if (event.action.manual) tabs.postMessage(null);
     const { userId } = event.query.state.data as Me;
     const other = last !== undefined && last !== userId;
     last = userId;
@@ -88,7 +92,9 @@ function forgetOtherAccounts(queryClient: QueryClient, router: AppRouter): void 
     void queryClient.resetQueries({
       predicate: (q) => !["config", "auth", "profiles"].includes(String(q.queryKey[0])),
     });
-    void router.invalidate();
+    // What the last account was watching ends; it is not the next one's.
+    if (router.state.location.pathname.startsWith("/watch/")) void router.navigate({ to: "/", replace: true });
+    else void router.invalidate();
   });
 }
 

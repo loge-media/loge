@@ -4,26 +4,23 @@ import { useState } from "react";
 import type { Me } from "../../../../src/player/contracts.ts";
 import { desktop } from "../../../../web/src/lib/edition.ts";
 import { useT } from "../../i18n/index.ts";
-import { api } from "../../lib/api.ts";
+import { useDocumentTitle } from "../../lib/use-document-title.ts";
 import { Wordmark } from "../../ui/brand-mark.tsx";
 import { PosterWall } from "../../ui/poster-wall.tsx";
 import { useConfig } from "../shell/config.ts";
 import { LoginForm } from "./login-form.tsx";
 import { ProfilePicker } from "./profile-picker.tsx";
+import { profilesQuery } from "./session.ts";
 
 export function LoginPage({ onSuccess }: { onSuccess: (me: Me) => void }) {
   const { t } = useT();
   const { features } = useConfig();
   const [other, setOther] = useState(false);
   // From outside, and when this fails, there is nobody to pick: the form is always there.
-  const profiles = useQuery({
-    queryKey: ["profiles"],
-    queryFn: ({ signal }) => api.profiles({ signal }),
-    retry: false,
-    staleTime: 0,
-  });
+  const profiles = useQuery(profilesQuery);
   const list = profiles.data?.profiles ?? [];
   const pick = list.length > 0 && !other;
+  useDocumentTitle(t(pick ? "profiles.title" : "login.submit"));
   const eyebrow = [features.includes("films") && t("nav.films"), features.includes("series") && t("nav.series")]
     .filter(Boolean)
     .join(" · ");
