@@ -14,7 +14,11 @@ while ((KEYS.at(-1) as number) < 595)
 async function opened(startTicks: number | undefined = undefined, over: { copied?: boolean; patience?: number } = {}) {
   const h = harness({}, over.patience ? { mediaPatienceMs: over.patience } : {});
   if (over.copied !== false) h.jf.state.copied = { seconds: 600, keys: KEYS };
-  const cookie = await h.login();
+  let cookie = await h.login();
+  /** The same person signs in once more in another tab. */
+  const signInAgain = async () => {
+    cookie = await h.login();
+  };
   const asked = { mediaSourceId: IDS.streamSource, subtitleIndex: -1, maxBitrate: 80_000_000, startTicks };
   const profile = { Name: "test", MaxStreamingBitrate: 80_000_000, DirectPlayProfiles: [] };
   const res = await h.post(`/api/items/${IDS.streamFilm}/play`, { ...asked, profile }, cookie);
@@ -76,7 +80,7 @@ async function opened(startTicks: number | undefined = undefined, over: { copied
     };
     return { go, asked };
   };
-  return { h, cookie, play, open, listAt, report, ended, hold };
+  return { h, cookie, signInAgain, play, open, listAt, report, ended, hold };
 }
 
 /** No second of the film is missing or comes twice: each piece begins where the one before it ended. */
@@ -141,6 +145,20 @@ describe("a film that is only repacked", () => {
     const said = h.jf.calls.filter((c) => c.path.startsWith("/Sessions/Playing"));
     expect(said.map((c) => JSON.parse(c.body).PlaySessionId)).toEqual([`${id}-2`, `${id}-2`]);
     expect(ended().at(-1)).toBe(`${id}-2`);
+  });
+
+  it("the same person signs in again in another tab: what is ended and reported is the encoder that runs now", async () => {
+    const { open, h, play, report, ended, signInAgain } = await opened();
+    await open(0);
+    await report("start");
+    await signInAgain();
+    await open(250);
+    await open(100);
+    await vi.waitFor(() => expect(ended()).toHaveLength(1));
+    await report("stop");
+    const stopped = h.jf.calls.filter((c) => c.path === "/Sessions/Playing/Stopped");
+    expect(stopped.map((c) => JSON.parse(c.body).PlaySessionId)).toEqual([`${play.playSessionId}-1`]);
+    expect(ended().at(-1)).toBe(`${play.playSessionId}-1`);
   });
 
   it("starts where /play was told to, and Jellyfin never hears of it", async () => {

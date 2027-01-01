@@ -73,8 +73,9 @@ export function createApp(): { queryClient: QueryClient; router: AppRouter } {
  */
 function forgetOtherAccounts(queryClient: QueryClient, router: AppRouter): void {
   let last: string | undefined;
-  const tabs = new BroadcastChannel("loge.signed-in");
-  tabs.onmessage = () => void queryClient.invalidateQueries({ queryKey: meQueryKey });
+  // Not in older Safaris and televisions: there a tab finds out when somebody comes back to it.
+  const tabs = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("loge.signed-in");
+  tabs?.addEventListener("message", () => void queryClient.invalidateQueries({ queryKey: meQueryKey }));
   queryClient.getQueryCache().subscribe((event) => {
     if (
       event.type !== "updated" ||
@@ -83,7 +84,7 @@ function forgetOtherAccounts(queryClient: QueryClient, router: AppRouter): void 
     )
       return;
     // set by a sign-in on this page, not an answer about the session
-    if (event.action.manual) tabs.postMessage(null);
+    if (event.action.manual) tabs?.postMessage(null);
     const { userId } = event.query.state.data as Me;
     const other = last !== undefined && last !== userId;
     last = userId;

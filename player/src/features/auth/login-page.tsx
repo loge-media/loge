@@ -49,7 +49,8 @@ export function LoginPage({ onSuccess }: { onSuccess: (me: Me) => void }) {
       {/* Anchored to the top from md up, so an error message only extends the card downwards. */}
       <main
         id="main"
-        className="flex flex-1 items-end pt-10 pr-(--lg-gutter-r) pb-[max(clamp(20px,5vh,64px),env(safe-area-inset-bottom))] pl-(--lg-gutter-l) md:items-start md:pt-[clamp(40px,18vh,220px)]"
+        tabIndex={-1}
+        className="flex flex-1 items-end pt-10 pr-(--lg-gutter-r) pb-[max(clamp(20px,5vh,64px),env(safe-area-inset-bottom))] pl-(--lg-gutter-l) outline-none md:items-start md:pt-[clamp(40px,18vh,220px)]"
       >
         <div className="mx-auto grid w-full max-w-[1240px] items-end gap-8 md:grid-cols-[minmax(0,1fr)_minmax(340px,410px)] md:gap-12 lg:items-center">
           <div className="max-w-[560px] max-md:mt-[14vh]">

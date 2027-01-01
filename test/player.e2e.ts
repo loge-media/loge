@@ -1674,6 +1674,8 @@ describe("the Loge player in a browser", () => {
       await page.goto("about:blank");
       await page.goto(`${base}/auth/handoff#code=${code}&who=1`);
       await who.waitFor();
+      // whoever uses the keyboard, or hears the page, starts at its content
+      await expect.poll(() => page.evaluate("document.activeElement?.id")).toBe("main");
       await expect.poll(() => asked).toBe(2);
       await page.waitForTimeout(300);
       await who.waitFor();
@@ -1688,6 +1690,16 @@ describe("the Loge player in a browser", () => {
       await closeAll();
       await configure();
     }
+  });
+
+  it("opens and signs in where a browser has no way to tell its other tabs", async () => {
+    await configure();
+    const { page } = await open();
+    await page.addInitScript("delete window.BroadcastChannel");
+    await signIn(page);
+    await page.getByRole("button", { name: "Account of ada" }).waitFor();
+    expect(await page.evaluate("typeof BroadcastChannel")).toBe("undefined");
+    await closeAll();
   });
 
   it('"Watch now" asks who is watching, also when Loge\'s user is signed in, and signs in by itself without profiles', async () => {
