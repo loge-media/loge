@@ -59,8 +59,10 @@ export interface WatchAt {
   /** the user's own Jellyfin: its people and addresses are theirs */
   own: boolean;
   running: boolean;
-  /** the way in from this page */
+  /** the way in from this page, as Loge's user where the panel signs in */
   open: string | null;
+  /** the same for whoever is at this screen: with profiles the player asks who is watching first */
+  watch: string | null;
   /** at home first */
   addresses: At[];
   /** the server's address at home is not known, though there is one */
@@ -118,11 +120,13 @@ export function watchAt(p: {
   // and from a page behind the user's proxy it would lead to the player's port on the proxy's name.
   const ownLogin = !!player && own && !(c.plugins?.includes("requests") && !c.adopt?.seerr);
   const signsIn = !ownLogin && !proxyOnly && !(proxy && here.protocol === "https:");
+  const open = (signsIn && it.open) || direct;
   return {
     app: player ? "player" : "jellyfin",
     own,
     running: it.state === "running",
-    open: (signsIn && it.open) || direct,
+    open,
+    watch: player && open === player.open ? `${open}?path=/login` : open,
     addresses,
     noHome: !home.length && port !== null && !proxyOnly,
     theirs: proxyOnly ? "proxy" : port === null ? "jellyfin" : null,

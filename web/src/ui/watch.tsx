@@ -71,8 +71,8 @@ export function Watch() {
     <section className="card" id="watch">
       <div className="between">
         <h2>Watch</h2>
-        {at.running && at.open ? (
-          <a className="button primary" id="watch-now" href={at.open} target="_blank" rel="noopener noreferrer">
+        {at.running && at.watch ? (
+          <a className="button primary" id="watch-now" href={at.watch} target="_blank" rel="noopener noreferrer">
             Watch now
           </a>
         ) : null}

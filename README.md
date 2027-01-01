@@ -101,8 +101,9 @@ internet connection.
 
 <img src="docs/images/setup.webp" alt="The first page of the setup: films, series, anime or audiobooks, and below it the choice between streaming, downloading or both">
 
-At the end the page tells you the address and the login for the Jellyfin app on your TV. "Watch now" opens Loge's own player. An
-installation from before the player was on by default has it under Settings → What for: tick **Player**, and then press Apply.
+At the end the page tells you the address and the login for the Jellyfin app on your TV. "Watch now" opens Loge's own player and
+asks who is watching, if you set up profiles. An installation from before the player was on by default has it under Settings → What
+for: tick **Player**, and then press Apply.
 
 > [!IMPORTANT]
 > The Docker socket makes Loge as powerful as root on that computer. Give the panel a password of its own, and do not open

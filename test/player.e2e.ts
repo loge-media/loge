@@ -1592,7 +1592,8 @@ describe("the Loge player in a browser", () => {
     await closeAll();
   });
 
-  it("a hand-off code from the controller signs in once, and leaves no code in the address", async () => {
+  /** What the panel does for "Open" and "Watch now": a session for its user, traded for a code. */
+  const codeForAda = async (): Promise<string> => {
     const auth = await jf.fetch("http://jellyfin.test/Users/AuthenticateByName", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1604,7 +1605,67 @@ describe("the Loge player in a browser", () => {
       body: JSON.stringify({ token: AccessToken, userId: USERS.ada.id, deviceId: "e2e-handoff-device" }),
     });
     expect(issued.status).toBe(200);
-    const { code } = (await issued.json()) as { code: string };
+    return ((await issued.json()) as { code: string }).code;
+  };
+
+  it('"Watch now" asks who is watching, also when Loge\'s user is signed in, and signs in by itself without profiles', async () => {
+    const { page } = await open();
+    const who = page.getByRole("heading", { name: "Who's watching?" });
+    const account = (name: string) => page.getByRole("button", { name: `Account of ${name}` });
+    // nobody to pick: as "Open"
+    await page.goto(`${base}/auth/handoff#code=${await codeForAda()}&who=1`);
+    await page.waitForURL(`${base}/`);
+    await account("ada").waitFor();
+    await configure({
+      profiles: [{ userId: USERS.ben.id, name: "ben", lock: "pin", requests: true, keep: true }],
+    });
+    try {
+      const code = await codeForAda();
+      const sent: string[] = [];
+      page.on("request", (r) => r.url().endsWith("/api/auth/handoff") && sent.push(r.url()));
+      await page.goto("about:blank");
+      await page.goto(`${base}/auth/handoff#code=${code}&who=1`);
+      await who.waitFor();
+      expect(page.url()).not.toContain(code);
+      await page.reload();
+      await who.waitFor();
+      // whoever does not pick anyone stays who they were
+      await page.goto(`${base}/`);
+      await account("ada").waitFor();
+      await page.goBack();
+      await who.waitFor();
+
+      // a PIN is asked for as ever, and the page is ben's own
+      await page.getByRole("button", { name: "ben, with PIN" }).click();
+      await page.getByLabel("PIN or password").fill("0000");
+      await page.getByRole("button", { name: "Open", exact: true }).click();
+      await expect.poll(() => page.getByRole("alert").textContent()).toContain("That PIN isn't right.");
+      await page.getByLabel("PIN or password").fill(USERS.ben.password);
+      await page.keyboard.press("Enter");
+      await page.waitForURL(`${base}/`);
+      await account("ben").waitFor();
+      expect(sent).toEqual([]);
+
+      // back to Loge's user: with the login here, or by "Open" in the panel
+      await page.goto("about:blank");
+      await page.goto(`${base}/auth/handoff#code=${code}&who=1`);
+      await page.getByRole("button", { name: "Sign in with a login" }).click();
+      await page.locator('input[name="username"]').fill(USERS.ada.name);
+      await page.locator('input[name="password"]').fill(USERS.ada.password);
+      await page.locator('button[type="submit"]').click();
+      await account("ada").waitFor();
+      await page.goto("about:blank");
+      await page.goto(`${base}/auth/handoff#code=${await codeForAda()}`);
+      await page.waitForURL(`${base}/`);
+      await account("ada").waitFor();
+    } finally {
+      await closeAll();
+      await configure();
+    }
+  });
+
+  it("a hand-off code from the controller signs in once, and leaves no code in the address", async () => {
+    const code = await codeForAda();
 
     const first = await open();
     await first.page.goto(`${base}/auth/handoff#code=${code}`);

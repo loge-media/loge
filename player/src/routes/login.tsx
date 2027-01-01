@@ -11,15 +11,17 @@ import { useDocumentTitle } from "../lib/use-document-title.ts";
 
 interface LoginSearch {
   redirect?: string;
+  /** ask who is watching, also when someone is signed in ("Watch now" in the panel); their session stays until then */
+  who?: true;
 }
 
 export const Route = createFileRoute("/login")({
   validateSearch: (search: Record<string, unknown>): LoginSearch => {
     const target = safeRedirect(search.redirect);
-    return target ? { redirect: target } : {};
+    return { ...(target ? { redirect: target } : {}), ...(search.who ? { who: true } : {}) };
   },
   beforeLoad: async ({ context, search }) => {
-    if (consumeSignedOut()) return;
+    if (consumeSignedOut() || search.who) return;
     let signedIn = false;
     try {
       await context.queryClient.fetchQuery(meQueryOptions);

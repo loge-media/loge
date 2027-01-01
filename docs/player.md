@@ -63,6 +63,10 @@ formatter), 4 (Seerr 3.5.0 user lookup and import), 7 (plain-HTTP behaviour in F
   `Referer`); the page posts the code to `POST /api/auth/handoff`, the player checks the token with `/Users/Me` and
   sets its cookie. The player never reads the panel's cookie, and the panel never accepts the player's. `FRONT` gets
   no player entry; the player has its own branch in `/api/open/player`.
+  "Watch now" on Services goes the same way with `?path=/login`, which adds `&who=1` to the fragment: where the player
+  shows profiles to this visitor, the page leads to them (`/login?who=true`) and leaves the code to expire, so nobody
+  watches as the administrator by accident. Without profiles, or where a PIN does not count, it uses the code. "Open" in
+  the player's row signs in as Loge's user either way.
 - **D5 Jellyfin keeps tailnet port 443.** Moving the player to 443 (and Jellyfin to 8920) would break "existing
   clients keep working": `saveConfig` already wrote `jellyfin: 443` into every tailnet install, a new `player: 443`
   default would make those files invalid, and TV apps have Jellyfin's address typed in. So `access.tailscale.ports.player`
