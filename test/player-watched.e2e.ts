@@ -8,6 +8,7 @@ import { serve } from "@hono/node-server";
 import { type Browser, type BrowserContext, type BrowserContextOptions, chromium, type Page } from "playwright";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { createPlayer, DEFAULT_DIST } from "../src/player/server.ts";
+import { closeBrowser } from "./close-browser.ts";
 import { fakeJellyfin, IDS, TOKEN, testSettings, USERS } from "./fakes/jellyfin.ts";
 import { fakeSeerr } from "./fakes/seerr.ts";
 
@@ -49,7 +50,7 @@ afterEach(async () => {
   jf.calls.length = 0;
 });
 afterAll(async () => {
-  await browser?.close();
+  await closeBrowser(browser);
   server?.close();
   rmSync(dir, { recursive: true, force: true });
 });

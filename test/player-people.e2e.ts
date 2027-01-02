@@ -9,6 +9,7 @@ import { type Browser, type BrowserContextOptions, chromium, type Page } from "p
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import type { PlayerSettings } from "../src/player/contracts.ts";
 import { createPlayer, DEFAULT_DIST } from "../src/player/server.ts";
+import { closeBrowser } from "./close-browser.ts";
 import { CATALOG_URL, fakeCatalogue } from "./fakes/catalogue.ts";
 import { fakeJellyfin, hex, TOKEN, testSettings, USERS } from "./fakes/jellyfin.ts";
 import { fakeSeerr } from "./fakes/seerr.ts";
@@ -87,7 +88,7 @@ afterEach(async () => {
   await Promise.all(browser.contexts().map((c) => c.close()));
 });
 afterAll(async () => {
-  await browser?.close();
+  await closeBrowser(browser);
   server?.close();
   rmSync(dir, { recursive: true, force: true });
 });

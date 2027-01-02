@@ -9,6 +9,7 @@ import { type Browser, chromium, type Locator, type Page } from "playwright";
 import { encode } from "uqr";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createApp } from "../src/panel/server.ts";
+import { closeBrowser } from "./close-browser.ts";
 import { olderBrowser } from "./fakes/older-browser.ts";
 
 const at = "2026-01-02T03:04:05Z";
@@ -132,7 +133,7 @@ beforeAll(async () => {
   browser = await chromium.launch({ args: ["--host-resolver-rules=MAP box.example.org 127.0.0.1"] });
 });
 afterAll(async () => {
-  await browser?.close();
+  await closeBrowser(browser);
   server?.close();
   rmSync(dir, { recursive: true, force: true });
 });

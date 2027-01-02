@@ -19,6 +19,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Feature, PlayerSettings } from "../src/player/contracts.ts";
 import { createPlayer, DEFAULT_DIST } from "../src/player/server.ts";
+import { closeBrowser } from "./close-browser.ts";
 import { CATALOG_URL, fakeCatalogue } from "./fakes/catalogue.ts";
 import { fakeJellyfin, hex, IDS, TOKEN, testSettings, USERS } from "./fakes/jellyfin.ts";
 import { readMp4 } from "./fakes/mp4.ts";
@@ -280,7 +281,7 @@ async function recordClip(b: Browser): Promise<Uint8Array<ArrayBuffer>> {
 }
 
 afterAll(async () => {
-  await browser?.close();
+  await closeBrowser(browser);
   server?.close();
   rmSync(dataDir, { recursive: true, force: true });
 });
