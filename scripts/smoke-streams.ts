@@ -12,6 +12,7 @@ import { loadConfig } from "../src/config.ts";
 import { DtoSchema, toVersions } from "../src/player/jellyfin-map.ts";
 import { buildConfig } from "../src/wire/aiostreams.ts";
 import { isOwnFiles } from "../src/wire/own-files.ts";
+import { containerEnded, freePort, waitForStart } from "./smoke-container.ts";
 
 /**
  * first: listed like any other stream (here: before the public one, it is bigger)
@@ -202,7 +203,7 @@ const fake = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
 const versions = JSON.parse(readFileSync(new URL("../versions.json", import.meta.url), "utf8"));
 const image = process.argv[2] ?? versions.images?.aiostreams ?? versions.services?.aiostreams;
-const port = 20000 + Math.floor(Math.random() * 20000);
+const port = await freePort();
 const api = `http://127.0.0.1:${port}`;
 /** Hosts AIOStreams asks while it starts or looks a film up, sent to the fake above. */
 const MAPPED = [
@@ -212,8 +213,9 @@ const MAPPED = [
   "https://services.sonarr.tv",
 ];
 const docker = (...args: string[]) => execFileSync("docker", args, { encoding: "utf8" }).trim();
+// Without --rm: a container that ends by itself keeps its log until the cleanup below has shown it.
 const container = docker(
-  ...["run", "-d", "--rm", "--network", "host"],
+  ...["run", "-d", "--network", "host"],
   ...["-e", `PORT=${port}`, "-e", `BASE_URL=${api}`, "-e", `SECRET_KEY=${randomBytes(32).toString("hex")}`],
   ...["-e", "DATABASE_URI=sqlite:///tmp/smoke.sqlite", "-e", "LOG_LEVEL=info", "-e", "DISABLE_RATE_LIMITS=true"],
   // It loads its data sets before it answers at all, each with a long timeout, so a slow host would hold up the start
@@ -225,6 +227,18 @@ const container = docker(
   ...["--add-host", "raw.githubusercontent.com:127.0.0.1"],
   image,
 );
+const remove = () => {
+  try {
+    docker("rm", "-f", container);
+  } catch (e) {
+    console.log(`could not remove the container: ${(e as Error).message}`);
+  }
+};
+for (const signal of ["SIGINT", "SIGTERM"] as const)
+  process.once(signal, () => {
+    remove();
+    process.exit(1);
+  });
 
 const START_WAIT = 180_000;
 let failed = 0;
@@ -242,16 +256,16 @@ const get = async (path: string, init?: RequestInit): Promise<any> => {
 
 try {
   // biome-ignore lint/suspicious/noExplicitAny: answers of a service under test
-  let presets: any[] | undefined;
-  // by the clock: a refused try takes a moment, one that hangs takes as long as it is let
-  const deadline = Date.now() + START_WAIT;
-  while (!presets && Date.now() < deadline) {
-    presets = await get("/api/v1/status", { signal: AbortSignal.timeout(5_000) }).then(
-      (s) => s.data.settings.presets,
-      () => new Promise<undefined>((ok) => setTimeout(() => ok(undefined), 1000)),
-    );
-  }
-  if (!presets) throw new Error(`AIOStreams did not start within ${START_WAIT / 1000} s`);
+  const presets: any[] = await waitForStart({
+    what: "AIOStreams",
+    ms: START_WAIT,
+    ready: () =>
+      get("/api/v1/status", { signal: AbortSignal.timeout(5_000) }).then(
+        (s) => s.data.settings.presets ?? undefined,
+        () => undefined,
+      ),
+    ended: () => containerEnded(container),
+  });
 
   const own = presets.filter(isOwnFiles).map((p) => p.ID as string);
   check(own.length === 2 && own.includes("library"), `the catalog has two add-ons for own files (${own.length})`);
@@ -353,8 +367,15 @@ try {
   failed++;
   console.log(`FAIL ${(e as Error).message}`);
 } finally {
-  if (failed) console.log(execFileSync("docker", ["logs", "--tail", "150", container], { encoding: "utf8" }));
-  docker("rm", "-f", container);
+  if (failed) {
+    console.log(`the container: ${containerEnded(container) ?? "still running"}`);
+    try {
+      console.log(execFileSync("docker", ["logs", "--tail", "150", container], { encoding: "utf8" }));
+    } catch (e) {
+      console.log(`no log: ${(e as Error).message}`);
+    }
+  }
+  remove();
   server.close();
 }
 console.log(failed ? `${failed} failed` : "all as expected");
