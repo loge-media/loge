@@ -6,20 +6,20 @@ import { DesktopSignIn } from "../features/auth/desktop-sign-in.tsx";
 import { LoginPage } from "../features/auth/login-page.tsx";
 import { consumeSignedOut, meQueryKey, meQueryOptions, safeRedirect } from "../features/auth/session.ts";
 import { homeQuery } from "../features/home/queries.ts";
-import { useT } from "../i18n/index.ts";
-import { useDocumentTitle } from "../lib/use-document-title.ts";
 
 interface LoginSearch {
   redirect?: string;
+  /** ask who is watching, also when someone is signed in ("Watch now" in the panel); their session stays until then */
+  who?: true;
 }
 
 export const Route = createFileRoute("/login")({
   validateSearch: (search: Record<string, unknown>): LoginSearch => {
     const target = safeRedirect(search.redirect);
-    return target ? { redirect: target } : {};
+    return { ...(target ? { redirect: target } : {}), ...(search.who ? { who: true } : {}) };
   },
   beforeLoad: async ({ context, search }) => {
-    if (consumeSignedOut()) return;
+    if (consumeSignedOut() || search.who) return;
     let signedIn = false;
     try {
       await context.queryClient.fetchQuery(meQueryOptions);
@@ -33,8 +33,6 @@ export const Route = createFileRoute("/login")({
 });
 
 function LoginRoute() {
-  const { t } = useT();
-  useDocumentTitle(t("login.submit"));
   const router = useRouter();
   const { redirect: target } = Route.useSearch();
   const { queryClient } = Route.useRouteContext();

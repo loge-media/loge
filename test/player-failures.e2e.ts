@@ -10,6 +10,7 @@ import { type Browser, type BrowserContextOptions, chromium, type Page } from "p
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Download, History, MyRequest } from "../src/player/contracts.ts";
 import { createPlayer, DEFAULT_DIST } from "../src/player/server.ts";
+import { closeBrowser } from "./close-browser.ts";
 import { fakeJellyfin, hex, IDS, TOKEN, testSettings, USERS } from "./fakes/jellyfin.ts";
 import { fakeSeerr } from "./fakes/seerr.ts";
 
@@ -37,7 +38,7 @@ beforeAll(async () => {
   browser = await chromium.launch();
 });
 afterAll(async () => {
-  await browser?.close();
+  await closeBrowser(browser);
   server.close();
   rmSync(dataDir, { recursive: true, force: true });
 });

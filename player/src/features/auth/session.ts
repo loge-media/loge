@@ -12,6 +12,14 @@ export const meQueryOptions = queryOptions({
   staleTime: 5 * 60_000,
 });
 
+/** The household's profiles, for whoever is not signed in. From outside there are none. */
+export const profilesQuery = queryOptions({
+  queryKey: ["profiles"],
+  queryFn: ({ signal }) => api.profiles({ signal }),
+  retry: false,
+  staleTime: 0,
+});
+
 // Set when the app has just learned there is no session (guard 401, sign-out), so the sign-in page can skip its
 // "already signed in?" probe and the extra 401 that comes with it.
 let signedOut = false;

@@ -459,7 +459,8 @@ The ways, none of them taken yet:
   `scripts/desktop/update.json` with `http://127.0.0.1:PORT` addresses, the only ones allowed without https), sign their
   manifest with `minisign`, serve the folder. Never with a real installation's data folder.
 - `scripts/desktop/window-smoke.ts` (Windows and macOS, no installation): the real window with a stand-in for Loge behind it,
-  closed and opened again, also while it starts and while a new version is checked, and during an update; on the Mac also a made-up logout; on Windows also with `--quit` and at the end of a session. CI compiles both
+  closed and opened again, also while it starts and while a new version is checked, and during an update; on the Mac also a made-up logout; on Windows also with `--quit` and at the end of a session.
+  Also that Loge's page comes up when it is there before the window's own has loaded, and that the window says so when it does not answer. CI compiles both
   windows and runs it for pull requests and master (the jobs `window-windows` and `window-macos`).
 - `pnpm desktop:smoke`: the built bundle with the real services and a made-up add-on that serves a generated film:
   setup, second Apply, the player (sign-in, suggestions, search, play, another audio track, subtitles, going on watching), direct play, transcoding, one service restarted, crashes, port conflict, restart, stop during

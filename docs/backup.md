@@ -72,8 +72,8 @@ Loge password again and keeps no copy on the host); restoring it still goes thro
 
 ## After an import
 
-Start Loge as [on the first day](install.md), sign in with your Loge login and press Apply: the services are created and wired again
-with the same logins and API keys. Docker Compose warns that the volume `loge-data` exists and was not made by it; that is
+Start Loge as [on the first day](install.md), sign in with your Loge login and press Apply (the Services page leads
+there): the services are created and wired again with the same logins and API keys. Docker Compose warns that the volume `loge-data` exists and was not made by it; that is
 right here, and it uses the volume.
 
 What becomes of the [household profiles](profiles.md) depends on where you import:

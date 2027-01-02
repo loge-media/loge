@@ -8,6 +8,7 @@ import { serve } from "@hono/node-server";
 import { type Browser, chromium, type Page, webkit } from "playwright";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createPlayer, DEFAULT_DIST } from "../src/player/server.ts";
+import { closeBrowser } from "./close-browser.ts";
 import { fakeJellyfin, hex, IDS, TOKEN, testSettings, USERS } from "./fakes/jellyfin.ts";
 
 const jf = fakeJellyfin();
@@ -125,7 +126,7 @@ for (const engine of [chromium, webkit]) {
     afterEach(async () => {
       await Promise.all(browser?.contexts().map((c) => c.close()) ?? []);
     });
-    afterAll(() => browser?.close());
+    afterAll(() => closeBrowser(browser));
 
     async function signedIn(): Promise<Page> {
       if (!browser) throw new Error("no browser");

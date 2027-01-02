@@ -9,6 +9,7 @@ import { type Browser, chromium, type Locator, type Page } from "playwright";
 import { encode } from "uqr";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createApp } from "../src/panel/server.ts";
+import { closeBrowser } from "./close-browser.ts";
 import { olderBrowser } from "./fakes/older-browser.ts";
 
 const at = "2026-01-02T03:04:05Z";
@@ -132,7 +133,7 @@ beforeAll(async () => {
   browser = await chromium.launch({ args: ["--host-resolver-rules=MAP box.example.org 127.0.0.1"] });
 });
 afterAll(async () => {
-  await browser?.close();
+  await closeBrowser(browser);
   server?.close();
   rmSync(dir, { recursive: true, force: true });
 });
@@ -246,6 +247,33 @@ it("opens a service's log under its own row and keeps the navigation on screen",
   expect(nav && nav.y >= 0 && nav.y < 20).toBe(true);
   await page.locator("#svc-radarr .logs-btn").click();
   expect(await page.locator(".logs").count()).toBe(0);
+  await page.close();
+});
+
+it("keeps a space between the services and the card below them, and below the buttons on Doctor", async () => {
+  const { page, api } = await open(1280);
+  api["GET /api/config"] = {
+    ...(api["GET /api/config"] as object),
+    config: {
+      mode: "download",
+      content: ["movies"],
+      plugins: ["core", "downloads"],
+      storage: { media: "/srv/media", downloads: "/srv/media/downloads" },
+      sources: {},
+    },
+  };
+  api["GET /api/services"] = [service("jellyfin"), service("radarr")];
+  api["GET /api/doctor"] = { at, version: "1.0.0", checks: [], report: "" };
+  const gap = async (above: string, below: string) => {
+    const [a, b] = await Promise.all([page.locator(above).boundingBox(), page.locator(below).boundingBox()]);
+    return a && b ? b.y - (a.y + a.height) : undefined;
+  };
+  await page.goto(`${url}/services`);
+  await page.locator(".rows.services + .card").waitFor();
+  expect(await gap(".rows.services", ".rows.services + .card")).toBeGreaterThanOrEqual(12);
+  await page.goto(`${url}/doctor`);
+  await page.locator("#doctor-stats").waitFor();
+  expect(await gap(".row:has(#doctor-again)", "#doctor-stats")).toBeGreaterThanOrEqual(12);
   await page.close();
 });
 
@@ -1269,7 +1297,7 @@ it("starts Services with the way to watch, where the wizard ends: Loge's player,
     };
     await page.reload();
     await card.getByText("are in Loge's player").waitFor();
-    expect(await now.getAttribute("href")).toBe("/api/open/player");
+    expect(await now.getAttribute("href")).toBe("/api/open/player?path=/login");
     expect(await card.locator(".address").allTextContents()).toEqual([
       "http://192.168.1.20:8090",
       "https://play.example.org",
@@ -1277,7 +1305,8 @@ it("starts Services with the way to watch, where the wizard ends: Loge's player,
     await card.getByText("shows how each person gets in").waitFor();
     expect(await overflow(page)).toBe(0);
 
-    // the player's own row leads the same way: past a sign-in Loge has no user for, and nowhere when only a proxy knows
+    // the player's own row signs in as Loge's user, without asking who is watching; else it leads the same way: past a
+    // sign-in Loge has no user for, and nowhere when only a proxy knows
     const row = page.locator("#svc-player").getByRole("link", { name: "Open" });
     expect(await row.getAttribute("href")).toBe("/api/open/player");
     config.access = { mode: "proxy" };
@@ -1532,6 +1561,21 @@ it("says why there is no list of addresses", async () => {
   delete api["GET /api/access/targets"];
   await page.goto(`${url}/access`);
   await page.getByText("The list of addresses: no fixture").waitFor();
+  await page.close();
+});
+
+it("says where films belong, and names one that lies elsewhere", async () => {
+  const { page, api } = await open(390);
+  const loose =
+    "Loge looks for films in /srv/media/Movies and series in /srv/media/TV only, and there are videos elsewhere.";
+  api["POST /api/storage/test"] = { ok: true, lines: [], hardlinks: true, warning: null, loose, owner: null };
+  await page.goto(`${url}/storage`);
+  await page.getByText("Films you already have belong in Movies/ below it, series in TV/.").waitFor();
+  await page.locator("#save").click();
+  await page.locator("#loose-films").getByText(loose).waitFor();
+  expect(await overflow(page)).toBe(0);
+  // it is a hint: the way on is open
+  expect(await page.locator("#save").textContent()).not.toBe("Test");
   await page.close();
 });
 
@@ -2127,6 +2171,100 @@ it("says in a sentence what the run is doing, with the images that are there", a
   await say("progress", JSON.stringify({ stage: "health" }));
   await page.locator("#run-now").getByText("Waiting until every service answers.").waitFor();
   expect(await bar.count()).toBe(0);
+  await page.close();
+});
+
+it("says when nothing comes in during a download, and not while Docker unpacks or only waits", async () => {
+  const { page, api } = await open(390);
+  api["GET /api/run"] = { running: "apply", id: "run-1", last: null, pending: false };
+  await page.clock.install();
+  await page.addInitScript(`{
+    const real = window.fetch;
+    window.fetch = (url, init) => String(url) !== "/api/run/events" ? real(url, init) : Promise.resolve(new Response(
+      new ReadableStream({ start: (c) => { window.say = (text) => c.enqueue(new TextEncoder().encode(text)); } })));
+  }`);
+  const images = async (ready: number, bytes: number, loading: boolean) => {
+    const data = JSON.stringify({ stage: "images", ready, total: 12, bytes, loading });
+    await page.evaluate(`window.say(${JSON.stringify(`event: progress\ndata: ${data}\n\n`)})`);
+    await page.locator("#run-now").getByText(`${ready} of 12 ready`).waitFor();
+  };
+  const quiet = page.locator("#run-quiet");
+  await page.goto(`${url}/apply`);
+  await page.getByText("Working…").waitFor();
+  await images(0, 0, false);
+  await page.clock.runFor(60_000);
+  expect(await quiet.count()).toBe(0);
+  await images(1, 5_000_000, true);
+  await page.clock.runFor(25_000);
+  await images(2, 6_000_000, true);
+  await page.clock.runFor(25_000);
+  expect(await quiet.count()).toBe(0);
+  await page.clock.runFor(6_000);
+  await quiet.getByText("No new data has come in for half a minute").waitFor();
+  expect(await overflow(page)).toBe(0);
+  // it comes in again; then the last download is through, and the rest is Docker's work
+  await images(3, 7_000_000, true);
+  await expect.poll(() => quiet.count()).toBe(0);
+  await images(4, 8_000_000, false);
+  await page.clock.runFor(60_000);
+  expect(await quiet.count()).toBe(0);
+  await page.close();
+});
+
+it("says on Services that missing ones wait for an Apply, and leads there", async () => {
+  const { page, api } = await open(390);
+  const missing = { state: "missing", status: "", healthy: null };
+  api["GET /api/services"] = [service("jellyfin", missing), service("radarr", missing)];
+  api["GET /api/run"] = { running: null, id: null, last: null, pending: true };
+  await page.goto(`${url}/services`);
+  const note = page.locator("#not-applied");
+  await note.getByText("2 services are still missing. Apply installs what is missing.").waitFor();
+  expect(await overflow(page)).toBe(0);
+  await page.locator("#to-apply").click();
+  await page.waitForURL("**/apply");
+  // one that is missing although everything is applied is another matter
+  api["GET /api/run"] = { running: null, id: null, last: last(), pending: false };
+  await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith("/api/run")),
+    page.getByRole("link", { name: "Services", exact: true }).first().click(),
+  ]);
+  await page.locator("#svc-stats").waitFor();
+  await expect.poll(() => note.count()).toBe(0);
+  await page.close();
+});
+
+it("says at once when a profile's name is taken, in words for the person who typed it", async () => {
+  const { page, api } = await open(390);
+  const saved = (api["GET /api/config"] as { config: { admin?: { user: string } } }).config;
+  saved.admin = { user: "dora" };
+  let sent = 0;
+  page.on("request", (r) => {
+    if (r.method() === "PUT") sent++;
+  });
+  await page.goto(`${url}/profiles`);
+  const name = page.locator("#new-person");
+  const taken = page.locator("#name-taken");
+  await name.fill("Dora");
+  await page.getByRole("button", { name: "Add me" }).click();
+  await taken.getByText("“Dora” is already your login for this panel").waitFor();
+  expect(await page.locator("[data-profile]").count()).toBe(0);
+  expect(await overflow(page)).toBe(0);
+  // typed and not added: saving says the same
+  await page.locator("#save").click();
+  await taken.waitFor();
+  await name.fill("Dora B");
+  expect(await taken.count()).toBe(0);
+  await name.press("Enter");
+  await page.locator('[data-profile="Dora B"]').waitFor();
+  await name.fill("dora b");
+  await name.press("Enter");
+  await taken.getByText("There is already a profile called “dora b”.").waitFor();
+  await name.fill("");
+  // and for a name that is changed in the list
+  await page.getByLabel("Name of Dora B").fill("DORA");
+  await page.locator("#save").click();
+  await page.getByText("“DORA” is already your login for this panel").waitFor();
+  expect(sent).toBe(0);
   await page.close();
 });
 

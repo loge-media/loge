@@ -8,6 +8,7 @@ import { serve } from "@hono/node-server";
 import { type Browser, chromium, type Page } from "playwright";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createApp } from "../src/panel/server.ts";
+import { closeBrowser } from "./close-browser.ts";
 
 const at = "2026-12-21T12:00:00Z";
 const check = (name: string, area: string, ok: boolean, more: Record<string, unknown> = {}) => ({
@@ -74,7 +75,7 @@ beforeAll(async () => {
   browser = await chromium.launch();
 });
 afterAll(async () => {
-  await browser?.close();
+  await closeBrowser(browser);
   server?.close();
   rmSync(dir, { recursive: true, force: true });
 });

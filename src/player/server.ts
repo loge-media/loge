@@ -21,6 +21,7 @@ import { JellyfinClient } from "./jellyfin.ts";
 import { LastPlayed } from "./last-played.ts";
 import { createLogger } from "./log.ts";
 import { type Cidr, defaultResolve, type Resolve, TrustedProxies } from "./net.ts";
+import { Openers } from "./openers.ts";
 import { Playing } from "./playing.ts";
 import { LoginLimiter, WindowLimiter } from "./ratelimit.ts";
 import { authRoutes, profileRoutes } from "./routes/auth.ts";
@@ -184,6 +185,7 @@ export function createPlayer(opts: PlayerOptions): Player {
       now,
       logger,
     }),
+    openers: new Openers(),
     runs: new Runs(),
     lastPlayed: new LastPlayed(opts.dataDir, now, (detail) => logger.warn("lastplayed.unsaved", { detail })),
     history: new WatchHistory(opts.dataDir, now, (detail) => logger.warn("history.unsaved", { detail })),

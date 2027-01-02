@@ -4,26 +4,23 @@ import { useState } from "react";
 import type { Me } from "../../../../src/player/contracts.ts";
 import { desktop } from "../../../../web/src/lib/edition.ts";
 import { useT } from "../../i18n/index.ts";
-import { api } from "../../lib/api.ts";
+import { useDocumentTitle } from "../../lib/use-document-title.ts";
 import { Wordmark } from "../../ui/brand-mark.tsx";
 import { PosterWall } from "../../ui/poster-wall.tsx";
 import { useConfig } from "../shell/config.ts";
 import { LoginForm } from "./login-form.tsx";
 import { ProfilePicker } from "./profile-picker.tsx";
+import { profilesQuery } from "./session.ts";
 
 export function LoginPage({ onSuccess }: { onSuccess: (me: Me) => void }) {
   const { t } = useT();
   const { features } = useConfig();
   const [other, setOther] = useState(false);
   // From outside, and when this fails, there is nobody to pick: the form is always there.
-  const profiles = useQuery({
-    queryKey: ["profiles"],
-    queryFn: ({ signal }) => api.profiles({ signal }),
-    retry: false,
-    staleTime: 0,
-  });
+  const profiles = useQuery(profilesQuery);
   const list = profiles.data?.profiles ?? [];
   const pick = list.length > 0 && !other;
+  useDocumentTitle(t(pick ? "profiles.title" : "login.submit"));
   const eyebrow = [features.includes("films") && t("nav.films"), features.includes("series") && t("nav.series")]
     .filter(Boolean)
     .join(" · ");
@@ -52,7 +49,8 @@ export function LoginPage({ onSuccess }: { onSuccess: (me: Me) => void }) {
       {/* Anchored to the top from md up, so an error message only extends the card downwards. */}
       <main
         id="main"
-        className="flex flex-1 items-end pt-10 pr-(--lg-gutter-r) pb-[max(clamp(20px,5vh,64px),env(safe-area-inset-bottom))] pl-(--lg-gutter-l) md:items-start md:pt-[clamp(40px,18vh,220px)]"
+        tabIndex={-1}
+        className="flex flex-1 items-end pt-10 pr-(--lg-gutter-r) pb-[max(clamp(20px,5vh,64px),env(safe-area-inset-bottom))] pl-(--lg-gutter-l) outline-none md:items-start md:pt-[clamp(40px,18vh,220px)]"
       >
         <div className="mx-auto grid w-full max-w-[1240px] items-end gap-8 md:grid-cols-[minmax(0,1fr)_minmax(340px,410px)] md:gap-12 lg:items-center">
           <div className="max-w-[560px] max-md:mt-[14vh]">

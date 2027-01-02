@@ -12,6 +12,7 @@ import { Docker } from "../src/docker.ts";
 import { run } from "../src/engine.ts";
 import { createApp } from "../src/panel/server.ts";
 import { streamProbe } from "../src/probe.ts";
+import { closeBrowser } from "./close-browser.ts";
 
 vi.mock("../src/docker.ts", async (original) => ({
   ...(await original<typeof import("../src/docker.ts")>()),
@@ -375,7 +376,7 @@ it.each(["download", "books", "hybrid"])("completes and persists the %s wizard",
       expect(apiErrors).toEqual(["403 /api/setup/token", ...(mode === "download" ? ["400 /api/config"] : [])]);
       expect(errors).toEqual([]);
     } finally {
-      await browser.close();
+      await closeBrowser(browser);
     }
   } finally {
     server.close();
@@ -496,7 +497,7 @@ it("gets through with an optional service that does not start, and with no sourc
     await page.waitForURL("**/services");
     expect(store.get("panel.setupDone")).toBe(true);
   } finally {
-    await browser.close();
+    await closeBrowser(browser);
     server.close();
     rmSync(dir, { recursive: true, force: true });
   }

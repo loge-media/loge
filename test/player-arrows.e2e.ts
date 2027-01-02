@@ -9,6 +9,7 @@ import { serve } from "@hono/node-server";
 import { type Browser, type BrowserContextOptions, chromium, type Page, webkit } from "playwright";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createPlayer, DEFAULT_DIST } from "../src/player/server.ts";
+import { closeBrowser } from "./close-browser.ts";
 import { fakeJellyfin, hex, IDS, TOKEN, testSettings, USERS } from "./fakes/jellyfin.ts";
 
 const TV = "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/108.0.0.0 Safari/537.36";
@@ -127,7 +128,7 @@ for (const [name, launch] of [
       further = 0;
       jf.state.marked.clear();
     });
-    afterAll(() => browser?.close());
+    afterAll(() => closeBrowser(browser));
 
     async function open(options: BrowserContextOptions = {}): Promise<Page> {
       const context = await (browser as Browser).newContext({

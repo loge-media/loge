@@ -1,6 +1,6 @@
 // Services: status, logs and restart of every Loge-managed container, and the plugins' periodic jobs.
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { serviceName } from "../../../../src/plugins/meta.ts";
 import { api, apiToken, call, errText, NO_SESSION, SIGNED_OUT, TOKEN_HEADER } from "../../lib/api.ts";
@@ -284,6 +284,26 @@ function Quit() {
   );
 }
 
+/**
+ * Services that are not there because the saved settings wait for an Apply: after a restored backup all of them, or the ones
+ * of an extra that was just switched on. Without this the page shows red rows and no way on.
+ */
+function NotApplied({ missing }: { missing: number }) {
+  const run = useQuery({ queryKey: ["run"], queryFn: () => call(api.run.$get()), enabled: missing > 0, staleTime: 0 });
+  if (!missing || !run.data?.pending || run.data.running) return null;
+  return (
+    <Notice kind="warn">
+      <p id="not-applied">
+        Your saved settings are not applied yet, for example after a restored backup.{" "}
+        {missing === 1 ? "One service is" : `${missing} services are`} still missing. Apply installs what is missing.
+      </p>
+      <Link to="/apply" className="button primary" id="to-apply">
+        Go to Apply
+      </Link>
+    </Notice>
+  );
+}
+
 function ServicesPage() {
   const watch = useWatchAt();
   const list = useQuery({ queryKey: ["services"], queryFn: () => call(api.services.$get()), refetchInterval: 5000 });
@@ -305,6 +325,7 @@ function ServicesPage() {
             ? "Everything Loge runs for you. All of it is up."
             : `Everything Loge runs for you. ${down.length === 1 ? "One service needs" : `${down.length} services need`} a look.`}
       </PageHead>
+      {desktop ? null : <NotApplied missing={wanted.filter((s) => s.state === "missing").length} />}
       {desktop ? null : <Watch />}
       {desktop && !inWindow ? <Quit /> : null}
       {list.error ? <Notice kind="error">{errText(list.error)}</Notice> : null}

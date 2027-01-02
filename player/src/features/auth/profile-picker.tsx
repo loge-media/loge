@@ -12,7 +12,10 @@ export function ProfilePicker({ list, onSuccess }: { list: Profiles["profiles"];
   const { t } = tr;
   const id = useId();
   const pinRef = useRef<HTMLInputElement>(null);
+  const tileRef = useRef<HTMLButtonElement>(null);
   const [asking, setAsking] = useState<string | null>(null);
+  /** whose PIN was not typed after all: the focus goes back to that tile */
+  const [back, setBack] = useState<string | null>(null);
   const [pin, setPin] = useState("");
   const login = useMutation({
     mutationFn: api.login,
@@ -27,7 +30,7 @@ export function ProfilePicker({ list, onSuccess }: { list: Profiles["profiles"];
   });
 
   useEffect(() => {
-    if (asking) pinRef.current?.focus();
+    (asking ? pinRef : tileRef).current?.focus();
   }, [asking]);
 
   const wrong = login.error instanceof ApiError && login.error.code === "invalid-credentials";
@@ -83,6 +86,7 @@ export function ProfilePicker({ list, onSuccess }: { list: Profiles["profiles"];
           type="button"
           className="lg-btn mt-2 w-full"
           onClick={() => {
+            setBack(asking);
             setAsking(null);
             setPin("");
             login.reset();
@@ -102,6 +106,7 @@ export function ProfilePicker({ list, onSuccess }: { list: Profiles["profiles"];
           return (
             <li key={p.name}>
               <button
+                ref={p.name === back ? tileRef : null}
                 type="button"
                 className="lg-profile"
                 disabled={login.isPending}
