@@ -22,6 +22,7 @@ import { createApp } from "../src/panel/server.ts";
 import type { JellyfinSession } from "../src/panel/sso.ts";
 import { createPlayer } from "../src/player/server.ts";
 import { cookieTag } from "../src/player/session.ts";
+import { closeBrowser } from "./close-browser.ts";
 import { fakeJellyfin, TOKEN, testSettings, USERS } from "./fakes/jellyfin.ts";
 
 vi.mock("../src/wire/aiostreams.ts", async (original) => ({
@@ -240,7 +241,7 @@ page.on("response", (r) => {
   if (origin === url && path.startsWith("/api/") && r.status() >= 400) apiErrors.push(`${r.status()} ${path}`);
 });
 afterAll(async () => {
-  await browser.close();
+  await closeBrowser(browser);
   server.close();
   jellyfin.close();
   playerServer.close();

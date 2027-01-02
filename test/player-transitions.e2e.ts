@@ -8,6 +8,7 @@ import { serve } from "@hono/node-server";
 import { type Browser, type BrowserContextOptions, chromium, type Page, webkit } from "playwright";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createPlayer, DEFAULT_DIST } from "../src/player/server.ts";
+import { closeBrowser } from "./close-browser.ts";
 import { fakeJellyfin, IDS, TOKEN, testSettings, USERS } from "./fakes/jellyfin.ts";
 
 /** What the film's details and the start page wait for. */
@@ -116,7 +117,7 @@ for (const engine of [chromium, webkit]) {
       held.home = null;
       await Promise.all(browser?.contexts().map((c) => c.close()) ?? []);
     });
-    afterAll(() => browser?.close());
+    afterAll(() => closeBrowser(browser));
 
     async function signIn(options: BrowserContextOptions = {}, script = WATCH, password: string = USERS.ada.password) {
       if (!browser) throw new Error("no browser");

@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { chromium, type Page } from "playwright";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { proves, waitingFor } from "../src/desktop/update/handover.ts";
+import { closeBrowser } from "./close-browser.ts";
 
 const html = readFileSync(new URL("../scripts/desktop/files/splash.html", import.meta.url), "utf8");
 /** As the windows serialize it: nothing in it can end the script. */
@@ -14,7 +15,7 @@ beforeAll(async () => {
   browser = await chromium.launch();
 });
 afterAll(async () => {
-  await browser?.close();
+  await closeBrowser(browser);
 });
 
 async function open(state: object, locale = "en-US"): Promise<{ page: Page; errors: string[] }> {

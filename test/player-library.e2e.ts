@@ -8,6 +8,7 @@ import { serve } from "@hono/node-server";
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createPlayer, DEFAULT_DIST } from "../src/player/server.ts";
+import { closeBrowser } from "./close-browser.ts";
 import { fakeJellyfin, hex, TOKEN, testSettings, USERS } from "./fakes/jellyfin.ts";
 
 interface Film {
@@ -129,7 +130,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await browser?.close();
+  await closeBrowser(browser);
   server?.close();
   rmSync(dataDir, { recursive: true, force: true });
 });

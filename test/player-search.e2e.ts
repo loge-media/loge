@@ -8,6 +8,7 @@ import { serve } from "@hono/node-server";
 import { type Browser, type BrowserContextOptions, chromium, type Locator, type Page } from "playwright";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createPlayer, DEFAULT_DIST } from "../src/player/server.ts";
+import { closeBrowser } from "./close-browser.ts";
 import { CATALOG_URL, fakeCatalogue, meta } from "./fakes/catalogue.ts";
 import { fakeJellyfin, hex, TOKEN, testSettings, USERS } from "./fakes/jellyfin.ts";
 import { fakeSeerr } from "./fakes/seerr.ts";
@@ -66,7 +67,7 @@ afterEach(async () => {
   await Promise.all(browser.contexts().map((c) => c.close()));
 });
 afterAll(async () => {
-  await browser?.close();
+  await closeBrowser(browser);
   server.close();
   rmSync(dataDir, { recursive: true, force: true });
 });
