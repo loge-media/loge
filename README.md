@@ -27,8 +27,8 @@ questions in the browser; there are no configuration files to write and no API k
   [use the containers you have](docs/existing-services.md).
 
 > [!NOTE]
-> **Loge is early.** There is no release yet, and things still change. Please read [where it stands](#where-it-stands) before
-> you rely on it.
+> **Loge is early.** 0.3.0-rc.1 is a test version; there is no finished release yet, and things still change. Please read
+> [where it stands](#where-it-stands) before you rely on it.
 
 The films and posters in these pictures are invented.
 
@@ -120,8 +120,9 @@ Without Compose, on a NAS, or stuck? [Install](docs/install.md) · [Synology](do
 
 - **Loge Server**, for a computer or NAS that stays on, and the whole household. **Usable now, early.** This is what the quick
   start installs. For Intel and AMD processors; no ARM yet.
-- **Loge Desktop**, for one person on one computer: streaming only, without Docker. **In the works** for Linux, macOS and Windows
-  ([which versions](docs/desktop.md)). No download yet; you can [build it yourself](docs/desktop.md#packaging).
+- **Loge Desktop**, for one person on one computer: streaming only, without Docker. **A test version** for Linux, macOS and
+  Windows ([which versions](docs/desktop.md)), on the [releases page](https://github.com/loge-media/loge/releases); or
+  [build it yourself](docs/desktop.md#packaging).
 - **Apps for phones and tablets**, for your Loge server on the go. **A prototype, not public yet.** Until then use the Jellyfin
   apps, or Loge's player in the phone's browser.
 
@@ -174,8 +175,10 @@ file says at the top what to change.
 
 ## Where it stands
 
-- **No release yet.** The image `:latest` is the newest build of the `master` branch. [Make a backup](docs/backup.md) before you
-  update.
+- **A test version, no finished release yet.** 0.3.0-rc.1 has the image tag `:0.3.0-rc.1`, which never moves. Until the first
+  finished release, `:latest` is the newest build of the `master` branch, as `:edge` is. The panel offers finished releases
+  only, so a newer test version is [put in by hand](docs/updates.md#updating-by-hand). [Make a backup](docs/backup.md) before
+  you update.
 - **Tested automatically:** every change runs through unit and browser tests, and the built image sets up real containers on
   Docker. Films, accounts and sources are simulated there.
 - **Tested by hand on few machines.** Loge's player is a preview on the server and has not been checked on many devices.

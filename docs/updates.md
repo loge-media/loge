@@ -12,8 +12,8 @@
 
 ## Updating by hand
 
-There is no release yet: `:latest` is the newest build of `master`. The "Updates" page looks for finished releases (`X.Y.Z`)
-only. It shows neither a newer build under the tag `latest` or `edge` nor a newer test version (`X.Y.Z-rc.1`), so you fetch
+There is no finished release yet: `:latest` is the newest build of `master`, and 0.3.0-rc.1 is a test version with the tag
+`:0.3.0-rc.1`. The "Updates" page looks for finished releases (`X.Y.Z`) only. It shows neither a newer build under the tag `latest` or `edge` nor a newer test version (`X.Y.Z-rc.1`), so you fetch
 those yourself. Loge copies nothing before an update that keeps the version number, so [make a backup](backup.md) first.
 
 - **Compose:** `docker compose pull`, then `docker compose up -d`.
@@ -52,8 +52,8 @@ already, or that any container uses, stay.
 
 How Loge moves to another release and back. Cited from `src/update.ts`.
 
-A release is an image tag `X.Y.Z` of Loge's own image (`ghcr.io/loge-media/loge-server:X.Y.Z`), built by CI from a git tag `vX.Y.Z`. There is none yet: until the first one
-`:latest` is the newest build of `master`.
+A release is an image tag `X.Y.Z` of Loge's own image (`ghcr.io/loge-media/loge-server:X.Y.Z`), built by CI from a git tag `vX.Y.Z`. There is none yet, only
+the test version `0.3.0-rc.1`: until the first one `:latest` is the newest build of `master`.
 Its `versions.json` is the tested set: Loge's version and the pinned image of every service. Updating Loge means running a
 newer image; the services follow because their pinned image is part of the spec hash.
 

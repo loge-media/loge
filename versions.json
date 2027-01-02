@@ -1,5 +1,5 @@
 {
-  "loge": "0.2.2",
+  "loge": "0.3.0-rc.1",
   "images": {
     "jellyfin": "jellyfin/jellyfin:12.2",
     "seerr": "ghcr.io/seerr-team/seerr:v3.5.0",

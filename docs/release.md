@@ -1,6 +1,6 @@
 # Releases
 
-State: 2026-12-26. There is no release and no tag yet. A release of Loge is the server image and Loge Desktop for Linux, macOS and Windows, built from one
+State: 2027-01-01. The first test version is 0.3.0-rc.1, a pre-release; there is no finished release yet. A release of Loge is the server image and Loge Desktop for Linux, macOS and Windows, built from one
 commit by `.github/workflows/release.yml`. Every package in it was built in that run and passed its smoke test; what
 is missing is named in the release with its reason. The workflow never publishes: for a tag it makes a **draft**,
 and a person reads it, signs it for updates and presses "Publish".
@@ -205,7 +205,8 @@ Good to know:
 - Tried with the image Apple accepted (2026-12-24): Gatekeeper with the quarantine of a download, an update from an ad hoc Loge to it
   and back by hand, and one to a signed version that does not work, with the way back by itself. macOS allowed each swap without asking.
 - The ticket is on the image, not on the app in it. An update needs none, for what Loge downloads has no quarantine.
-- Not tried yet: `macos-sign` on GitHub, the API key with `notarytool`.
+- Tried on GitHub (2026-12-31, a dry run from a branch): `macos-sign` with the API key. Signed, notarised by Apple,
+  ticket stapled, the smoke test of the finished image passed, and no name in the log.
 
 ### The updates' signature
 
@@ -500,7 +501,8 @@ versions, so the first release should raise `versions.json` above what master ha
 master at the same version is then offered it as an update, with the copy of `/data` and "Roll back". Testers who want
 master afterwards switch to `:edge` (it exists from this change on).
 
-To update with the first release (not before, because until then `:latest` is master and the text is right):
+To update with the first release (not before, because until then `:latest` is master and the text is right; a
+[test version](#a-test-version) changes less):
 
 - `README.md` and `docs/install.md`: the install command stays `:latest` and now means the newest release; one line more
   for `:edge` ("master, for testers, not a release"). "No release yet" goes from the README (the note at the top, "Where
@@ -519,7 +521,8 @@ The maintainer, on GitHub and on the Mac with the Developer ID:
 
 - [ ] [Credentials for the Mac](#credentials-for-the-mac): five secrets and `APPLE_TEAM_ID` in the environment "release".
 - [ ] [Trying the signature](#trying-the-signature) once from the branch, then the branch rule removed again.
-- [ ] A dry run of all three platforms on master (Actions → release → Run workflow), green.
+- [ ] A dry run of all three platforms on master (Actions → release → Run workflow), green. Its job `ci` says success:
+      the window jobs of `ci.yml` run for pull requests and master only, and are skipped in a release run.
 - [ ] The update key pair and its [reserve](#the-reserve-key) (`minisign -G -E`), each kept twice, offline, apart
       from each other; both public keys in `scripts/desktop/update.json` `keys`, merged. Without them no Loge Desktop
       of this release can update itself later.
@@ -550,8 +553,24 @@ platform is missing; `draft` attests every file and makes the draft release; `cl
 - [ ] The draft's title is `Loge X.Y.Z` now, without "(not signed for updates: do not publish yet)". If not, the
       signature is not there: sign first.
 - [ ] Then "Publish" on the draft, by hand. The website reads the manifest from then on, and `publish.yml` gives the
-      image `:X.Y.Z` and `:latest`: check that its run is green. Red in its job `signed` means the release is a draft
+      image `:X.Y.Z` and `:latest` (a test version: its own tag only): check that its run is green. Red in its job `signed` means the release is a draft
       again: sign it, then publish once more.
+
+### A test version
+
+A version with a suffix (`0.3.0-rc.1`) goes the same way, with these differences:
+
+- `release.yml` makes the draft a **pre-release**. Check that the box "Set as a pre-release" is ticked and "Set as the
+  latest release" is not.
+- "Publish" gives the image `:0.3.0-rc.1` only. `:latest` stays the newest build of master, since GitHub's latest
+  release skips pre-releases ([Image tags](#image-tags)).
+- No server offers it: the release check looks for `X.Y.Z` tags only. A server on `:latest` runs master with the same
+  number; a server on `:0.3.0-rc.1` is offered the finished 0.3.0 once it is out, never a newer test version.
+- Loge Desktop offers it on the channel "beta" only, which a test version chooses for itself; a stable one does not see
+  it. The website names the tag instead of GitHub's "latest".
+- The texts: README, `SECURITY.md`, `docs/install.md`, `docs/updates.md`, `docs/command-line.md` and `docs/desktop.md`
+  say that there is a test version and that `:latest` is still master. The list in [Image tags](#image-tags) waits
+  for the finished release.
 
 ### When something fails
 
